@@ -95,6 +95,16 @@ class Boards(unittest.TestCase):
             self.assertIsNone(re.search(r"@[A-Z_]+@", cfg), c)
             self.assertIn("console=ttyS0", cfg)                  # every cloud's serial console is ttyS0
 
+    def test_proxmox_vm_has_a_display_and_keeps_serial_as_a_second_console(self):
+        # #1724: with `vga: serial0` the noVNC console was the serial port, which never shows tty1, so the owner could
+        # not read the six-digit code that claims the box. A standard display shows the box's own screen; ttyS0 stays.
+        with open(os.path.join(ROOT, "os", "cloud", "proxmox-template.sh")) as f:
+            create = re.search(r"^qm create .*?(?<!\\)\n(?!\s)", f.read(), re.M | re.S).group()
+        self.assertIn("--vga std", create)
+        self.assertNotIn("--vga serial", create)
+        self.assertIn("--serial0 socket", create)
+        self.assertIn("console=ttyS0", assemble.render_grub_cfg(assemble.load_board("cloud-proxmox")))
+
     def test_scripts_are_executable(self):
         for f in ("cloud-image.sh", "package.sh", "aws-import.sh", "gcp-import.sh", "azure-import.sh",
                   "hetzner-snapshot.sh", "proxmox-template.sh"):

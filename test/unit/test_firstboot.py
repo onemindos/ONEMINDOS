@@ -198,6 +198,52 @@ class Files(unittest.TestCase):
                 actual = file.read().splitlines()
             self.assertEqual(actual, ["ONEMIND_MAP_PACKS_DIR=/example/explicit", *fb.map_gateway_env(p).splitlines()[1:]])
 
+    def test_the_gateway_can_reach_the_map_packs_on_a_new_and_an_old_box(self):
+        # Alpha lab box: firstboot runs with UMask=0077, so os.makedirs made the parent /data/onemind/maps root 0700
+        # and GET /v1/map/packs answered 500 (PermissionError on maps/packs). Every boot puts it right, so a box set
+        # up before the fix is repaired by its next boot.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                maps = os.path.dirname(p.map_packs)
+                fb.ensure_map_storage(p, None)                       # a new box
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                self.assertEqual(stat.S_IMODE(os.stat(p.map_packs).st_mode), 0o755)
+                os.chmod(maps, 0o700)                                # what the alpha lab box has
+                fb.ensure_map_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                fb.ensure_map_storage(p, None)                       # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+        finally:
+            os.umask(old)
+
+    def test_the_gateway_can_open_the_trial_flag_on_a_new_and_an_old_box(self):
+        # Alpha lab box: /data/onemind/firstboot was root 0700, so the gateway's look for trial.json raised
+        # PermissionError and GET /v1/os/about answered 500 (91 times). Every hub boot lets it in (0711: it opens the
+        # flag by name, it cannot list the folder); a box with no folder yet gets none made.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                folder = os.path.dirname(p.trial_flag)
+                fb.ensure_flags_readable(p)
+                self.assertFalse(os.path.exists(folder))
+                os.makedirs(folder)                                  # what the alpha lab box has: root 0700
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+                fb.ensure_flags_readable(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                fb.ensure_flags_readable(p)                          # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+        finally:
+            os.umask(old)
+
+    def test_every_hub_boot_repairs_both_folders_before_the_gateway_starts(self):
+        src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
+        hub = src[src.index("def start_units("):src.index("units = ROLE_UNITS")]
+        self.assertIn("ensure_map_storage(p, ids)", hub)
+        self.assertIn("ensure_flags_readable(p)", hub)
+
     def test_hosts_block_like_install_sh(self):
         with tempfile.TemporaryDirectory() as d:
             h = os.path.join(d, "hosts")
@@ -1271,6 +1317,30 @@ class HeadlessOwner(Box):
         fb.apply(self.p)
         self.assertNotIn("OWNER TOKEN", self.serial() + self.console())
         self.assertIn("ONEMIND OWNER TOKEN", self.screen())
+
+    def test_the_box_code_reaches_a_serial_console_only_with_the_same_opt_in(self):
+        """#1724: a VM whose console is serial-only must still see the six-digit box code, under the same rule as
+        the owner token: the owner's secrets_serial = yes (kept in state.json for later boots) or the credential."""
+        ttys0 = os.path.join(self.p.dev, "ttyS0")
+        self.assertEqual(fb.presence_serials(self.p), [])                  # not set up: nothing
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = yes\n")
+        fb.apply(self.p)
+        self.assertEqual(fb.load_state(self.p)["secrets_serial"], "yes")
+        self.assertEqual(fb.presence_serials(self.p), [ttys0])            # never the screen's tty0: it draws its own
+        self.put("sys/class/tty/console/active", "tty0\n")                # no serial system console: nothing
+        self.assertEqual(fb.presence_serials(self.p), [])
+
+    def test_without_the_opt_in_the_box_code_stays_off_serial(self):
+        self.put("boot/efi/onemind.conf", "role = hub\n")
+        fb.apply(self.p)
+        self.assertNotIn("secrets_serial", fb.load_state(self.p))
+        self.assertEqual(fb.presence_serials(self.p), [])
+        self.put("run/credentials/@system/onemind.secrets-serial", "yes\n")   # whoever runs the machine opts in
+        self.assertEqual(fb.presence_serials(self.p), [os.path.join(self.p.dev, "ttyS0")])
+        self.assertEqual(fb.write_terminals(fb.presence_serials(self.p), "ONEMIND BOX CODE: 123 456"), 1)
+        self.assertEqual(self.serial(), "ONEMIND BOX CODE: 123 456\n")      # text mode reads its \r\n as \n
+        self.assertNotIn("123 456", self.screen() + self.console())
+        self.assertNotIn("123 456", self.out.getvalue())                  # never the journal
 
 
 class Wizard(Box):

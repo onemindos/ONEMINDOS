@@ -80,9 +80,11 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const [dataOpen, setDataOpen] = useState(false);
   const [selected, setSelected] = useState<string>();
 
-  // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map.
-  const noPacks = !mock && packs.data !== undefined && packs.data.packs.length === 0;
-  const showData = !compact && !mock && packs.data !== undefined && dataOpen;
+  // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map. A list that
+  // could not be read counts the same: Map data says why and offers to try again (it must never hide the way in).
+  const packsFailed = !mock && packs.data === undefined && packs.error !== undefined;
+  const noPacks = !mock && ((packs.data !== undefined && packs.data.packs.length === 0) || packsFailed);
+  const showData = !compact && !mock && (packs.data !== undefined || packsFailed) && dataOpen;
   // Open by itself on a box with no map data, and stay open so a filed request keeps showing its progress.
   useEffect(() => { if (noPacks && !compact) setDataOpen(true); }, [noPacks, compact]);
   const archive = packs.data?.packs.find((p) => p.id === packId) ?? packs.data?.packs[0];
@@ -180,7 +182,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
         {' · '}{feedStatus}
       </>} actions={<>
         {viewPicker}
-        {!mock && packs.data !== undefined && (
+        {!mock && (packs.data !== undefined || packsFailed) && (
           <button type="button" className="dash-map-datatoggle" aria-pressed={showData} aria-controls="map-data"
             onClick={() => setDataOpen((v) => !v)}>Map data</button>
         )}

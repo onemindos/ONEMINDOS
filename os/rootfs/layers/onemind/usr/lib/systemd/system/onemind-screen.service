@@ -15,7 +15,8 @@ ExecStartPre=-/usr/bin/plymouth quit
 ExecStart=/usr/lib/onemind/onemind-screen
 Restart=always
 RestartSec=5
-# It only reads files and asks the local gateway for /healthz.
+# It only reads files, asks the local gateway for /healthz and writes to terminals: tty1, and the box code to a
+# serial system console only with the owner's opt-in (onemind_firstboot.presence_serials, #1724).
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
