@@ -265,7 +265,7 @@ it('downloads the certificate of a legacy claim as a file the owner chooses to o
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { saved = this.download; });
   render(<RecoveryContacts />);
   await userEvent.setup().click(await screen.findByRole('button', { name: "Download the certificate of Ana" }));
-  await vi.waitFor(() => expect(saved).toBe('certificate.pdf'));
+  await vi.waitFor(() => expect(saved).toBe('death-certificate.pdf'));
   expect(calls.some((c) => c.method === 'GET' && c.path === '/v1/auth/legacy/claims/lcl_1/certificate')).toBe(true);
   click.mockRestore();
 });

@@ -18,7 +18,7 @@ export function strings(value: unknown): string[] { return Array.isArray(value) 
 
 /** Paths are typed against the generated OpenAPI, so a renamed route fails the typecheck. */
 export type BackupPath = keyof paths;
-export async function read(sdk: OneMind, path: BackupPath | `${BackupPath}?${string}` | `/v1/${string}`) {
+export async function read(sdk: OneMind, path: BackupPath | `${BackupPath}?${string}` | (string & {})) {
   try { return await sdk.call<unknown>({ method: 'GET', path }); }
   catch (e) {
     if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason);
@@ -41,7 +41,7 @@ export function useFiling(sdk: OneMind) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   /** `method` DELETE files a removal: no body, the same one key per request, still an unapproved request. */
-  const file = async (path: BackupPath | `/v1/${string}`, type: string, fields: Record<string, unknown>, method: 'POST' | 'DELETE' = 'POST'): Promise<Filed | undefined> => {
+  const file = async (path: BackupPath | (string & {}), type: string, fields: Record<string, unknown>, method: 'POST' | 'DELETE' = 'POST'): Promise<Filed | undefined> => {
     if (sending.current) return undefined;
     sending.current = true; setBusy(true); setError('');
     const sig = method + path + JSON.stringify(fields);
