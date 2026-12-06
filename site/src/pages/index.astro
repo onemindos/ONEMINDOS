@@ -1,15 +1,22 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // Home. The hero states the thesis and lets the visitor try it: an agent asks, a person decides.
-// Then proof: real screens, the honest status list (src/data/status.ts), the apps and the install.
+// Then seven chapters (the bar under the header follows them): the screens, the looks, the
+// machines, the reasons, the honest status list (src/data/status.ts), the apps and the install.
 import { Image } from 'astro:assets';
 import Site from '../layouts/Site.astro';
 import ApprovalDemo from '../components/ApprovalDemo.astro';
+import Looks from '../components/Looks.astro';
+import FabricMap from '../components/FabricMap.astro';
+import Terrain from '../components/Terrain.astro';
+import { looks } from '../lib/looks';
 import { loadApps } from '../lib/apps';
 import { loadLessons } from '../lib/lessons';
 import { statusRows, stateLabel } from '../data/status';
 import homeShot from '../../../docs/design/screens/home-dark.png';
+import homeShotDay from '../../../docs/design/screens/home.png';
 import phoneShot from '../../../mobile/docs/screenshots/atlas-home/13a-android-dark.png';
+import phoneShotDay from '../../../mobile/docs/screenshots/atlas-home/13a-android-light.png';
 
 const base = import.meta.env.BASE_URL;
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
@@ -19,6 +26,17 @@ const rows = statusRows(apps);
 const working = rows.filter((r) => r.state === 'works').length;
 const icons = apps.filter((a) => a.iconDataUri);
 const install = `git clone ${REPO}.git\ncd ONEMINDOS\nsudo deploy/install.sh --role hub`;
+const fabric = rows.find((r) => r.what === 'Multi-site fabric')!;
+const phones = rows.find((r) => r.what === 'Phone apps')!;
+const chapters: [string, string][] = [
+  ['see', 'See it'],
+  ['looks', 'Make it yours'],
+  ['machines', 'Your machines'],
+  ['why', 'Why it exists'],
+  ['works', 'What works today'],
+  ['apps', 'Apps'],
+  ['install', 'Install'],
+];
 const different: [string, string][] = [
   ['Approval in the OS', 'Agents get their own identity and an MCP tool to request actions. There is no approve tool for them at all.'],
   ['Updates that prove themselves', 'A new OS copy is kept only after k3s and the core services report healthy with fresh signals. Otherwise it rolls back by itself.'],
@@ -31,6 +49,7 @@ const different: [string, string][] = [
 
 <Site current="home">
   <section class="hero">
+    <Terrain />
     <div class="wrap">
       <div class="hero-copy">
         <p class="eyebrow"><span>Open source</span><span>Apache-2.0</span><span>Debian 13</span></p>
@@ -57,28 +76,69 @@ const different: [string, string][] = [
     </div>
   </div>
 
-  <section class="sec">
+  <nav class="chapters" aria-label="On this page" data-chapters>
+    <div class="wrap">
+      <ol>{chapters.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ol>
+    </div>
+  </nav>
+
+  <section class="sec" id="see" data-chapter>
     <div class="wrap">
       <div class="sec-head">
         <p class="eyebrow"><span>See it</span></p>
         <h2 class="display">One home screen for every machine you own.</h2>
         <p class="sub">What needs you comes first. Then your machines, your backups and your apps, on the desktop and on your phone.</p>
       </div>
-      <div class="shots">
+      <div class="stage">
         <div class="window">
           <div class="window-bar"><i></i><i></i><i></i><span>home-hub · Home</span></div>
-          <Image src={homeShot} alt="The OneMind home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1200px" loading="lazy" />
+          <Image class="only-night" src={homeShot} alt="The OneMind home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
+          <Image class="only-day" src={homeShotDay} alt="The OneMind home screen in a light look: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
         </div>
-        <Image class="phone" src={phoneShot} alt="The OneMind phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
+        <Image class="phone only-night" src={phoneShot} alt="The OneMind phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
+        <Image class="phone only-day" src={phoneShotDay} alt="The OneMind phone app in a light look: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
       </div>
       <p class="caption">
         Desktop: the design-system demo, with demo data (it says so in the top bar). Phone: the app's home screen.
+        Behind them: the wallpaper of the look you are viewing this site in.
         {' '}<a href={`${base}os/`}>Take the full tour</a>
       </p>
     </div>
   </section>
 
-  <section class="sec sec-stone">
+  <section class="sec sec-stone" id="looks" data-chapter>
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Make it yours</span><span>{looks.length} looks</span></p>
+        <h2 class="display">Pick a look. This whole site changes with it.</h2>
+        <p class="sub">
+          These are the look packs OneMind OS ships: a wallpaper, a highlight colour, light or dark, and the shape of the corners.
+          Every wallpaper is drawn by code in the OS, so there is no stock art here. Buttons stay red in all of them, because red only ever means "act".
+        </p>
+      </div>
+      <Looks />
+      <p class="caption" style="margin-top:1.4rem">
+        In the OS the packs are under Settings, Appearance, with your own highlight colour and wallpaper upload. Your choice is saved in that browser today; saving it for you on every device is not built yet.
+      </p>
+    </div>
+  </section>
+
+  <section class="sec" id="machines" data-chapter>
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Your machines</span></p>
+        <h2 class="display">Many machines. One OneMind.</h2>
+        <p class="sub">The first machine becomes the hub. A mini PC, a Raspberry Pi and a cloud machine join it with one token and report to it every ten seconds. Your phone is a window into the hub.</p>
+      </div>
+      <FabricMap />
+      <div class="board" style="margin-top:1.2rem">
+        <div class="board-row"><b>{phones.what}</b><span class={`tag ${phones.state}`}>{stateLabel[phones.state]}</span><p>{phones.note}</p></div>
+        <div class="board-row"><b>{fabric.what}</b><span class={`tag ${fabric.state}`}>{stateLabel[fabric.state]}</span><p>{fabric.note}</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec sec-stone" id="why" data-chapter>
     <div class="wrap">
       <div class="sec-head">
         <p class="eyebrow"><span>Why it exists</span></p>
@@ -94,7 +154,7 @@ const different: [string, string][] = [
     </div>
   </section>
 
-  <section class="sec" id="works">
+  <section class="sec" id="works" data-chapter>
     <div class="wrap">
       <div class="sec-head">
         <p class="eyebrow"><span>Honest status</span></p>
@@ -116,7 +176,7 @@ const different: [string, string][] = [
     </div>
   </section>
 
-  <section class="sec sec-stone">
+  <section class="sec sec-stone" id="apps" data-chapter>
     <div class="wrap split">
       <div class="stack">
         <p class="eyebrow"><span>Apps</span></p>
@@ -130,7 +190,7 @@ const different: [string, string][] = [
     </div>
   </section>
 
-  <section class="sec" id="install">
+  <section class="sec" id="install" data-chapter>
     <div class="wrap split">
       <div class="stack">
         <p class="eyebrow"><span>Install</span></p>
@@ -192,6 +252,23 @@ const different: [string, string][] = [
 </Site>
 
 <script>
+  // Chapter bar: mark the chapter that is on screen and keep its link in view.
+  const links = new Map<string, HTMLAnchorElement>();
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-chapters] a')) links.set(a.hash.slice(1), a);
+  const seen = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        for (const [id, a] of links) a.setAttribute('aria-current', String(id === entry.target.id));
+        const a = links.get(entry.target.id);
+        const list = a?.closest('ol');
+        if (a && list) list.scrollTo({ left: a.offsetLeft - list.offsetLeft - 24, behavior: 'auto' });
+      }
+    },
+    { rootMargin: '-45% 0px -50% 0px' },
+  );
+  for (const section of document.querySelectorAll<HTMLElement>('[data-chapter]')) seen.observe(section);
+
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
     button.addEventListener('click', async () => {
       try {

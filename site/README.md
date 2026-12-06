@@ -18,7 +18,7 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 ## What is where
 | Path | What |
 |---|---|
-| `src/layouts/Site.astro`, `src/styles/site.css` | Shell and design system of the marketing pages: one dark look taken from `DESIGN.md` (Contour wallpaper, stone surfaces, teal links, red only for "act"). Fonts are self-hosted from the `@fontsource-variable` packages (Archivo, Inter, JetBrains Mono; OFL-1.1) |
+| `src/layouts/Site.astro`, `src/styles/site.css` | Shell and design system of the marketing pages. The default look is Atlas Night from `DESIGN.md` (Contour wallpaper, stone surfaces, teal links, red only for "act"). Every colour is a token, because the looks below override them. Fonts are self-hosted from the `@fontsource-variable` packages (Archivo, Inter, JetBrains Mono; OFL-1.1) |
 | `src/pages/index.astro` | Home: the approval demo, real screens, "What works today", apps, install |
 | `src/components/ApprovalDemo.astro` | The hero's interactive approval card. A demo: it walks the real action states and hash-chains its audit lines in the browser; nothing is sent or installed |
 | `src/data/status.ts` | The "What works today" rows, shown on the home page and on `/os/` |
@@ -27,7 +27,10 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 | `src/pages/about.astro` | About OneMind: the person, the business and the software kept apart |
 | `src/pages/apps/` | Apps catalog, **generated at build time** from `../apps/*/onemind.app.yaml` and `scan.json` (`src/lib/apps.ts`) |
 | `src/pages/downloads.astro`, `src/pages/community.astro` | Downloads (signed releases only) and community |
-| `src/pages/contour.svg.ts` | The hero background: the OS's own Contour wallpaper, drawn at build time |
+| `src/lib/looks.ts`, `src/components/LookMenu.astro`, `Looks.astro` | The site wears the OS's own looks: the theme packs, accents and wallpapers are imported from `ui/src/customize/`, so a pack added to the OS appears here. The build fails if a look's text would not reach WCAG AA. The visitor's choice is saved in their browser (`localStorage`), nothing is sent anywhere |
+| `src/pages/wallpapers/[name].svg.ts` | The OS's wallpapers as static SVG files, straight from the generator in `ui/src/customize/wallpapers.ts` |
+| `src/components/Terrain.astro`, `src/scripts/terrain.ts` | The Contour wallpaper as a 3D landscape behind the home hero (three.js, MIT, about 130 kB compressed). Loaded after the page is idle; not loaded with reduced motion or data saving on; without WebGL the flat wallpaper stays |
+| `src/components/FabricMap.astro` | Illustration of machines joined to one hub. Its solid and dashed lines must match the rows in `src/data/status.ts` |
 | `src/content/docs/docs/` | Docs (Starlight): Start here, Concepts, Reference |
 | `src/content/docs/blog/` | Blog posts (frontmatter `date`, `author`); index at `src/pages/blog/index.astro` |
 | `src/components/PageTitle.astro`, `src/components/SiteTitle.astro` | Starlight overrides: the status badge and blog byline; the site links in the docs header |

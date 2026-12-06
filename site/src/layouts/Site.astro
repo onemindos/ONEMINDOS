@@ -8,6 +8,9 @@ import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
 import brand from '../brand.generated.json';
 import logo from '../assets/brand/onemind-mark-on-dark.svg';
+import logoDay from '../assets/brand/onemind-mark-color.svg';
+import LookMenu from '../components/LookMenu.astro';
+import { DEFAULT_LOOK, looks, looksCss } from '../lib/looks';
 
 interface Props {
   title?: string;
@@ -28,10 +31,13 @@ const nav: [string, string][] = [
 ];
 const pageTitle = title ? `${title} · ${brand.name}` : `${brand.name}: ${brand.tagline}`;
 const links = nav.map(([slug, label]) => ({ href: `${base}${slug}/`, label, on: current === slug }));
+// Runs before the first paint, so a saved look never flashes the default one.
+const themes = Object.fromEntries(looks.map((l) => [l.id, l.theme]));
+const early = `(function(){try{var t=${JSON.stringify(themes)},k=localStorage.getItem('onemind-site-look');if(!t[k])k='${DEFAULT_LOOK}';var d=document.documentElement;d.dataset.look=k;d.dataset.theme=t[k]}catch(e){}})()`;
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-look={DEFAULT_LOOK} data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -43,17 +49,20 @@ const links = nav.map(([slug, label]) => ({ href: `${base}${slug}/`, label, on: 
     <meta property="og:description" content={description} />
     <meta name="theme-color" content="#0b0f13" />
     <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+    <style is:inline set:html={looksCss()} />
+    <script is:inline set:html={early} />
     {brand.faviconPngSizes.map((s: number) => <link rel="icon" href={`${base}favicon-${s}.png`} sizes={`${s}x${s}`} type="image/png" />)}
   </head>
-  <body style={`--contour:url(${base}contour.svg)`}>
+  <body>
     <a class="skip" href="#main">Skip to content</a>
     <header class="site-header">
       <div class="wrap">
-        <a class="brand" href={base}><img src={logo.src} alt="" width="30" height="30" />{brand.shortName}</a>
+        <a class="brand" href={base}><img class="mark-night" src={logo.src} alt="" width="30" height="30" /><img class="mark-day" src={logoDay.src} alt="" width="30" height="30" />{brand.shortName}</a>
         <nav class="nav" aria-label="Main">
           {links.map((l) => <a href={l.href} aria-current={l.on ? 'page' : undefined}>{l.label}</a>)}
         </nav>
         <div class="head-cta">
+          <LookMenu />
           <a class="btn gh" href={REPO}>GitHub</a>
           <a class="btn btn-act" href={`${base}#install`}>Install</a>
         </div>
@@ -75,7 +84,7 @@ const links = nav.map(([slug, label]) => ({ href: `${base}${slug}/`, label, on: 
       <div class="wrap">
         <div class="foot-grid">
           <div class="foot-brand">
-            <a class="brand" href={base}><img src={logo.src} alt="" width="30" height="30" />{brand.shortName}</a>
+            <a class="brand" href={base}><img class="mark-night" src={logo.src} alt="" width="30" height="30" /><img class="mark-day" src={logoDay.src} alt="" width="30" height="30" />{brand.shortName}</a>
             <p>{brand.tagline} {brand.name} is open source under Apache-2.0 and built in the open.</p>
           </div>
           <div>
