@@ -48,7 +48,14 @@
     <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
     <label for="t">Authenticator code (if set up)</label><input id="t" inputmode="numeric" autocomplete="one-time-code">
     <button id="pwlogin">Sign in with password</button>
-    <button id="pklogin">Sign in with a passkey</button></section>
+    <button id="pklogin">Sign in with a passkey</button>
+    <p><a href="#boxcode" id="boxcodelink">Lost every passkey?</a></p></section>
+  <section id="boxcode" hidden><h2>Lost every passkey?</h2>
+    <p>Your files are still yours: sign in with your password above.</p>
+    <p>At the box, press Ctrl+Alt+F3 on a keyboard plugged into it and type the owner recovery key from your printed
+      emergency kit. The box then shows a one-time code to type here, on the box's home network.</p>
+    <label for="kc">Code from the box</label><input id="kc" autocomplete="one-time-code" autocapitalize="characters">
+    <button id="boxcodebtn">Use the code</button></section>
   <section id="setup"><h2>First owner (new box)</h2>
     <button id="show-code">Show a setup code on the box</button>
     <label for="st">Box code or install owner token</label><input id="st" type="password" autocomplete="off">
@@ -144,6 +151,10 @@ $("finish").onclick = async () => {
 };
 $("enrolbtn").onclick = () => api("/v1/auth/enrol", { code: location.hash.split("enrol=")[1] || "", username: $("eu").value, password: $("ep").value })
   .then(() => { history.replaceState(null, "", location.pathname); $("enrol").hidden = true; say("Account ready. You can add a passkey here."); refresh(); }, (e) => say(e.message));
+$("boxcodelink").onclick = (e) => { e.preventDefault(); $("boxcode").hidden = false; };
+$("boxcodebtn").onclick = () => api("/v1/auth/recovery/kit/redeem", { code: $("kc").value })
+  .then(() => { $("kc").value = ""; $("boxcode").hidden = true; say("Signed in with the code from the box. Add a passkey now."); refresh(); },
+        (e) => say(e.message));
 $("addpk").onclick = async () => {
   try {
     const o = await api("/v1/auth/passkeys/register/options"); const pk = o.publicKey;

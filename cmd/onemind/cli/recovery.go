@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +14,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
+	"github.com/onemindos/onemindos/internal/kitrecovery"
 	onemind "github.com/onemindos/onemindos/sdk/go"
 )
 
@@ -207,7 +210,7 @@ func recoveryKitCommand(a *App) *cobra.Command {
 		},
 	}
 	collect.Flags().StringVar(&out, "out", "", "write the kit page to this new file (mode 0600) instead of the terminal")
-	kit.AddCommand(issue, collect, recoveryKitAttachCommand(a))
+	kit.AddCommand(issue, collect, recoveryKitAttachCommand(a), recoveryKitConsoleCommand(a))
 	return kit
 }
 
@@ -250,4 +253,33 @@ func recoveryKitAttachCommand(a *App) *cobra.Command {
 			})
 		},
 	}
+}
+
+// recoveryKitConsoleCommand is `onemind recovery kit console` (design 25c): at the box, as root, type the printed
+// owner key to set a new password, turn off the authenticator code, remove lost passkeys or make a one-time code to
+// add a new passkey. It reads the console key the gateway made and talks to the gateway on loopback, the same as the
+// tty3 menu (onemindd recover-owner); from any other computer it cannot work, by design: the kit path is in person.
+func recoveryKitConsoleCommand(a *App) *cobra.Command {
+	var gateway, keyFile string
+	cmd := &cobra.Command{
+		Use:   "console",
+		Short: "At the box, as root: type the kit key to set a new password, remove lost passkeys, add a new one",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			c := &kitrecovery.Console{Gateway: gateway, KeyFile: keyFile, In: a.Stdin, Out: a.Stdout}
+			if f, ok := a.Stdin.(*os.File); ok && a.Interactive() {
+				c.ReadSecret = func() (string, error) {
+					b, err := term.ReadPassword(int(f.Fd()))
+					return string(b), err
+				}
+			}
+			if err := c.Run(context.Background()); err != nil {
+				return exitWith(ExitError, "recovery", err.Error())
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&gateway, "gateway", kitrecovery.DefaultGateway, "the gateway on this box (loopback)")
+	cmd.Flags().StringVar(&keyFile, "key-file", kitrecovery.DefaultKeyFile, "the console key the gateway made")
+	return cmd
 }

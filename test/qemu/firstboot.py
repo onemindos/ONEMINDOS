@@ -23,6 +23,9 @@ _spec.loader.exec_module(netcheck)       # NW1-NW4, CRITERIA-NETWORK.md
 _spec = importlib.util.spec_from_file_location("netset", os.path.join(HERE, "netset.py"))
 netset = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(netset)         # NS1-NS3, CRITERIA-NETWORK-SET.md
+_spec = importlib.util.spec_from_file_location("recoveryconsole", os.path.join(HERE, "recoveryconsole.py"))
+recoveryconsole = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -1185,7 +1188,11 @@ def login(password, shell):
                 try:
                     d = os.read(fd, 4096)
                 except OSError:
-                    return any(m in buf for m in marks)
+                    # login(1) calls vhangup() on its terminal when it starts, so the master reads EIO for a moment.
+                    # Giving up there sent the password before the prompt (echoed, then lost, and login timed out
+                    # after 60 s): F15's intermittent tty2_login or wrong-password failures. Keep waiting instead.
+                    time.sleep(0.2)
+                    continue
                 if not d:
                     return any(m in buf for m in marks)
                 buf += d
@@ -2487,6 +2494,7 @@ def main():
         nw4 = netcheck.nw4_before(vm)
         vm.mark("F34 the box's own monitor shows the desktop by default (kiosk on)"); f34(vm, a.board)
         vm.mark("F15 the owner shell: key-only SSH, tty2 login, no baked password"); f15(vm)
+        vm.mark("RC1 the owner recovery menu on tty3, the admin login on tty2 (design 25c)"); recoveryconsole.rc1(vm, record)
         vm.mark("F16 audio and Bluetooth on the screen boards (Step 3)"); btmark = f16(vm, a.board)
         vm.mark("F14 onemind completion and man pages (#882)"); f14(vm)
         # round-2 integration: the checks of the skipped OS PRs, in ID order (F20 reboots the box, so it is last)

@@ -22,6 +22,7 @@ var subcommands = map[string]func(args []string) int{
 	"images":        runImages,       // images.go: superseded-image cleanup + disk budget, its own unit (NMD-08)
 	"data-snapshot": runDataSnapshot, // datasnap.go: local data snapshot before an update, restore after a rollback
 	"terminal":      runTerminal,     // terminal.go: one dashboard Terminal session per socket connection (#35)
+	"recover-owner": runRecoverOwner, // recover_owner.go: owner recovery with the printed kit at the console (25c)
 	// The terminal's shell starts through this hidden mode, which drops every capability first (#273).
 	rescue.ShellHelperCommand: rescue.RunShellHelper,
 }

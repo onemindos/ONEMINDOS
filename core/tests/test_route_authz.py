@@ -63,6 +63,15 @@ PUBLIC = {
     ("POST", "/v1/legacy/invites/{invite_id}/accept"),  # 25f: a legacy contact's phone; the box-signed single-use invite and a proof by the new key are the credential
     ("POST", "/v1/auth/recovery"),             # 25e: a locked-out owner starts a recovery; a contact must confirm, or password + code start a 72-hour wait; rate limited
     ("POST", "/v1/recovery/invites/{invite_id}/accept"),  # 25d: a contact's phone; the box-signed single-use invite and a proof by the new key are the credential; rate limited
+    # Design 25c: owner recovery with the kit at the box. The console key (a 0600 file, loopback only) is the credential;
+    # everyone else gets 403 (test_recovery_kit_console.py). The redeem route takes a one-time code made at the console.
+    ("POST", "/v1/auth/recovery/kit"),
+    ("GET", "/v1/auth/recovery/kit/owners"),
+    ("POST", "/v1/auth/recovery/kit/password"),
+    ("POST", "/v1/auth/recovery/kit/authenticator/clear"),
+    ("POST", "/v1/auth/recovery/kit/passkeys/remove"),
+    ("POST", "/v1/auth/recovery/kit/sign-in-code"),
+    ("POST", "/v1/auth/recovery/kit/redeem"),  # rate limited per source; single use, 15 minutes
 }
 
 
