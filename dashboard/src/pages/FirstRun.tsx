@@ -33,6 +33,7 @@ import { SCREENS } from '../screens/registry';
 import { useSignedIn } from '../session';
 import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
+import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
 import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
 import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
@@ -185,6 +186,9 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       onCheckPhone={mock ? undefined : api.phonePaired?.bind(api)}
       onReachState={mock || !api.meshView ? undefined : reachState}
       basemap={mock ? undefined : basemap}
+      onLookupPlace={mock ? undefined : (q) => lookupPlace(sdk, q)}
+      onPhonePosition={mock ? undefined : () => phonePosition(sdk)}
+      mapDataHref="/map?data=1"
       networkHref="/network"
       onSaveFeatures={onSaveFeatures}
       finishLabel={landing === '/map' ? 'Open my map' : undefined}

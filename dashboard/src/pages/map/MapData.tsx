@@ -83,7 +83,7 @@ export function MapData({ sdk, packs }: { sdk: OneMind; packs: Polled<Packs | un
       {packs.data && packs.data.packs.length > 0 ? (
         <ul aria-label="Installed map packs">
           {packs.data.packs.map((p) => (
-            <li key={p.id}><strong>{p.region}</strong> · {mb(p.bytes)}{p.source === 'import' ? ' · your own file' : ''}</li>
+            <li key={p.id}><strong>{p.region}</strong> · {mb(p.bytes)}{p.source === 'import' ? ' · your own file' : p.source === 'builtin' ? ' · built into OneMind (© OpenStreetMap contributors), the whole world at low detail; add your region for streets' : ''}</li>
           ))}
         </ul>
       ) : packs.error && !packs.data ? (

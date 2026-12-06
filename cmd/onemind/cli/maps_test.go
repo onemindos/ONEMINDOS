@@ -42,6 +42,11 @@ func startMapsHub(t *testing.T) *[]string {
 			jsonOut(w, 200, map[string]any{"folder": ".incoming", "files": []any{
 				map[string]any{"name": "planet.pmtiles", "bytes": 75000000000, "format": "pmtiles", "ok": true},
 				map[string]any{"name": "planet.mbtiles", "bytes": 80000000000, "format": "mbtiles", "ok": false, "problem": "convert it first"}}})
+		case r.URL.Path == "/v1/map/places":
+			jsonOut(w, 200, map[string]any{"state": "ready", "precision": "city", "street_level": false,
+				"attribution": "Places: GeoNames (geonames.org), CC BY 4.0", "places": []any{map[string]any{
+					"name": "Springfield", "admin1": "Illinois", "country": "US", "lat": 39.80172, "lon": -89.64371,
+					"population": 114394, "label": "Springfield, Illinois, US"}}})
 		case r.URL.Path == "/v1/sites":
 			jsonOut(w, 200, []any{map[string]any{"id": "home", "name": "Family house", "floors": []any{1}, "areas": []any{1, 2}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/actions":
@@ -189,5 +194,22 @@ func TestMapRegionsImportsAndCatalogue(t *testing.T) {
 		!strings.Contains(posts[1], `"type":"map.catalogue.set"`) || !strings.Contains(posts[1], `"url":"https://maps.example.test/regions.json"`) ||
 		!strings.Contains(posts[1], "BEGIN PUBLIC KEY") {
 		t.Fatalf("posts %q", posts)
+	}
+}
+
+func TestMapPlacesFindsATownOffline(t *testing.T) {
+	calls := startMapsHub(t)
+	r := run(t, "", false, "map", "places", "Springfield, IL", "--limit", "3")
+	for _, want := range []string{"Springfield, Illinois, US", "39.80172, -89.64371", "GeoNames"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("missing %q: %+v", want, r)
+		}
+	}
+	found := false
+	for _, c := range *calls {
+		found = found || strings.HasPrefix(c, "GET /v1/map/places?limit=3&q=Springfield%2C+IL ")
+	}
+	if !found {
+		t.Fatalf("calls %q", *calls)
 	}
 }

@@ -14785,7 +14785,8 @@
             "default": "catalogue",
             "enum": [
               "catalogue",
-              "import"
+              "import",
+              "builtin"
             ],
             "title": "Source",
             "type": "string"
@@ -23116,6 +23117,101 @@
           "items"
         ],
         "title": "PickUps",
+        "type": "object"
+      },
+      "Place": {
+        "additionalProperties": false,
+        "properties": {
+          "admin1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin1"
+          },
+          "country": {
+            "description": "ISO 3166-1 alpha-2 country code",
+            "title": "Country",
+            "type": "string"
+          },
+          "label": {
+            "description": "Name, state or province, country: what the screen shows",
+            "title": "Label",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "population": {
+            "minimum": 0.0,
+            "title": "Population",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "country",
+          "lat",
+          "lon",
+          "population",
+          "label"
+        ],
+        "title": "Place",
+        "type": "object"
+      },
+      "PlaceMatches": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "default": "Places: GeoNames (geonames.org), CC BY 4.0",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "precision": {
+            "const": "city",
+            "default": "city",
+            "title": "Precision",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "not_installed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "street_level": {
+            "default": false,
+            "title": "Street Level",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "places"
+        ],
+        "title": "PlaceMatches",
         "type": "object"
       },
       "PlacedActionParams": {
@@ -35893,7 +35989,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -64344,6 +64440,100 @@
           }
         ],
         "summary": "Pack Tak",
+        "tags": [
+          "map"
+        ]
+      }
+    },
+    "/v1/map/places": {
+      "get": {
+        "description": "Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:\nno street index exists on the box yet. Nothing is sent to an outside service.",
+        "operationId": "map.places_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceMatches"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Search Places",
         "tags": [
           "map"
         ]

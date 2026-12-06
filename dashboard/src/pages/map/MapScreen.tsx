@@ -77,7 +77,10 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const [preferredView, setView] = useState<View>();
   const [packId, setPackId] = useState<string>();
   const [showSites, setShowSites] = useState(true);
-  const [dataOpen, setDataOpen] = useState(false);
+  const [params] = useSearchParams();
+  // /map?data=1 (the setup's "Add map data") opens the Map data panel straight away.
+  const [dataOpen, setDataOpen] = useState(() => params.get('data') === '1');
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string>();
 
   // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map. A list that
@@ -255,8 +258,16 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
             <>
               {view === 'street' && archive ? (
                 <Suspense fallback={plan}>
-                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}`}
-                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} trails={trails} fallback={plan} scrollZoom={!compact} />
+                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}:${attempt}`}
+                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} trails={trails} fallback={plan} scrollZoom={!compact}
+                    unavailable={<EmptyState icon="map" title="The map could not load" action={<>
+                      {compact ? <Link className="om-btn om-btn-primary" to="/map?data=1">Add map data</Link>
+                        : <button type="button" className="om-btn om-btn-primary" onClick={() => setDataOpen(true)}>Add map data</button>}
+                      <button type="button" className="om-btn om-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+                      {view === 'street' && <button type="button" className="om-btn om-btn-ghost" onClick={() => setView('plan')}>Show the plan</button>}
+                    </>}>
+                      <p>This box could not read the map tiles of {archive.region}. Add a map for your area, or try again.</p>
+                    </EmptyState>} />
                 </Suspense>
               ) : plan}
               {(filteredOut > 0 || otherFloors > 0) && (
