@@ -125,18 +125,6 @@ cli content.changes s8-cli-groups
 cli content.plan s8-cli-groups
 cli deploy.compose s8-cli-groups
 cli fabric.ticket_revoke s8-cli-groups
-cli files.app_passwords.create s8-cli-groups
-cli files.app_passwords.revoke s8-cli-groups
-cli files.downloads.discard s8-cli-groups
-cli files.downloads.release s8-cli-groups
-cli files.grants.request s8-cli-groups
-cli files.requests.approve s8-cli-groups
-cli files.requests.cancel s8-cli-groups
-cli files.requests.deny s8-cli-groups
-cli files.trash.empty s8-cli-groups
-cli files.uploads.create s8-cli-groups
-cli files.uploads.delete s8-cli-groups
-cli files.uploads.patch s8-cli-groups
 cli instance.kiosk.set s8-cli-groups
 cli machines.disable s8-cli-groups
 cli machines.enable s8-cli-groups
@@ -161,10 +149,6 @@ cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
 dashboard map.pack_tak later-sites-map
-group later-file-transfer issue=#1232 Later: some file download, quota and request operations have no dashboard screen.
-dashboard files.quotas.list later-file-transfer
-dashboard files.quotas.set later-file-transfer
-dashboard files.requests.get later-file-transfer
 group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console has no screen or command.
 dashboard os.fleet later-os-fleet
 dashboard os.rollouts.get later-os-fleet
@@ -385,15 +369,9 @@ mobile photos.switch.set mobile-photos-backup-only
 # scanner to read, so these calls the surface already makes cannot be seen. Not a gap to build: the
 # owner issue is the ratchet's own tracking issue, and a line goes only if the scanner learns to follow
 # the Location (then the test reports it as stale).
-group scanner-blind-upload-location issue=#1232 Scanner blind spot, NOT a missing screen: the surface already sends this to the Location URL its upload create returned (dashboard/src/files/api.ts upload and completedUpload, mobile/src/api/client.ts filesUploadChunk, mobile/src/photos/protocol.ts), which holds no path literal.
-dashboard files.uploads.patch scanner-blind-upload-location
-dashboard files.uploads.status scanner-blind-upload-location
+group scanner-blind-upload-location issue=#1232 Scanner blind spot, NOT a missing screen: the surface already sends this to the Location URL its upload create returned (mobile/src/api/client.ts filesUploadChunk, mobile/src/photos/protocol.ts; the dashboard now sends them to /v1/files/uploads/{id} itself), which holds no path literal.
 mobile files.uploads.patch scanner-blind-upload-location
 mobile photos.append scanner-blind-upload-location
-
-# ---- a real gap the path-only reading hid (review of PR #1251) ---------------------------------------
-group files-upload-cancel issue=#1232 Cancelling an unfinished upload (DELETE /v1/files/uploads/{id}) is sent by no dashboard code; the Files window only compares the upload Location, which used to read as a caller.
-dashboard files.uploads.delete files-upload-cancel
 
 # ---- indirect: the surface sends the method, through a helper the scanner cannot read -----------------
 # Each line was checked by reading the named file (2026-11-26, review of PR #1251).

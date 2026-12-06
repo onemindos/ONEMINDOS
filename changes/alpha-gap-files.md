@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: alpha/gap-files
+---
+Files gaps closed (alpha worklist 14). In the dashboard, an upload now shows a progress bar and a Cancel button that stops sending and deletes the part that arrived (DELETE /v1/files/uploads/{id}); opening a file request re-reads it from the box (GET /v1/files/requests/{id}) so an owner approves the plan as it is now, and everyone gets a Details view of their requests in plain words with Withdraw for their own; storage limits, upload chunks and upload status are sent with their HTTP method so the parity check sees them. New `onemind files` commands: requests approve, deny and cancel (approve binds the plan fingerprint shown and asks first), upload (resumable tus upload in 256 KB pieces with a sha256 the box checks, and --resume), uploads status and cancel, downloads list, release and discard, and app-passwords list, create and revoke; trash empty and grants request now send their POST directly. The surface-parity exemptions drop from 6 to 0 dashboard Files gaps and from 12 to 0 CLI Files gaps (WOPI stays exempt: the office editor calls it, not a person).
