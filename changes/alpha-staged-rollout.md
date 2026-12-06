@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1732
 branch: alpha/staged-rollout
 ---
 Staged rollout of OS updates (founder, 2026-12-06): a published release can reach a small share of boxes first, be paused, and widen over time. The percent, start time and pause flag are signed into the channel's targets.json, so nobody can push a release to every box without the online targets key. Each box decides by itself from a hash of its own machine id and the version (a bucket 0 to 99, a different place in line for each release); nothing is reported anywhere and no server takes part. A box in a later wave shows "rolling out, this machine is in a later wave" on the Updates screen and in onemind update status, keeps the version on offer, and the owner can still update now (onemind update apply or an approved install). While the newest release is held, an older open release is still installed. Missing fields mean 100 percent, the default for every build, so nothing changes until percentages are chosen. tuf-repo.py build writes the field (--rollout-percent, --rollout-paused, --rollout-start) and the new tuf-repo.py rollout widens, pauses or resumes a published release without a rebuild; the security nightly takes rollout_percent from a dispatch input or the ONEMIND_ROLLOUT_PERCENT variable, and a dispatch with rollout_version re-signs only the channel metadata in the timestamp job.
