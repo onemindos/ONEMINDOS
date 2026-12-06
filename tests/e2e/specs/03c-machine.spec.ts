@@ -2,7 +2,7 @@
 import { expect, test } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
 import { skipUnlessExpected } from '../lib/expected';
-import { Hub } from '../lib/hub';
+import { Hub, paced } from '../lib/hub';
 import { signIn } from '../lib/session';
 
 const env = hubEnv();
@@ -35,9 +35,9 @@ test('Add a machine issues a one-time worker join ticket tied to this box', asyn
     await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toBeHidden();
   } finally {
-    const revoked = await request.delete(`${E.url}/v1/fabric/join-tickets/${ticket_id}`, {
+    const revoked = await paced(() => request.delete(`${E.url}/v1/fabric/join-tickets/${ticket_id}`, {
       headers: { Authorization: `Bearer ${E.ownerToken}` },
-    });
+    }));
     expect(revoked.status()).toBe(204);
   }
 });
