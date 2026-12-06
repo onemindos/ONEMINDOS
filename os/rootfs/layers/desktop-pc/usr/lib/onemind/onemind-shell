@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# The shell of the OneMind Desktop terminal (foot, etc/xdg/onemind-foot/foot.ini): a login bash with the `onemind`
+# CLI ready. The screen account (onemind-kiosk) signs anyone at the box's screen in without a password, so its CLI
+# credential lives in the session's runtime folder (gone at sign-out and reboot), never in the lasting home; a
+# person's own account (admin, signed in at the greeter) keeps it in ~/.config/onemind as usual.
+if [ "$(id -un)" = onemind-kiosk ] && [ -z "${ONEMIND_CONFIG:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+    ONEMIND_CONFIG=$XDG_RUNTIME_DIR/onemind/config.yaml
+    export ONEMIND_CONFIG
+fi
+config=${ONEMIND_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/onemind/config.yaml}
+if [ -z "${ONEMIND_TOKEN:-}" ] && [ ! -s "$(dirname "$config")/credentials.yaml" ]; then
+    printf '%s\n' "OneMind CLI: sign in once with   onemind login --hub http://127.0.0.1:8080 --name box --username YOUR-NAME" \
+        "             then try               onemind status" ""
+fi
+exec /bin/bash -l

@@ -167,3 +167,13 @@ mobile/src/pair/pair.test.ts	192\.168\.1\.21	B-FP-18
 sdk/testdata/join-qr/vectors.json	192\.168\.1\.21	B-FP-18
 test/unit/test_firstboot.py	192\.168\.1\.(0|21)	B-FP-18
 test/unit/test_unique_hostname.py	10\.0\.2\.15	B-FP-18
+# B-FP-19: /home/onemind-kiosk is the home of the image's own screen-session account (uid 965, the PC desktop session),
+# a fixed path inside the OS image like /home/admin (B-FP-6), not a developer's machine.
+changes/alpha-desktop-basics.md	/home/onemind-kiosk	B-FP-19
+os/boards/x86_64-efi/post-install.sh	/home/onemind-kiosk	B-FP-19
+os/rootfs/Containerfile	/home/onemind-kiosk	B-FP-19
+os/rootfs/layers/desktop-pc/*	/home/onemind-kiosk	B-FP-19
+os/rootfs/layers/onemind/*	/home/onemind-kiosk	B-FP-19
+test/qemu/*	/home/onemind-kiosk	B-FP-19
+test/unit/*	/home/onemind-kiosk	B-FP-19
+scripts/hygiene-allow.tsv	/home/onemind-kiosk	B-FP-19

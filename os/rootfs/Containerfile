@@ -345,8 +345,10 @@ RUN set -eu; \
       mkdir -p /etc/NetworkManager/system-connections /var/lib/NetworkManager; \
       echo networkmanager > /usr/lib/onemind/network-stack; \
     else echo networkd > /usr/lib/onemind/network-stack; fi; \
+    # The screen session's home is /home/onemind-kiosk (/home is bound from /data): the PC desktop keeps its bookmarks, \
+    # browser profile and terminal history across sign-outs, reboots and A/B updates. The PC layer's tmpfiles line makes it. \
     groupadd --system --gid 965 onemind-kiosk; \
-    useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /nonexistent \
+    useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /home/onemind-kiosk \
       --shell /usr/sbin/nologin --comment "OneMind kiosk" onemind-kiosk; \
     systemctl enable onemind-firstboot.service onemind-firewall.service avahi-daemon.service onemind-mdns-aliases.service >/dev/null; \
     # The OneMind AppArmor profiles (I28) must compile here, not first at boot: their units refuse to start without them. \
