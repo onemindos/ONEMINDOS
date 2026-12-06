@@ -7,7 +7,10 @@
 # to the gateway on loopback. No login here: the root account stays locked.
 [Unit]
 Description=OneMind: owner recovery with the emergency kit (tty3)
-After=onemind-gateway.service systemd-user-sessions.service
+# After=onemind-firstboot.service: on the first boot firstboot writes state.json; without this order the unit ran
+# beside it, found no state.json and was skipped for that whole boot (RC1 first run: enabled, never active).
+# The setup wizard's route writes state.json later; firstboot then starts this unit with the hub's units.
+After=onemind-firstboot.service onemind-gateway.service systemd-user-sessions.service
 ConditionPathExists=/data/onemind/firstboot/state.json
 RequiresMountsFor=/data
 Conflicts=getty@tty3.service

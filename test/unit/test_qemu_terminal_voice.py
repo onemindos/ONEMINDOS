@@ -41,7 +41,7 @@ class F48(unittest.TestCase):
 
     GOOD = "\n".join(["UP=401", "STATUS0=off", "OFF_TOKEN=404", "ENABLE_OUT=terminal enabled", "ENABLE_RC=0",
                       "SWITCH=regular file root 600", "STATUS1=on (the console still refuses every shell until passkey sign-in exists)",
-                      "ON_NOTOKEN=401", "ON_TOKEN=200", "START=401", "AUDIT_SWITCH=1", "AUDIT_START=0", "AUDIT_FILE=yes",
+                      "ON_NOTOKEN=401", "ON_TOKEN=200", "CSRF_LEN=64", "START=401", "START_NOCSRF=403", "AUDIT_SWITCH=1", "AUDIT_START=0", "AUDIT_FILE=yes",
                       "DISABLE_RC=0", "SWITCH_GONE=yes", "OFF_AGAIN=404", "ACTIVE=active"])
 
     def test_the_owners_switch_and_no_shell_on_the_token_passes(self):
@@ -54,6 +54,9 @@ class F48(unittest.TestCase):
                        ("SWITCH=regular file root 600", "SWITCH=regular file root 644"), ("SWITCH=regular file root 600", "SWITCH="),
                        ("STATUS1=on", "STATUS1=off"), ("ON_NOTOKEN=401", "ON_NOTOKEN=200"), ("ON_TOKEN=200", "ON_TOKEN=404"),
                        ("START=401", "START=200"), ("START=401", "START=201"), ("AUDIT_SWITCH=1", "AUDIT_SWITCH=0"),
+                       # section 52: the start must reach the step-up (CSRF token sent), and without it be 403
+                       ("START=401", "START=403"), ("CSRF_LEN=64", "CSRF_LEN=0"), ("CSRF_LEN=64", "CSRF_LEN="),
+                       ("START_NOCSRF=403", "START_NOCSRF=401"), ("START_NOCSRF=403", "START_NOCSRF=200"),
                        ("AUDIT_START=0", "AUDIT_START=1"), ("AUDIT_FILE=yes", "AUDIT_FILE=no"), ("DISABLE_RC=0", "DISABLE_RC=1"),
                        ("SWITCH_GONE=yes", "SWITCH_GONE=no"), ("OFF_AGAIN=404", "OFF_AGAIN=200"), ("ACTIVE=active", "ACTIVE=failed")]:
             self.assertFalse(all(self.fb.f48_judge(self.GOOD.replace(k, bad)).values()), bad)
@@ -66,6 +69,44 @@ class F48(unittest.TestCase):
                      "/data/onemind/rescue/audit.jsonl"):
             self.assertIn(want, script)
         self.assertNotIn("terminal.sock", (ROOT / "test/qemu/firstboot.py").read_text())  # the withdrawn check is gone
+
+    def test_the_probe_reads_the_pages_csrf_token_and_the_sorted_audit_line(self):
+        # F48's first run on #1785: START=403 (no X-CSRF-Token, section 52) and AUDIT_SWITCH=0 although the line was there
+        # (canonical JSON sorts keys, so "enabled" comes before "terminal.switch"). Run the probe's own shell pieces.
+        import os, re, subprocess, tempfile
+        script = self.fb.f48_script("om_owner_probe").split("; ")
+        grab = next(c for c in script if c.startswith("csrf=$("))
+        audit = next(c for c in script if c.startswith("echo AUDIT_SWITCH="))
+        tmpl = (ROOT / "internal/rescue/terminal.go").read_text()
+        self.assertIn("const h={'X-CSRF-Token':'{{.CSRF}}'};", tmpl)   # the page form the probe reads
+        page = "<script>\nconst h={'X-CSRF-Token':'" + "ab12" * 16 + "'};\n</script>\n"
+        line = ('{"action_id":null,"data":{"state":"enabled"},"event":"terminal.switch","hash":"h","prev_hash":"",'
+                '"principal":{"kind":"local","role":"root"},"seq":1,"ts":"2026-12-06T19:58:00.000000Z"}\n')
+        with tempfile.TemporaryDirectory() as d:
+            fake = os.path.join(d, "curl")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\ncat " + os.path.join(d, "page") + "\n")
+            os.chmod(fake, 0o755)
+            with open(os.path.join(d, "page"), "w") as f:
+                f.write(page)
+            with open(os.path.join(d, "audit.jsonl"), "w") as f:
+                f.write(line)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"])
+            out = subprocess.run(["bash", "-c", grab.replace("csrf=$(curl", "csrf=$(" + fake) + "; echo CSRF_LEN=${#csrf}; "
+                                  "echo CSRF=$csrf; " + audit.replace(self.fb.F48_AUDIT, os.path.join(d, "audit.jsonl"))],
+                                 capture_output=True, text=True, env=env).stdout
+        self.assertIn("CSRF=" + "ab12" * 16, out)
+        self.assertEqual(re.findall(r"^AUDIT_SWITCH=(\d+)$", out, re.M), ["1"])
+        start = next(c for c in script if c.startswith("echo START="))
+        self.assertIn('-H "X-CSRF-Token: $csrf"', start)
+        self.assertNotIn("X-CSRF-Token", next(c for c in script if c.startswith("echo START_NOCSRF=")))
+
+    def test_section_52_corrects_47d_and_is_preregistered(self):
+        crit = (ROOT / "test/qemu/CRITERIA-FIRSTBOOT.md").read_text()
+        self.assertLess(crit.index("## 47. Amendment"), crit.index("## 52. Amendment"))
+        self.assertIn("| F48 (d), replaces section 47 (d) |", crit)
+        self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md",
+                      (ROOT / "test/qemu/PREREGISTRATION.sha256").read_text())
 
     def test_section_46s_f48_is_withdrawn_by_section_47(self):
         crit = (ROOT / "test/qemu/CRITERIA-FIRSTBOOT.md").read_text()
