@@ -96,7 +96,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         kit.require_session(request)
         return JSONResponse(content=kit.sign_in_code(body.user_id), headers={"Cache-Control": "no-store"})
 
-    @app.post("/v1/auth/recovery/kit/redeem", include_in_schema=False, responses=error_responses(401, 403, 422, 429))
+    @app.post("/v1/auth/recovery/kit/redeem", include_in_schema=False, responses=error_responses(401, 422, 429))
     def kit_redeem(body: RedeemBody, request: Request):
         """From any device: a one-time code from the box's console signs its owner in, as a normal owner session at
         password level (auth_method "kit", the normal lifetime; design path 2), so they can add a new passkey. It is
@@ -104,10 +104,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         now, src = identity.now(), request.client.host if request.client else "unknown"
         # Like a password sign-in (D-034, D-045): on the box's home network only, never the onion address, the mesh
         # or the internet. The owner is standing at the box anyway; a code read off its screen is typed nearby.
+        # Checked before the code, so a remote source can neither test nor use up a code. It is 401 (not signed in),
+        # as a password sign-in from outside without a second factor is (remote_factor_required): this route signs
+        # someone in, and every refusal of it, from anywhere, is "unauthenticated".
         if not identity.is_home(request):
             identity.emit("authz", "denied", {"attempted": "redeem a kit sign-in code", "reason": "home_network_required"},
                           severity="warning")
-            raise ApiError(403, "permission_denied", "type the code on a device on the box's home network",
+            raise ApiError(401, "unauthenticated", "type the code on a device on the box's home network",
                            reason="home_network_required")
         identity.limiter.check(src, now)
         try:

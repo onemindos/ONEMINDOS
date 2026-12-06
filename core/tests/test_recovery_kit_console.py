@@ -84,7 +84,9 @@ def test_the_right_kit_key_gives_owner_access_back(client, box, home, settings):
     # a one-time code from the console signs a phone in to add a new passkey
     code = console.post("/v1/auth/recovery/kit/sign-in-code", headers=s, json={"user_id": owner["user_id"]}).json()["code"]
     away = TestClient(client.app).post("/v1/auth/recovery/kit/redeem", json={"code": code})
-    assert away.status_code == 403 and away.json()["reason"] == "home_network_required", "home network only (D-034)"
+    assert away.status_code == 401 and away.json()["reason"] == "home_network_required", "home network only (D-034)"
+    assert TestClient(client.app).post("/v1/auth/recovery/kit/redeem", json={"code": code}).json()["reason"] == \
+        "home_network_required", "a remote try does not use the code up"
     phone = TestClient(client.app, client=LOCAL_PEER)
     got = phone.post("/v1/auth/recovery/kit/redeem", json={"code": code.lower()})
     assert got.status_code == 200, got.text
