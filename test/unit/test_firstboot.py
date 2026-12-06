@@ -198,6 +198,26 @@ class Files(unittest.TestCase):
                 actual = file.read().splitlines()
             self.assertEqual(actual, ["ONEMIND_MAP_PACKS_DIR=/example/explicit", *fb.map_gateway_env(p).splitlines()[1:]])
 
+    def test_the_gateway_can_reach_the_map_packs_on_a_new_and_an_old_box(self):
+        # Alpha lab box: firstboot runs with UMask=0077, so os.makedirs made the parent /data/onemind/maps root 0700
+        # and GET /v1/map/packs answered 500 (PermissionError on maps/packs). Every boot puts it right, so a box set
+        # up before the fix is repaired by its next boot.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                maps = os.path.dirname(p.map_packs)
+                fb.ensure_map_storage(p, None)                       # a new box
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                self.assertEqual(stat.S_IMODE(os.stat(p.map_packs).st_mode), 0o755)
+                os.chmod(maps, 0o700)                                # what the alpha lab box has
+                fb.ensure_map_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                fb.ensure_map_storage(p, None)                       # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+        finally:
+            os.umask(old)
+
     def test_hosts_block_like_install_sh(self):
         with tempfile.TemporaryDirectory() as d:
             h = os.path.join(d, "hosts")

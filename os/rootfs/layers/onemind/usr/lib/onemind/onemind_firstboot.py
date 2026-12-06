@@ -1635,6 +1635,9 @@ def ensure_pim_dav_root(p: Paths) -> None:
 
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(p.map_packs, mode=0o755, exist_ok=True)
+    # The parent too, on every boot: makedirs makes it under this unit's UMask=0077 (root 0700), and then the gateway
+    # cannot reach maps/packs at all (GET /v1/map/packs answered 500 on the alpha lab box). It holds only the packs.
+    os.chmod(os.path.dirname(p.map_packs), 0o755)
     os.chmod(p.map_packs, 0o755)
     if ids:
         os.chown(p.map_packs, *ids)

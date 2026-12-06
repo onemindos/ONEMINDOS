@@ -349,7 +349,14 @@ class MapPacks:
             # provision the app), not a server fault: a request to add or remove a pack conflicts with it.
             raise ApiError(409, "conflict", "Offline Maps is not set up on this box: no map packs volume is configured",
                            reason="map_storage_not_configured")
-        if path.is_symlink() or not path.is_dir():
+        try:
+            missing = path.is_symlink() or not path.is_dir()
+        except OSError:
+            # Configured but out of reach (a parent folder the gateway may not enter, as on the alpha lab box):
+            # the same fault as a volume that did not mount, never a 500.
+            raise ApiError(503, "unavailable", "The map packs volume could not be read",
+                           reason="map_storage_unavailable") from None
+        if missing:
             # Configured but missing: the volume did not mount, which is a real fault on this box.
             raise ApiError(503, "unavailable", "The map packs volume is not mounted", reason="map_storage_unavailable")
         return path
