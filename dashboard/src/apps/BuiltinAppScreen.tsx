@@ -2,12 +2,13 @@
 import { useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
 import { uuid4 } from '@onemind/sdk';
 import { Link, useNavigate } from 'react-router';
-import { Button, Card, Dialog, EmptyState, PageHeader } from '@onemind/ui';
+import { Button, Card, Dialog, EmptyState, PageHeader, type IconName } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
 import { Load, useBusy, useRun } from '../pages/parts';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { recordingNoteAttachment } from './recorder/attachment';
+import './records.css';
 import {
   createRecord, deleteRecord, getRecord, listRecords, recordHistory, requestRecordChange, updateRecord, useBuiltinClient,
   type BuiltinApp, type BuiltinRecord, type RecordInput,
@@ -19,7 +20,16 @@ export interface BuiltinRecordPresentation {
   label?: string;
   readOnly?: boolean;
   titleLabel?: string;
-  List?: ComponentType<{ app: BuiltinApp }>;
+  /** The list. `onNew` opens the app's own create form; it is absent when the person may not create. */
+  List?: ComponentType<{ app: BuiltinApp; onNew?: () => void }>;
+  /** One line under each title in the list, in plain words (a preview, a phone number, a count). */
+  subtitle?: (record: BuiltinRecord) => string | undefined;
+  /** A small badge on the right of a list row. */
+  badge?: (record: BuiltinRecord) => string | undefined;
+  /** Shown instead of a bare "No records yet": why it is empty and one clear first action. */
+  empty?: { icon?: IconName; title: string; hint: string; action: string };
+  /** `grid` draws the list as cards side by side (boards, contacts); the default is one row per record. */
+  layout?: 'rows' | 'grid';
   Screen?: ComponentType<{ app: BuiltinApp }>;
   Body?: ComponentType<{ record: BuiltinRecord }>;
   HistoryBody?: ComponentType<{ record: BuiltinRecord }>;
@@ -31,9 +41,9 @@ export interface BuiltinRecordPresentation {
   Detail?: ComponentType<{ record: BuiltinRecord; canEdit: boolean }>;
 }
 
-interface ScreenProps { app: BuiltinApp; recordId?: string; presentation?: BuiltinRecordPresentation }
+interface ScreenProps { app: BuiltinApp; recordId?: string; presentation?: BuiltinRecordPresentation; header?: boolean }
 
-export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenProps) {
+export function BuiltinAppScreen({ app, recordId, presentation = {}, header = true }: ScreenProps) {
   const { List, Screen, label = 'record' } = presentation;
   const client = useBuiltinClient();
   const navigate = useNavigate();
@@ -49,20 +59,21 @@ export function BuiltinAppScreen({ app, recordId, presentation = {} }: ScreenPro
     </EmptyState>
   </>;
   return <div className="dash-stack">
-    <PageHeader title={app.name} />
+    {header && <PageHeader title={app.name} />}
     {recordId ? <RecordDetails key={recordId} app={app} client={client} id={recordId} presentation={presentation} /> : <>
       {canCreate && <div><Button disabled={draft} onClick={() => setDraft(true)}>New {label}</Button></div>}
       {draft && <RecordEditor app={app} client={client} presentation={presentation} onCancel={() => setDraft(false)} onSave={(saved) => {
         setDraft(false);
         navigate(`${app.route}/records/${encodeURIComponent(saved.id)}`);
       }} />}
-      {List ? <List app={app} /> : <BuiltinRecordList app={app} presentation={presentation} />}
+      {List ? <List app={app} onNew={canCreate ? () => setDraft(true) : undefined} />
+        : <BuiltinRecordList app={app} presentation={presentation} onNew={canCreate ? () => setDraft(true) : undefined} />}
     </>}
   </div>;
 }
 
-export function BuiltinRecordList({ app, label: given, presentation = {} }: {
-  app: BuiltinApp; label?: string; presentation?: BuiltinRecordPresentation;
+export function BuiltinRecordList({ app, label: given, presentation = {}, onNew }: {
+  app: BuiltinApp; label?: string; presentation?: BuiltinRecordPresentation; onNew?: () => void;
 }) {
   const client = useBuiltinClient();
   const { filterByPlaceAndTag, PlaceField } = presentation;
@@ -85,10 +96,21 @@ export function BuiltinRecordList({ app, label: given, presentation = {} }: {
     </form>
     <RecordPages key={JSON.stringify([q, place, tag])} load={(cursor) => listRecords(client, app.id, q, cursor, { place, tag })} label={`${app.name} ${label}s`}>
       {(records) => records.length
-        ? <ul>{records.map((record) => <li key={record.id}>
-          <Link to={`${app.route}/records/${encodeURIComponent(record.id)}`}>{record.title}</Link>
+        ? <ul className={`builtin-rows${presentation.layout === 'grid' ? ' builtin-grid' : ''}`}>{records.map((record) => <li key={record.id} className="builtin-row">
+          <span className="builtin-row-main">
+            <Link className="builtin-row-link" to={`${app.route}/records/${encodeURIComponent(record.id)}`}>{record.title}</Link>
+            {presentation.subtitle?.(record) && <span className="builtin-row-sub">{presentation.subtitle(record)}</span>}
+          </span>
+          <span className="builtin-row-side">
+            {presentation.badge?.(record) && <span className="builtin-row-badge">{presentation.badge(record)}</span>}
+            <time dateTime={record.updated_at}>{new Date(record.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</time>
+          </span>
         </li>)}</ul>
-        : <p role="status">{q || place || tag ? `No matching ${label}s.` : `No ${label}s yet.`}</p>}
+        : q || place || tag ? <p role="status">No matching {label}s. Try a different word or clear the filters.</p>
+          : <EmptyState icon={presentation.empty?.icon ?? 'apps'} title={presentation.empty?.title ?? `No ${label}s yet`}
+            action={onNew && <Button variant="primary" onClick={onNew}>{presentation.empty?.action ?? `New ${label}`}</Button>}>
+            {presentation.empty?.hint ?? `Your ${label}s will appear here once you add one.`}
+          </EmptyState>}
     </RecordPages>
   </>;
 }
@@ -149,8 +171,12 @@ function RecordDetails({ app, client, id, presentation }: {
           <Body record={record} />
           {Detail && <Detail record={record} canEdit={canEdit} />}
           {!!record.tags?.length && <p>Tags · {record.tags.join(', ')}</p>}
-          {record.place_id && (Place ? <Place placeId={record.place_id} /> : <p>Place · {record.place_id}</p>)}
-          {record.node_id && <p>Node · {record.node_id}</p>}
+          {record.place_id && Place && <Place placeId={record.place_id} />}
+          {(record.node_id || (record.place_id && !Place)) && <details>
+            <summary>Advanced details</summary>
+            {record.place_id && !Place && <p>Place · {record.place_id}</p>}
+            {record.node_id && <p>Device · {record.node_id}</p>}
+          </details>}
           <div className="dash-row">
             {canEdit && <Button onClick={() => setEditing(true)}>Edit {label}</Button>}
             <Button aria-expanded={history} onClick={() => setHistory(!history)}>{history ? 'Hide history' : 'Show history'}</Button>
@@ -229,32 +255,37 @@ function RecordEditor({ app, client, record, presentation, onCancel, onSave }: {
   };
   return <Card title={record ? `Edit ${noun}` : `New ${noun}`} as="section">
     <form className="dash-form" onSubmit={save}>
-      <label htmlFor={`${label}-kind`}>Kind</label>
-      <select id={`${label}-kind`} className="om-input" name="kind" defaultValue={record?.kind} required>
-        {app.kinds.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
-      </select>
+      {app.kinds.length > 1 ? <>
+        <label htmlFor={`${label}-kind`}>Kind</label>
+        <select id={`${label}-kind`} className="om-input" name="kind" defaultValue={record?.kind} required>
+          {app.kinds.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+        </select>
+      </> : <input type="hidden" name="kind" value={app.kinds[0] ?? ''} />}
       <label htmlFor={`${label}-title`}>{presentation?.titleLabel ?? "Title"}</label>
       <input id={`${label}-title`} className="om-input" name="title" maxLength={200} defaultValue={record?.title} required />
       {BodyField ? <BodyField id={`${label}-body`} record={record} /> : <>
         <label htmlFor={`${label}-body`}>{app.id === 'notes' ? 'Markdown' : 'Body'}</label>
         <textarea id={`${label}-body`} className="om-input" name="body" rows={6} maxLength={65_536} defaultValue={record?.body} />
       </>}
-      {PlaceField ? <PlaceField id={`${label}-place`} value={record?.place_id} /> : <>
-        <label htmlFor={`${label}-place`}>Place ID</label>
-        <input id={`${label}-place`} className="om-input" name="place" maxLength={100} defaultValue={record?.place_id ?? ''} />
-      </>}
-      <label htmlFor={`${label}-node`}>Node ID</label>
-      <input id={`${label}-node`} className="om-input" name="node" maxLength={100} defaultValue={record?.node_id ?? ''} />
-      <label htmlFor={`${label}-tags`}>Tags (comma separated)</label>
-      <input id={`${label}-tags`} className="om-input" name="tags" defaultValue={record?.tags?.join(', ')} />
-      <fieldset>
-        <legend>Share with roles</legend>
-        {app.roles.map((role) => <label key={role}>
-          <input name="shared" type="checkbox" value={role} defaultChecked={record?.shared_roles?.includes(role)} /> {role}{' '}
-        </label>)}
-      </fieldset>
-      <label htmlFor={`${label}-agents`}>Share with agent IDs (comma separated)</label>
-      <input id={`${label}-agents`} className="om-input" name="agents" defaultValue={record?.shared_agents?.join(', ')} />
+      <details className="builtin-advanced" open={!!(record?.place_id || record?.node_id || record?.tags?.length || record?.shared_roles?.length || record?.shared_agents?.length)}>
+        <summary>Advanced: place, tags and sharing</summary>
+        {PlaceField ? <PlaceField id={`${label}-place`} value={record?.place_id} /> : <>
+          <label htmlFor={`${label}-place`}>Place</label>
+          <input id={`${label}-place`} className="om-input" name="place" maxLength={100} defaultValue={record?.place_id ?? ''} />
+        </>}
+        <label htmlFor={`${label}-node`}>Device</label>
+        <input id={`${label}-node`} className="om-input" name="node" maxLength={100} defaultValue={record?.node_id ?? ''} />
+        <label htmlFor={`${label}-tags`}>Tags (comma separated)</label>
+        <input id={`${label}-tags`} className="om-input" name="tags" defaultValue={record?.tags?.join(', ')} />
+        <fieldset>
+          <legend>Share with roles</legend>
+          {app.roles.map((role) => <label key={role}>
+            <input name="shared" type="checkbox" value={role} defaultChecked={record?.shared_roles?.includes(role)} /> {role}{' '}
+          </label>)}
+        </fieldset>
+        <label htmlFor={`${label}-agents`}>Share with AI agents (agent IDs, comma separated)</label>
+        <input id={`${label}-agents`} className="om-input" name="agents" defaultValue={record?.shared_agents?.join(', ')} />
+      </details>
       <div className="dash-row">
         <Button disabled={busy} onClick={onCancel}>Cancel</Button>
         <Button variant="primary" type="submit" busy={busy}>Save {noun}</Button>
