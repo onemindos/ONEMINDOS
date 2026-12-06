@@ -29,6 +29,14 @@ function setup(opts: { eligible?: boolean; machines?: unknown[]; failFirst?: boo
     if (p === '/v1/machines') return Response.json(opts.machines ?? []);
     if (/^\/v1\/machines\/[a-z-]+\/snapshots$/.test(p)) return Response.json(opts.snapshots ?? []);
     if (p === '/v1/machines/capabilities') return Response.json(caps(opts.eligible ?? true, opts.ext));
+    if ((p === '/v1/machines/enable' || p === '/v1/machines/disable') && init?.method === 'POST') {
+      // The owner's switch has its own route; it files the same machines.* request that waits in Approvals.
+      const type = p === '/v1/machines/enable' ? 'machines.enable' : 'machines.disable';
+      writes.push({ type, params: {}, idempotency_key: 'switch', expires_at: '' });
+      return Response.json({ id: `req-${writes.length}`, type, params: {}, state: 'awaiting_approval', requested_by: { id: 'test-owner', kind: 'person', role: 'owner' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, { status: 202 });
+    }
+    if (/^\/v1\/machines\/[a-z-]+$/.test(p)) return Response.json(row('web', 'running'));
+    if (/^\/v1\/machines\/[a-z-]+\/devices$/.test(p)) return Response.json({ machine: 'web', node_id: 'hub-1', iommu: true, applies: 'next_start', devices: [{ kind: 'usb', device: '1-2', id: '1050:0407', vendor: 'Yubico', model: 'YubiKey', busy: false, drivers: null, granted_to: null, refusal: null }] });
     if (p === '/v1/actions' && init?.method === 'POST') {
       const body = JSON.parse(init.body as string);
       writes.push(body);
@@ -37,6 +45,7 @@ function setup(opts: { eligible?: boolean; machines?: unknown[]; failFirst?: boo
     }
     return Response.json({ error: 'not_found', message: 'no' }, { status: 404 });
   });
+  if (!vi.isMockFunction(globalThis.fetch)) vi.stubGlobal('fetch', fetchFn); // a test that stubbed its own fetch keeps it
   const http = new HttpApi({ token: 'test-only', fetchFn });
   const pending = opts.pendingAction;
   const api = Object.assign(new MockApi('owner-demo'), {
@@ -143,6 +152,14 @@ describe('Machines screen', () => {
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ type: 'machines.enable', params: {} });
     expect(await screen.findByText(/It waits in Approvals/)).toBeInTheDocument();
+  });
+
+  it('shows one machine fresh with the devices of its box, read only', async () => {
+    const { user } = setup({ machines: [row('web', 'running')] });
+    await user.click(await screen.findByRole('button', { name: 'Details of web' }));
+    expect(await screen.findByText('Yubico YubiKey')).toBeInTheDocument();
+    expect(screen.getByText('Free')).toBeInTheDocument();
+    expect(screen.getByText(/applies the next time the machine starts/)).toBeInTheDocument();
   });
 
   it('keeps Turn on off when this gateway has no machines layer', async () => {

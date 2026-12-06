@@ -25,6 +25,7 @@ function mount(token: string, plan: Response | (() => Response) = json(okPlan)) 
       if (path === '/v1/storage/plans') return typeof plan === 'function' ? plan() : plan.clone();
       if (path === '/v1/storage/actions') return json({ action: { id: 'act_8', state: 'awaiting_approval' }, plan: okPlan.plan }, 202);
     }
+    if (path === '/v1/storage/operations/act_8') return json({ id: 'act_8', state: 'running', journal: [{ id: 's1', phase: 'prepare', state: 'succeeded', attempts: 1, note: null }, { id: 's2', phase: 'copy', state: 'running', attempts: 1, note: 'half way' }] });
     if (path === '/v1/storage') return json(summary);
     if (path === '/v1/storage/devices') return json(disks);
     return json({ error: 'not_found', message: path }, 404);
@@ -127,4 +128,18 @@ it('tells two missing members apart in the member list', async () => {
   const options = within(screen.getByLabelText('The member')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value).filter(Boolean);
   expect(options).toEqual(['devid:1', 'devid:2', 'devid:3']);
   expect(within(screen.getByLabelText('The member')).getByText('Member 3 (missing) · 1.5 TB')).toBeInTheDocument();
+});
+
+it('follows a filed disk change step by step, in words, from the box journal', async () => {
+  mount('owner-demo');
+  const u = userEvent.setup();
+  await u.selectOptions(await screen.findByLabelText('What do you want to do?'), 'storage.mirror.add');
+  await u.selectOptions(screen.getByLabelText('The blank disk'), '/dev/sdb');
+  await u.click(screen.getByRole('button', { name: 'Show what would happen' }));
+  const plan = await screen.findByRole('region', { name: 'Plan' });
+  await u.click(within(plan).getByRole('button', { name: 'Ask for approval' }));
+  const progress = await screen.findByRole('region', { name: 'Progress' });
+  expect(await within(progress).findByText('Running now')).toBeInTheDocument();
+  expect(within(progress).getByText('prepare · Done')).toBeInTheDocument();
+  expect(within(progress).getByText('copy · Working · half way')).toBeInTheDocument();
 });

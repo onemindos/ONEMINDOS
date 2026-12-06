@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react';
 import { uuid4 } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
-import type { Entry, FilesApi, FileRoot, ShareResult, ShareTarget } from '../files/api';
+import type { Entry, FilesApi, FileRoot, ShareResult, ShareTarget, ShareType } from '../files/api';
 import { useShell } from '../shell/Shell';
 import { useRun } from './parts';
 
@@ -22,6 +22,7 @@ export function SendToButton({ api, space, entry }: { api: FilesApi; space: File
   const { role } = useShell();
   const run = useRun();
   const [targets, setTargets] = useState<ShareTarget[]>();
+  const [types, setTypes] = useState<ShareType[]>();
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState<{ result: ShareResult; name: string }>();
   const [busy, setBusy] = useState(false);
@@ -36,6 +37,8 @@ export function SendToButton({ api, space, entry }: { api: FilesApi; space: File
     key.current = undefined;
     const t = await run(() => api.shareTargets('file'), `Could not list apps for ${entry.name}`);
     if (t) { setTargets(t); setOpen(true); }
+    // What can be handed over at all is background for the list: a failure here never blocks sending.
+    void api.shareTypes().then(setTypes, () => setTypes(undefined));
   };
   const send = async (t: ShareTarget, verb: 'open' | 'add') => {
     const sig = `${space.root}:${entry.path}|${t.app_id}|${verb}`;
@@ -60,6 +63,8 @@ export function SendToButton({ api, space, entry }: { api: FilesApi; space: File
             <strong>{t.name}</strong>{' '}
             {t.verbs.map((v) => <Button key={v} size="sm" disabled={busy} onClick={() => void send(t, v)} aria-label={label(t, v)}>{v === 'open' ? 'Open in app' : 'Add to app'}</Button>)}
           </li>)}</ul>}
+        {types && types.length > 0 && <details><summary>What apps can hand to each other</summary>
+          <ul aria-label="Things apps can share">{types.map((t) => <li key={t.name}>{t.title} <span className="om-hint">(the receiving app needs access to your {t.data_class})</span></li>)}</ul></details>}
       </Dialog>
     </>
   );

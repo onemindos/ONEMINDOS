@@ -14,6 +14,7 @@ import { DomainsCard } from './DomainsCard';
 import { ConnectionCheck } from './NetworkCheck';
 import { FirewallCard } from './NetworkFirewall';
 import { MeshDevicesCard } from './MeshDevicesCard';
+import { MeshSettingsCard } from './MeshSettingsCard';
 import { Load } from './parts';
 import { useGateway } from '../lib/gateway';
 
@@ -139,6 +140,7 @@ function LiveNetwork({ token }: { token: string }) {
               </Card>
               <ConnectionCheck client={client} />
               <FirewallCard client={client} />
+              <MeshSettingsCard />
               <MeshDevicesCard client={client} />
               {v.dropped > 0 && (
                 <p className="om-note om-tone-warn" role="note">

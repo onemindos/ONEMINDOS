@@ -9,9 +9,8 @@ import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
-import { getJson } from '../records';
 import { Load } from '../parts';
-import { useGateway } from '../../lib/gateway';
+import { useGateway, viaSdk } from '../../lib/gateway';
 
 type RadioCard = components['schemas']['RadioCard'];
 /** A known radio: it has an id the confirm route takes. Other USB serial lines are never named. */
@@ -33,7 +32,7 @@ export function Radios() {
 
 function LiveRadios({ token, owner }: { token: string; owner: boolean }) {
   const sdk = useGateway(token);
-  const list = usePoll(async () => known(await getJson<RadioCard[]>(sdk, '/v1/radios')), 30_000);
+  const list = usePoll(async () => known(await viaSdk(() => sdk.call<RadioCard[]>({ method: 'GET', path: '/v1/radios' }))), 30_000);
   const [asking, setAsking] = useState<Radio>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

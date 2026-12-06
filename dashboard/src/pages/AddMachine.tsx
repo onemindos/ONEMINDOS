@@ -11,6 +11,7 @@ import { usePoll, type Polled } from '../lib/hooks';
 import { useHub } from '../data/hub';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
+import { JoinTickets } from './OwnerPanels';
 import { href } from '../shell/routes';
 
 function loadable<T>(p: Polled<T>): Loadable<T> {
@@ -48,6 +49,7 @@ export function AddMachine() {
       {!isOwner && role !== undefined && <p className="om-note om-tone-warn" role="status">Only an owner can make a join code. You can look at the network.</p>}
       <NetworkPage mesh={m} fabric={f} now={hub.now} isOwner={isOwner} onAddDevice={() => setAdding(true)}
         onReviewJoin={(id) => navigate(href.approval(id))} onRetry={reload} />
+      {isOwner && api.joinTickets && <JoinTickets api={api} />}
       <Card title="Box certificate" level={2}>
         {tls.data ? (
           <>

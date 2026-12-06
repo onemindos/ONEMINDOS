@@ -9,6 +9,7 @@ import { useShell } from '../shell/Shell';
 import { Load } from './parts';
 import { RuleControls, RuleEditor } from './automation/RuleEditor';
 import { Windows } from './automation/Windows';
+import { PauseControls } from './automation/PauseControls';
 
 type Rec = Record<string, unknown>;
 function record(value: unknown): Rec {
@@ -53,6 +54,7 @@ function LiveAutomation({ token }: { token: string }) {
     <Button onClick={() => all.forEach((r) => void r.reload())}>Refresh automation</Button>
     {all.some((r) => r.error && r.data !== undefined) && <p role="status">Could not refresh. Showing previously fetched automation data; refresh to check again.</p>}
     <Load res={state} what="Loading automation state">{(s) => <Card as="article" title="Kill switch" aside={<StatusPill tone={s.paused === true ? 'warn' : 'ok'} label={s.paused === true ? 'Paused' : 'Running'} />}>
+      {owner && <PauseControls sdk={client} paused={s.paused === true} reload={() => state.reload()} />}
       {s.paused === true
         ? <p>All automation is paused. Rules do not fire until the owner resumes them.{typeof s.reason === 'string' && s.reason ? ` Reason: ${s.reason}` : ''}</p>
         : <p>Automation is running. Anything a rule files still needs approval unless you set a <Link to="/settings/standing-approvals">standing approval</Link>.</p>}
