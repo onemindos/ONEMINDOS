@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # The user manager starts the portals, gvfs and the desktop's apps (onemind-desktop browser|terminal|files): give it
 # this session's display and desktop name (labwc does this too; repeated here so the file chooser never misses it).
-/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE || true
+/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS || true
+# Owner-approved launches open here (desktop.app.launch, where=screen): the path unit watches the request file.
+/usr/bin/systemctl --user start onemind-desktop-launch.path || true
 /usr/bin/waybar -c /etc/xdg/waybar/onemind.conf -s /etc/xdg/waybar/onemind.css &
 /usr/bin/mako --config /etc/xdg/mako/onemind.conf &
 /usr/lib/onemind/onemind-desktop dashboard &
