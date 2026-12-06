@@ -12,7 +12,7 @@ import { useTwoPane } from '../ui/layout';
 import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind-approval-key';
 import { forget } from '../approvalKey';
 import { ApprovalKeySection, useApprovalKey } from '../approvalKey/ApprovalKeySection';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import type { Action, AppSecrets, ApproveBody, ApproveOptions, Risk, SecretValues } from '../api/types';
 import { sealInstallSecrets, secretsToAsk } from '../lib/installSecrets';
 import { InstallSecretsForm } from './InstallSecretsForm';
@@ -25,7 +25,7 @@ import { summarizeAgents } from '../lib/people';
 import { useSignedIn, type Ability } from '../session';
 import { savedLine, useSavedApprovals } from '../sync/useSaved';
 import { Badge, Button, Card, H1, Loading, Notice, P, Row, Screen, StateBadge, s, type Tone } from '../ui/bits';
-import { font, space, touchTarget, useTheme } from '../ui/theme';
+import { font, radiusControl, space, touchTarget, useTheme } from '../ui/theme';
 
 const RISK_TONE: Record<Risk, Tone> = { read: 'neutral', write: 'info', sensitive: 'warn', destructive: 'bad', actuate: 'bad' };
 
@@ -217,6 +217,9 @@ function PendingCard({
   canSign,
   hasCredential,
   passkeysHere,
+  passwordOnly = false,
+  password = '',
+  onPassword,
   onDecide,
   onRemember,
 }: {
@@ -232,6 +235,10 @@ function PendingCard({
   hasCredential: boolean;
   /** A passkey can be used in this build (false on an iPhone app with no associated domain). */
   passkeysHere: boolean;
+  /** D-045: the account has no passkey and no authenticator, so approving asks for the account password. */
+  passwordOnly?: boolean;
+  password?: string;
+  onPassword?: (value: string) => void;
   onDecide: (a: Action, d: Decision, holdMs?: number) => void;
   /** Open the "Approve and remember" sheet (agent requests only; the hub decides whether a rule may cover it). */
   onRemember?: (a: Action) => void;
@@ -242,6 +249,8 @@ function PendingCard({
   const expired = !Number.isFinite(expires) || expires <= now;
   const hold = requiresHold(a);
   const off = busy || canDecide === 'no' || expired || offline;
+  const needsPassword = passwordOnly && canSign && canDecide !== 'no';
+  const approveOff = off || !canSign || !hasCredential || (needsPassword && !password);
   const isAgent = a.requested_by?.kind === 'agent';
   const title = requestTitle(a);
   const risk = riskLabel(a);
@@ -280,6 +289,16 @@ function PendingCard({
           ? "This phone's approval key signs after you confirm with your fingerprint or face. A PIN is not accepted."
           : 'This request may ask for your passkey instead of the approval key. Physical actions always take the passkey.'}</P>
       )}
+      {needsPassword && (
+        <View testID={`password-${a.id}`} style={{ gap: space.xs }}>
+          <P muted small>Type your account password to approve. You can add an authenticator app or a passkey later on the dashboard, in Account and security.</P>
+          <TextInput testID={`password-input-${a.id}`} accessibilityLabel="Your password" value={password}
+            onChangeText={onPassword} placeholder="Your password" placeholderTextColor={t.subtle} secureTextEntry
+            textContentType="password" autoComplete="password" autoCapitalize="none" autoCorrect={false} editable={!off}
+            style={{ borderWidth: 1, borderRadius: radiusControl, paddingHorizontal: space.md, paddingVertical: space.md,
+              fontSize: font.md, minHeight: touchTarget, color: t.text, borderColor: t.border, backgroundColor: t.card }} />
+        </View>
+      )}
       {canDecide !== 'no' && canSign && !hasCredential && (
         <Notice text={passkeysHere ? 'Add a passkey to approve from this phone.' : 'This phone cannot approve yet: passkeys are not available in this app. Set up the approval key below, or approve in the dashboard. You can still refuse here.'} />
       )}
@@ -289,13 +308,13 @@ function PendingCard({
       <View style={{ gap: space.sm }}>
         {hold ? (
           <HoldButton key={`${a.updated_at}:${a.plan_sha256}`} testID={`approve-${a.id}`}
-            label={duration ? `Hold to approve ${duration}` : 'Hold to approve'} disabled={off || !canSign || !hasCredential}
+            label={duration ? `Hold to approve ${duration}` : 'Hold to approve'} disabled={approveOff}
             onComplete={(holdMs) => onDecide(a, 'approve', holdMs)} />
         ) : (
-          <Button testID={`approve-${a.id}`} label={keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
-            disabled={off || !canSign || !hasCredential} onPress={() => onDecide(a, 'approve')} />
+          <Button testID={`approve-${a.id}`} label={needsPassword ? 'Approve with password' : keyed && (keyCovers(a) || !passkeysHere) ? 'Approve with biometrics' : passkeysHere ? 'Approve with passkey' : 'Approve'}
+            disabled={approveOff} onPress={() => onDecide(a, 'approve')} />
         )}
-        {!hold && isAgent && onRemember && (
+        {!hold && isAgent && onRemember && !needsPassword && (
           <Button testID={`remember-open-${a.id}`} label="Approve and remember" variant="secondary"
             disabled={off || !canSign || !hasCredential} onPress={() => onRemember(a)} />
         )}
@@ -333,7 +352,11 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const hubUrl = connection.mode === 'live' ? connection.hubUrl : undefined;
   const key = useApprovalKey(keyNative, hubUrl);
   const passkeysHere = !!platformPasskeys();
-  const hasCredential = ((me?.passkeys ?? 0) > 0 && passkeysHere) || !!key.signer;
+  // D-045 (founder, 2026-12-06): password-only approvals for now. A signed-in account with no passkey and no
+  // authenticator approves by typing its password; the hub decides which requests that covers.
+  const passwordOnly = !!me?.session && (me?.passkeys ?? 0) === 0 && !me?.totp && !key.signer;
+  const [password, setPassword] = useState('');
+  const hasCredential = ((me?.passkeys ?? 0) > 0 && passkeysHere) || !!key.signer || passwordOnly;
   const ctx: StepUp = { features, passkeys: platformPasskeys(), ownerHasPasskey: true, hubUrl, approvalKey: key.signer };
   // #528: the install secrets form, open for one request (the typed values live only inside the form).
   const [secretsForm, setSecretsForm] = useState<{ action: Action; secrets: AppSecrets; holdMs?: number; error?: string }>();
@@ -429,7 +452,14 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
         return false;
       }
     }
-    const r = await decide(decisionApi, a, d, sealed ? { ...ctx, sealed } : ctx);
+    const typed = d === 'approve' && passwordOnly ? password : undefined;
+    if (d === 'approve' && passwordOnly && !typed) {
+      deciding.current = false;
+      setBusy(undefined);
+      return false;
+    }
+    const r = await decide(decisionApi, a, d, { ...ctx, ...(sealed ? { sealed } : {}), ...(typed !== undefined ? { password: typed } : {}) });
+    if (typed !== undefined) setPassword('');
     if (!r.ok && r.forbidden) markForbidden();
     // A new fingerprint or face killed the key: revoke it on the hub (best effort) and offer set-up again.
     if (!r.ok && r.reason === 'invalidated' && key.rec) {
@@ -467,6 +497,7 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
     <Fragment key={a.id}>
       <PendingCard a={a} now={hubNow} canDecide={canDecide} busy={busy !== undefined || !!openForm} offline={!!error}
         keyed={!!key.signer} canSign={canSign} hasCredential={hasCredential} passkeysHere={passkeysHere} expanded={a.id === expandedId}
+        passwordOnly={passwordOnly} password={password} onPassword={setPassword}
         onExpand={() => setSelection({ reviewId, reviewKey, segment: 'Waiting', id: a.id })}
         onDecide={(x, d, holdMs) => void (d === 'approve' ? onApprove(x, holdMs) : onDecide(x, d, holdMs))}
         onRemember={(x) => void onRemember(x)} />

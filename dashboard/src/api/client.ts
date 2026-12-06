@@ -165,7 +165,7 @@ export interface TlsInfo { ca_sha256: string; names: string[]; not_after: string
 /** POST /v1/actions/{id}/approve-options: sign `publicKey` with a passkey, then approve with the result. */
 type ApprovalChallenge = components['schemas']['ApprovalChallenge'];
 export type ApproveOptions = Pick<ApprovalChallenge, 'challenge' | 'action_sha256' | 'plan_sha256' | 'expires_at' | 'publicKey'>
-  & Partial<Pick<ApprovalChallenge, 'required_level' | 'box_code_required' | 'box_available' | 'password_totp_available'>>;
+  & Partial<Pick<ApprovalChallenge, 'required_level' | 'box_code_required' | 'box_available' | 'password_totp_available' | 'password_available'>>;
 export type FirstRunSettingsBody = components['schemas']['OnboardingSettingsBody'];
 export type FirstRunSettings = components['schemas']['OnboardingSettingsView'];
 export interface SecretsChangeBody { sealed?: SealedInput; generate: string[]; clear: string[]; reason?: string }

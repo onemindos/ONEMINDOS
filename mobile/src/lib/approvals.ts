@@ -102,6 +102,12 @@ export interface StepUp {
   reason?: string;
   /** #528: the install's secrets form, already sealed on this phone. Sent with every approve attempt. */
   sealed?: SealedInput;
+  /**
+   * D-045 (founder, 2026-12-06: password-only approvals for now): the account password the owner typed on the card,
+   * for an account with no passkey and no authenticator. Sent once, over a challenge bound to this action and plan;
+   * never stored. The hub refuses it for anything that needs a proven key.
+   */
+  password?: string;
 }
 
 const NO_STEP_UP: StepUp = { features: Features.none(), ownerHasPasskey: false };
@@ -132,6 +138,14 @@ async function approveBound(api: OneMindApi, a: Action, ctx: StepUp): Promise<{ 
     else if (step === 'key-or-passkey' || step === 'passkey') body.webauthn = await sign(a, ctx, opts);
     return api.approve(a.id, body);
   };
+  if (ctx.password !== undefined && !ctx.approvalKey) {
+    const opts = await api.approveOptions(a.id, { method: 'password' });
+    if (a.plan_sha256 && opts.plan_sha256 !== a.plan_sha256)
+      throw new ApiError(409, 'stale_precondition', 'the plan changed since this card was loaded', { reason: 'plan_changed' });
+    const body: ApproveBody = { ...(opts.plan_sha256 ? { plan_sha256: opts.plan_sha256 } : {}), ...(ctx.sealed ? { sealed: ctx.sealed } : {}),
+      password: { challenge: opts.challenge, password: ctx.password } };
+    return { action: await api.approve(a.id, body), usedKey: false };
+  }
   const first: Step = needsPasskey(a, ctx.ownerHasPasskey) ? 'key-or-passkey' : ctx.approvalKey ? 'key-or-none' : 'none';
   try {
     return { action: await once(first), usedKey };
@@ -208,6 +222,9 @@ function explain(e: unknown, title: string, decision: Decision, ctx: StepUp): De
   const fail = (message: string) => ({ ok: false as const, message, forbidden: err.code === 'permission_denied', code: err.code, reason: err.reason });
   if (err.reason === 'plan_changed') return fail(`${title} changed since you opened it. Nothing was approved; check the new version.`);
   if (err.reason === 'licence_unconfirmed') return fail(`${title} has a licence that needs you to read and accept it by typing the app id. Nothing was approved; do that on the dashboard or with the onemind command.`);
+  if (err.reason === 'password_approval_refused') return fail(`${err.message}. Nothing was approved.`);
+  if (err.reason === 'bad_credentials' && ctx.password !== undefined) return fail('That password is not right. Nothing was approved; type it again.');
+  if (err.reason === 'too_many_failures') return fail(`Too many wrong passwords. Approvals and sign-in pause for a while${err.retryAfterS ? `; try again in ${Math.ceil(err.retryAfterS / 60)} min` : ''}.`);
   if (err.reason === 'step_up_required') return fail('The hub needs your passkey for this, and this phone could not give one. Approve on the dashboard.');
   switch (err.code) {
     case 'policy_refused':

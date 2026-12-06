@@ -246,6 +246,8 @@ export interface ApproveOptions {
   publicKey?: Partial<WebAuthnRequestOptions>;
   /** Approve and remember: the rule the hub would store, its words and the proof it takes (asked for with `remember`). */
   remember?: RememberOffer;
+  /** D-045: the hub takes the account password alone for this approval (no passkey or authenticator, L1, at home). */
+  password_available?: boolean;
 }
 
 /** What the person chose on the "Approve and remember" sheet; everything else is the hub's narrowest rule. */
@@ -328,6 +330,8 @@ export interface ApproveBody {
   sealed?: SealedInput;
   /** Approve and remember: the rule exactly as approve-options returned it; stored only if its hash was signed. */
   remember?: { rule: Record<string, unknown> };
+  /** D-045: the account password typed for this one approval, over approve-options' challenge (method `password`). */
+  password?: { challenge: string; password: string };
 }
 
 // #528 install secrets. Same shapes as ui/src/secrets/types.ts (the gateway's responses are untyped in the
@@ -431,6 +435,8 @@ export interface Me {
   token: { id: string; scopes: string[]; expires_at: string | null; source?: string } | null;
   session: { id: string; expires_at: string; auth_method?: string; passkey_at?: string | null } | null;
   passkeys: number;
+  /** An authenticator app is on for this account (session callers only). */
+  totp?: boolean;
   scopes?: string[];
   capabilities: string[];
   step_up?: { passkeys_active: boolean; require_passkey_approval: boolean };

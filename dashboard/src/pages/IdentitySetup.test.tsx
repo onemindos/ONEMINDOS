@@ -77,6 +77,8 @@ it('uses the screen during first run and waits for a file download and explicit 
   expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup')?.[2]).toEqual({
     challenge_id: 'screen-challenge', box_code: '012345', username: 'bea-example', display_name: 'Bea Example', password: 'a long passphrase', client: 'app',
   });
+  // D-045: with no passkey or authenticator yet, setup says approvals will ask for the password.
+  expect(screen.getByText(/approving an install or a change on your home network asks for your password each time/i)).toBeVisible();
   // The optional steps can all be skipped.
   await user.click(screen.getByRole('button', { name: 'Continue to recovery kit' }));
   expect(await screen.findByText('test-disk-key')).toBeVisible();

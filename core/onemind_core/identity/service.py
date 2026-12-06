@@ -1915,12 +1915,56 @@ class IdentityService:
     def _approval_view(self, request: Request, p: Principal, action_id: str) -> dict:
         return self._approval_action(p, action_id)  # a file request (frq_) or an action; 404 when unknown
 
-    def _approval_verification(self, need: int, strict: bool, home: bool, ctx: AuthContext | None) -> dict:
+    def _approval_verification(self, need: int, strict: bool, home: bool, ctx: AuthContext | None,
+                               password: bool = False) -> dict:
         user = ctx.user if ctx and ctx.session else None
         box_available = need == 2 and not strict and home and self.presence.available
         return {"required_level": lv.name(need), "box_available": box_available,
                 "password_totp_available": bool((need <= 1 or box_available) and user
-                                                and user.password_hash and user.totp_secret)}
+                                                and user.password_hash and user.totp_secret),
+                "password_available": password}
+
+    def _password_only(self, user: UserRow | None) -> bool:
+        """D-045: the account has a password and neither an authenticator nor a passkey to approve with."""
+        return bool(user is not None and user.password_hash and not user.totp_secret
+                    and not self.repo.count(PasskeyRow, PasskeyRow.user_id == user.id))
+
+    def _password_approval_refusal(self, request: Request, ctx: AuthContext | None, action: dict, need: int,
+                                   strict: bool, decided_by: str) -> str | None:
+        """Why this approval cannot be confirmed with the password alone (D-045), in plain words, or None.
+
+        Allowed only for a person's own signed-in session (never an API or static token), with no passkey and
+        no authenticator, on the home network (as password sign-in is, D-034; never over the onion or the mesh),
+        and only for the tiers an L1 passkey approves by default (levels.PASSWORD_APPROVAL_ROWS)."""
+        user = ctx.user if ctx is not None and ctx.session is not None else None
+        if user is None:
+            return "approving with your password needs your own sign-in, not a token"
+        if not self._password_only(user):
+            return "this account has a passkey or an authenticator app: approve with it"
+        if not self.is_home(request):
+            return "approving with only your password works on your home network; away from home use an " \
+                   "authenticator app or a passkey"
+        t = str(action.get("type"))
+        spec = self.gw.actions.feature_types.get(t)
+        if (need >= 2 or strict or decided_by not in lv.PASSWORD_APPROVAL_ROWS or t in lv.TYPE_ROWS
+                or t in lv.PASSWORD_NEVER_TYPES or self.gw.actions.is_physical(t) or str(action.get("id", "")).startswith("frq_")
+                or (spec is not None and spec.owner_passkey)):
+            return (f"this approval needs your proven key ({lv.name(max(need, 2))}), not only your password: add a "
+                    "security key or the OneMind phone app's key under Settings > Security > Sign-in keys")
+        return None
+
+    def _check_approval_password(self, request: Request, user: UserRow, password: str, p: Principal,
+                                 action_id: str) -> None:
+        """The account password, with the same failure limits and lockout as password sign-in (one shared count)."""
+        now, src, account = self.now(), source_of(request), f"account:{user.username or user.id}"
+        for key in (src, account):
+            self.limiter.check(key, now)
+        if not verify_password(password or "", user.password_hash):
+            for key in (src, account):
+                self.limiter.fail(key, now)
+            self.emit("auth", "step_up.failed", {"action_id": action_id, "approval": "password", "source": src,
+                                                 "reason": "bad_credentials"}, p, severity="warning")
+            raise ApiError(401, "unauthenticated", "wrong password; nothing was approved", reason="bad_credentials")
 
     def approve_options(self, request: Request, p: Principal, action_id: str, *, at_box: bool = False,
                         method: str = "passkey", remember=None) -> dict:
@@ -1952,11 +1996,19 @@ class IdentityService:
         box = need == 2 and not strict and home and (at_box or eased)
         factor_need = 1 if box else need
         what = f"approve {action.get('type')}"
-        verification = self._approval_verification(need, strict, home, ctx)
+        refusal = self._password_approval_refusal(request, ctx, action, need, strict, decided_by)
+        verification = self._approval_verification(need, strict, home, ctx, password=refusal is None)
         if at_box and strict:
             raise self._level_unmet(p, what, need, details=[{"approval_verification": verification}])
         allow = self._keys_meeting(allow_users, factor_need) if method == "passkey" else []
-        if method == "password+totp":
+        if method == "password":  # D-045: never with the box code, never for L2 or more
+            if refusal is not None or at_box:
+                self.emit("auth", "step_up.required", {"attempted": what, "required_level": lv.name(need),
+                                                       "reason": "password_approval_refused"}, p, severity="warning")
+                raise ApiError(409, "conflict", refusal or "the box's code goes with a passkey or an authenticator, "
+                               "not the password alone", reason="password_approval_refused",
+                               details=[{"approval_verification": verification}])
+        elif method == "password+totp":
             user = self._account(ctx, "approve with an authenticator")
             self._require_totp_available(user, p, what, factor_need)
         elif (at_box and need == 2 and not home) or (not allow and self.account_setup_exists() and need >= 2):
@@ -2060,7 +2112,8 @@ class IdentityService:
         ctx = ctx_of(request)
         assertion = body.get("webauthn")
         password_totp = body.get("password_totp")
-        if sum(proof is not None for proof in (assertion, password_totp, body.get("device_signature"))) > 1:
+        password = body.get("password")  # D-045: the account password alone, for L1 tiers
+        if sum(proof is not None for proof in (assertion, password_totp, password, body.get("device_signature"))) > 1:
             raise ApiError(422, "conflict", "send one approval proof")
         raw_action = None if action_id.startswith("frq_") else self.gw.repo.get(action_id)
         spec = self.gw.actions.feature_types.get(raw_action.type) if raw_action is not None else None
@@ -2074,7 +2127,7 @@ class IdentityService:
             self.emit("auth", "step_up.waived", {"action_id": action_id, "reason": "trial_box_without_passkey"}, p,
                       severity="warning")
             return  # trial box, no passkey yet: the typed phrase and the owner's approval are the check
-        if assertion is None and password_totp is None and body.get("device_signature") is None \
+        if assertion is None and password_totp is None and password is None and body.get("device_signature") is None \
                 and not self.account_setup_exists():
             return  # installation owner before the box has a household account
         action = self._approval_view(request, p, action_id)
@@ -2094,6 +2147,9 @@ class IdentityService:
                 raise self._step_up_failed(p, action_id, "approve this family invitation with your passkey or authenticator")
             return self._approve_with_device_key(p, ctx, action_id, body, request)
         need, strict, decided_by = self.levels.for_action(action)
+        if password is not None:
+            self._approve_with_password(request, ctx, p, action, body, need, strict, decided_by)
+            return
         if assertion is None and password_totp is None:
             fresh = self._fresh_l1(ctx)
             # Design 25b (D-028): a data_access type (a restore copy into a new folder) is judged by the data.access
@@ -2119,9 +2175,11 @@ class IdentityService:
                 return
             self.emit("auth", "step_up.required", {"attempted": "approve", "action_id": action_id,
                                                    "required_level": lv.name(need)}, p, severity="warning")
-            raise ApiError(401, "unauthenticated", "approve with your authenticator code and password, or with "
-                           "your passkey", reason="step_up_required", details=[{"approval_verification":
-                               self._approval_verification(need, strict, bool(ctx and ctx.home), ctx)}])
+            password_ok = self._password_approval_refusal(request, ctx, action, need, strict, decided_by) is None
+            raise ApiError(401, "unauthenticated", "confirm with your password" if password_ok else
+                           "approve with your authenticator code and password, or with your passkey",
+                           reason="step_up_required", details=[{"approval_verification": self._approval_verification(
+                               need, strict, bool(ctx and ctx.home), ctx, password=password_ok)}])
         if password_totp is not None:
             self._approve_with_password_totp(request, ctx, p, action, body, need, strict)
             return
@@ -2183,6 +2241,29 @@ class IdentityService:
         request.state.action_bound_proof = True
         self.emit("auth", "step_up.succeeded", {"action_id": action_id, "approval": "password+totp",
                                                 "level": "L2" if at_box else "L1", "at_box": at_box}, p)
+
+    def _approve_with_password(self, request: Request, ctx: AuthContext | None, p: Principal, action: dict,
+                               body: dict, need: int, strict: bool, decided_by: str) -> None:
+        """D-045: the password typed again for this one approval, over a challenge bound to this action and plan.
+        It is not an action-bound presence proof (verified_presence stays off), so a Red app, an owner override
+        and every physical action still ask for more."""
+        user = self._account(ctx, "approve with your password")
+        proof = body["password"]
+        action_id = action["id"]
+        row = self._claim_challenge(proof["challenge"], "approve")
+        self._check_bound(p, action_id, row, body, action=action)
+        if row.data.get("method") != "password" or row.user_id != user.id \
+                or row.data.get("session_id") != ctx.session.id:
+            raise self._step_up_failed(p, action_id, "challenge belongs to another session or sign-in method")
+        refusal = self._password_approval_refusal(request, ctx, action, need, strict, decided_by)
+        if refusal is not None:  # checked again: a passkey added or the table raised since the challenge
+            self.emit("auth", "step_up.failed", {"action_id": action_id, "approval": "password",
+                                                 "reason": "password_approval_refused"}, p, severity="warning")
+            raise ApiError(409, "conflict", refusal, reason="password_approval_refused")
+        self._check_approval_password(request, user, proof["password"], p, action_id)
+        self.emit("auth", "step_up.succeeded", {"action_id": action_id, "approval": "password", "level": "L1",
+                                                "required_level": lv.name(need), "decided_by": decided_by,
+                                                "at_box": False, "decision": "D-045"}, p)
 
     def _own_data_access(self, p: Principal, ctx: AuthContext | None, action: dict) -> bool:
         """Design 25b: the action only reaches the owner's OWN data (a restore copy into a new folder of their Files),
