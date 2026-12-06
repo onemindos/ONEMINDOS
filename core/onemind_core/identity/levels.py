@@ -141,7 +141,10 @@ PROVEN_KEY_VOUCH = 2
 # Changing your own sign-in (#1281, D-028): once the household has passkeys, these ask for a fresh L1 proof (a
 # passkey, or a password and authenticator code) or a grant made for that change (IdentityService.credential_step_up).
 CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable"})
-FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove"}) | CREDENTIAL_OPS
+# Revealing a plaintext secret (endpoint audit 2026-12-06): an app's generated login asks for the same fresh L1 proof,
+# or a grant made for that app.
+CREDENTIALS_OP = "apps.credentials"
+FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", CREDENTIALS_OP}) | CREDENTIAL_OPS
 
 TYPE_KEY_PREFIX = "type:"
 

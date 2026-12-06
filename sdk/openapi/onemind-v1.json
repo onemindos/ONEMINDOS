@@ -40461,7 +40461,7 @@
     },
     "/v1/apps/{app_id}/credentials": {
       "get": {
-        "description": "The app's generated login. Only the owner; every look is audited; never an agent.",
+        "description": "The app's generated login. Only the owner, after a fresh check (a passkey, or a password and\nauthenticator code, in the last few minutes, or a step-up made for this app: the 401 names it); every\nlook is audited with how it was proved; never an agent.",
         "operationId": "apps.credentials",
         "parameters": [
           {
