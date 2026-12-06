@@ -80,6 +80,18 @@ class DesktopRelease(unittest.TestCase):
         self.assertNotIn("AppImage", run.split("case")[1])
         self.assertIn("workflow_dispatch", WF["jobs"]["build"]["if"])
 
+    def test_upload_path_is_where_the_collect_step_puts_the_installers(self):
+        # The collect step runs in the job's working directory and copies installers into ../out; the upload
+        # step runs from the repo root, so it must read that same folder. A mismatch built every installer and
+        # then failed on "No files were found" (every run from 2026-12-02 to 2026-12-05).
+        job = WF["jobs"]["build"]
+        wd = job.get("defaults", {}).get("run", {}).get("working-directory", ".")
+        collect = next(x for x in job["steps"] if x.get("name", "").startswith("Collect files"))
+        m = re.search(r"mkdir -p (\S+)", collect["run"])
+        out = os.path.normpath(os.path.join(collect.get("working-directory", wd), m.group(1)))
+        upload = next(x for x in job["steps"] if "upload-artifact" in x.get("uses", "") and "out" in str(x.get("with", {}).get("path", "")))
+        self.assertEqual(os.path.normpath(upload["with"]["path"].rstrip("*").rstrip("/")), out)
+
 
 if __name__ == "__main__":
     unittest.main()
