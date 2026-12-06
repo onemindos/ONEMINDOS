@@ -52,6 +52,7 @@ import {
   type UserInfo,
   type LifecycleType,
   type LoginResult,
+  type PasswordLoginBody,
   type MeshView,
   type SshView,
   type StatusView,
@@ -257,13 +258,16 @@ export interface TokenSource {
 }
 
 /** `POST /v1/auth/login` with a passkey. `client: 'app'` asks for a bearer and a refresh token instead of a cookie. */
-export interface LoginBody {
+export interface PasskeyLoginBody {
   passkey: WebAuthnAssertion;
   client: 'app';
   client_name?: string;
   /** This app install (#715, lib/install.ts): My devices groups this sign-in with the install's passkeys and push. */
   install_id?: string;
 }
+
+/** A passkey assertion, or an existing account's username and password (#1726). */
+export type LoginBody = PasskeyLoginBody | PasswordLoginBody;
 
 /** WebAuthn options as the gateway sends them: bare JSON, or wrapped in `publicKey` (both are common). */
 export type LoginOptions = Partial<WebAuthnRequestOptions> & { publicKey?: Partial<WebAuthnRequestOptions> };

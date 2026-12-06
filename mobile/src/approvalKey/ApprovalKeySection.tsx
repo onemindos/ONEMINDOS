@@ -56,7 +56,8 @@ const WHERE: Record<ApprovalKeyRecord['securityLevel'], string> = {
 function errText(e: unknown): string {
   if (e instanceof ApprovalKeyError) return approvalKeyMessage(e);
   if (e instanceof ApiError && e.reason === 'step_up_required')
-    return 'The hub needs a fresh passkey sign-in on this phone first. Sign out, sign in with your passkey, then set up the key.';
+    // #1726: after a password sign-in there is no passkey to offer; adding a key is admin.high_risk (L2 by default).
+    return "The box needs a stronger check before it adds this key: your passkey, or the code on the box's own screen. This phone can only make the passkey check today, and passkeys need the box to have a real name (not an address or a .local name).";
   if (e instanceof ApiError) return `The hub refused: ${e.message}`;
   return String(e);
 }

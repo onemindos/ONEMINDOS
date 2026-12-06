@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FetchLike } from '../api/client';
-import { hubOffersPasskeys, passkeySignIn, plainHttpOffDevice, SignInError } from './signin';
+import { hubOffersPasskeys, passkeySignIn, passkeysPossible, PasswordSignInError, passwordSignIn, plainHttpOffDevice, SignInError } from './signin';
 import type { Passkeys } from './webauthn';
 
 const assertion = { id: 'cred', clientDataJSON: 'cd', authenticatorData: 'ad', signature: 'sig', userHandle: 'uh' };
@@ -53,5 +53,90 @@ describe('passkey sign-in (§12.6)', () => {
   it('refuses before contacting the authenticator when the phone has none', async () => {
     const { fn } = hub(['/v1/auth/login/options']);
     await expect(passkeySignIn('https://h', undefined, { fetchFn: fn })).rejects.toMatchObject({ kind: 'not_supported' });
+  });
+});
+
+describe('password sign-in on the paired box (#1726)', () => {
+  const PIN = { hubUrl: 'https://192.0.2.22' };
+  type Call = { url: string; body?: Record<string, unknown>; auth?: string };
+  function box(answer: (body: Record<string, unknown>) => Response): { fn: FetchLike; calls: Call[] } {
+    const calls: Call[] = [];
+    const fn: FetchLike = async (url, init) => {
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      const body = init?.body ? (JSON.parse(init.body as string) as Record<string, unknown>) : undefined;
+      calls.push({ url, body, auth: h.Authorization });
+      if (url === 'https://192.0.2.22/v1/auth/login' && body) return answer(body);
+      throw new TypeError('Network request failed');
+    };
+    return { fn, calls };
+  }
+  const json = (status: number, b: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+
+  it("signs in with the dashboard's account sign-in and returns a renewable hub session", async () => {
+    const { fn, calls } = box(() => json(200, { access_token: 'at', expires_at: '2030-01-01T00:00:00Z', refresh_token: 'rt' }));
+    const c = await passwordSignIn('https://192.0.2.22/', PIN, { username: ' Zeus ', password: 'correct horse battery' }, { fetchFn: fn, deviceName: 'S24', installId: 'inst_s24_000000000001' });
+    expect(c).toEqual({ mode: 'live', hubUrl: 'https://192.0.2.22', token: 'at', auth: 'passkey', expiresAt: '2030-01-01T00:00:00Z', refreshToken: 'rt' });
+    expect(calls).toEqual([
+      {
+        url: 'https://192.0.2.22/v1/auth/login',
+        body: { username: 'Zeus', password: 'correct horse battery', client: 'app', client_name: 'S24', install_id: 'inst_s24_000000000001' },
+        auth: undefined,
+      },
+    ]);
+  });
+
+  it('says "wrong username or password" on a refused password', async () => {
+    const { fn } = box(() => json(401, { error: 'unauthenticated', message: 'wrong username or password', reason: 'bad_credentials' }));
+    await expect(passwordSignIn(PIN.hubUrl, PIN, { username: 'zeus', password: 'nope' }, { fetchFn: fn })).rejects.toMatchObject({
+      kind: 'bad_credentials',
+      message: expect.stringMatching(/^Wrong username or password/),
+    });
+  });
+
+  it('explains the lockout in minutes when the box answers 429', async () => {
+    const { fn } = box(() => json(429, { error: 'rate_limited', message: 'too many failed attempts; try again later', reason: 'too_many_failures', retry_after_s: 290 }, { 'Retry-After': '290' }));
+    const e = await passwordSignIn(PIN.hubUrl, PIN, { username: 'zeus', password: 'nope' }, { fetchFn: fn }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(PasswordSignInError);
+    expect(e).toMatchObject({ kind: 'locked', message: expect.stringMatching(/Too many wrong tries.*try again in 5 minutes/) });
+  });
+
+  it('asks for the authenticator code when the account has one, then sends it', async () => {
+    const { fn, calls } = box((b) =>
+      b.totp === '123456'
+        ? json(200, { access_token: 'at', expires_at: '2030-01-01T00:00:00Z' })
+        : json(401, { error: 'unauthenticated', message: 'sign in with an authenticator code', reason: 'totp_required' }),
+    );
+    await expect(passwordSignIn(PIN.hubUrl, PIN, { username: 'zeus', password: 'pw' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'totp_required' });
+    await expect(passwordSignIn(PIN.hubUrl, PIN, { username: 'zeus', password: 'pw', totp: '123 456' }, { fetchFn: fn })).resolves.toMatchObject({ token: 'at' });
+    expect(calls[1]?.body).toMatchObject({ totp: '123456' });
+  });
+
+  it('says plainly that away from home a password alone is not enough', async () => {
+    const { fn } = box(() => json(401, { error: 'unauthenticated', message: 'outside your home network…', reason: 'remote_factor_required' }));
+    await expect(passwordSignIn(PIN.hubUrl, PIN, { username: 'zeus', password: 'pw' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'remote_factor_required' });
+  });
+
+  it.each([
+    ['another address', 'https://evil.example', PIN],
+    ['the same host on another port', 'https://192.0.2.22:8443', PIN],
+    ['plain http to the pinned host', 'http://192.0.2.22', PIN],
+    ['no paired box at all', 'https://192.0.2.22', undefined],
+  ])('never sends the password to an unpinned host (%s)', async (_what, hubUrl, pin) => {
+    const { fn, calls } = box(() => json(200, { access_token: 'at', expires_at: '2030-01-01T00:00:00Z' }));
+    await expect(passwordSignIn(hubUrl, pin, { username: 'zeus', password: 'secret' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'not_pinned' });
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a pin that is not https before any request', async () => {
+    const { fn, calls } = box(() => json(200, {}));
+    await expect(passwordSignIn('http://box.example', { hubUrl: 'http://box.example' }, { username: 'zeus', password: 'secret' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'insecure' });
+    expect(calls).toEqual([]);
+  });
+
+  it('passkeys only where a phone accepts them: a real domain name, not an IP address or a .local name', () => {
+    for (const url of ['https://192.0.2.22', 'https://192.0.2.22:8443', 'https://onemind.local', 'https://box1.local:8443', 'https://[fd00::1]', 'https://localhost:8443', 'https://onemind', 'not a url'])
+      expect([url, passkeysPossible(url)]).toEqual([url, false]);
+    for (const url of ['https://box.example.com', 'https://onemind.example:8443/']) expect([url, passkeysPossible(url)]).toEqual([url, true]);
   });
 });

@@ -28,12 +28,16 @@ describe('app shell', () => {
     for (const b of await listBoxes()) await forgetBox(b.hubUrl);
   });
 
-  it('starts at Connect with passkey sign-in first, signs in with a token, then reaches the Inbox tab and the You screen behind the avatar', async () => {
+  it('starts at Connect with pairing first, signs in with a token, then reaches the Inbox tab and the You screen behind the avatar', async () => {
     await render(<AppRoot deps={deps()} />);
     expect(await screen.findByTestId('brand-mark')).toBeTruthy();
-    expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
+    expect(screen.getByTestId('scan-join')).toBeTruthy();
+    // #1726: the default https://onemind.local cannot hold a passkey, so the screen says why instead of a dead button.
+    expect(screen.getByTestId('passkey-unavailable')).toBeTruthy();
+    expect(screen.queryByTestId('passkey-sign-in')).toBeNull();
     expect(screen.queryByTestId('token')).toBeNull();
     await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://hub.example');
+    expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('use-token'));
     await fireEvent.changeText(screen.getByTestId('token'), 'owner-demo');
     await fireEvent.press(screen.getByTestId('connect'));
@@ -54,7 +58,7 @@ describe('app shell', () => {
 
   it('Connect offers no demo: only your own hub', async () => {
     await render(<App />);
-    expect(await screen.findByTestId('passkey-sign-in')).toBeTruthy();
+    expect(await screen.findByTestId('pair-card')).toBeTruthy();
     expect(screen.queryByText(/demo/i)).toBeNull();
     expect(screen.queryByTestId('demo-owner-demo')).toBeNull();
     expect(screen.queryByTestId('demo-adult-demo')).toBeNull();
@@ -71,14 +75,14 @@ describe('app shell', () => {
     const save = jest.fn(async (_c: Connection) => undefined);
     // Even with a gateway that would accept the demo tokens, nothing signs in.
     await render(<AppRoot deps={deps(save)} />);
-    expect(await screen.findByTestId('passkey-sign-in')).toBeTruthy();
+    expect(await screen.findByTestId('pair-card')).toBeTruthy();
     await act(async () => {
       for (const fn of listeners) fn({ url: 'onemind://demo?as=adult' });
       await new Promise((r) => setTimeout(r, 50));
     });
     expect(save).not.toHaveBeenCalled();
     expect(screen.queryByText('Home OneMind')).toBeNull();
-    expect(screen.getByTestId('passkey-sign-in')).toBeTruthy();
+    expect(screen.getByTestId('pair-card')).toBeTruthy();
   });
 });
 

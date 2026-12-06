@@ -181,6 +181,25 @@ def test_password_login_failures_are_rate_limited(idc, settings):
     assert sum(e["event"] == "auth.login.failed" for e in audit_events(settings)) == 10
 
 
+def test_phone_password_sign_in_shares_the_dashboard_limits(idc, settings):
+    """#1726: the phone signs in with the same POST /v1/auth/login (client "app"); its failures count toward the
+    same per-account lockout as the dashboard's, and a locked account stays locked for both."""
+    setup_owner(idc)
+    phone = new_session_client(idc)
+    ok = phone.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
+    assert ok.status_code == 200
+    assert ok.json()["access_token"] and ok.json()["refresh_token"]
+    for _ in range(10):
+        r = phone.post("/v1/auth/login", json={"username": "zeus", "password": "wrong password!", "client": "app"})
+        assert r.status_code == 401 and r.json()["reason"] == "bad_credentials"
+    r = phone.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
+    assert r.status_code == 429 and r.json()["reason"] == "too_many_failures" and int(r.headers["retry-after"]) > 0
+    browser = new_session_client(idc)
+    r = browser.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD})
+    assert r.status_code == 429 and r.json()["error"] == "rate_limited"
+    assert sum(e["event"] == "auth.login.failed" for e in audit_events(settings)) == 10
+
+
 def test_totp_second_factor(idc, clock):
     setup_owner(idc)
     secret = idc.post("/v1/auth/totp/setup", headers=csrf(idc), json={"password": PASSWORD}).json()["one_time"]["secret"]
