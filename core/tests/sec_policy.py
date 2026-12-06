@@ -941,6 +941,11 @@ POLICY |= {
     ("GET", "/v1/kits"): Row(ANY_PRINCIPAL, w.p_static("/v1/kits"), "Market 3.0 task 13: kits are catalogue reads, apps:read like /v1/apps; members a caller cannot see are filtered"),
     ("GET", "/v1/kits/{kit_id}"): Row(cells(404, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/kits/no-such-kit"),
                                       "Market 3.0 task 13: apps:read like /v1/apps/{app_id}; a missing kit is 404 for every reader"),
+    ("POST", "/v1/kits/{kit_id}/install"): Row(cells(403, **GONE, owner=404, agent=404, app_agent=404, plugin=DENIED,
+                                                     automation=DENIED, node=DENIED),
+                                               w.p_missing("/v1/kits/no-such-kit/install"),
+                                               "kit.install: whoever may request app.install (owner or agent) files it and a missing kit "
+                                               "is 404; people below owner, plugins, automations and nodes are refused before the kit is read"),
     # ---- files ----------------------------------------------------------------------------------------------
     ("GET", "/v1/files/roots"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/roots"), f"{_FILES}: people list their spaces"),
     ("GET", "/v1/files/list"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/list?root=shared&path=/"),

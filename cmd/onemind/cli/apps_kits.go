@@ -9,8 +9,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// appsKitsCommand lists the kits on the box's catalogue (Market 3.0 task 13). It only reads: each member is
-// installed by its own `onemind apps install APP_ID`, which waits for an owner.
+// appsKitsCommand lists the kits on the box's catalogue (Market 3.0 task 13). It only reads: a member is installed
+// by its own `onemind apps install APP_ID`, or the whole kit under one approval with `onemind kits install KIT_ID`.
 func appsKitsCommand(a *App) *cobra.Command {
 	return &cobra.Command{
 		Use:   "kits [KIT_ID]",

@@ -67,6 +67,7 @@ var groups = []func(a *App) []*cobra.Command{
 	fabricCommands,
 	deviceCommands,
 	appsCommands,
+	kitsCommands,
 	fitCommands,
 	actionsCommands,
 	auditCommands,

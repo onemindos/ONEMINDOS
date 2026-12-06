@@ -548,8 +548,9 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
-    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level; each install is its own approved request
+    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level
     "GET /v1/kits/{kit_id}": OVERSIGHT,
+    "POST /v1/kits/{kit_id}/install": WRITE,  # files kit.install; an agent files the same with request_action (type kit.install)
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
     "POST /v1/deploy/compose/plan": OVERSIGHT,  # Market 2.0: pins images and records a revision; an owner act

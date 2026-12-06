@@ -171,6 +171,8 @@ export interface OneMindApi extends WiringApi {
   kits?(): Promise<Kit[]>;
   /** One kit with the state of each member (GET /v1/kits/{kit_id}); 404 when the box has no such kit. */
   kit?(id: string): Promise<Kit>;
+  /** Files one kit.install for these apps of the kit (default: every app not installed yet); the owner approves it once. */
+  installKit?(id: string, apps?: string[]): Promise<Action>;
   /** PLG-GIT-01: apps linked from a Git repository, with their revisions. */
   customApps?(): Promise<CustomApp[]>;
   /** Fetches and checks a repository (owner only). Records a revision; installs nothing. */
@@ -624,6 +626,11 @@ export class HttpApi implements OneMindApi {
   async kit(id: string) {
     const raw = await this.sdkCall<Kit>('GET', `/v1/kits/${encodeURIComponent(id)}`, undefined, false);
     if (!raw || raw.id !== id || !Array.isArray(raw.apps)) throw new ApiError(200, 'unknown', 'Invalid gateway kit');
+    return raw;
+  }
+  async installKit(id: string, apps?: string[]) {
+    const raw = await this.sdkCall<Action>('POST', `/v1/kits/${encodeURIComponent(id)}/install`, apps ? { apps } : {}, false, { 'Idempotency-Key': uuidv4() }, false);
+    if (raw.type !== 'kit.install' || typeof raw.id !== 'string') throw new ApiError(200, 'unknown', 'Invalid gateway kit request');
     return raw;
   }
   async kits() {
