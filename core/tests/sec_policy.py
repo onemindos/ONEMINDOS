@@ -693,6 +693,12 @@ POLICY |= {
                                               "NMD-07: any reader sees what would update; it files nothing"),
     ("POST", "/v1/update-policy/resume"): Row(ONLY_OWNER, w.p_missing("/v1/update-policy/resume", json={"app_id": "whoami"}),
                                               "NMD-07: only the owner lifts a back-off"),
+    ("GET", "/v1/update-policy/auto-update"): Row(READ_ANY, w.p_static("/v1/update-policy/auto-update"),
+                                                  "App pipeline step 4: any reader sees whether apps update by themselves"),
+    ("PUT", "/v1/update-policy/auto-update"): Row(ONLY_OWNER, w.p_missing("/v1/update-policy/auto-update", json={"on": False},
+                                                                          headers={"Idempotency-Key": "sec-autoupdate"}),
+                                                  "App pipeline step 4: only the owner turns automatic app updates on "
+                                                  "or off; agents never"),
     # ---- backups and restores (an agent may request, never approve; reads are household only) ---------------
     ("GET", "/v1/care/checkup"): Row(OWNER_ONLY, w.p_static("/v1/care/checkup"), "FD-08 owner-only box check-up"),
     ("GET", "/v1/status"): Row(HOUSEHOLD, w.p_static("/v1/status"),

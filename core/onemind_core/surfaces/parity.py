@@ -576,6 +576,10 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/os/settings": WRITE,
     "PUT /v1/update-policy": WRITE,
     "POST /v1/update-policy/resume": WRITE,
+    # App pipeline step 4: the switch makes a standing approval for two box automations (approval policies are a
+    # person's alone); its view lists that rule, so it stays with the switch.
+    "GET /v1/update-policy/auto-update": OVERSIGHT,
+    "PUT /v1/update-policy/auto-update": OVERSIGHT,
     "POST /v1/users": WRITE,
     "POST /v1/users/invites": WRITE,
     "POST /v1/users/{user_id}/invite": WRITE,
