@@ -5,9 +5,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
-import { Button, Card, Dialog, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, Card, Dialog, Meter, PageHeader, StatusPill } from '@onemind/ui';
 import { MediaFacts, useMediaDetails } from '../apps/photos/media';
-import { FilesApi, human, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
+import { FilesApi, human, UploadCancelled, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
 import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
 import { SendToButton } from './FilesSendTo';
 import { postDocument } from '../files/office';
@@ -123,6 +123,8 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
   const [history, setHistory] = useState<Entry>();
   const [progress, setProgress] = useState<{ name: string; done: number; total: number }>();
   const [uploadError, setUploadError] = useState('');
+  const [uploadNote, setUploadNote] = useState('');
+  const uploading = useRef<{ stop: AbortController; id?: string } | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
   const crumbs = dir.split('/').filter(Boolean);
   const imageUrl = useRef<string | undefined>(undefined);
@@ -187,11 +189,23 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, `Could not download ${e.name}`);
   const upload = async (files: FileList | null) => {
-    setUploadError('');
+    setUploadError(''); setUploadNote('');
     for (const f of Array.from(files ?? [])) {
+      const stop = new AbortController();
+      const sending: { stop: AbortController; id?: string } = { stop };
+      uploading.current = sending;
       setProgress({ name: f.name, done: 0, total: f.size });
-      try { await api.upload(f, space.root, dir, (done) => setProgress({ name: f.name, done, total: f.size })); }
-      catch (e) { setUploadError(`${f.name}: ${e instanceof Error ? e.message : String(e)}`); break; }
+      try {
+        await api.upload(f, space.root, dir, (done) => setProgress({ name: f.name, done, total: f.size }), false,
+          { signal: stop.signal, onStarted: (id) => { sending.id = id; } });
+      } catch (e) {
+        if (e instanceof UploadCancelled || stop.signal.aborted) {
+          // Delete what already arrived, so no half file is left waiting on the box.
+          try { if (sending.id) await api.cancelUpload(sending.id); setUploadNote(`Upload of ${f.name} cancelled. Nothing was saved.`); }
+          catch { setUploadNote(`Upload of ${f.name} cancelled. The part that arrived is removed by the box within a day.`); }
+        } else setUploadError(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+        break;
+      } finally { uploading.current = undefined; }
     }
     setProgress(undefined); if (input.current) input.current.value = '';
     void entries.reload(); onChanged();
@@ -212,7 +226,13 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
       </> : <span className="om-hint">Read-only here.</span>}
       <input ref={input} type="file" multiple hidden aria-label="Choose files to upload" onChange={(e) => void upload(e.target.files)} />
     </div>
-    {progress && <p role="status">Uploading {progress.name}: {human(progress.done)} of {human(progress.total)}</p>}
+    {progress && <div>
+      <p role="status">Uploading {progress.name}: {human(progress.done)} of {human(progress.total)}</p>
+      <Meter label={`Upload of ${progress.name}`} value={progress.done} max={Math.max(progress.total, 1)} warnAt={2} badAt={2}
+        valueText={progress.total ? `${Math.floor((100 * progress.done) / progress.total)}%` : '0%'} />
+      <Button size="sm" variant="secondary" onClick={() => uploading.current?.stop.abort()}>Cancel upload</Button>
+    </div>}
+    {uploadNote && <p role="status">{uploadNote}</p>}
     {uploadError && <p role="alert">{uploadError}</p>}
     {office && <>
       {opening && <p role="status">Opening document…</p>}
@@ -392,8 +412,9 @@ function Sharing({ api, run, person, roots, canShare, owner }: { api: FilesApi; 
     {canShare && <ShareLinks key={shareRevision} api={api} run={run} onRequested={() => void reqs.reload()} />}
     <Card title="Requests">
       <Load res={reqs} what="Loading requests">{(rows) => rows.length === 0 ? <p>No file requests.</p> : <ul>
-        {rows.map((r) => <li key={r.id}><StatusPill tone={r.state === 'awaiting_approval' ? 'warn' : 'neutral'} label={r.state.replace('_', ' ')} /> {r.plan.summary ?? r.type}
+        {rows.map((r) => <li key={r.id}><StatusPill tone={r.state === 'awaiting_approval' ? 'warn' : 'neutral'} label={stateWords(r.state)} /> {r.plan.summary ?? r.type}
           {r.reason ? ` · "${r.reason}"` : ''} · risk {r.risk} · asked by {r.requested_by.id} · expires {when(r.expires_at)}{' '}
+          {(!owner || r.state !== 'awaiting_approval') && <><Button size="sm" variant="secondary" aria-label={`Details of request ${r.id}`} onClick={() => setDeciding(r)}>Details</Button>{' '}</>}
           {r.state === 'awaiting_approval' && <>
             {owner && <Button size="sm" aria-label={`Review request ${r.id}`} onClick={() => setDeciding(r)}>Review</Button>}{' '}
             {r.requested_by.id === person && <Button size="sm" variant="secondary" aria-label={`Cancel request ${r.id}`} onClick={() => decide(r, 'cancel')}>Cancel request</Button>}</>}</li>)}
@@ -411,16 +432,50 @@ function Sharing({ api, run, person, roots, canShare, owner }: { api: FilesApi; 
       <select id="grant-access" value={access} onChange={(e) => setAccess(e.target.value as 'r' | 'rw')}><option value="r">Read only</option><option value="rw">Read and write</option></select>
       <TextField id="grant-reason" label="Reason (optional)" value={reason} onChange={setReason} />
     </Dialog>
-    <Dialog role="alertdialog" open={!!deciding} onClose={() => setDeciding(undefined)} title="Review this request" description="Approving applies exactly this plan. If it changed since you opened it, the hub refuses."
-      actions={<><Button variant="secondary" onClick={() => decide(deciding!, 'deny')}>Deny</Button><Button onClick={() => decide(deciding!, 'approve')}>Approve this plan</Button></>}>
-      <p>{deciding?.plan.summary}</p>
-      {deciding?.plan.items && <>
-        <ul>{deciding.plan.items.map((item, i) => <li key={i}>{item.path ? `${item.root ?? 'shared'}:${item.path}` : item.hash ?? (item.kind === 'photo' ? 'Private photo' : 'Private file')}</li>)}</ul>
-        <p>{deciding.plan.password ? 'Password required to open the link.' : 'Anyone with the link can open it.'}</p>
-      </>}
-      <p className="om-hint">Risk: {deciding?.risk}. Plan {deciding?.plan_sha256.slice(0, 19)}…</p>
-    </Dialog>
+    {deciding && <RequestDialog key={deciding.id} api={api} listed={deciding} owner={owner} person={person} decide={decide} onClose={() => setDeciding(undefined)} />}
   </>;
+}
+
+const STATE_WORDS: Record<string, string> = {
+  awaiting_approval: 'Waiting for a decision', accepted: 'Approved, being carried out', approved: 'Approved', executed: 'Done', succeeded: 'Done',
+  denied: 'Turned down', cancelled: 'Withdrawn', expired: 'Expired before anyone decided', failed: 'Approved, but it could not be carried out',
+};
+const stateWords = (state: string) => STATE_WORDS[state] ?? state.replace(/_/g, ' ');
+
+/** One request in full. It opens on the copy from the list and re-reads it from the box (GET /v1/files/requests/{id}),
+ *  so an owner decides on the plan as it is now; approving still sends the fingerprint shown, and the box refuses a moved plan. */
+function RequestDialog({ api, listed, owner, person, decide, onClose }: {
+  api: FilesApi; listed: FileRequest; owner: boolean; person?: string;
+  decide: (r: FileRequest, how: 'approve' | 'deny' | 'cancel') => void; onClose: () => void;
+}) {
+  const fresh = usePoll(() => api.request(listed.id), 0);
+  const r = fresh.data ?? listed;
+  const moved = fresh.data !== undefined && fresh.data.plan_sha256 !== listed.plan_sha256;
+  const waiting = r.state === 'awaiting_approval';
+  const canDecide = owner && waiting;
+  const canCancel = waiting && r.requested_by.id === person;
+  return <Dialog role="alertdialog" open onClose={onClose} title={canDecide ? 'Review this request' : 'Request details'}
+    description={canDecide ? 'Approving applies exactly this plan. If it changed since you opened it, the hub refuses.' : 'What was asked, by whom, and where it stands.'}
+    actions={canDecide ? <><Button variant="secondary" onClick={() => decide(r, 'deny')}>Deny</Button><Button onClick={() => decide(r, 'approve')}>Approve this plan</Button></>
+      : canCancel ? <Button variant="secondary" onClick={() => decide(r, 'cancel')}>Withdraw request</Button> : undefined}>
+    {fresh.data === undefined && !fresh.error && <p role="status" className="om-hint">Checking the box for the latest version…</p>}
+    {fresh.error && <p role="status" className="om-hint">Could not re-read this request from the box. Showing it as listed.</p>}
+    {moved && <p role="alert">This request changed since the list loaded. You are seeing the current plan.</p>}
+    <p>{r.plan.summary ?? r.type}</p>
+    {r.plan.items && <>
+      <ul>{r.plan.items.map((item, i) => <li key={i}>{item.path ? `${item.root ?? 'shared'}:${item.path}` : item.hash ?? (item.kind === 'photo' ? 'Private photo' : 'Private file')}</li>)}</ul>
+      {r.type.startsWith('files.shares.') && <p>{r.plan.password ? 'Password required to open the link.' : 'Anyone with the link can open it.'}</p>}
+    </>}
+    <dl className="om-facts">
+      <div><dt>Status</dt><dd>{stateWords(r.state)}</dd></div>
+      <div><dt>Asked by</dt><dd>{r.requested_by.kind === 'person' ? '' : `${r.requested_by.kind} `}{r.requested_by.id}</dd></div>
+      {r.reason && <div><dt>Reason given</dt><dd>{r.reason}</dd></div>}
+      {r.deny_reason && <div><dt>Why it was turned down</dt><dd>{r.deny_reason}</dd></div>}
+      <div><dt>Risk</dt><dd>{r.risk}</dd></div>
+      {waiting && <div><dt>Expires</dt><dd>{when(r.expires_at)}</dd></div>}
+    </dl>
+    <p className="om-hint">Plan {r.plan_sha256.slice(0, 19)}…</p>
+  </Dialog>;
 }
 
 /** What the box read from a photo or video in the preview (GET /v1/files/details); says nothing when it cannot. */
