@@ -66,6 +66,18 @@ type Config struct {
 	// Default: false on security (install and warn), true on stable.
 	RequireSnapshot bool
 
+	// LocalSnapshot turns the local btrfs snapshot of the data subvolume before
+	// every install on (true, the default) or off (local_snapshot = off). It
+	// needs no backup destination; restic stays the off-box copy.
+	LocalSnapshot bool
+	// LocalSnapshotKeep is how many pre-update (and, separately, post-update)
+	// snapshots are kept on the data disk. Default 2, at most 10.
+	LocalSnapshotKeep int
+	// RequireLocalSnapshot stops the install when a btrfs box fails to take the
+	// local snapshot (default true). A box that cannot have one (ext4, a locked
+	// disk, no data partition) never stops: it installs and records why.
+	RequireLocalSnapshot bool
+
 	ResticBinary       string // empty = restic not configured ("no snapshot")
 	ResticRepository   string
 	ResticPasswordFile string
@@ -123,6 +135,10 @@ func Defaults(channel string) Config {
 		CheckInterval:     time.Hour,
 		OfflineGrace:      DefaultOfflineGrace,
 		MirrorTimeout:     30 * time.Second,
+
+		LocalSnapshot:        true,
+		LocalSnapshotKeep:    2,
+		RequireLocalSnapshot: true,
 	}
 	// Z-02 (founder, 2026-11-28): ask first on every channel. Nothing installs by itself until the
 	// owner opts in to auto (owner.conf); security keeps installing without a snapshot when one is missing.
@@ -239,6 +255,22 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 			}
 		case "require_snapshot":
 			c.RequireSnapshot, err = strconv.ParseBool(v)
+		case "local_snapshot":
+			switch v {
+			case "auto":
+				c.LocalSnapshot = true
+			case "off":
+				c.LocalSnapshot = false
+			default:
+				err = fmt.Errorf("must be auto or off")
+			}
+		case "local_snapshot_keep":
+			c.LocalSnapshotKeep, err = strconv.Atoi(v)
+			if err == nil && (c.LocalSnapshotKeep < 1 || c.LocalSnapshotKeep > 10) {
+				err = fmt.Errorf("must be between 1 and 10")
+			}
+		case "require_local_snapshot":
+			c.RequireLocalSnapshot, err = strconv.ParseBool(v)
 		case "restic_binary":
 			c.ResticBinary = v
 		case "restic_repository":

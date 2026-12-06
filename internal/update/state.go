@@ -219,12 +219,16 @@ const historyMax = 20
 // "update" object; the rest is local detail for `onemind update status`.
 type Status struct {
 	heartbeat.Update
-	Decision      string   `json:"decision,omitempty"`
-	Reason        string   `json:"reason,omitempty"`
-	TargetVersion string   `json:"target_version,omitempty"` // being installed / last installed
-	FromVersion   string   `json:"from_version,omitempty"`   // version the box ran when it installed
-	Snapshot      string   `json:"snapshot,omitempty"`       // restic id or "none"
-	Warnings      []string `json:"warnings,omitempty"`
+	Decision      string `json:"decision,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	TargetVersion string `json:"target_version,omitempty"` // being installed / last installed
+	FromVersion   string `json:"from_version,omitempty"`   // version the box ran when it installed
+	Snapshot      string `json:"snapshot,omitempty"`       // restic id or "none"
+	// LocalSnapshot is the local btrfs snapshot of the data subvolume taken for
+	// this install (internal/datasnap); LocalSnapshotSkipped says why there is none.
+	LocalSnapshot        string   `json:"local_snapshot,omitempty"`
+	LocalSnapshotSkipped string   `json:"local_snapshot_skipped,omitempty"`
+	Warnings             []string `json:"warnings,omitempty"`
 	// Mirror is the mirror (URL or directory) that served the last successful
 	// check or bundle download. Empty until one has.
 	Mirror  string         `json:"mirror,omitempty"`
