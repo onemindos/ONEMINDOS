@@ -14,6 +14,7 @@ import { useHub } from '../data/hub';
 import { useShell } from '../shell/Shell';
 import { Load } from './parts';
 import { PluginDetail } from './PluginDetail';
+import { AppRollback } from './AppRollback';
 
 type Slot = NonNullable<PluginInfo['slots']>[number];
 
@@ -87,7 +88,8 @@ function Master({ list, api }: { list: PluginInfo[]; api: OneMindApi }) {
           </tr>;
         })}</tbody>
       </table>
-      <p className="om-hint">Version {sel.installed_version ?? 'unknown'}. An update is kept only if it comes up healthy; otherwise the previous revision returns by itself. Rolling back to an older version is not offered for plugins yet.</p>
+      <p className="om-hint">Version {sel.installed_version ?? 'unknown'}. An update is kept only if it comes up healthy; otherwise the previous revision returns by itself. Roll back below if a new version misbehaves.</p>
+      <AppRollback key={`rb-${sel.id}`} appId={sel.id} disabled={hub.canRequest === 'no'} />
       <PluginDetail key={sel.id} api={api} id={sel.id} name={sel.name} />
     </section>
     <aside aria-label="When a plugin misbehaves" className="dash-plugins-side">
