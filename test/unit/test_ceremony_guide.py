@@ -35,13 +35,22 @@ class Refusals(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("unset it", r.stderr)
 
-    def test_the_real_yubikey_run_is_superseded_by_the_checklist(self):
-        # rv8 F11: the guide's real --yubikey run lacks the checklist's copy list, shred and YubiKey C test-sign.
-        r = run("--yubikey")
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("Rehearsal checklist", r.stderr)
-        self.assertIn("superseded", r.stderr)
-        self.assertNotIn("terminal", r.stderr)          # refused before anything else is asked
+    def test_the_real_yubikey_run_is_no_longer_refused_but_needs_a_person_at_a_terminal(self):
+        # rv8 F11 is closed: the guide now follows CEREMONY-CHECKLIST.md part Y, so the real run is not refused as
+        # superseded. It still never runs without a person at a terminal (PINs are typed at no-echo prompts).
+        for args in (["--yubikey"], ["--yubikey", "--online", tempfile.gettempdir()]):
+            r = run(*args)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertIn("terminal", r.stderr)
+            self.assertNotIn("superseded", r.stderr)
+
+    def test_online_belongs_to_the_yubikey_ceremony_and_is_not_rehearsed_alone(self):
+        r = run("--online", tempfile.gettempdir())
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("--yubikey --online", r.stderr)
+        r = run("--yubikey", "--rehearsal", "--online", tempfile.gettempdir())
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already rehearses the online part", r.stderr)
 
     def test_solo_cannot_be_mixed_with_rehearsal(self):
         r = run("--rehearsal", cg.SOLO_FLAG)
@@ -263,6 +272,206 @@ class SigningSticks(unittest.TestCase):
                 unittest.mock.patch.object(cg.os.path, "exists", lambda p: False if p == "/proc/net/if_inet6" else True):
             self.assertTrue(cg.default_route())
             self.assertIn("IPv6 is switched off", cg._ROUTE_REASON)
+
+
+FAKE_PRIVATE = "-----BEGIN " + "PRIVATE KEY-----\n"     # split so secret scanners do not flag a test string
+
+
+class YubiKeyFailClosed(unittest.TestCase):
+    """The guided YubiKey ceremony (CEREMONY-CHECKLIST.md part Y) stops on anything unexpected. These need no
+    python-tuf, no SoftHSM and no YubiKey; the whole rehearsal path is in os/update/tests/test_tuf_token_ceremony.py."""
+
+    def setUp(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_GUIDE_TEST_ROUTE")}
+        p = unittest.mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+
+    def drive(self, plain_key=False, private_in_pub=False, bad_age=False, extra=False):
+        t = os.path.join(self.d, "drive")
+        for rel in cg.PUBLIC_FILES:
+            os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
+            with open(os.path.join(t, rel), "w") as f:
+                f.write(FAKE_PRIVATE if private_in_pub and rel.endswith("a.pub") else f"public {rel}\n")
+        for rel in cg.PRIVATE_FILES:
+            with open(os.path.join(t, rel + ".age"), "wb") as f:
+                f.write(b"age-encryption.org/v1\n-> X25519 abc\n" if bad_age else b"age-encryption.org/v1\n-> scrypt abc 18\nxyz\n")
+        if plain_key:
+            with open(os.path.join(t, "online", "targets.key"), "w") as f:
+                f.write(FAKE_PRIVATE)
+        if extra:
+            with open(os.path.join(t, "pubs", "notes.txt"), "w") as f:
+                f.write("x")
+        return t
+
+    def test_a_good_transfer_drive_passes_and_every_bad_one_is_named(self):
+        self.assertEqual(cg.transfer_problems(self.drive()), [])
+        __import__("shutil").rmtree(os.path.join(self.d, "drive"))
+        self.assertTrue(any("PLAIN KEY FILE" in p for p in cg.transfer_problems(self.drive(plain_key=True))))
+        for kw, word in (({"private_in_pub": True}, "PLAIN PRIVATE KEY"), ({"bad_age": True}, "not a passphrase-encrypted"),
+                         ({"extra": True}, "unexpected file")):
+            __import__("shutil").rmtree(os.path.join(self.d, "drive"))
+            self.assertTrue(any(word in p for p in cg.transfer_problems(self.drive(**kw))), kw)
+        os.remove(os.path.join(self.d, "drive", "rauc", "signer.key.age"))
+        self.assertIn("missing rauc/signer.key.age", cg.transfer_problems(os.path.join(self.d, "drive")))
+
+    def test_the_copy_list_is_the_checklists_and_never_the_ca_key(self):
+        self.assertIn("rauc-ca/rauc-ca.pem", cg.PUBLIC_FILES)
+        self.assertNotIn("rauc-ca/rauc-ca.key", cg.PRIVATE_FILES + cg.PUBLIC_FILES)
+        self.assertEqual(sorted(cg.PRIVATE_FILES), ["online/snapshot.key", "online/targets.key", "online/timestamp.key",
+                                                     "rauc/signer.key"])
+        for x in "abc":
+            for s in (".pub", "-attest.pem", "-f9.pem"):
+                self.assertIn(f"pubs/{x}{s}", cg.PUBLIC_FILES)
+
+    def test_attestation_ok_is_required(self):
+        pub = os.path.join(self.d, "a.pub")
+        with open(pub, "w") as f:
+            f.write("-----BEGIN PUBLIC KEY-----\n")
+        good = cg.ATTEST_OK + "\n" + cg.POLICY_OK + "\n"
+        self.assertIsNone(cg.check_attested(0, good, pub))
+        self.assertIn("exit 1", cg.check_attested(1, good, pub))
+        self.assertIn("did not print", cg.check_attested(0, cg.POLICY_OK, pub))
+        self.assertIn("attestation FAILED", cg.check_attested(0, good + "attestation FAILED\n", pub))
+        self.assertIn("WITHOUT", cg.check_attested(0, good + "attestation OK WITHOUT Yubico's CA (spare trial only)", pub))
+        self.assertIn(cg.POLICY_OK, cg.check_attested(0, cg.ATTEST_OK, pub))
+        self.assertIn("missing", cg.check_attested(0, good, pub + ".nope"))
+
+    def ceremony(self, answers=(), rehearsal=True):
+        return cg.YubiKeyCeremony(cg.Io(answers=list(answers), auto=not answers), os.path.join(self.d, "work"),
+                                  rehearsal=rehearsal)
+
+    def test_y4_stops_without_attestation_ok_and_makes_nothing_usable(self):
+        g = self.ceremony()
+        os.makedirs(os.path.join(g.work, "pubs"))
+        with open(os.path.join(g.work, "pubs", "a.pub"), "w") as f:
+            f.write("-----BEGIN PUBLIC KEY-----\n")
+        g.state.update(serials={"A": "1", "B": "2", "C": "3"}, prepared=["A", "B", "C"])
+        g.hands = g.expect_plugged = lambda *a: None
+        g.script = lambda *a, **k: (0, cg.POLICY_OK + "\n")
+        with self.assertRaises(cg.Stop) as c:
+            g.y4_keys()
+        self.assertIn("attestation OK", str(c.exception))
+        self.assertEqual(g.state["made"], [])
+
+    def test_y4_an_unattested_key_left_by_an_interruption_sends_the_key_back_to_y2(self):
+        g = self.ceremony()
+        g.state.update(serials={"A": "1", "B": "2", "C": "3"}, prepared=["A", "B", "C"], done=["y0", "y1", "y2"])
+        os.makedirs(g.work)
+        g.hands = g.expect_plugged = lambda *a: None
+        g.script = lambda *a, **k: (2, "refusing: YubiKey 1 already holds a key in slot 9c.")
+        with self.assertRaises(cg.Stop) as c:
+            g.y4_keys()
+        self.assertIn("piv reset", str(c.exception))
+        self.assertNotIn("A", g.state["prepared"])
+        self.assertNotIn("y2", g.state["done"])
+
+    def test_option_b_not_confirmed_stops_before_any_rauc_key(self):
+        g = self.ceremony(answers=["no"])
+        with self.assertRaises(cg.Stop) as c:
+            g.y7c_rauc()
+        self.assertIn("not confirmed", str(c.exception))
+        self.assertFalse(os.path.exists(os.path.join(g.work, "rauc-ca")))
+        self.assertNotIn("option_b", g.state)
+        self.assertIn("PROPOSED", cg.OPTION_B_TEXT)
+
+    def test_a_network_route_refuses_the_real_run_before_anything(self):
+        with unittest.mock.patch.dict(os.environ, {"ONEMIND_GUIDE_TEST_ROUTE": "present"}):
+            with self.assertRaises(cg.Stop) as c:
+                self.ceremony(rehearsal=False).preflight()
+        self.assertIn("refusing", str(c.exception))
+        self.assertIn("NO network", str(c.exception))
+        # the same through scripts/ceremony-offline.sh, when the guide's own probe says offline
+        b = os.path.join(self.d, "netbin")
+        os.makedirs(b)
+        for n, body in (("ip", '[ "$1" = -4 ] && echo "default via 192.0.2.1 dev eth0"\nexit 0'), ("route", "exit 0")):
+            with open(os.path.join(b, n), "w") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(os.path.join(b, n), 0o755)
+        with unittest.mock.patch.dict(os.environ, {"PATH": b + os.pathsep + os.environ.get("PATH", "")}), \
+                unittest.mock.patch.object(cg, "default_route", lambda: False):
+            with self.assertRaises(cg.Stop) as c:
+                self.ceremony(rehearsal=False).preflight()
+        self.assertIn("ceremony-offline.sh", str(c.exception))
+
+    def test_real_run_refuses_rehearsal_switches_in_the_environment(self):
+        for k in ("ONEMIND_CEREMONY_ALLOW_NETWORK", "ONEMIND_ATTEST_WITHOUT_CA", "ONEMIND_RAUC_REHEARSAL_ONLINE"):
+            with unittest.mock.patch.dict(os.environ, {k: "yes"}):
+                with self.assertRaises(cg.Stop) as c:
+                    self.ceremony(rehearsal=False).preflight()
+            self.assertIn("unset " + k, str(c.exception))
+
+    def test_the_rehearsal_stand_ins_are_refused_in_a_real_run(self):
+        b = os.path.join(self.d, "bin")
+        os.makedirs(b)
+        with open(os.path.join(b, "ykman"), "w") as f:
+            f.write("#!/bin/sh\n# " + cg.STANDIN_MARKER + "\n")
+        os.chmod(os.path.join(b, "ykman"), 0o755)
+        with unittest.mock.patch.dict(os.environ, {"PATH": b + os.pathsep + os.environ.get("PATH", "")}):
+            with self.assertRaises(cg.Stop) as c:
+                self.ceremony(rehearsal=False).refuse_standins(["ykman"])
+        self.assertIn("REHEARSAL stand-in", str(c.exception))
+
+    def online(self, answers):
+        os.makedirs(os.path.join(self.d, "online-work"), exist_ok=True)
+        return cg.OnlineHandoff(cg.Io(answers=list(answers)), self.drive(), os.path.join(self.d, "online-work"))
+
+    def test_online_a_wrong_sha256_stops_before_anything_else(self):
+        g = self.online(["0" * 16])
+        with self.assertRaises(cg.Stop) as c:
+            g.o_verify()
+        self.assertIn("does not match", str(c.exception))
+
+    def test_online_a_plain_key_on_the_drive_stops(self):
+        g = self.online([])
+        with open(os.path.join(g.drive, "rauc", "signer.key"), "w") as f:
+            f.write(FAKE_PRIVATE)
+        with self.assertRaises(cg.Stop) as c:
+            g.o_verify()
+        self.assertIn("PLAIN KEY FILE", str(c.exception))
+
+    def test_online_no_wipe_unless_every_secret_is_listed(self):
+        g = self.online(["SET"])
+        g.secret_from_age = g.secret_from_file = lambda *a: None
+        listed = "ONEMIND_TUF_TARGETS_KEY\tx\nONEMIND_TUF_SNAPSHOT_KEY\tx\n"
+        g.gh = lambda *a, **k: subprocess.CompletedProcess(a, 0, listed, "")
+        with self.assertRaises(cg.Stop) as c:
+            g.o_secrets()
+        self.assertIn("ONEMIND_TUF_TIMESTAMP_KEY", str(c.exception))
+        self.assertIn("Do NOT wipe", str(c.exception))
+        self.assertTrue(os.path.exists(os.path.join(g.drive, "rauc", "signer.key.age")))
+
+    def test_online_the_keyring_must_be_the_ca_not_the_signer(self):
+        g = self.online(["SET"])
+        __import__("shutil").copyfile(os.path.join(g.drive, "rauc", "signer.pem"), os.path.join(g.drive, "rauc-ca", "rauc-ca.pem"))
+        with self.assertRaises(cg.Stop) as c:
+            g.o_secrets()
+        self.assertIn("never the signer", str(c.exception))
+
+    def test_online_an_environment_not_on_main_only_stops_before_any_secret(self):
+        g = self.online([])
+        g.gh = lambda *a, **k: subprocess.CompletedProcess(a, 0, '{"protected_branches": true, "custom_branch_policies": false}'
+                                                           if "-q" in a and ".deployment_branch_policy" in a else "main\n", "")
+        with self.assertRaises(cg.Stop) as c:
+            g.verify_env("tuf-signing")
+        self.assertIn("No secret was set", str(c.exception))
+
+    def test_a_tty_tool_gets_the_rehearsal_passphrase_and_it_never_shows(self):
+        feed = "throwaway-for-the-test"
+        prog = "import getpass; p = getpass.getpass('Enter passphrase: '); print('LEN', len(p))"
+        rc, text = cg.run_tty([sys.executable, "-c", prog], dict(os.environ), feed=feed, timeout=60)
+        self.assertEqual(rc, 0, text)
+        self.assertIn(f"LEN {len(feed)}", text)
+        self.assertNotIn(feed, text)
+
+    def test_the_paper_sheet_has_blanks_and_no_secret_words(self):
+        text = cg.paper_sheet({"serials": {"A": "1", "B": "2", "C": "3"}, "root_sha256": "ab" * 32})
+        self.assertIn("abab abab abab abab", text)
+        self.assertIn("______", text)
+        for word in ("PIN:", "PUK:", "passphrase:"):
+            self.assertNotIn(word, text)
 
 
 if __name__ == "__main__":

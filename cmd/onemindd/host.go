@@ -35,7 +35,8 @@ import (
 
 const hostUsage = `usage:
   onemindd host serve [--socket PATH] [--user NAME] [--journal DIR] [--update-conf FILE] [--firewall-dir DIR] [--delay 3s]
-  onemindd host apply-hostname [--file PATH]   at boot: give the box the name the owner saved (before avahi)
+  onemindd host apply-hostname [--file PATH] [--seed]   at boot: give the box its saved name (before avahi);
+                                               --seed: first boot saves onemind-<id> from the machine id first
   onemindd host mdns-aliases [--file PATH]     keep answering to the old names (onemind.local, the name before a rename)
   onemindd host plan factory-reset    print what a factory reset would erase and keep (JSON, read-only, root)
   onemindd factory-reset wipe [--esp DIR]   early boot only: run the armed reset (onemind-factory-reset.service)
@@ -244,12 +245,24 @@ func serviceCards(ctx context.Context) (any, error) {
 
 // runApplyHostname is `onemindd host apply-hostname`, run at boot by a drop-in of onemind-data-layout.service
 // (before avahi). The name the owner approved lives on /data (the root is read-only), so the kernel's name is
-// set from it here. A box that was never renamed has no file and keeps the image's name.
+// set from it here. With --seed (boot), a box that was never set up first saves its own onemind-<id> name there
+// (#1719); a box set up before that, never renamed, has no file and keeps the image's name.
 func runApplyHostname(args []string) int {
 	fs := flag.NewFlagSet("onemindd host apply-hostname", flag.ContinueOnError)
 	file := fs.String("file", host.DefaultHostnameFile, "the saved name")
+	seed := fs.Bool("seed", false, "a box with no saved name that was never set up first saves onemind-<id> from its machine id (#1719)")
 	if fs.Parse(args) != nil {
 		return 2
+	}
+	if *seed {
+		// Every box gets its own name before avahi starts, so two boxes on one LAN never both claim onemind.local.
+		n, err := host.SeedHostname(*file, []string{host.DefaultKeptMachineID, "/etc/machine-id"},
+			[]string{host.DefaultSetupState, host.DefaultK3sServerDir})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "apply-hostname:", err)
+		} else if n != "" {
+			fmt.Println("first boot: this box is named", n)
+		}
 	}
 	name, err := host.ApplyHostname(*file, "", func(n string) error { return exec.Command("hostname", n).Run() })
 	if err != nil {

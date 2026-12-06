@@ -213,7 +213,9 @@ def pinned_path_app(app, path: str, *, peers=None, enabled=None):
 
 def https_cert(settings: Settings, net: NetSettings) -> tuple[str, str]:
     tls_dir = net.tls_dir or settings.audit_path.parent / "tls"
-    cert = BoxCA(tls_dir, net.tls_box(tls_dir)).ensure_https_cert()
+    # The LAN addresses as the listener starts (#1719): the certificate is re-issued when they changed, and the join
+    # QR offers an address only when this certificate names it (fabric.FabricService.create_ticket).
+    cert = BoxCA(tls_dir, net.tls_box(tls_dir)).ensure_https_cert(lan_ips=net.lan_addrs())
     return str(cert.cert_path), str(cert.key_path)
 
 

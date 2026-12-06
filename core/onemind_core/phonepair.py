@@ -60,7 +60,7 @@ class PhoneDisplay:
         ttl = min(TICKET_SECONDS, int((self.until - now).total_seconds()))
         if ttl < 60:
             return
-        # This name is present in the appliance gateway certificate and advertised on the home LAN.
+        # The QR names this box (its LAN address and its own .local name, both in its certificate), #1719.
         reply = self.fabric.create_ticket(self.owner, TicketRequest(role="phone", expires_in_s=ttl),
                                           screen=True)
         self.ticket_id = reply["ticket_id"]

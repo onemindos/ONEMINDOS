@@ -5,7 +5,14 @@ name: image
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
+    # The `!` patterns (founder, 2026-12-05) leave out files under os/ that nothing in the image build, the smoke or the
+    # battery reads: the update and ceremony guides at the top of os/update/ (os/update/*.md), the ceremony records,
+    # the update tools' own unit tests (run by unit tests, not here) and the ceremony rehearsal stand-ins (used only by
+    # scripts/ceremony-guide.py). A PR that changes only these no longer starts ~80 minutes of image build and boot
+    # tests. GitHub applies the patterns in order, the last match wins. Pushes, the nightly and dispatches keep the full
+    # list, so main still builds on every such change. scripts/ci-image-scope.py NOT_IMAGE lists the same patterns;
+    # test/unit/test_image_trigger_paths.py checks both.
+    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml', '!os/update/*.md', '!os/update/ceremony-records/**', '!os/update/tests/**', '!os/update/rehearsal-standins.py']
   push:
     branches: [main, release/next]
     paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
@@ -349,6 +356,14 @@ jobs:
           done
           f=out/firstboot-x86_64-efi
           if [ -f $f/serial.log ]; then test/qemu/trim-log.sh $f/serial.log > $f/serial-trimmed.log; rm -f $f/serial.log; fi
+          # The power-cut leg's serial log too (F35 reboot stalls of 2026-12-05 left only results.json): the evidence
+          # lines plus the last 400 lines unfiltered, both masked, for a boot that hangs before its first-boot line.
+          d=out/powercut-x86_64-efi
+          if [ -f $d/serial.log ]; then
+            test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log
+            test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
+            rm -f $d/serial.log
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -361,6 +376,8 @@ jobs:
             out/bootlock-x86_64-efi/results.json
             out/rollback-x86_64-efi/results.json
             out/powercut-x86_64-efi/results.json
+            out/powercut-x86_64-efi/serial-trimmed.log
+            out/powercut-x86_64-efi/serial-tail.log
           retention-days: 14
   # The check named `smoke`: green only when every leg passed AND the legs' results.json files together hold every case
   # of test/qemu/smoke_legs.py exactly once (a leg that ran nothing, or ran the wrong suite, fails here). always():

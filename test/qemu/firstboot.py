@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -581,6 +581,43 @@ def f37(vm):
     c = f37_judge(out)
     denied = (re.findall(r"^DENIED=(\d+)\s*$", out, re.M) or ["?"])[-1]
     record("F37", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" denied_lines={denied} (information)")
+
+# F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
+F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
+F40_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+
+
+def f40_judge(out):
+    """F40's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    import ipaddress
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    name = g("HOST")
+    sans = {s.strip() for s in g("SAN").split(",") if s.strip()}
+    lan = g("LAN")
+    try:
+        private = any(ipaddress.ip_address(lan) in ipaddress.ip_network(n) for n in F40_LAN_NETS)
+    except ValueError:
+        private = False
+    return {"own_name": bool(F40_NAME.match(name)),
+            "saved_name": bool(name) and g("SAVED") == name,
+            "gateway_env": bool(name) and g("BOX") == name and g("HUB") == f"https://{name}.local",
+            "cert_names_box": bool(name) and f"DNS:{name}.local" in sans,
+            "cert_names_lan": (f"IP Address:{lan}" in sans) if private else True}
+
+
+def f40(vm):
+    """The hub's host name is onemind-<6 chars>, saved on /data, in gateway.env, and in the HTTPS certificate."""
+    cmd = ["echo HOST=$(hostname)", "echo SAVED=$(cat /data/onemind/etc/hostname 2>/dev/null)",
+           "echo BOX=$(sed -n 's/^ONEMIND_NET_BOX_NAME=//p' /data/onemind/etc/gateway.env | tail -1)",
+           "echo HUB=$(sed -n 's/^ONEMIND_FABRIC_HUB_URL=//p' /data/onemind/etc/gateway.env | tail -1)",
+           "echo LAN=$(cat /data/onemind/etc/lan-addr 2>/dev/null)",
+           # Quoted: the names include wildcards (*.onemind.local) the shell must not expand.
+           "echo \"SAN=$(openssl x509 -in /data/onemind/gateway/tls/https.crt -noout -ext subjectAltName 2>/dev/null"
+           " | tail -n +2 | tr -d ' ' | sed 's/IPAddress:/IP Address:/g')\""]
+    _, out = vm.run("; ".join(cmd), 60)
+    c = f40_judge(out)
+    host = (re.findall(r"^HOST=(.*?)\s*$", out, re.M) or ["?"])[-1]
+    record("F40", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" host={host!r}")
 
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
@@ -1852,6 +1889,7 @@ def main():
         vm.mark("F12 the gateway reaches the host helper, and says missing without it (#875)"); f12(vm, token)
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
+        vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

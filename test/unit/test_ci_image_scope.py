@@ -56,6 +56,8 @@ class ImageScope(unittest.TestCase):
         text = (ROOT / ".github/workflows/image.yml").read_text()
         paths = re.search(r"pull_request:\n(?:.*\n)*?\s+paths: \[(.*)\]", text).group(1)
         for p in re.findall(r"'([^']+)'", paths):
+            if p.startswith("!"):   # exclusions: test_image_trigger_paths.py checks they match NOT_IMAGE
+                continue
             sample = p.replace("/**", "/x")
             self.assertTrue(sample.startswith(scope.PAYLOAD) or scope.is_os(sample), p)
 
