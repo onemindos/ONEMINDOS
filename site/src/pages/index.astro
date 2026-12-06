@@ -1,288 +1,206 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Landing page. Pattern (not code) from omarchy.org: install first, one command, then proof.
-// Every status below must match the docs page "What works today" (src/content/docs/docs/index.md).
+// Home. The hero states the thesis and lets the visitor try it: an agent asks, a person decides.
+// Then proof: real screens, the honest status list (src/data/status.ts), the apps and the install.
+import { Image } from 'astro:assets';
+import Site from '../layouts/Site.astro';
+import ApprovalDemo from '../components/ApprovalDemo.astro';
 import { loadApps } from '../lib/apps';
-import brand from '../brand.generated.json';
-import '../styles/brand.generated.css';
+import { loadLessons } from '../lib/lessons';
+import { statusRows, stateLabel } from '../data/status';
+import homeShot from '../../../docs/design/screens/home-dark.png';
+import phoneShot from '../../../mobile/docs/screenshots/atlas-home/13a-android-dark.png';
 
 const base = import.meta.env.BASE_URL;
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
 const apps = loadApps();
-
-type Row = { what: string; state: 'works' | 'review' | 'building' | 'planned'; note: string };
-const rows: Row[] = [
-  { what: 'Node agent and heartbeat', state: 'works', note: 'onemindd reports board, OS, k3s and disk every 10 s; never serials, MACs or IPs.' },
-  { what: 'Approval gate and audit log', state: 'works', note: 'Every change is an action; only an owner approves; hash-chained audit.' },
-  { what: 'Dashboard', state: 'works', note: 'Home launcher, Market, Installed, Approvals, Activity, Nodes and Settings. Stale data is never shown as live.' },
-  { what: 'CLI', state: 'works', note: 'login, status, nodes, apps, actions (install, approve, deny, watch), audit verify, mcp bridge, update, node info.' },
-  { what: `Apps (${apps.length})`, state: 'works', note: apps.map((a) => a.name).join(', ') + '. Each installs only while its latest scan passes.' },
-  { what: 'One-command developer install', state: 'works', note: 'deploy/install.sh on stock Debian 13, hub or node, plus a Mac practice hub. No OS rollback.' },
-  { what: 'Scan gate, AI agents over MCP', state: 'works', note: 'No install without a fresh passing scan; agents can request, never approve.' },
-  { what: 'App intake at scale', state: 'works', note: 'Scaffolder + CI gate: licence, digest pins, Trivy, ClamAV, smoke test; daily rescan.' },
-  { what: 'OS updates with rollback', state: 'building', note: 'Update client (signed TUF channel, policy, pre-update snapshot) is on main; it needs the image. Kept only after k3s and core services prove healthy.' },
-  { what: 'OneMind image (Debian 13)', state: 'building', note: 'Read-only image built and boot-tested in CI. No download yet.' },
-  { what: 'Backups', state: 'building', note: 'restic, 3-2-1 by default, verified restores. The agent runs inside onemindd only when a settings file exists and nothing installs one yet: no backups by default.' },
-  { what: 'Multi-site fabric', state: 'building', note: 'NATS leaf nodes with store-and-forward; private mesh. On main, not switched on.' },
-  { what: 'Notifications', state: 'building', note: 'Alerts, inbox, email, webhook and ntfy channels, quiet hours on main. Matrix and Telegram still open.' },
-  { what: 'Phone apps', state: 'building', note: 'Android and iPhone app for nodes, apps, approvals and activity. On main; build it yourself, no store release.' },
-  { what: 'Plugin UI extension points', state: 'planned', note: 'Dashboard plugins on top of the same API; headless stays first-class.' },
+const lessons = loadLessons();
+const rows = statusRows(apps);
+const working = rows.filter((r) => r.state === 'works').length;
+const icons = apps.filter((a) => a.iconDataUri);
+const install = `git clone ${REPO}.git\ncd ONEMINDOS\nsudo deploy/install.sh --role hub`;
+const different: [string, string][] = [
+  ['Approval in the OS', 'Agents get their own identity and an MCP tool to request actions. There is no approve tool for them at all.'],
+  ['Updates that prove themselves', 'A new OS copy is kept only after k3s and the core services report healthy with fresh signals. Otherwise it rolls back by itself.'],
+  ['A trust card on every app', 'Licence read from upstream, images pinned by digest, Trivy and ClamAV results. The gateway refuses apps without a fresh passing scan.'],
+  ['Many machines, one OneMind', 'A mini PC, a Pi and a cloud VM join one k3s cluster and report to one hub. Phones are windows into it.'],
+  ['Headless first', 'Everything the dashboard does is a documented API call, so scripts, the CLI and agents follow the same rules.'],
+  ['Yours to leave', 'Apache-2.0, standard Kubernetes manifests, plain restic backups. You can walk away with everything.'],
 ];
-const label = { works: 'Works today', review: 'In review', building: 'Being built', planned: 'Planned' } as const;
 ---
 
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{brand.name}</title>
-    <meta name="description" content={`${brand.description} Apache-2.0.`} />
-    <meta name="theme-color" content={brand.themeColor} />
-    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
-    {brand.faviconPngSizes.map((s) => <link rel="icon" href={`${base}favicon-${s}.png`} sizes={`${s}x${s}`} type="image/png" />)}
-    <style is:global>
-      :root {
-        --bg: #0b0f14;
-        --panel: #121821;
-        --line: #243041;
-        --text: #e6edf3;
-        --muted: #9aa7b4;
-        --accent: var(--om-brand-accent-dark);
-        --accent-ink: var(--om-brand-accent-ink-dark);
-        --ok: #22c55e;
-        --warn: #eab308;
-        --info: #60a5fa;
-        --plan: #94a3b8;
-        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        color-scheme: dark;
-      }
-      @media (prefers-color-scheme: light) {
-        :root {
-          --bg: #fbfbf9;
-          --panel: #ffffff;
-          --line: #e2e5e9;
-          --text: #111827;
-          --muted: #4b5563;
-          --accent: var(--om-brand-accent-light);
-          --accent-ink: var(--om-brand-accent-ink-light);
-          --ok: #15803d;
-          --warn: #a16207;
-          --info: #1d4ed8;
-          --plan: #64748b;
-          color-scheme: light;
-        }
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      }
-      a { color: var(--accent); }
-      .wrap { max-width: 64rem; margin: 0 auto; padding: 0 16px; }
-      nav { display: flex; align-items: center; gap: 1.25rem; padding: 1rem 0; flex-wrap: wrap; }
-      nav .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; color: var(--text); text-decoration: none; margin-right: auto; }
-      nav a { text-decoration: none; color: var(--muted); }
-      nav a:hover { color: var(--text); }
-      header.hero { padding: 3.5rem 0 2rem; }
-      h1 { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.1; margin: 0 0 1rem; letter-spacing: -0.02em; }
-      .lede { font-size: 1.2rem; color: var(--muted); max-width: 42rem; margin: 0 0 2rem; }
-      .install { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
-      .install h2 { margin: 0 0 0.25rem; font-size: 1rem; }
-      .install p { margin: 0.25rem 0 0.75rem; color: var(--muted); font-size: 0.95rem; }
-      pre { margin: 0; padding: 1rem; overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 0.9rem/1.5 var(--mono); }
-      .warn { border-left: 3px solid var(--warn); padding: 0.25rem 0 0.25rem 0.75rem; margin-top: 1rem; color: var(--muted); font-size: 0.9rem; }
-      .ctas { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 1rem; }
-      .btn { display: inline-block; padding: 0.55rem 1rem; border-radius: 8px; border: 1px solid var(--line); text-decoration: none; color: var(--text); }
-      .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-      section { padding: 2.5rem 0; border-top: 1px solid var(--line); }
-      section h2 { font-size: 1.6rem; margin: 0 0 0.5rem; }
-      section > .wrap > p { color: var(--muted); max-width: 44rem; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-top: 1.25rem; }
-      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem; }
-      .card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
-      .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-      table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.95rem; }
-      th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-      th { color: var(--muted); font-weight: 600; }
-      td.note { color: var(--muted); }
-      .tag { display: inline-block; white-space: nowrap; font-size: 0.8rem; padding: 0.05rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; }
-      .tag.works { color: var(--ok); }
-      .tag.review { color: var(--warn); }
-      .tag.building { color: var(--info); }
-      .tag.planned { color: var(--plan); }
-      .flow { font: 0.95rem/1.7 var(--mono); color: var(--muted); }
-      .flow b { color: var(--text); font-weight: 600; }
-      footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; color: var(--muted); font-size: 0.9rem; }
-      footer .wrap { display: flex; gap: 1.25rem; flex-wrap: wrap; }
-      @media (max-width: 40rem) {
-        .note { display: none; }
-      }
-    </style>
-  </head>
-  <body>
+<Site current="home">
+  <section class="hero">
     <div class="wrap">
-      <nav aria-label="Main">
-        <a class="brand" href={base}><img src={`${base}favicon.svg`} alt="" width="24" height="24" /> {brand.name}</a>
-        <a href={`${base}docs/`}>Docs</a>
-        <a href={`${base}apps/`}>Apps</a>
-        <a href={`${base}blog/`}>Blog</a>
-        <a href={`${base}community/`}>Community</a>
-        <a href={REPO}>GitHub</a>
-      </nav>
-
-      <header class="hero">
-        <h1>Your own cloud.<br />AI can ask. Only you approve.</h1>
+      <div class="hero-copy">
+        <p class="eyebrow"><span>Open source</span><span>Apache-2.0</span><span>Debian 13</span></p>
+        <h1 class="display">AI can ask.<br /><span class="act">Only you approve.</span></h1>
         <p class="lede">
-          OneMind OS turns the machines you already own into one private cloud: apps, backups, updates and AI agents,
-          and every change a person, app or agent asks for waits for your yes. Open source, Apache-2.0.
+          OneMind OS turns the machines you already own into one private cloud: apps, backups, updates and AI agents.
+          Every change a person, an app or an agent asks for waits for your yes.
         </p>
-
-        <div class="install" id="install">
-          <h2>Install on Debian 13</h2>
-          <p>On a mini PC, a Raspberry Pi 5 or a cloud VM. The first machine becomes the hub.</p>
-          <pre><code>git clone {REPO}.git
-cd ONEMINDOS
-sudo deploy/install.sh --role hub</code></pre>
-          <p style="margin-top:0.75rem">Add another machine with the join token the hub prints:</p>
-          <pre><code>sudo deploy/install.sh --role node --hub http://&lt;hub&gt;:8080 --token &lt;join-token&gt;</code></pre>
-          <p class="warn">
-            This is the <strong>developer install</strong>: it upgrades packages in place on a stock OS, so nothing can
-            roll the OS back. The OneMind image, with
-            A/B updates and automatic rollback, is being built.
-          </p>
-          <div class="ctas">
-            <a class="btn primary" href={`${base}docs/getting-started/install/`}>Full install guide</a>
-            <a class="btn" href={`${base}docs/getting-started/mac/`}>Try it on a Mac first</a>
-          </div>
+        <div class="actions">
+          <a class="btn btn-act" href="#install">Install it <span class="arr" aria-hidden="true">→</span></a>
+          <a class="btn btn-line" href="#works">What works today</a>
         </div>
-      </header>
+      </div>
+      <ApprovalDemo />
     </div>
+  </section>
 
-    <section id="works">
-      <div class="wrap">
-        <h2>What works today</h2>
-        <p>
-          No screenshots of things that don't exist. This table is updated in the same pull request that changes a
-          status. "In review" means the code is written and waiting in an open pull request.
-        </p>
-        <table>
-          <thead><tr><th>Part</th><th>Status</th><th class="note">Details</th></tr></thead>
-          <tbody>
-            {
-              rows.map((r) => (
-                <tr>
-                  <td>{r.what}</td>
-                  <td><span class={`tag ${r.state}`}>{label[r.state]}</span></td>
-                  <td class="note">{r.note}</td>
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-        <p><a href={`${base}docs/`}>The detailed list, with links to the code</a></p>
+  <div class="facts" aria-label="OneMind OS in numbers">
+    <div class="wrap">
+      <div><b>{working} of {rows.length}</b><span>parts of the system work today. The rest say so.</span></div>
+      <div><b>{apps.length}</b><span>apps, each with a trust card you can read.</span></div>
+      <div><b>0</b><span>ways for an AI agent to approve its own request.</span></div>
+      <div><b>Apache-2.0</b><span>the OS, the SDK, the app format, the CLI and the gateway.</span></div>
+    </div>
+  </div>
+
+  <section class="sec">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>See it</span></p>
+        <h2 class="display">One home screen for every machine you own.</h2>
+        <p class="sub">What needs you comes first. Then your machines, your backups and your apps, on the desktop and on your phone.</p>
       </div>
-    </section>
-
-    <section id="approve">
-      <div class="wrap">
-        <h2>The rule: AI never acts without a human yes</h2>
-        <p>
-          The rule is enforced in the OS gateway, not in a prompt. An agent can ask for a change. Only an owner can
-          approve it. Both are written to an audit log that shows if anyone edits it later.
-        </p>
-        <p class="flow">
-          <b>agent:</b> "install ntfy" → action <b>awaiting_approval</b><br />
-          <b>you:</b> approve → <b>accepted</b> → <b>dispatched</b> → <b>succeeded</b><br />
-          <b>audit:</b> requested by agent:hermes-agent · approved by person:owner
-        </p>
-        <p><a href={`${base}docs/concepts/approvals-and-agents/`}>How approvals work</a></p>
-      </div>
-    </section>
-
-    <section id="different">
-      <div class="wrap">
-        <h2>What we do differently</h2>
-        <p>
-          We took apart more than twenty home-server and edge operating systems before writing code. We copy what works.
-          Here is what we do that we found nowhere else.
-        </p>
-        <div class="grid">
-          <div class="card">
-            <h3>Approval in the OS</h3>
-            <p>Agents get their own identity and an MCP tool to request actions. There is no approve tool for them at all.</p>
-          </div>
-          <div class="card">
-            <h3>Updates that prove themselves</h3>
-            <p>A new OS copy is kept only after k3s and the core services report healthy with fresh signals. Otherwise it rolls back by itself.</p>
-          </div>
-          <div class="card">
-            <h3>A trust card on every app</h3>
-            <p>Licence read from upstream, images pinned by digest, Trivy and ClamAV results. The gateway refuses apps without a fresh passing scan.</p>
-          </div>
-          <div class="card">
-            <h3>Many machines, one OneMind</h3>
-            <p>A mini PC, a Pi and a cloud VM join one k3s cluster and report to one hub. Phones are windows into it.</p>
-          </div>
-          <div class="card">
-            <h3>Headless first</h3>
-            <p>Everything the dashboard does is a documented API call, so scripts, the CLI and agents follow the same rules.</p>
-          </div>
-          <div class="card">
-            <h3>Yours to leave</h3>
-            <p>Apache-2.0, standard Kubernetes manifests, plain restic backups. You can walk away with everything.</p>
-          </div>
+      <div class="shots">
+        <div class="window">
+          <div class="window-bar"><i></i><i></i><i></i><span>home-hub · Home</span></div>
+          <Image src={homeShot} alt="The OneMind home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1200px" loading="lazy" />
         </div>
-        <p style="margin-top:1rem"><a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`}>The competitor matrix, with sources</a></p>
+        <Image class="phone" src={phoneShot} alt="The OneMind phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
       </div>
-    </section>
+      <p class="caption">
+        Desktop: the design-system demo, with demo data (it says so in the top bar). Phone: the app's home screen.
+        {' '}<a href={`${base}os/`}>Take the full tour</a>
+      </p>
+    </div>
+  </section>
 
-    <section id="apps">
-      <div class="wrap">
-        <h2>Apps</h2>
-        <p>
-          {apps.length} apps today, each with a manifest, pinned images and a trust card. The intake pipeline adds them
-          in checked batches.
+  <section class="sec sec-stone">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Why it exists</span></p>
+        <h2 class="display">We took apart more than twenty systems. Here is what we found nowhere else.</h2>
+        <p class="sub">
+          Home servers, NAS systems and edge operating systems, read at pinned commits before we wrote code.
+          {' '}<a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`}>The comparison is public, with sources.</a>
         </p>
-        <div class="grid">
-          {
-            apps.map((a) => (
-              <a class="card" href={`${base}apps/${a.id}/`} style="text-decoration:none;color:inherit">
-                <h3>{a.name}</h3>
-                <p>{a.description}</p>
-              </a>
-            ))
-          }
-        </div>
-        <p style="margin-top:1rem"><a href={`${base}apps/`}>Browse the catalog</a></p>
       </div>
-    </section>
+      <ol class="diff">
+        {different.map(([title, text]) => <li><div><h3>{title}</h3><p>{text}</p></div></li>)}
+      </ol>
+    </div>
+  </section>
 
-    <section id="community">
-      <div class="wrap">
-        <h2>Build it with us</h2>
-        <p>
-          OneMind is early, and built in the open. Read the code, run it on spare hardware, open an issue when something
-          breaks.
+  <section class="sec" id="works">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>Honest status</span></p>
+        <h2 class="display">What works today.</h2>
+        <p class="sub">
+          A short honest list beats a long hopeful one. This board changes in the same pull request that changes a status.
+          {' '}<a href={`${base}docs/`}>The detailed list, with links to the code</a>
         </p>
-        <div class="ctas">
-          <a class="btn primary" href={REPO}>GitHub</a>
-          <a class="btn" href={`${base}blog/why-onemind/`}>Why OneMind</a>
-          <a class="btn" href={`${base}community/`}>Community</a>
+      </div>
+      <div class="board">
+        {rows.map((r) => (
+          <div class="board-row">
+            <b>{r.what}</b>
+            <span class={`tag ${r.state}`}>{stateLabel[r.state]}</span>
+            <p>{r.note}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>Apps</span></p>
+        <h2 class="display">{apps.length} apps. Every one shows what you are trusting.</h2>
+        <p class="sub">The real licence, the exact image, the scan result and its date sit next to every Install button. No fresh passing scan, no install.</p>
+        <a class="btn btn-line" href={`${base}apps/`}>Browse the catalog <span class="arr" aria-hidden="true">→</span></a>
+      </div>
+      <div class="iconwall" aria-hidden="true">
+        {icons.slice(0, 48).map((a) => <img src={a.iconDataUri} alt="" width="58" height="58" />)}
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="install">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>Install</span></p>
+        <h2 class="display">Three lines on Debian 13.</h2>
+        <p class="sub">On a mini PC, a Raspberry Pi 5 or a cloud VM. The first machine becomes the hub; the hub prints a join token for the next one.</p>
+        <div class="actions">
+          <a class="btn btn-act" href={`${base}docs/getting-started/install/`}>Full install guide <span class="arr" aria-hidden="true">→</span></a>
+          <a class="btn btn-line" href={`${base}docs/getting-started/mac/`}>Try it on a Mac first</a>
         </div>
       </div>
-    </section>
-
-    <footer>
-      <div class="wrap">
-        <span>{brand.name} · Apache-2.0</span>
-        <a href={`${base}docs/`}>Docs</a>
-        <a href={`${base}apps/`}>Apps</a>
-        <a href={`${base}docs/concepts/security/`}>Security</a>
-        <a href={REPO}>Source</a>
+      <div class="stack" style="justify-items:stretch">
+        <div class="term">
+          <div class="term-bar"><span>hub · Debian 13</span><button class="copy" type="button" data-copy={install}>Copy</button></div>
+          <pre><code><span class="p">$ </span>git clone {REPO}.git
+<span class="p">$ </span>cd ONEMINDOS
+<span class="p">$ </span>sudo deploy/install.sh --role hub</code></pre>
+        </div>
+        <p class="warn">
+          This is the <strong>developer install</strong>. It upgrades packages in place on a stock OS, so nothing can roll the OS back.
+          The OneMind image, with A/B updates and automatic rollback, is being built.
+          {' '}<a href={`${base}downloads/`}>Downloads</a>
+        </p>
       </div>
-    </footer>
-  </body>
-</html>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>OneMind</span></p>
+        <h2 class="display">It begins with education.</h2>
+      </div>
+      <div class="stack">
+        <p class="sub">
+          OneMind is the business and method behind the OS. Its first job is to help people understand the choices behind a
+          system before they depend on it. So the plain-English lessons written for the founder, as he learned how an operating
+          system is built, are published next to the code: {lessons.length} of them.
+        </p>
+        <div class="actions">
+          <a class="btn btn-line" href={`${base}learn/`}>Start learning <span class="arr" aria-hidden="true">→</span></a>
+          <a class="btn btn-line" href={`${base}about/`}>About OneMind</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      <div>
+        <h2 class="display">Build it with us.</h2>
+        <p>OneMind is early and built in the open. Read the code, run it on spare hardware, open an issue when something breaks.</p>
+      </div>
+      <div class="actions">
+        <a class="btn" href={REPO}>GitHub <span class="arr" aria-hidden="true">→</span></a>
+        <a class="btn btn-line" href={`${base}community/`}>Community</a>
+      </div>
+    </div>
+  </section>
+</Site>
+
+<script>
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy ?? '');
+        button.textContent = 'Copied';
+      } catch {
+        button.textContent = 'Select and copy';
+      }
+      window.setTimeout(() => (button.textContent = 'Copy'), 1800);
+    });
+  }
+</script>

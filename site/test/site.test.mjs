@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+// Checks on the built site (run `npm run build` first): the marketing pages exist, and the numbers
+// they show come from the repository (apps/, docs/learning/), so they cannot drift from it.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+
+const site = path.resolve(import.meta.dirname, '..');
+const dist = path.join(site, 'dist');
+const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
+const count = (html, needle) => html.split(needle).length - 1;
+const pages = ['', 'os', 'apps', 'learn', 'about', 'downloads', 'community'];
+
+test('every marketing page is built with one h1, the shared menu and a skip link', () => {
+  for (const name of pages) {
+    const html = page(name);
+    assert.equal(count(html, '<h1'), 1, `${name || 'home'}: one h1`);
+    assert.ok(html.includes('Skip to content'), `${name || 'home'}: skip link`);
+    assert.equal(count(html.split('aria-label="Mobile"')[1].split('</nav>')[0], '<a '), 10, `${name || 'home'}: mobile menu links`);
+    assert.ok(!/lorem ipsum/i.test(html));
+  }
+  assert.ok(readFileSync(path.join(dist, 'contour.svg'), 'utf8').startsWith('<svg'));
+});
+
+test('the home page carries the approval demo and the whole status board', () => {
+  const html = page('');
+  assert.ok(html.includes('data-approval') && html.includes('data-approve') && html.includes('data-deny'));
+  // Complete without JavaScript: the waiting request and its first audit line are in the HTML.
+  assert.ok(html.includes('Install ntfy') && html.includes('requested'));
+  assert.equal(count(html, 'class="board-row"'), 15);
+  assert.ok(html.includes('developer install'), 'the rollback warning stays next to the install command');
+});
+
+test('app and lesson counts come from the repository', () => {
+  const appsDir = path.join(site, '..', 'apps');
+  const apps = readdirSync(appsDir).filter((d) => !d.startsWith('_') && existsSync(path.join(appsDir, d, 'onemind.app.yaml')));
+  assert.equal(count(page('apps'), 'class="card"'), apps.length);
+  assert.ok(page('').includes(`<b>${apps.length}</b>`));
+  const lessons = readdirSync(path.join(site, '..', 'docs', 'learning')).filter((f) => /^\d{2}-.+\.md$/.test(f));
+  assert.equal(count(page('learn').split('The track')[1].split('</ol>')[0], '<li'), lessons.length);
+});
+
+test('no download is offered while there is no signed release', () => {
+  const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter((r) => r.signed === true);
+  const html = page('downloads');
+  if (releases.length === 0) assert.ok(html.includes('No signed release yet') && !html.includes('/releases/download/'));
+  else assert.ok(html.includes('/releases/download/'));
+});
