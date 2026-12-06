@@ -33,6 +33,9 @@ TYPES: dict[str, TypeInfo] = {
     "app.update": TypeInfo("write", True),
     "app.rollback": TypeInfo("write", True),
     "app.restart": TypeInfo("write", True),
+    # Starting an installed app (lifecycle.py, write). Listed so a standing approval can cover it: the built-in AI's
+    # rule in Settings > AI (#34). Automations do not file it (not in §12.5's Au column).
+    "app.start": TypeInfo("write", False),
     "app.configure": TypeInfo("write", False),
     "app.reconcile": TypeInfo("write", True),
     "app.move": TypeInfo("sensitive", False),
