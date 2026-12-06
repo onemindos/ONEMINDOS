@@ -53,6 +53,16 @@ export type NotificationSummary = components["schemas"]["NotificationSummary"];
 /** `GET /v1/plugins`: installed plugins and the five defined places each one uses. */
 export type PluginInfo = components["schemas"]["PluginSummary"];
 
+export type AgentView = components['schemas']['AgentView'];
+export type AgentCancelled = components['schemas']['AgentCancelled'];
+export type AgentNatsKey = components['schemas']['AgentNatsKey'];
+export type PluginSettingsView = components['schemas']['SettingsView'];
+export type PluginSettingsBody = components['schemas']['SettingsRequest'];
+export type BridgeStatus = components['schemas']['BridgeStatus'];
+export type AppCredentials = components['schemas']['AppCredentials'];
+export type PushRegistration = components['schemas']['PushRegistration'];
+export type JoinTicketRow = { ticket_id: string; role: string; expires_at: string; used_at: string | null; revoked: boolean };
+
 export interface OneMindApi extends WiringApi {
   /** Installed plugins. Absent on the mock gateway and test doubles. */
   plugins?(): Promise<PluginInfo[]>;
@@ -117,6 +127,31 @@ export interface OneMindApi extends WiringApi {
   appHostPorts?(id: string): Promise<AppHostPorts>;
   /** Sets the sign-in cookie app hosts accept (POST /v1/auth/app-session). Absent on the mock gateway. */
   openAppSession?(): Promise<void>;
+  /** Owner screens (agents, plugins, bridges, sources, custom apps, alerts, app logins, push devices, join codes). Absent on the mock gateway. */
+  agent?(name: string): Promise<AgentView>;
+  setAgentBudget?(name: string, budgetPerDay: number): Promise<AgentView>;
+  cancelAgent?(name: string): Promise<AgentCancelled>;
+  resumeAgent?(name: string): Promise<AgentView>;
+  agentNatsKey?(name: string): Promise<AgentNatsKey>;
+  setAgentNatsKey?(name: string, nkey: string): Promise<AgentNatsKey>;
+  removeAgentNatsKey?(name: string): Promise<AgentNatsKey>;
+  plugin?(id: string): Promise<PluginInfo>;
+  pluginSettings?(id: string): Promise<PluginSettingsView>;
+  requestPluginSettings?(id: string, body: PluginSettingsBody): Promise<Action>;
+  pluginTools?(id: string): Promise<Array<Record<string, unknown>>>;
+  bridge?(id: string): Promise<BridgeStatus>;
+  resumeBridge?(id: string): Promise<BridgeStatus>;
+  source?(id: string): Promise<CommunitySource>;
+  customApp?(id: string): Promise<CustomApp>;
+  appCredentials?(id: string): Promise<AppCredentials>;
+  appOwnerOverride?(id: string): Promise<Record<string, unknown>>;
+  alertById?(id: string): Promise<W.AlertInfo>;
+  /** Signs this browser out of the app hosts (DELETE /v1/auth/app-session). */
+  clearAppSession?(): Promise<void>;
+  pushRegistrations?(): Promise<PushRegistration[]>;
+  removePushRegistration?(deviceId: string): Promise<void>;
+  joinTickets?(): Promise<JoinTicketRow[]>;
+  revokeJoinTicket?(ticketId: string): Promise<void>;
   /** #692: start the signed-in person's own browser pod (their profile is made the first time). Absent on the mock gateway. */
   openBrowser?(appId: string): Promise<BrowserSession>;
   /** #692: stop the person's browser pod; the profile stays. */
@@ -504,6 +539,29 @@ export class HttpApi implements OneMindApi {
   async openBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session`), appId); }
   async closeBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session/close`), appId); }
   resetBrowserProfile(appId: string) { return this.sdkCall<Action>('POST', `/v1/browsers/${encodeURIComponent(appId)}/profile/reset`); }
+  agent(name: string) { return this.req<AgentView>('GET', `/v1/agents/${encodeURIComponent(name)}`); }
+  setAgentBudget(name: string, budgetPerDay: number) { return this.req<AgentView>('PUT', `/v1/agents/${encodeURIComponent(name)}/budget`, { budget_per_day: budgetPerDay }); }
+  cancelAgent(name: string) { return this.req<AgentCancelled>('POST', `/v1/agents/${encodeURIComponent(name)}/cancel`, {}); }
+  resumeAgent(name: string) { return this.req<AgentView>('POST', `/v1/agents/${encodeURIComponent(name)}/resume`, {}); }
+  agentNatsKey(name: string) { return this.req<AgentNatsKey>('GET', `/v1/agents/${encodeURIComponent(name)}/nats-key`); }
+  setAgentNatsKey(name: string, nkey: string) { return this.req<AgentNatsKey>('PUT', `/v1/agents/${encodeURIComponent(name)}/nats-key`, { nkey }); }
+  removeAgentNatsKey(name: string) { return this.req<AgentNatsKey>('DELETE', `/v1/agents/${encodeURIComponent(name)}/nats-key`); }
+  plugin(id: string) { return this.req<PluginInfo>('GET', `/v1/plugins/${encodeURIComponent(id)}`); }
+  pluginSettings(id: string) { return this.req<PluginSettingsView>('GET', `/v1/plugins/${encodeURIComponent(id)}/settings`); }
+  requestPluginSettings(id: string, body: PluginSettingsBody) { return this.req<Action>('POST', `/v1/plugins/${encodeURIComponent(id)}/settings`, body); }
+  pluginTools(id: string) { return this.req<Array<Record<string, unknown>>>('GET', `/v1/plugins/${encodeURIComponent(id)}/tools`, undefined, 'array'); }
+  bridge(id: string) { return this.req<BridgeStatus>('GET', `/v1/bridges/${encodeURIComponent(id)}`); }
+  resumeBridge(id: string) { return this.req<BridgeStatus>('POST', `/v1/bridges/${encodeURIComponent(id)}/resume`, {}); }
+  source(id: string) { return this.req<CommunitySource>('GET', `/v1/sources/${encodeURIComponent(id)}`); }
+  customApp(id: string) { return this.req<CustomApp>('GET', `/v1/custom-apps/${encodeURIComponent(id)}`); }
+  appCredentials(id: string) { return this.req<AppCredentials>('GET', `/v1/apps/${encodeURIComponent(id)}/credentials`); }
+  appOwnerOverride(id: string) { return this.req<Record<string, unknown>>('GET', `/v1/apps/${encodeURIComponent(id)}/owner-override`); }
+  alertById(id: string) { return this.req<W.AlertInfo>('GET', `/v1/alerts/${encodeURIComponent(id)}`); }
+  async clearAppSession() { await this.req<void>('DELETE', '/v1/auth/app-session'); }
+  pushRegistrations() { return this.req<PushRegistration[]>('GET', '/v1/push/registrations', undefined, 'array'); }
+  async removePushRegistration(deviceId: string) { await this.req<void>('DELETE', `/v1/push/registrations/${encodeURIComponent(deviceId)}`); }
+  joinTickets() { return this.req<JoinTicketRow[]>('GET', '/v1/fabric/join-tickets', undefined, 'array'); }
+  async revokeJoinTicket(ticketId: string) { await this.req<void>('DELETE', `/v1/fabric/join-tickets/${encodeURIComponent(ticketId)}`); }
   async openAppSession() {
     await this.req<void>('POST', '/v1/auth/app-session');
   }

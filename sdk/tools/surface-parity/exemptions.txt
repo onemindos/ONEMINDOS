@@ -160,24 +160,9 @@ dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
 group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
-dashboard agents.budget.set found-owner-screens
-dashboard agents.cancel found-owner-screens
-dashboard agents.get found-owner-screens
-dashboard agents.nats_key.delete found-owner-screens
-dashboard agents.nats_key.get found-owner-screens
-dashboard agents.nats_key.set found-owner-screens
-dashboard agents.resume found-owner-screens
-dashboard alerts.get found-owner-screens
-dashboard apps.credentials found-owner-screens
-dashboard apps.owner_override.get found-owner-screens
-dashboard auth.app_session_clear found-owner-screens
 dashboard automation.pause found-owner-screens
 dashboard automation.resume found-owner-screens
 dashboard automation.rules.delete found-owner-screens
-dashboard bridges.get found-owner-screens
-dashboard bridges.resume found-owner-screens
-dashboard customapps.get found-owner-screens
-dashboard fabric.ticket_revoke found-owner-screens
 dashboard family.apps.get found-owner-screens
 dashboard family.apps.set found-owner-screens
 dashboard machines.devices found-owner-screens
@@ -187,12 +172,6 @@ dashboard machines.get found-owner-screens
 dashboard mesh.settings_update found-owner-screens
 dashboard nodes.metrics found-owner-screens
 dashboard physical.lockout.set found-owner-screens
-dashboard plugins.get found-owner-screens
-dashboard plugins.settings.get found-owner-screens
-dashboard plugins.settings.request found-owner-screens
-dashboard plugins.tools found-owner-screens
-dashboard push.registrations.delete found-owner-screens
-dashboard sources.get found-owner-screens
 dashboard system.services.logs found-owner-screens
 dashboard system.services.restart found-owner-screens
 group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
