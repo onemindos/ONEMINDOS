@@ -60,6 +60,8 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 | 18 | [Release channels: one pipeline builds, channels promote the same bytes](founder/18-release-channels.md) (founder decision 2026-12-02; dev, security, beta, stable; what promote does; version names; where each image comes from; rollback of a bad promotion; open decisions) |
 | 19 | [Alpha, beta and the other release stages](founder/19-alpha-beta-and-release-stages.md) (founder question 2026-12-05; pre-alpha to LTS, what each promises and who uses it; version numbers; what moves OneMind from alpha to beta; stages versus channels) |
 
+Also from founder questions: [The lab live loop: dashboard dev server against the lab box, the gateway and daemon from a checkout without an image build, the phone app in dev mode](lab-live-loop.md) (2026-12-06).
+
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
 
 Also from founder questions: [umbrelOS screens and OneMind: what we have, what is built, what is missing](umbrelos-screen-gaps.md) (2026-11-20).
