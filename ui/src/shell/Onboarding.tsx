@@ -170,13 +170,16 @@ function Field({ label, hint, error, children, id }: { label: string; hint?: Rea
 }
 
 /** One read-only plan preview. Nothing runs; the owner approves the exact plan later in Approvals. */
-function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
+export function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
   const [text, setText] = useState<{ ok: boolean; value: string }>();
+  // Read through a ref so a parent that passes a fresh function each render cannot re-run the request.
+  const preview = useRef(previewPlan);
+  preview.current = previewPlan;
   useEffect(() => {
     let live = true;
-    previewPlan(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
+    preview.current(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
     return () => { live = false; };
-  }, [appId, previewPlan]);
+  }, [appId]);
   return <p className="om-hint" data-plan={appId}><strong>{name}</strong>: {text ? (text.ok ? text.value : `no plan (${text.value})`) : 'Checking the plan…'}</p>;
 }
 

@@ -125,19 +125,21 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
     void anon?.setupStatus?.().then((s) => { if (live) setHeadless(!s.screen); }, () => undefined);
     return () => { live = false; };
   }, [api, anon, attempt]);
-  if (error) return <div role="alert">{error} <button onClick={() => setAttempt((x) => x + 1)}>Try again</button></div>;
-  if (!loaded) return <p role="status">Loading first-run settings and backup destinations…</p>;
-  const { state } = loaded;
-  const { appPlan } = api;
-  // Offered whenever the gateway can issue one: a kit needs no backup destination (D-028), because it also
-  // brings the owner back in at the box.
-  const kit = recoveryKit(api, state.kit);
-  const previewPlan = appPlan ? async (id: string) => {
-    const plan = await appPlan.call(api, id);
+  // Stable across renders: the wizard re-runs its plan preview whenever this function changes (187 requests in 54 s).
+  const planFn = api.appPlan;
+  const appPlan = planFn;
+  const previewPlan = useMemo(() => planFn ? async (id: string) => {
+    const plan = await planFn.call(api, id);
     if (plan.policy_verdict !== 'needs_approval' || typeof plan.plan?.summary !== 'string') throw new Error(plan.reason || 'the gateway refused this install');
     previewed.current.set(id, plan.plan_sha256);
     return plan.plan.summary;
-  } : undefined;
+  } : undefined, [api, planFn]);
+  if (error) return <div role="alert">{error} <button onClick={() => setAttempt((x) => x + 1)}>Try again</button></div>;
+  if (!loaded) return <p role="status">Loading first-run settings and backup destinations…</p>;
+  const { state } = loaded;
+  // Offered whenever the gateway can issue one: a kit needs no backup destination (D-028), because it also
+  // brings the owner back in at the box.
+  const kit = recoveryKit(api, state.kit);
   const landing = landingAfterSetup(0);
   const basemap: SetupBasemap = (p) => <SetupBasemapHost sdk={sdk} {...p} />;
   const reachState = async (): Promise<ReachStatus> => {

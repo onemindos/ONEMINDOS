@@ -92,7 +92,7 @@ _STORAGE_HELP = f"{_DOCS}/leap/core/STORAGE-ACTIONS.md"
 _SPECS = [
     # ---- approvals and actions (from the action ledger) ----------------------------------
     Spec("approval.requested", "open", "approvals", "info",
-         "Approval needed: {action_type} {app_id}", "Requested by {requested_by}. Expires {expires_at}.",
+         "Needs your approval: {action_label}", "{requested_by_label} asked. Expires {expires_at}.",
          dedupe="approval:{action_id}", link="/approvals/{action_id}",
          learn_more=f"{_DOCS}/learning/09-gateway-approvals-agents-mcp.md"),
     Spec("approval.closed", "resolve", "approvals", resolves=("approval:{action_id}",)),
@@ -100,21 +100,21 @@ _SPECS = [
     # action and never an approve one. `each` rules are pushed; `digest` rules go to the inbox and the
     # daily list; `silent` (read-only rules) is not notified at all.
     Spec("approval.auto", "notify", "approvals", "info",
-         "Approved by your rule: {action_type} {app_id}",
-         "{requested_by} asked; rule {policy_id} approved it ({uses} today). Revoke the rule if this is not what you meant.",
+         "Approved by your rule: {action_label}",
+         "{requested_by_label} asked; rule {policy_id} approved it ({uses} today). Revoke the rule if this is not what you meant.",
          link="/settings/permissions/rules/{policy_id}"),
     Spec("approval.auto.digest", "notify", "approvals", "info",
          "Approved by your rules today: {count}",
          "{count} requests went through on rules you made. Rules in force: {rules} ({forever} with no end date).",
          link="/settings/permissions/auto-approved"),
     Spec("action.succeeded", "notify", "apps", "info",
-         "Done: {action_type} {app_id}", "{message}", audience=OWNERS_AND_REQUESTER,
+         "Done: {action_label}", "{message}", audience=OWNERS_AND_REQUESTER,
          link="/activity/{action_id}", resolves=("approval:{action_id}",)),
     Spec("action.failed", "notify", "apps", "warning",
-         "Failed: {action_type} {app_id}", "{message}", audience=OWNERS_AND_REQUESTER,
+         "Failed: {action_label}", "{message}", audience=OWNERS_AND_REQUESTER,
          link="/activity/{action_id}", resolves=("approval:{action_id}",)),
     Spec("action.outcome_unknown", "open", "apps", "critical",
-         "Outcome unknown: {action_type} {app_id}",
+         "Outcome unknown: {action_label}",
          "OneMind cannot tell whether this change was applied. Check the app before retrying. {message}",
          dedupe="action:{action_id}", link="/activity/{action_id}", auto_resolve=False,
          learn_more=f"{_DOCS}/learning/09-gateway-approvals-agents-mcp.md"),
@@ -408,6 +408,8 @@ def from_audit(record: dict, get_action: Callable[[str], object | None]) -> tupl
         "action_id": action_id,
         "action_type": getattr(a, "type", None),
         "app_id": params.get("app_id"),
+        "action_label": describe_action(getattr(a, "type", None), params, getattr(a, "plan", None)),
+        "requested_by_label": requester_label(getattr(a, "requested_by", None)),
         "requested_by": (getattr(a, "requested_by", {}) or {}).get("id"),
         "requested_by_kind": (getattr(a, "requested_by", {}) or {}).get("kind"),
         "expires_at": data.get("expires_at") or _iso(getattr(a, "expires_at", None)),
@@ -424,6 +426,51 @@ def from_audit(record: dict, get_action: Callable[[str], object | None]) -> tupl
         "action.outcome_unknown": "action.outcome_unknown",
     }.get(event)
     return (mapped, facts) if mapped else None
+
+
+_APP_VERBS = {"app.install": "install", "app.remove": "remove", "app.update": "update", "app.start": "start",
+              "app.stop": "stop", "app.restart": "restart", "app.configure": "change the settings of",
+              "app.delete_data": "delete the data of"}
+_PLAIN = {
+    "system.restart": "restart the box", "system.shutdown": "shut the box down",
+    "system.factory_reset": "erase this box and start over", "os.rollback": "go back to the previous system version",
+    "os.update.install": "install the system update", "instance.rename": "rename the box",
+    "storage.eject": "eject a storage disk", "service.restart": "restart a service",
+    "node.join": "add a machine to this box", "backup.run": "run a backup", "backup.kit.issue": "make a recovery kit",
+    "system.set_keymap": "change the keyboard layout", "mesh.reach.set": "change how the box is reached from away",
+}
+
+
+def _sentence(label: str) -> str:
+    """Start in lower case ("Needs your approval: install Grafana") unless the first word is an acronym."""
+    return label[:1].lower() + label[1:] if label[1:2].islower() else label
+
+
+def describe_action(action_type: str | None, params: dict | None, plan: dict | None = None) -> str:
+    """What an action does, in words for the owner. The plan's own summary wins; never None or an internal id."""
+    summary = plan.get("summary") if isinstance(plan, dict) else None
+    if isinstance(summary, str) and summary.strip():
+        return _sentence(summary.strip()[:200].rstrip(". "))
+    params = params if isinstance(params, dict) else {}
+    kind = action_type or ""
+    if kind in _APP_VERBS:
+        app = params.get("app_id")
+        return f"{_APP_VERBS[kind]} {app}" if isinstance(app, str) and app else f"{_APP_VERBS[kind]} an app"
+    if kind == "system.set_timezone":
+        zone = next((params[k] for k in ("zone", "time_zone", "timezone") if isinstance(params.get(k), str) and params[k]), None)
+        return f"set the box time zone to {zone}" if zone else "set the box time zone"
+    if kind in _PLAIN:
+        return _PLAIN[kind]
+    return " ".join(kind.replace("_", " ").replace(".", " ").split()) or "a change"
+
+
+def requester_label(requested_by: dict | None) -> str:
+    """Who asked, for a notification. A person's account id is internal, so a person is not named."""
+    who = requested_by if isinstance(requested_by, dict) else {}
+    ident = who.get("id")
+    if who.get("kind", "person") == "person" or not isinstance(ident, str) or not ident:
+        return "A household member"
+    return ident
 
 
 def topic_for(spec: Spec, data: dict) -> str:
