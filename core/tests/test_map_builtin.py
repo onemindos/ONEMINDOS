@@ -161,7 +161,7 @@ def test_nothing_found_and_no_index_are_honest(index, tmp_path):
 
 def test_the_route_searches_the_index(settings, clock, index):
     with client_for(settings, clock, MapSettings(places_index=index)) as client:
-        got = client.get("/v1/map/places", params={"q": "Springfield, MA", "limit": 2}, headers=OWNER)
+        got = client.get("/v1/map/places", params={"q": "Springfield, MA", "max": 2}, headers=OWNER)
         assert got.status_code == 200, got.text
         body = got.json()
         assert body["state"] == "ready" and body["precision"] == "city"

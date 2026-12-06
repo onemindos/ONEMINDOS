@@ -207,7 +207,7 @@ func TestMapPlacesFindsATownOffline(t *testing.T) {
 	}
 	found := false
 	for _, c := range *calls {
-		found = found || strings.HasPrefix(c, "GET /v1/map/places?limit=3&q=Springfield%2C+IL ")
+		found = found || strings.HasPrefix(c, "GET /v1/map/places?max=3&q=Springfield%2C+IL ")
 	}
 	if !found {
 		t.Fatalf("calls %q", *calls)

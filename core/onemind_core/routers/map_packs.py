@@ -47,9 +47,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
              response_model_exclude_unset=False, responses=error_responses(401, 403, 422, 503))
     def search_places(q: Annotated[str, Query(min_length=1, max_length=256)],
                       _: Principal = Depends(gw.principal),
-                      limit: Annotated[int, Query(ge=1, le=20)] = 5) -> PlaceMatches:
+                      limit: Annotated[int, Query(ge=1, le=20, alias="max")] = 5) -> PlaceMatches:
         """Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:
-        no street index exists on the box yet. Nothing is sent to an outside service."""
+        no street index exists on the box yet. Nothing is sent to an outside service. `max` caps the matches (1-20): a
+        bounded search, not a paged list, so it takes no `limit` or `cursor` (contract §12.1 paging is for lists)."""
         return places.search(q, limit)
 
     @app.get("/v1/map/packs", tags=["map"], operation_id="map.packs_list",

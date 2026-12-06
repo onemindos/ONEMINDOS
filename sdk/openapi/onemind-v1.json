@@ -42780,6 +42780,13 @@
             "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
         "summary": "App Releases",
         "tags": [
           "apps"
@@ -66185,7 +66192,7 @@
     },
     "/v1/map/places": {
       "get": {
-        "description": "Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:\nno street index exists on the box yet. Nothing is sent to an outside service.",
+        "description": "Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:\nno street index exists on the box yet. Nothing is sent to an outside service. `max` caps the matches (1-20): a\nbounded search, not a paged list, so it takes no `limit` or `cursor` (contract §12.1 paging is for lists).",
         "operationId": "map.places_search",
         "parameters": [
           {
@@ -66201,13 +66208,13 @@
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "max",
             "required": false,
             "schema": {
               "default": 5,
               "maximum": 20,
               "minimum": 1,
-              "title": "Limit",
+              "title": "Max",
               "type": "integer"
             }
           }

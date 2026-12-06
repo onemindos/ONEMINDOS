@@ -11,7 +11,7 @@ import { viaSdk } from '../../lib/gateway';
 type FindView = components['schemas']['FindView'];
 
 export function lookupPlace(sdk: OneMind, query: string, limit = 5): Promise<PlaceLookup> {
-  return viaSdk(() => sdk.call<PlaceLookup>({ method: 'GET', path: `/v1/map/places?q=${encodeURIComponent(query)}&limit=${limit}` }));
+  return viaSdk(() => sdk.call<PlaceLookup>({ method: 'GET', path: `/v1/map/places?q=${encodeURIComponent(query)}&max=${limit}` }));
 }
 
 /** The newest position a phone (not this browser) shared, or undefined when none has. */

@@ -122,7 +122,7 @@ func mapCommands(a *App) []*cobra.Command {
 		Short: "Find a town or city on this box, offline (GET /v1/map/places; city centres, no street addresses)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
-			q := url.Values{"q": {args[0]}, "limit": {strconv.Itoa(placesLimit)}}
+			q := url.Values{"q": {args[0]}, "max": {strconv.Itoa(placesLimit)}}
 			return a.read("/v1/map/places?"+q.Encode(), func(w io.Writer, v any) error {
 				m := obj(v)
 				if str(m["state"]) == "not_installed" {

@@ -10,7 +10,7 @@ const device = (over: Record<string, unknown>) => ({ id: 'mdv_1', label: 'Phone'
 it('asks the box, never an outside service, for a typed place', async () => {
   const call = vi.fn(async () => ({ state: 'ready', places: [] }));
   await lookupPlace({ call } as never, '12 Orchard Lane, Springfield');
-  expect(call).toHaveBeenCalledWith({ method: 'GET', path: '/v1/map/places?q=12%20Orchard%20Lane%2C%20Springfield&limit=5' });
+  expect(call).toHaveBeenCalledWith({ method: 'GET', path: '/v1/map/places?q=12%20Orchard%20Lane%2C%20Springfield&max=5' });
 });
 
 it('takes the newest position a phone shared, ignores this browser and devices that shared none', () => {
