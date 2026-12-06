@@ -92,6 +92,18 @@ def test_gateway_and_wildcard_certs_verify(box, clock):
         verify_chain(box, wc.cert_path, "example.com", when)
 
 
+def test_the_https_certificate_is_named_after_its_own_box(box):
+    """#1719: every box has its own name since first boot, so its certificate's main name (the subject CN, which
+    browsers and `openssl x509 -subject` show) is <box>.local, not the shared onemind.local another box may hold.
+    onemind.local stays among the names: the box still answers to it when it is the first box on the LAN."""
+    https = box.ensure_https_cert()
+    cert = x509.load_pem_x509_certificates(https.cert_path.read_bytes())[0]
+    assert cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == "box1.local"
+    assert https.dns_names[0] == "box1.local" and "onemind.local" in https.dns_names
+    gw = box.ensure_gateway_cert()
+    assert gw.dns_names[0] == "box1.local"
+
+
 def test_ca_cannot_vouch_for_other_sites(box, tmp_path, clock):
     """Even with the CA key (the leak case), a cert for another site fails the name constraints."""
     box.ensure()
