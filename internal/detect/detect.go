@@ -59,7 +59,7 @@ func New() *Collector {
 		DiskPath: "/",
 		Run:      execRunner,
 		LookPath: exec.LookPath,
-		Agents:   &AgentProbe{LookPath: exec.LookPath, Shell: os.Getenv("SHELL"), RunShell: loginShellLookup},
+		Agents:   &AgentProbe{LookPath: exec.LookPath, Shell: personShell(os.Geteuid(), os.Getenv("SHELL")), RunShell: loginShellLookup},
 		Timeout:  5 * time.Second,
 		Now:      time.Now,
 	}
