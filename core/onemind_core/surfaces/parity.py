@@ -368,6 +368,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/ssh/keys": CREDENTIAL,
     "DELETE /v1/ssh/keys/{key_id}": CREDENTIAL,
     "PUT /v1/ssh": CREDENTIAL,
+    # The dashboard Terminal (#35): a root-equivalent shell for the signed-in owner after a fresh step-up; never an agent.
+    "GET /v1/terminal": CONSOLE,
+    "POST /v1/terminal/sessions": CREDENTIAL,
     "POST /v1/storage/recovery-key": CREDENTIAL,
     "GET /v1/tls/ca.crt": CREDENTIAL,
     "GET /v1/tls/onemind.mobileconfig": CREDENTIAL,

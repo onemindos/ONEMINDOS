@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# The dashboard Terminal's door (worklist #35). Each connection starts one onemind-terminal@.service: a login
+# shell for the box's admin account on a fresh pty. Mode 0600, owned by onemind: only the gateway (and root) can
+# connect, and the gateway connects only for an owner who signed in in a browser, passed a fresh step-up (L1:
+# password and authenticator code, or a passkey) and redeemed a one-minute, one-use ticket
+# (core/onemind_core/terminal.py). Why a socket: the gateway runs unprivileged with no polkit, so it cannot start a
+# unit; a socket-activated one needs no privilege to call (as onemind-media.socket).
+[Unit]
+Description=OneMind terminal socket (the dashboard Terminal)
+
+[Socket]
+ListenStream=/run/onemind/terminal.sock
+SocketUser=onemind
+SocketGroup=onemind
+SocketMode=0600
+DirectoryMode=0711
+Accept=yes
+# At most four shells at once; the gateway keeps one per owner session and refuses more itself.
+MaxConnections=4
+MaxConnectionsPerSource=4
+ExecStartPre=/bin/sh -c 'mkdir -p /run/onemind && chmod go+x /run/onemind'
+
+[Install]
+WantedBy=sockets.target

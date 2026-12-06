@@ -138,7 +138,9 @@ PROVEN_KEY_VOUCH = 2
 # Changing your own sign-in (#1281, D-028): once the household has passkeys, these ask for a fresh L1 proof (a
 # passkey, or a password and authenticator code) or a grant made for that change (IdentityService.credential_step_up).
 CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable"})
-FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove"}) | CREDENTIAL_OPS
+# Opening a shell on the box (worklist #35, routers/terminal.py) is root-equivalent: a fresh L1 proof every time.
+TERMINAL_OP = "terminal.sessions.create"
+FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", TERMINAL_OP}) | CREDENTIAL_OPS
 
 TYPE_KEY_PREFIX = "type:"
 

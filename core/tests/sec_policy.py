@@ -1278,6 +1278,17 @@ POLICY |= {
                             f"{_SSH}: only an owner asks to switch SSH on or off (409: no host service here); never an agent"),
 }
 
+# ---- The dashboard Terminal (worklist #35: core/onemind_core/routers/terminal.py) ----------------------------------
+# Owner only. This world has no box terminal socket, so the owner's ticket request answers 409 terminal_unavailable
+# before any step-up; test_terminal.py covers the session and step-up paths. The WebSocket is a middleware (its ticket is
+# the credential), like the machine console, so it has no row here.
+_TERM = "core/onemind_core/routers/terminal.py"
+POLICY |= {
+    ("GET", "/v1/terminal"): Row(ONLY_OWNER, w.p_static("/v1/terminal"), f"{_TERM}: whether the box can open a shell; owner only"),
+    ("POST", "/v1/terminal/sessions"): Row(grid(409, 403, 403, 403, 403), lambda _w: w.Req("/v1/terminal/sessions"),
+                                           f"{_TERM}: only an owner asks for a shell ticket (409: no terminal service here); never an agent"),
+}
+
 # ---- WebDAV app passwords (files-webdav, #722: core/onemind_core/routers/webdav.py) --------------------------
 # The /dav tree is a middleware outside the router (files/webdav.py): it takes only app passwords, so every
 # bearer token gets 401 there; core/tests/test_files_webdav.py covers it, including each token kind.
