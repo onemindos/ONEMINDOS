@@ -36,6 +36,12 @@ REPART = "systemd-repart"
 # --discard=no: no BLKDISCARD on anything (repart would otherwise discard the gap before the first partition).
 # --factory-reset=no: never repart's factory-reset mode, whatever the kernel command line or an EFI variable say.
 REPART_ARGS = ["--no-pager", "--json=short", "--discard=no", "--factory-reset=no", "--definitions=" + DEFINITIONS]
+# How repart's JSON names the definition a partition matched. The column is TABLE_PATH_BASENAME: the text table shows
+# the bare file name, but the JSON carries the FULL path (systemd v257 src/shared/format-table.c table_data_to_json(),
+# which returns d->string for TABLE_PATH_BASENAME; src/repart/repart.c context_dump_partitions()). Comparing the JSON to
+# the bare name alone matched nothing, so every plan was refused and the partition never grew (CRITERIA-CLOUD.md C4 on
+# cloud-proxmox, 2026-12-06: cloud-init's growpart grew the partition after /data was mounted, the filesystem stayed).
+OURS = (os.path.join(DEFINITIONS, DEFINITION), DEFINITION)
 
 
 def say(msg):
@@ -109,7 +115,7 @@ def check_plan(rows, part, sector_size=512):
     """(True, why) when repart's plan (`--json=short` rows) touches only the data partition, else (False, why)."""
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         return False, "repart's plan is not a list of partitions"
-    ours = [r for r in rows if r.get("file") == DEFINITION]
+    ours = [r for r in rows if r.get("file") in OURS]
     if len(ours) != 1:
         return False, f"repart matched our definition {len(ours)} times, expected once"
     for r in rows:
