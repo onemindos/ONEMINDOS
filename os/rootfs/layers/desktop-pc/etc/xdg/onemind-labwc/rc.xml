@@ -5,6 +5,15 @@
     <keybind key="W-space">
       <action name="Execute" command="/usr/bin/fuzzel" />
     </keybind>
+    <keybind key="W-e">
+      <action name="Execute" command="/usr/lib/onemind/onemind-desktop files" />
+    </keybind>
+    <keybind key="W-Return">
+      <action name="Execute" command="/usr/lib/onemind/onemind-desktop terminal" />
+    </keybind>
+    <keybind key="W-b">
+      <action name="Execute" command="/usr/lib/onemind/onemind-desktop browser" />
+    </keybind>
   </keyboard>
   <windowRules>
     <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
