@@ -812,6 +812,63 @@
                 "patch",
                 "none"
               ]
+            },
+            "track": {
+              "description": "Version policy for the daily app refresh (.github/workflows/app-refresh.yml, docs/learning/app-pipeline.md): one entry per image the refresh may move. The first entry is the app's own image (its tag becomes metadata.version). Images not listed keep their pin. Without track, every image follows the defaults: a tag of the same shape as today's, on today's major version. Floating tags (latest, stable, edge) are never followed.",
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["image"],
+                "properties": {
+                  "image": {
+                    "description": "Image name as pinned in the manifests, without tag or digest (docker.io/vaultwarden/server).",
+                    "type": "string",
+                    "pattern": "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$"
+                  },
+                  "tags": {
+                    "description": "Regular expression a tag must match in full; capture groups are the version numbers (default: the shape of today's tag).",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "range": {
+                    "description": "Comparators on the version numbers, all of which must hold: >=X, >X, <=X, <X, =X, ^X (same major), ~X.Y (same minor). Default: today's major (no upper bound for date or build numbers).",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                }
+              }
+            },
+            "auto": {
+              "description": "The app may be updated on a box without a person, when the owner turns on 'auto-update apps from the OneMind catalogue' (a standing approval; the box takes a data snapshot first and rolls back an update that fails its health check). Default false.",
+              "type": "boolean"
+            },
+            "health": {
+              "description": "Health probe on spec.web.port: an HTTP GET of path must answer 2xx or 3xx. The gate's install test uses it instead of GET /, and the box checks it after an update.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["path"],
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 256,
+                  "pattern": "^/[A-Za-z0-9._~/?=&%-]*$"
+                }
+              }
+            },
+            "dataVolumes": {
+              "description": "PersistentVolumeClaims that hold the app's data: snapshotted before an update and kept on rollback. Each must be a claim in the rendered manifests.",
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$"
+              }
             }
           }
         },

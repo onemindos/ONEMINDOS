@@ -32,7 +32,7 @@ const P = {
   share: '/v1/files/shares/{share_id}',
 } as const satisfies Record<string, keyof paths>;
 
-const SHARE = { targets: '/v1/share/targets', send: '/v1/share' } as const satisfies Record<string, keyof paths>;
+const SHARE = { targets: '/v1/share/targets', send: '/v1/share', types: '/v1/share/types' } as const satisfies Record<string, keyof paths>;
 
 type Json = Record<string, unknown>;
 export type GrantBody = components['schemas']['GrantBody'];
@@ -40,6 +40,7 @@ export type GrantBody = components['schemas']['GrantBody'];
 export type ShareTarget = components['schemas']['ShareTarget'];
 export type HeldDownload = components['schemas']['HeldDownload'];
 export type ShareTargets = components['schemas']['ShareTargetsOut'];
+export type ShareType = components['schemas']['ShareTypeOut'];
 export type ShareBody = components['schemas']['ShareIn'];
 export type ShareResult = components['schemas']['ShareOut'];
 
@@ -228,6 +229,11 @@ export class FilesApi {
     const v = obj(await this.get(SHARE.targets + q({ type })), 'share targets') as unknown as ShareTargets;
     return list<ShareTarget>(v.targets, 'share target', (j) => str(j.app_id) && str(j.name) && Array.isArray(j.verbs));
   }
+  /** What one app can hand another (note, task, file, ...) and the kind of data each needs the receiving app to be allowed. */
+  async shareTypes() {
+    const v = obj(await this.get(SHARE.types), 'share types');
+    return list<ShareType>(v.types, 'share type', (j) => str(j.name) && str(j.title) && str(j.data_class));
+  }
   /** Hand one object to one app: a reference, never the content. A repeated key replays the first share. */
   async shareSend(body: ShareBody, key: string) {
     return obj(await this.post(SHARE.send, body, key), 'share') as unknown as ShareResult;
@@ -292,7 +298,7 @@ export class FilesApi {
     if (!made.ok) throw await failure(made);
     const location = new URL(made.headers.get('Location') ?? '', window.location.origin);
     if (location.origin !== window.location.origin || !/^\/v1\/files\/uploads\/upl_[0-9A-Z]+$/.test(location.pathname)) throw new Error('The hub returned an invalid upload location.');
-    const id = location.pathname.slice('/v1/files/uploads/'.length);
+    const id = location.pathname.slice('/v1/files/uploads'.length + 1);
     const where = location.pathname;
     onStarted?.(id);
     let offset = uploadOffset(made.headers.get('Upload-Offset') ?? '0', 0, file.size);

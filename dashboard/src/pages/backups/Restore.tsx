@@ -10,6 +10,8 @@ import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { href } from '../../shell/routes';
 import { Load } from '../parts';
+import { useSignedIn } from '../../session';
+import { RestoreDetail, SnapshotBrowser } from './Detail';
 import { object, read, rows, strings, text, useFiling } from './shared';
 
 interface Snap { id: string; short: string; unit: string; appId: string | undefined; takenAt: string; reason: string; paths: string[]; verifiedAt: string | undefined }
@@ -25,10 +27,14 @@ export function RestoreSection({ sdk }: { sdk: OneMind }) {
   const snaps = usePoll(async () => rows(await read(sdk, '/v1/backups/snapshots')).map(snap), 30_000);
   const restores = usePoll(async () => rows(await read(sdk, '/v1/restores')), 15_000);
   const [pick, setPick] = useState<Snap>();
+  const [look, setLook] = useState<Snap>();
+  const [detail, setDetail] = useState<string>();
+  const { token, principal } = useSignedIn();
   return <>
     <Load res={snaps} what="Loading restore points">{(items) => <Card title="Restore points">
       {items.length === 0 ? <p>No restore points yet. They appear after the first backup run; add a backup destination first if you have none.</p> : <ul>{items.map((s) => <li key={s.id}>
         <strong>{s.appId ?? s.unit}</strong> · {s.takenAt}{s.reason ? ` · ${s.reason}` : ''} · {s.verifiedAt ? `verified ${s.verifiedAt}` : 'not verified'}{' '}
+        <Button size="sm" variant="ghost" onClick={() => setLook(s)} aria-label={`Look inside the restore point of ${s.appId ?? s.unit} from ${s.takenAt}`}>Look inside</Button>{' '}
         {s.appId
           ? <Button size="sm" variant="secondary" onClick={() => setPick(s)} aria-label={`Restore ${s.appId} from ${s.takenAt}`}>Restore…</Button>
           : <span className="om-hint">A whole-box restore runs when you set up a fresh box.</span>}
@@ -40,8 +46,11 @@ export function RestoreSection({ sdk }: { sdk: OneMind }) {
         {typeof r.pre_restore_snapshot_id === 'string' && <> · undo snapshot <code>{r.pre_restore_snapshot_id.slice(0, 8)}</code></>}
         {typeof r.error === 'string' && <> · {r.error}</>}
         {typeof r.action_id === 'string' && r.state === 'awaiting_approval' && <> · <Link to={href.approval(r.action_id)}>Approve in Approvals</Link></>}
+        {typeof r.id === 'string' && <> <Button size="sm" variant="ghost" onClick={() => setDetail(r.id as string)} aria-label={`Details of the restore ${text(object(r.plan).summary, '')}`}>Details</Button></>}
       </li>)}</ul>
     </Card>}</Load>
+    {look && <SnapshotBrowser sdk={sdk} token={token} id={look.id} owner={principal?.role === 'owner'} onClose={() => setLook(undefined)} />}
+    {detail && <RestoreDetail sdk={sdk} id={detail} onClose={() => setDetail(undefined)} />}
     {pick && <Wizard key={pick.id} sdk={sdk} snap={pick} onClose={() => { setPick(undefined); void restores.reload(); }} />}
   </>;
 }

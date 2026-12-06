@@ -14,6 +14,7 @@ import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { useSignedIn } from '../session';
 import { Load, useRun } from './parts';
+import { AlertDetail, Toggle } from './OwnerPanels';
 
 const TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
 
@@ -68,6 +69,7 @@ export function Alerts() {
                       {a.occurrences > 1 ? `, seen ${a.occurrences} times` : ''}
                       {a.flapping ? ', keeps flapping' : ''}
                     </p>
+                    {api.alertById && <Toggle label={`details of ${a.title}`}><AlertDetail api={api} id={a.id} /></Toggle>}
                     <div className="dash-actions">
                       {a.state === 'open' && canAck && (
                         <Button size="sm" variant="secondary" aria-label={t('alerts.ack', { title: a.title })} onClick={() => void run(async () => { await api.ackAlert(a.id); await alerts.reload(); }, t('alerts.ack', { title: a.title }))}>

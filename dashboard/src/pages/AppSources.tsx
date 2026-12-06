@@ -13,6 +13,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { StoreTabs } from './Market';
+import { SourceDetail, Toggle } from './OwnerPanels';
 
 const REQUEST_TTL_MS = 24 * 3600 * 1000;
 
@@ -65,6 +66,7 @@ export function Sources() {
           <p><strong>{s.name}</strong> — {s.url} at <code>{s.commit.slice(0, 12)}</code>{s.state !== 'ready' ? ` (${s.state.replace(/_/g, ' ')})` : ''}</p>
           <ul aria-label={`Apps from ${s.name}`}>{s.apps.map((a) => <li key={a.id}><a href={href.app(a.id)}>{a.id}</a> {a.version} — scan: {a.scan ? a.scan.result : 'not scanned yet'}</li>)}</ul>
           {s.errors.length > 0 && <p role="alert">Skipped: {s.errors.join('; ')}</p>}
+          {api.source && <Toggle label={`details of ${s.name}`}><SourceDetail api={api} id={s.id} name={s.name} /></Toggle>}
         </li>)}
       </ul>}
     </section>

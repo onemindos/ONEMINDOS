@@ -39,7 +39,7 @@ from ..executors import ExecResult
 from ..files.errors import FilesError
 from ..ledger import Action, iso, utc
 from .jobs import AgentClient, AgentError, load_or_create_job_key
-from .kit import answer_ok, challenge, kit_text, new_owner_key, parse_typed_key, verifier, verifier_ok
+from .kit import answer_ok, challenge, check_group_ok, kit_text, new_owner_key, parse_typed_key, verifier, verifier_ok
 from .kube import DryKube, Kube, KubeError, Workload
 from .manifest import BackupSpec, backup_spec, database_spec
 from .move import AppMoves, MoveParams
@@ -158,6 +158,9 @@ class BackupService:
         self.files = None  # the Files service (files/service.py); routers/files.py sets it (ORDER 300): restore copies
         self._pending_secrets: dict[str, dict] = {}  # action id -> destination credentials (memory only)
         self._one_time: _KitReveal | None = None  # only the current kit can be delivered and confirmed
+        # action id -> the owner key typed back to attach the kit to destinations added after it (design 25a). Memory
+        # only, never in the action's params, the audit log or the database; dropped when used or when the action ends.
+        self._attach_keys: dict[str, str] = {}
         # action id -> (owner recovery key, expiry): a first-run restore from another box's backup. Memory only, never in
         # the action's params, the audit log or the database; dropped when used, expired or the gateway restarts.
         self._pending_keys: dict[str, tuple[str, datetime]] = {}
@@ -177,6 +180,10 @@ class BackupService:
         acts.register_type("backup.destination.add", FeatureAction("sensitive", self._act_dest_add))
         acts.register_type("backup.destination.remove", FeatureAction("destructive", self._act_dest_remove))
         acts.register_type("backup.kit.issue", FeatureAction("sensitive", self._act_kit_issue))
+        # Design 25a: the printed owner key, typed back, is added to destinations added after the kit was issued.
+        # Like the issue it widens what the kit opens, so it is on the hard floor and the admin.high_risk row.
+        acts.register_type("backup.kit.attach", FeatureAction("sensitive", self._act_kit_attach,
+                                                              release=lambda a: self._attach_keys.pop(a.id, None)))
         acts.register_type("backup.content.set", FeatureAction("write", self._act_content_set))
         # app.move: an owner approves (L2, sensitive); never an agent or a rule. Runs on a worker thread (a copy is long).
         acts.register_type("app.move", FeatureAction(
@@ -1262,7 +1269,7 @@ class BackupService:
                 finish(ExecResult("failed", f"the key could not be added to every destination: {e}"))
                 return
         # No destination yet (D-028): the kit still opens the box at its console. The box does not keep the key, so a
-        # destination added later is listed as "not covered" until a new kit is issued.
+        # destination added later is listed as "not covered" until the owner types the key back (kit/attach, 25a).
         now = self.gw.clock()
         ch = challenge(key)
         ch["covered"] = [d["id"] for d in dests]
@@ -1298,6 +1305,94 @@ class BackupService:
                     action_id=a.id)
         finish(ExecResult("succeeded", "emergency kit issued; it is shown once",
                           [{"fingerprint": key.fingerprint, "destinations": res, "disk_key": bool(disk_key)}]))
+
+    # ---- the owner key in the first-run setup kit (follow-up of 25a, D-034, D-028) -------------------
+    def setup_owner_key(self, code_sha256: str, disk_key_printed: bool) -> dict | None:
+        """First-run setup puts the owner recovery key on the one kit the owner must save before setup can finish
+        (D-034), so that page alone resets a password at the box, opens the box's console menu (25c), unlocks the
+        disk and opens every backup. Minted only while this box has no emergency kit of its own and no destination
+        (nothing to add the key to yet; a destination added later is covered with kit/attach). A setup kit that was
+        shown again replaces only the key that setup itself minted and nobody confirmed. Returns the key to print, or
+        None (the box already has a kit, which then stays the one that opens its backups)."""
+        with self._kit_lock:
+            k = self.repo.kit()
+            if k is not None and not (k.state == "issued" and k.challenge.get("setup_code_sha256")):
+                return None
+            if self.repo.destinations():
+                return None
+            key = new_owner_key()
+            now = self.gw.clock()
+            ch = challenge(key)
+            ch["covered"] = []
+            ch["console_verify"] = verifier(key.password)
+            ch["disk_key"] = disk_key_printed
+            ch["disk_key_kit"] = {"fingerprint": key.fingerprint, "issued_at": iso(now)} if disk_key_printed else None
+            ch["setup_code_sha256"] = code_sha256
+            self.repo.put_kit(KitRow(id="kit", state="issued", fingerprint=key.fingerprint, challenge=ch,
+                                     issued_at=utc(now), confirmed_at=None, attempts=0))
+        self._event("kit.issued", {"fingerprint": key.fingerprint, "destinations": 0, "disk_key": disk_key_printed,
+                                   "via": "setup"})
+        return {"owner_key": key.password, "check": key.check, "fingerprint": key.fingerprint}
+
+    def confirm_setup_owner_key(self, code_sha256: str) -> bool:
+        """Setup finished with the kit whose account code hashes to code_sha256: the owner confirmed saving that page,
+        so the owner key on it counts as a confirmed emergency kit (the backups setup blocker clears). A kit from an
+        older setup page, or one issued another way, is left as it is."""
+        with self._kit_lock:
+            k = self.repo.kit()
+            if k is None or k.state != "issued" or not hmac.compare_digest(
+                    str(k.challenge.get("setup_code_sha256") or ""), code_sha256):
+                return False
+            ch = {n: v for n, v in k.challenge.items() if n not in ("setup_code_sha256", "confirmed_console")}
+            self.repo.update_kit(state="confirmed", confirmed_at=utc(self.gw.clock()), challenge=ch)
+        self._event("kit.confirmed", {"fingerprint": k.fingerprint, "via": "setup"})
+        return True
+
+    # ---- attaching the kit to destinations added after it (design 25a) ------------------------------
+    def check_kit_key(self, groups: list[str], check: str) -> str:
+        """The typed kit key -> its restic password, when it is THIS box's current kit. Compared with the kit's
+        salted full hash in constant time (a legacy kit without one: its fingerprint). The key has 256 random
+        bits, so a wrong key reveals nothing and is not counted."""
+        if not check_group_ok(groups, check):
+            raise ApiError(422, "conflict", "the check group does not match those 13 groups; look at the printed key again",
+                           reason="kit_key_malformed")
+        password = "-".join(g.strip().upper() for g in groups)
+        k = self.repo.kit()
+        if k is None:
+            raise ApiError(404, "not_found", "no emergency kit has been issued")
+        if not self._kit_key_matches(self._console_verifier(k), password):
+            raise ApiError(409, "conflict", "that is not the current kit of this box; use the newest printed kit",
+                           reason="kit_key_wrong")
+        return password
+
+    def hold_attach_key(self, action_id: str, password: str) -> None:
+        self._attach_keys[action_id] = password
+
+    def _act_kit_attach(self, a: Action, finish: Callable[[ExecResult], None]) -> None:
+        password = self._attach_keys.pop(a.id, None)
+        if password is None:
+            finish(ExecResult("failed", "the key was held in memory only and is gone; type it again"))
+            return
+        k = self.repo.kit()
+        if k is None or not self._kit_key_matches(self._console_verifier(k), password):
+            finish(ExecResult("failed", "a newer kit was issued since; attach the newest printed kit"))
+            return
+        missing = self.kit_state()["uncovered_destinations"]
+        if not missing:
+            finish(ExecResult("succeeded", "every destination already holds the owner key", []))
+            return
+        try:
+            res = self._job("backup.key.add", {"which": "owner", "key": password, "target_ids": missing}, a.id)
+        except (AgentError, Unavailable) as e:
+            finish(ExecResult("failed", f"the key could not be added: {e}"))
+            return
+        with self._kit_lock:
+            k = self.repo.kit()
+            ch = dict(k.challenge)
+            ch["covered"] = sorted(set(ch.get("covered") or []) | set(missing))
+            self.repo.update_kit(challenge=ch)
+        self._event("kit.attached", {"fingerprint": k.fingerprint, "destinations": missing}, action_id=a.id)
+        finish(ExecResult("succeeded", f"the owner key now opens {len(missing)} more destination(s)", res))
 
     def _peek_disk_key(self) -> str | None:
         """The disk recovery key, read without using it up, when /data is encrypted and its key still waits.

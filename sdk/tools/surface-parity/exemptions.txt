@@ -44,66 +44,33 @@ cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
-group m2-radio-confirm issue=#1232 M2: confirming what a found radio is (human-only) has no screen or command; the list has no screen.
-dashboard radios.list m2-radio-confirm
 group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
 cli approvals.policies.create m5-step-up-owner-screens
 cli apps.access.set m5-step-up-owner-screens
-group perm-settings-screens issue=#1271 Settings > Permissions > Modes reads every mode in one call (permissions.modes.list); reading a single principal's mode has no screen of its own (it is `onemind permissions mode get`).
-dashboard permissions.modes.get perm-settings-screens
-group m7-approver-keys issue=#1213 M7: proven approver keys: the Sign-in keys screen is in PR #1186 and the `keys` command in PR #1184, not merged.
-dashboard auth.approver_keys.list m7-approver-keys
+group m7-approver-keys issue=#1213 M7: proven approver keys: Settings > Sign-in keys lists and revokes them. Registering one is the phone's call: the private half lives in the phone's secure hardware and the attestation covers it, so a dashboard tab cannot make or attest the key.
 dashboard auth.approver_keys.register m7-approver-keys
-dashboard auth.approver_keys.revoke m7-approver-keys
 cli auth.approver_keys.revoke m7-approver-keys
 
 # ---- should-have gaps named in the report (#1232 S-rows) ---------------------------------------------
-group s3-notifications issue=#1232 S3: notification sources, send and channel edits have no screen; preferences, sources, inbox and channel edits have no command.
-dashboard notifications.channels.update s3-notifications
-dashboard notifications.get s3-notifications
+group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI still lacks preferences, sources, inbox and channel edits.
 dashboard notifications.send s3-notifications
-dashboard notifications.sources.list s3-notifications
-dashboard notifications.sources.set s3-notifications
 cli notifications.channels.delete s3-notifications
 cli notifications.channels.update s3-notifications
 cli notifications.read s3-notifications
 cli notifications.read_all s3-notifications
 cli notifications.send s3-notifications
-group s4-storage-domains issue=#1232 S4: storage plans, actions and the recovery key, and domain names (ask, approve, remove a host) have no screen; StorageCare is in PR #1190.
-dashboard storage.operations.get s4-storage-domains
+group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains.check and domains.remove commands are still to build.
 dashboard storage.recovery_key.take s4-storage-domains
 cli domains.check s4-storage-domains
 cli domains.remove s4-storage-domains
 cli storage.recovery_key.take s4-storage-domains
-group s5-backups issue=#1232 S5: backup content selection, verification history, run and snapshot detail and destination removal have no screen; several backup writes have no command.
-dashboard backups.content.set s5-backups
-dashboard backups.destinations.remove s5-backups
-dashboard backups.runs.get s5-backups
-dashboard backups.snapshots.file s5-backups
-dashboard backups.snapshots.get s5-backups
-dashboard backups.snapshots.tree s5-backups
-dashboard backups.verify s5-backups
-dashboard backups.copies.request s5-backups
-dashboard restores.get s5-backups
+group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); several backup writes still have no `onemind` command.
 cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
 cli backups.destinations.remove s5-backups
 cli backups.kit.confirm s5-backups
+dashboard backups.kit.attach s5-backups
 group s6-work issue=#1232 S6: Work has project and task management screens, but the project detail and delete routes, sections, member changes, comments, task activity, parse and task details and deletion have no dashboard caller; some Work writes lack a recognized `onemind` caller.
-dashboard work.comment_add s6-work
-dashboard work.comment_delete s6-work
-dashboard work.comments_list s6-work
-dashboard work.member_add s6-work
-dashboard work.member_remove s6-work
-dashboard work.parse s6-work
-dashboard work.project_delete s6-work
-dashboard work.project_get s6-work
-dashboard work.section_create s6-work
-dashboard work.section_delete s6-work
-dashboard work.section_update s6-work
-dashboard work.sections_list s6-work
-dashboard work.task_activity s6-work
-dashboard work.task_get s6-work
 cli work.capture s6-work
 cli work.comment_add s6-work
 cli work.comment_delete s6-work
@@ -139,62 +106,15 @@ cli updates.policy.resume s8-cli-groups
 cli users.update s8-cli-groups
 
 # ---- later (report section 4) ------------------------------------------------------------------------
-group later-agent-browser issue=#1232 Later: the agent browser (sessions and allowed sites) has no owner screen or command.
+group later-agent-browser issue=#1232 Not built yet, so no screen: starting a session and opening a page are the AI agent's own calls (the agent browser's sites, sessions list and End now already have a screen), and the box cannot run them at all until the locked-down browser image is part of OneMind (GET /v1/agent-browser says so: available false, and a start answers 409 agent_browser_off). A button for them would only fail. Revisit when the image ships. No `onemind` command either, for the same reason.
 dashboard agentbrowser.sessions.start later-agent-browser
 dashboard agentbrowser.sessions.visit later-agent-browser
 cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
 group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
 cli geo.create_site later-sites-map
-dashboard map.pack_tak later-sites-map
-group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console has no screen or command.
-dashboard os.fleet later-os-fleet
-dashboard os.rollouts.get later-os-fleet
-dashboard os.rollouts.list later-os-fleet
-group later-search-share-restore-tips issue=#1232 Later: search, the Send to menu (share targets and types), onboarding restore and tips state and what's new have no dashboard screen.
-dashboard share.send later-search-share-restore-tips
-dashboard share.targets later-search-share-restore-tips
-dashboard share.types later-search-share-restore-tips
-dashboard tips.set_state later-search-share-restore-tips
-dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
-group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
-dashboard agents.budget.set found-owner-screens
-dashboard agents.cancel found-owner-screens
-dashboard agents.get found-owner-screens
-dashboard agents.nats_key.delete found-owner-screens
-dashboard agents.nats_key.get found-owner-screens
-dashboard agents.nats_key.set found-owner-screens
-dashboard agents.resume found-owner-screens
-dashboard alerts.get found-owner-screens
-dashboard apps.credentials found-owner-screens
-dashboard apps.owner_override.get found-owner-screens
-dashboard auth.app_session_clear found-owner-screens
-dashboard automation.pause found-owner-screens
-dashboard automation.resume found-owner-screens
-dashboard automation.rules.delete found-owner-screens
-dashboard bridges.get found-owner-screens
-dashboard bridges.resume found-owner-screens
-dashboard customapps.get found-owner-screens
-dashboard fabric.ticket_revoke found-owner-screens
-dashboard family.apps.get found-owner-screens
-dashboard family.apps.set found-owner-screens
-dashboard machines.devices found-owner-screens
-dashboard machines.disable found-owner-screens
-dashboard machines.enable found-owner-screens
-dashboard machines.get found-owner-screens
-dashboard mesh.settings_update found-owner-screens
-dashboard nodes.metrics found-owner-screens
-dashboard physical.lockout.set found-owner-screens
-dashboard plugins.get found-owner-screens
-dashboard plugins.settings.get found-owner-screens
-dashboard plugins.settings.request found-owner-screens
-dashboard plugins.tools found-owner-screens
-dashboard push.registrations.delete found-owner-screens
-dashboard sources.get found-owner-screens
-dashboard system.services.logs found-owner-screens
-dashboard system.services.restart found-owner-screens
 group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
 cli agents.budget.set found-owner-commands
 cli agents.cancel found-owner-commands
@@ -282,16 +202,7 @@ cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
 cli me.home.save cli-visual-layout
-group recovery-locked-out issue=#1197 The person who is locked out has no session, so these steps belong on the sign-in page, which this PR does not build; the `onemind recovery` commands run the flow from a terminal (start, code, status, complete).
-dashboard recovery.start recovery-locked-out
-dashboard recovery.code recovery-locked-out
-dashboard recovery.status recovery-locked-out
-dashboard recovery.complete recovery-locked-out
-dashboard recovery.complete_options recovery-locked-out
 cli recovery.complete_options cli-browser-ceremony
-group legacy-household-screens issue=#1208 The owner's and adults' household views of a claim: the certificate and the invitations list have no dashboard screen yet (the invitations are accepted in the phone app).
-dashboard legacy.claims.certificate legacy-household-screens
-dashboard legacy.invitations.list legacy-household-screens
 group sdk-step-up issue=#1214 The step-up ceremony (D-028) runs inside the SDK (sdk/ts/src/stepup.ts) when any owner change answers 401 step_up_required, so no screen names its two routes; the CLI cannot answer a passkey challenge (it tells the owner to sign in with the passkey in the dashboard).
 dashboard auth.step_up.options sdk-step-up
 dashboard auth.step_up.verify sdk-step-up
@@ -312,6 +223,12 @@ indirect cli users.create users.go createUserInvite sends c.Do(http.MethodPost, 
 indirect cli users.reinvite users.go reinvite sends POST through requestFamilyInvite(path, body) (c.Do(http.MethodPost, path))
 group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from the `onemind config apply --dir` command because the files are on the operator's machine; the dashboard shows the plan (config.diff) and the owner approves it in Approvals, but never posts the bundle itself.
 dashboard config.apply cli-starts-config-apply
+group box-bundle-card issue=#1287 The Box bundle card (Settings > Backups and recovery: Export now, download, Restore a OneMind box with the per-layer preview) belongs to the backups/restore/recovery screen lane building those screens in parallel; `onemind box export|download|inspect|import` covers every operation meanwhile and the owner approves the filed actions in Approvals.
+dashboard box.bundle.preview box-bundle-card
+dashboard box.exports.request box-bundle-card
+dashboard box.exports.file box-bundle-card
+dashboard box.imports.inspect box-bundle-card
+dashboard box.imports.request box-bundle-card
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
 group mobile-files-browse-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone browses, downloads and uploads files and handles Send to; file requests, sharing, trash, quotas, app passwords, the office editor, and polling or cancelling an unfinished upload are dashboard-only.
@@ -379,6 +296,8 @@ indirect dashboard files.thumbnail FilesApi.thumbnail sends GET (fetch default) 
 indirect dashboard files.details FilesApi.details sends GET through get(P.details)
 indirect dashboard files.download FilesApi.fetchBlob sends GET (fetch default) to P.download
 indirect dashboard files.ops FilesApi.mkdir, rename, trash and restore send POST through post(P.ops)
+indirect dashboard share.targets FilesApi.shareTargets sends GET through get(SHARE.targets)
+indirect dashboard share.send FilesApi.shareSend sends POST through post(SHARE.send)
 indirect dashboard files.shares.create FilesApi.createShare sends POST through post(P.shares)
 indirect dashboard files.shares.list FilesApi.shares sends GET through get(P.shares)
 indirect dashboard files.shares.revoke FilesApi.revokeShare sends DELETE to P.share through sdk.call
@@ -404,6 +323,10 @@ indirect dashboard migrate.revert Migrate.tsx sends POST through post(..., fill(
 indirect dashboard backups.destinations.add backups/Destinations.tsx sends POST through useFiling file('/v1/backups/destinations')
 indirect dashboard restores.request backups/Restore.tsx sends POST through useFiling file('/v1/restores')
 indirect dashboard care.checkup Care.tsx sends GET through read(sdk, endpoint) from backups/shared.ts
+indirect dashboard backups.content.set backups/Content.tsx sends POST through useFiling file('/v1/backups/content')
+indirect dashboard backups.verify backups/Content.tsx sends POST through useFiling file('/v1/backups/verify')
+indirect dashboard backups.snapshots.file backups/Detail.tsx SnapshotBrowser downloads with gatewayFetch (GET, the SDK client speaks JSON only) so the owner's file arrives as a download
+indirect dashboard share.types files/api.ts FilesApi.shareTypes sends GET through get(SHARE.types)
 # A path held in a constant or variable and passed to sdk.call, fetch or a link.
 indirect dashboard machines.console MachineConsole.tsx sends POST through sdk.call with the filled route
 indirect dashboard machines.upload Machines.tsx sends POST through sdk.call with the filled route
@@ -443,13 +366,8 @@ dashboard mesh.device_keys.create g10-mesh-device-self
 cli mesh.device_keys.create g10-mesh-device-self
 
 # ---- features train: routes from lane PRs built before this check reached their base -----------------------
-group fabric-policy-screen issue=#1210 D-029 N7: the machines' signed stop and revoke snapshot is read-only and shown by `onemind fabric policy`; the switches it reflects (motion lockout, agent kill switch, Stop) have their dashboard screens. A "machines told" line on the Stop screen is the follow-up.
-dashboard fabric.policy fabric-policy-screen
 group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
 dashboard glance.get glance-small-surfaces
-group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
-dashboard integrations.list integrations-door-screens
-dashboard integrations.devices integrations-door-screens
 group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
 dashboard integrationdevices.commands integration-devices-bridge
 dashboard integrationdevices.commands_ack integration-devices-bridge
@@ -463,8 +381,6 @@ cli integrationdevices.commands_claim integration-devices-bridge
 cli integrationdevices.register integration-devices-bridge
 cli integrationdevices.remove integration-devices-bridge
 cli integrationdevices.telemetry integration-devices-bridge
-group notify-test-dashboard issue=#1475 The test-everywhere button belongs on the Notifications settings screen, which today tests one channel at a time; `onemind notify test` calls it now.
-dashboard notifications.test notify-test-dashboard
 group voice-command-cli issue=#1502 Push-to-talk needs a microphone in a person's session (the dashboard Ask bar, the phone); a terminal command has no audio to send.
 cli voice.command voice-command-cli
 group client-apps-own-routes issue=#1654 Phone and desktop client train: routes whose caller is the phone app (mobile/src/api/client.ts) or the desktop app (desktop/src-tauri/src), for that device itself. A dashboard tab is not the device, and the CLI has no device state, microphone or theme to send. Founder to confirm per row.

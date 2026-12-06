@@ -4874,6 +4874,63 @@
         "title": "BookRef",
         "type": "object"
       },
+      "BoxBundleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle": {
+            "description": "The .omb file, base64.",
+            "maxLength": 1398105,
+            "minLength": 1,
+            "title": "Bundle",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "recovery_key": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Key"
+          },
+          "root_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed with the recovery kit; this box's own root if omitted.",
+            "title": "Root Fingerprint"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "BoxBundleBody",
+        "type": "object"
+      },
       "BoxChallenge": {
         "properties": {
           "challenge_id": {
@@ -4897,6 +4954,127 @@
           "expires_at"
         ],
         "title": "BoxChallenge",
+        "type": "object"
+      },
+      "BoxExportBody": {
+        "additionalProperties": false,
+        "properties": {
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional second way to open the file.",
+            "title": "Passphrase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recovery_key": {
+            "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+            "title": "Recovery Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "recovery_key"
+        ],
+        "title": "BoxExportBody",
+        "type": "object"
+      },
+      "BoxImportBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle": {
+            "description": "The .omb file, base64.",
+            "maxLength": 1398105,
+            "minLength": 1,
+            "title": "Bundle",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recovery_key": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Key"
+          },
+          "root_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed with the recovery kit; this box's own root if omitted.",
+            "title": "Root Fingerprint"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "BoxImportBody",
         "type": "object"
       },
       "BoxPosition": {
@@ -5703,6 +5881,132 @@
           "version"
         ],
         "title": "BuiltinRecord",
+        "type": "object"
+      },
+      "BundleFile": {
+        "properties": {
+          "bundle": {
+            "description": "The sealed .omb file, base64. It opens only with the kit or the passphrase.",
+            "title": "Bundle",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "sha256",
+          "size",
+          "bundle"
+        ],
+        "title": "BundleFile",
+        "type": "object"
+      },
+      "BundleInspection": {
+        "properties": {
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "excluded": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "plan": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "source": {
+            "additionalProperties": true,
+            "title": "Source",
+            "type": "object"
+          },
+          "unknown_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Layers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle_sha256",
+          "source",
+          "layers",
+          "unknown_layers",
+          "excluded",
+          "skipped",
+          "plan"
+        ],
+        "title": "BundleInspection",
+        "type": "object"
+      },
+      "BundlePreview": {
+        "properties": {
+          "excluded": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "not_yet": {
+            "description": "Layers this box cannot export yet.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Yet",
+            "type": "array"
+          }
+        },
+        "required": [
+          "layers",
+          "excluded",
+          "not_yet"
+        ],
+        "title": "BundlePreview",
         "type": "object"
       },
       "Calculation": {
@@ -16328,6 +16632,32 @@
         "title": "KioskChange",
         "type": "object"
       },
+      "KioskScreen": {
+        "properties": {
+          "box_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBoxCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phone_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenPhonePair"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "KioskScreen",
+        "type": "object"
+      },
       "KioskState": {
         "properties": {
           "apply": {
@@ -16388,6 +16718,62 @@
           "ready"
         ],
         "title": "Kit",
+        "type": "object"
+      },
+      "KitAttachBody": {
+        "additionalProperties": false,
+        "description": "The printed owner key, typed back: 13 groups of 4 letters and the check group. Held in memory only.",
+        "properties": {
+          "check": {
+            "maxLength": 4,
+            "minLength": 4,
+            "pattern": "^[A-Za-z2-7]{4}$",
+            "title": "Check",
+            "type": "string",
+            "writeOnly": true
+          },
+          "groups": {
+            "items": {
+              "maxLength": 4,
+              "minLength": 4,
+              "pattern": "^[A-Za-z2-7]{4}$",
+              "type": "string"
+            },
+            "maxItems": 13,
+            "minItems": 13,
+            "title": "Groups",
+            "type": "array",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "groups",
+          "check"
+        ],
+        "title": "KitAttachBody",
+        "type": "object"
+      },
+      "KitAttached": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Action"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kit": {
+            "$ref": "#/components/schemas/KitState"
+          }
+        },
+        "required": [
+          "action",
+          "kit"
+        ],
+        "title": "KitAttached",
         "type": "object"
       },
       "KitConfirmBody": {
@@ -28189,6 +28575,51 @@
         "title": "ScannedLicence",
         "type": "object"
       },
+      "ScreenBoxCode": {
+        "properties": {
+          "code": {
+            "description": "the 6-digit box code (D-034); typed back where OneMind asks for it",
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Unix time when it stops working (2 minutes after it was made)",
+            "title": "Expires At",
+            "type": "integer"
+          },
+          "what": {
+            "description": "what it confirms, in plain words",
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "what",
+          "expires_at"
+        ],
+        "title": "ScreenBoxCode",
+        "type": "object"
+      },
+      "ScreenPhonePair": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "number"
+          },
+          "payload": {
+            "description": "the one-use onemind-join:v2 QR payload the phone app scans",
+            "title": "Payload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "expires_at"
+        ],
+        "title": "ScreenPhonePair",
+        "type": "object"
+      },
       "SealedInput": {
         "additionalProperties": false,
         "description": "`{\"alg\": \"X25519-AES256GCM\", \"kid\"?, \"epk\", \"ct\"}`, encrypted to GET /v1/secrets/public-key.",
@@ -29489,6 +29920,28 @@
               }
             ],
             "title": "Disk Recovery Key"
+          },
+          "owner_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key"
+          },
+          "owner_key_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key Check"
           },
           "recovery_code": {
             "title": "Recovery Code",
@@ -34113,142 +34566,6 @@
           }
         },
         "title": "Telemetry",
-        "type": "object"
-      },
-      "TerminalInfo": {
-        "properties": {
-          "available": {
-            "description": "Whether this box can open a shell now (its terminal service is there)",
-            "title": "Available",
-            "type": "boolean"
-          },
-          "cli_hint": {
-            "title": "Cli Hint",
-            "type": "string"
-          },
-          "idle_timeout_s": {
-            "title": "Idle Timeout S",
-            "type": "integer"
-          },
-          "machines_note": {
-            "title": "Machines Note",
-            "type": "string"
-          },
-          "max_session_s": {
-            "title": "Max Session S",
-            "type": "integer"
-          },
-          "max_sessions": {
-            "title": "Max Sessions",
-            "type": "integer"
-          },
-          "message": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why not, in plain words",
-            "title": "Message"
-          },
-          "open_sessions": {
-            "title": "Open Sessions",
-            "type": "integer"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "terminal_unavailable when it cannot; null otherwise",
-            "title": "Reason"
-          },
-          "targets": {
-            "items": {
-              "$ref": "#/components/schemas/TerminalTarget"
-            },
-            "title": "Targets",
-            "type": "array"
-          },
-          "user": {
-            "description": "The account the shell logs in as (the box's admin, as for SSH)",
-            "title": "User",
-            "type": "string"
-          }
-        },
-        "required": [
-          "available",
-          "reason",
-          "message",
-          "user",
-          "idle_timeout_s",
-          "max_session_s",
-          "open_sessions",
-          "max_sessions",
-          "targets",
-          "machines_note",
-          "cli_hint"
-        ],
-        "title": "TerminalInfo",
-        "type": "object"
-      },
-      "TerminalTarget": {
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "available"
-        ],
-        "title": "TerminalTarget",
-        "type": "object"
-      },
-      "TerminalTicket": {
-        "properties": {
-          "expires_at": {
-            "title": "Expires At",
-            "type": "string"
-          },
-          "idle_timeout_s": {
-            "title": "Idle Timeout S",
-            "type": "integer"
-          },
-          "path": {
-            "title": "Path",
-            "type": "string"
-          },
-          "ticket": {
-            "description": "Single use, for one minute: GET {path}?ticket=...&cols=..&rows=.. as a WebSocket",
-            "title": "Ticket",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ticket",
-          "expires_at",
-          "path",
-          "idle_timeout_s"
-        ],
-        "title": "TerminalTicket",
         "type": "object"
       },
       "TicketRequest": {
@@ -49475,6 +49792,135 @@
         ]
       }
     },
+    "/v1/backups/kit/attach": {
+      "post": {
+        "description": "Add the owner key from the printed kit to the destinations added after it was issued\n(`uncovered_destinations` in GET /v1/backups/kit), so a new destination does not need a new kit (design 25a).\n\nThe key must be this box's current kit; it is held in memory for the approval only, never stored or logged.\nFiles backup.kit.attach and approves it as the owner in the same call when this session meets the level;\notherwise (401 step_up_required) the request waits in Approvals with the key held until it ends.",
+        "operationId": "backups.kit.attach",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitAttachBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitAttached"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Attach Kit",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
     "/v1/backups/kit/confirm": {
       "post": {
         "operationId": "backups.kit.confirm",
@@ -50583,6 +51029,453 @@
         "summary": "Verify",
         "tags": [
           "backups"
+        ]
+      }
+    },
+    "/v1/box/bundle/preview": {
+      "get": {
+        "description": "What a recovery bundle export would hold now: layers, sizes and what is left out. Writes nothing.",
+        "operationId": "box.bundle.preview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundlePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/exports": {
+      "post": {
+        "description": "File an owner approval to seal a recovery bundle for download. The kit key is held in memory only.",
+        "operationId": "box.exports.request",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Request Export",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/exports/{export_id}/file": {
+      "get": {
+        "description": "Download an approved export's sealed file, once, within an hour.",
+        "operationId": "box.exports.file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9-]{1,64}$",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Export File",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/imports": {
+      "post": {
+        "description": "File a plan-bound box.import approval for the chosen sections. Nothing changes until the owner approves.",
+        "operationId": "box.imports.request",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Request Import",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/imports/inspect": {
+      "post": {
+        "description": "Open a bundle in memory, check it and show what an import would change. Writes nothing.",
+        "operationId": "box.imports.inspect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxBundleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleInspection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Inspect",
+        "tags": [
+          "box"
         ]
       }
     },
@@ -62476,6 +63369,38 @@
           }
         },
         "summary": "Set Kiosk",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/kiosk/screen": {
+      "get": {
+        "description": "What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an\nowner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone\nelse (the LAN, apps, other local accounts), so it is no oracle.",
+        "operationId": "instance.kiosk.screen",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KioskScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Kiosk Screen",
         "tags": [
           "instance"
         ]
@@ -83802,114 +84727,6 @@
           }
         },
         "summary": "System Ups",
-        "tags": [
-          "system"
-        ]
-      }
-    },
-    "/v1/terminal": {
-      "get": {
-        "description": "Whether the box can open a shell, as whom, and its timeouts (owner only).",
-        "operationId": "terminal.get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TerminalInfo"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          }
-        },
-        "security": [
-          {
-            "bearer": [
-              "system:admin"
-            ]
-          }
-        ],
-        "summary": "Terminal Get",
-        "tags": [
-          "system"
-        ]
-      }
-    },
-    "/v1/terminal/sessions": {
-      "post": {
-        "description": "A one-minute, single-use ticket for the terminal WebSocket (`GET /v1/terminal/ws`). Owner only, from a\nsigned-in browser session, after a fresh step-up (a password and authenticator code, or a passkey; 401\nstep_up_required names it). 409 when this box has no terminal service or too many sessions are open. The\nstart and end of the session are audited, never what is typed.",
-        "operationId": "terminal.sessions.create",
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TerminalTicket"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "stale_precondition, expired, conflict or policy_refused"
-          }
-        },
-        "security": [
-          {
-            "bearer": [
-              "system:admin"
-            ]
-          }
-        ],
-        "summary": "Terminal Session",
         "tags": [
           "system"
         ]

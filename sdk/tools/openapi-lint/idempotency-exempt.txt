@@ -132,6 +132,7 @@ POST /v1/integration-devices/{device_id}/telemetry  # a replay only rewrites the
 POST /v1/integration-devices/{device_id}/commands/claim  # each command is handed out exactly once; a lost answer leaves it delivered, so it ends outcome_unknown and is never sent twice
 POST /v1/integration-devices/{device_id}/commands/{action_id}/ack  # an ack finishes its command once; a repeat answers 404 and changes nothing
 POST /v1/config/diff  # read-only comparison against a consistent snapshot, with no ledger or configuration writes
+POST /v1/box/imports/inspect  # read only: opens the bundle in memory with the kit or passphrase from the body and writes nothing; a replay store must never keep the credential
 POST /v1/approval-denies  # the same never (principal and type or tier) again returns the rule already there and adds nothing
 DELETE /v1/approval-denies/{deny_id}  # removing twice: the second finds no rule, answers 404 and changes nothing
 PATCH /v1/approval-policies/{policy_id}  # the same edit again changes no field, so it makes no new revision; a stale revision answers 409
@@ -140,4 +141,3 @@ POST /v1/approval-policies/revoke-all  # a repeat finds no live rule left to rev
 POST /v1/approval-policies/{policy_id}/keep  # keeping twice sets the same review time again
 PUT /v1/permission-modes  # sets the household default to a value; the same value again changes nothing and is not audited twice
 PUT /v1/permission-modes/{principal}  # sets one principal's mode to a value; the same value again changes nothing and is not audited twice
-POST /v1/terminal/sessions  # answers with a fresh one-use shell ticket, which a replay store must never keep; a retry mints another

@@ -53,7 +53,7 @@ it('uses the screen during first run and waits for a file download and explicit 
     if (path === '/v1/auth/setup/status') return json({ state: 'unclaimed', screen: true });
     if (path === '/v1/auth/setup/options') return json(challenge);
     if (path === '/v1/auth/setup') { pending = true; return json({ access_token: 'owner-demo' }, 201); }
-    if (method === 'POST' && path === '/v1/auth/setup/kit') return json({ recovery_code: 'test-kit-code', disk_recovery_key: 'test-disk-key' });
+    if (method === 'POST' && path === '/v1/auth/setup/kit') return json({ recovery_code: 'test-kit-code', disk_recovery_key: 'test-disk-key', owner_key: 'test-owner-key', owner_key_check: 'WXYZ' });
     if (path === '/v1/auth/setup/finish') { pending = false; return new Response(null, { status: 204 }); }
   });
   const download = vi.fn();
@@ -82,6 +82,9 @@ it('uses the screen during first run and waits for a file download and explicit 
   // The optional steps can all be skipped.
   await user.click(screen.getByRole('button', { name: 'Continue to recovery kit' }));
   expect(await screen.findByText('test-disk-key')).toBeVisible();
+  // The follow-up "setup saving the recovery key into your kit": the owner key and its check group are on the same page.
+  expect(screen.getByText('test-owner-key')).toBeVisible();
+  expect(screen.getByText('WXYZ')).toBeVisible();
   const confirm = screen.getByRole('checkbox', { name: 'I saved the recovery kit somewhere safe' });
   const finish = screen.getByRole('button', { name: 'Finish' });
   expect(confirm).toBeDisabled();
@@ -97,6 +100,7 @@ it('uses the screen during first run and waits for a file download and explicit 
   }));
   expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup/kit')?.[3].get('Authorization')).toBe('Bearer owner-demo');
   expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain('test-kit-code');
+  expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain('test-owner-key');
 });
 
 it('confirms a saved encrypted recovery kit after a reboot clears the handoff', async () => {

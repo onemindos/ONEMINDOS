@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from conftest import AGENT, OWNER, action_body
 from onemind_core.ca import MESH_NETS
 from onemind_core.identity.crypto import totp_code
-from test_identity import PASSWORD, SoftAuthenticator, audit_events, csrf, setup_owner
+from test_identity import PASSWORD, SoftAuthenticator, audit_events, csrf, setup_owner, setup_owner_without_kit
 from test_identity_levels import _enable_totp, add_key, file_action, lvc, root  # noqa: F401 (pytest fixtures)
 from test_password_approvals import password_approve, verification
 from test_ssh_access import Box, ed25519
@@ -204,25 +204,29 @@ def test_settings_ai_key_and_rule_work_with_the_password(lvc):
 
 
 
-def test_the_terminal_opens_with_the_password(lvc, clock):
-    """Train alpha-4: the dashboard Terminal (#1756) asks a fresh step-up each time; under D-046 a password-only owner
-    gives it by typing the password again, and once the account has a passkey the password no longer does."""
-    lvc.app.state.terminal.ready = lambda: True
-    setup_owner(lvc)
-    clock.advance(3600)  # long after the sign-in
-    r = lvc.post("/v1/terminal/sessions", headers=csrf(lvc))
-    assert r.json()["details"][0]["step_up"]["op"] == "terminal.sessions.create", r.text
-    headers = _password_step_up(lvc, r)
-    ok = lvc.post("/v1/terminal/sessions", headers=headers)
-    assert ok.status_code == 201 and ok.json()["path"] == "/v1/terminal/ws", ok.text
-    assert lvc.post("/v1/terminal/sessions", headers=headers).status_code == 401  # the grant is single use
+def test_the_rescue_terminal_opens_with_the_password(lvc, settings):
+    """Train alpha-4 (#35, SEC-TERM-01): the Terminal is the rescue console's, which needs a fresh proof per session.
+    Under D-046 a password-only owner gives it by typing the account password again, through the console on the box;
+    once the account has a passkey the password no longer does, and the passkey is asked for again."""
+    setup_owner_without_kit(lvc)  # the password path is the subject; setup's printed kit would add a kit method
+    box = TestClient(lvc.app, client=("127.0.0.1", 40000))  # the rescue console connects from loopback
+    opts = lvc.post("/v1/auth/rescue/options", headers=OWNER)
+    assert opts.status_code == 200 and opts.json() == {"methods": ["password"], "kit": False}, opts.text
+    body = {"username": "zeus", "password": PASSWORD}
+    away = lvc.post("/v1/auth/rescue/password", headers=OWNER, json=body)
+    assert (away.status_code, away.json()["reason"]) == (403, "not_from_console"), away.text
+    assert box.post("/v1/auth/rescue/password", headers=AGENT, json=body).status_code == 403
+    wrong = box.post("/v1/auth/rescue/password", headers=OWNER, json={**body, "password": "not it"})
+    assert (wrong.status_code, wrong.json()["reason"]) == (401, "bad_credentials"), wrong.text
+    nobody = box.post("/v1/auth/rescue/password", headers=OWNER, json={**body, "username": "mallory"})
+    assert (nobody.status_code, nobody.json()["reason"]) == (401, "bad_credentials"), nobody.text
+    ok = box.post("/v1/auth/rescue/password", headers=OWNER, json=body)
+    assert ok.status_code == 200 and ok.headers["cache-control"] == "no-store", ok.text
+    assert ok.json()["credential_id"].startswith("password:") and PASSWORD not in ok.text
+    done = payloads(settings, "auth.step_up.succeeded")[-1]
+    assert done["attempted"] == "rescue session" and done["factor"] == "password" and done["policy"] == "password_bootstrap"
 
-    add_key(lvc, SoftAuthenticator(), "phone")
-    clock.advance(3600)
-    r = lvc.post("/v1/terminal/sessions", headers=csrf(lvc))
-    assert r.status_code == 401, r.text
-    step = r.json()["details"][0]["step_up"]
-    assert not step.get("password_available"), step
-    opts = lvc.post("/v1/auth/step-up/options", json={"op": step["op"], "target": step["target"], "body": step["body"],
-                                                      "method": "password"}, headers=csrf(lvc))
-    assert opts.status_code == 409 and opts.json()["reason"] == "password_step_up_refused", opts.text
+    add_key(lvc, SoftAuthenticator(), "phone")  # a stronger factor ends the policy for this account
+    again = box.post("/v1/auth/rescue/password", headers=OWNER, json=body)
+    assert (again.status_code, again.json()["reason"]) == (409, "password_step_up_refused"), again.text
+    assert lvc.post("/v1/auth/rescue/options", headers=OWNER).json()["methods"] == ["passkey"]

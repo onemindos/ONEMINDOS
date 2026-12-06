@@ -35,4 +35,12 @@ spec:
   web: {port: 8080}
   manifests: manifests/
   # automerge stays none until renovate.json lists this app (validate-apps check 9).
-  updates: {channel: stable, automerge: none}
+  updates:
+    channel: stable
+    automerge: none
+    # App pipeline (docs/learning/app-pipeline.md): the daily refresh follows X.Y.Z releases on major 1, probes
+    # /alive (the endpoint upstream's own image HEALTHCHECK calls) and keeps the vault's claim across updates.
+    track:
+      - {image: docker.io/vaultwarden/server, tags: '^(\d+)\.(\d+)\.(\d+)$', range: '^1'}
+    health: {path: /alive}
+    dataVolumes: [vaultwarden-data]

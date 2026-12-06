@@ -53,6 +53,8 @@ function mount(route: string, tip = market, packed = true) {
         return Response.json({ last_verified_restore_at: '2026-01-01T00:00:00Z' });
       case '/v1/backups/kit':
         return Response.json({ state: 'issued' });
+      case '/v1/tips/find-an-app/state':
+        return Response.json({ tip_id: 'find-an-app', state: JSON.parse(String(init?.body)).state, updated_at: '2026-12-06T12:00:00Z' });
       case '/v1/tips/find-an-app':
         return Response.json(tip);
       case '/v1/tips/check-backups':
@@ -168,4 +170,20 @@ it('shows the actual checklist in Troubleshoot', async () => {
   const guide = within(await screen.findByRole('region', { name: 'Getting started guide' }));
   expect(await guide.findByRole('link', { name: backup.title })).toHaveAttribute('href', '/tips/check-backups');
   expect(guide.getByRole('link', { name: 'Browse all Tips' })).toHaveAttribute('href', '/tips');
+});
+
+it('marks a tip done for this person only, and the button goes away once it is', async () => {
+  const { fetch, user } = mount('/tips/find-an-app');
+  await user.click(await screen.findByRole('button', { name: 'Mark as done' }));
+  const post = fetch.mock.calls.find(([url, init]) => String(url).endsWith('/v1/tips/find-an-app/state') && init?.method === 'POST')!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
+});
+
+it('marks a tip done and saves the mark through the hub', async () => {
+  const { fetch, user } = mount('/tips/find-an-app');
+  expect(await screen.findByText('Not done yet.')).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Mark as done' }));
+  const post = fetch.mock.calls.find(([u, i]) => String(u).endsWith('/v1/tips/find-an-app/state') && i?.method === 'POST')!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
+  expect(await screen.findByRole('button', { name: 'Hide this tip' })).toBeInTheDocument();
 });

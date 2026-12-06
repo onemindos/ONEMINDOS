@@ -120,6 +120,7 @@ export function Modes() {
                   <Button variant="primary" busy={change.busy} onClick={() => void save()}>{loosens(currentOf(change.row, household), change.to) ? 'Confirm with proven key' : 'Change mode'}</Button>
                 </>}
               >
+                {change.row.key !== '*' && <FreshMode principal={change.row.key} />}
                 {loosens(currentOf(change.row, household), change.to) && <p>This lets {change.row.name} do more without asking you. Your proven key (L2) confirms it; if it cannot be confirmed, nothing changes.</p>}
                 <label>Why (optional, kept in the activity log)
                   <input value={change.reason} maxLength={200} onChange={(e) => setChange({ ...change, reason: e.target.value })} />
@@ -132,6 +133,16 @@ export function Modes() {
       }}
     </Load>
   );
+}
+
+/** The mode as the box has it right now (GET /v1/permission-modes/{principal}), read when the dialog opens so a change
+ *  made meanwhile by someone else is seen before this one is confirmed. */
+function FreshMode({ principal }: { principal: string }) {
+  const sdk = usePermSdk();
+  const res = usePoll(() => read(sdk.call<PermissionMode>({ method: 'GET', path: `/v1/permission-modes/${encodeURIComponent(principal)}` })), 0);
+  if (!res.data) return res.error ? <p className="om-hint">The current mode could not be read just now.</p> : <p className="om-hint" role="status">Checking the current mode…</p>;
+  const m = res.data;
+  return <p className="om-hint" role="status">Right now: {modeLabel(m.mode)}{m.own ? '' : ' (follows the household default)'}{m.reason ? `. Reason given: ${m.reason}` : ''}.</p>;
 }
 
 function currentOf(row: Row, household?: PermissionMode): string {

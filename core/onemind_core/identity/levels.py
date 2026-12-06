@@ -88,6 +88,7 @@ TYPE_ROWS = {
     "tls.acme.set": "security.settings",
     "os.update.settings": "security.settings",
     "backup.kit.issue": "admin.high_risk",
+    "backup.kit.attach": "admin.high_risk",  # design 25a: the kit's key opens one more destination
     "users.invite": "admin.high_risk",
     "users.reinvite": "admin.high_risk",
     "legacy.contact.add": "admin.high_risk",  # D-028: adding a contact is L2, as for a recovery contact
@@ -148,9 +149,7 @@ CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.tot
 # Revealing a plaintext secret (endpoint audit 2026-12-06): an app's generated login asks for the same fresh L1 proof,
 # or a grant made for that app.
 CREDENTIALS_OP = "apps.credentials"
-# Opening a shell on the box (worklist #35, routers/terminal.py) is root-equivalent: a fresh L1 proof every time.
-TERMINAL_OP = "terminal.sessions.create"
-FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", CREDENTIALS_OP, TERMINAL_OP}) | CREDENTIAL_OPS
+FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", CREDENTIALS_OP}) | CREDENTIAL_OPS
 
 # D-045 (founder, 2026-12-06): "Password only for approvals for now" (authenticator follow-up #1735). A person
 # with neither a passkey nor an authenticator may approve by typing their password again, once per approval, at
