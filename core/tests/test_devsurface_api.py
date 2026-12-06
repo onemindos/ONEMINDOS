@@ -96,7 +96,8 @@ def test_audit_verify_ok_then_tampered(client, clock, settings):
     _request(client, clock)
     v = client.get("/v1/audit/verify", headers=OWNER).json()
     assert v["ok"] is True and v["first_bad_seq"] is None and v["records"] == v["head"]["seq"] >= 2
-    assert v["last_checkpoint"] is None
+    # H-10: the box keys its log and checks it against the signed checkpoint (audit.py, test_audit_keyed.py)
+    assert v["last_checkpoint"]["ok"] is True and v["last_checkpoint"]["seq"] <= v["head"]["seq"]
     lines = settings.audit_path.read_text().splitlines(keepends=True)
     rec = json.loads(lines[1])
     rec["event"] = "tampered"

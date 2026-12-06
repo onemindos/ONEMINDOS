@@ -3829,6 +3829,18 @@
             "title": "Hash",
             "type": "string"
           },
+          "mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "keyed MAC of the record's place in the chain (box audit key); absent on records written before the log was keyed. Part of the hashed body when present.",
+            "title": "Mac"
+          },
           "prev_hash": {
             "title": "Prev Hash",
             "type": "string"
@@ -3866,7 +3878,7 @@
         "type": "object"
       },
       "AuditVerify": {
-        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` stays null until signed checkpoints ship (H-10).",
+        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` is the signed checkpoint {seq, hash, ok} the log was checked\nagainst (H-10, audit.py), or null when the gateway has no audit key or the log is not keyed yet.",
         "properties": {
           "checked_at": {
             "title": "Checked At",
