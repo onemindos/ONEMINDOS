@@ -8,7 +8,8 @@
 //   iPhone:  APNs through the stateless OneMind relay (mobile/docs/push.md). The phone sends its raw
 //            APNs device token to the box (never Expo's push service, which would add a third-party
 //            cloud); the box asks the relay to ping it. The relay needs the founder's Apple
-//            developer account (F-4).
+//            developer account (F-4). It is NOT BUILT yet (the hub refuses apns, CORE-NOTIFY-4), so
+//            the phone does not ask for a token or register; it says why (APNS_RELAY_BUILT).
 import { Notifications, requestNotificationPermission } from '../device/notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
@@ -22,7 +23,11 @@ export type PushBlocker =
   | 'no_module' // this build has no native push module (Expo Go, tests, iOS for UnifiedPush)
   | 'no_distributor' // Android: no UnifiedPush distributor (the ntfy app) installed
   | 'no_permission' // the person turned notifications off for this app
-  | 'needs_device'; // the hub registers push per approved device, and this phone is not approved yet
+  | 'needs_device' // the hub registers push per approved device, and this phone is not approved yet
+  | 'ios_relay_missing'; // iPhone: the box has no APNs relay yet, so it cannot wake this phone
+
+/** Flip when the hub's iOS relay ships (CORE-NOTIFY-4): until then every hub answers apns with 422. */
+export const APNS_RELAY_BUILT = false;
 
 export class PushError extends Error {
   constructor(
@@ -169,6 +174,7 @@ export async function pushBlocker(t: PushTransport | undefined, o: Pick<EnableOp
   if (!o.features.has(OP.pushRegister)) return 'hub_unsupported';
   if (o.features.has(OP.deviceRequest) && !o.deviceApproved) return 'needs_device';
   if (!t) return 'no_module';
+  if (t.platform === 'apns' && !APNS_RELAY_BUILT) return 'ios_relay_missing'; // never ask iOS for a token in vain
   return t.blocker();
 }
 
@@ -293,6 +299,8 @@ export function blockerMessage(b: PushBlocker | 'failed', os: string = Platform.
       return 'Install the ntfy app (F-Droid or Google Play) and add your box\'s ntfy server in it. OneMind then uses it to wake this phone; Google is not involved.';
     case 'no_permission':
       return 'Notifications are off for OneMind. Turn them on in the system settings.';
+    case 'ios_relay_missing':
+      return 'Push while the app is closed is not available on iPhone yet, because your box has no relay to Apple\'s push service yet. The app still alerts you while it is open.';
     case 'no_module':
       return os === 'android' ? 'This build has no push module (Expo Go or a test build).' : 'This build cannot receive push.';
     default:
