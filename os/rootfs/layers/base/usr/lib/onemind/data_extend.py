@@ -2,6 +2,13 @@
 """Grow the onemind-data partition to the end of the disk, then what sits on it: the LUKS2 volume (if any) and the
 btrfs or ext4 filesystem (IMG-02, #149; plan PR 5 for LUKS2 + btrfs).
 
+Since 2026-12-06 ("Debian native first", audit item 6) this is the fallback, not the main path. A data partition that
+carries OneMind's own type GUID (x86_64-efi and its variants, cloud-proxmox: the D-020 layout) is grown by Debian's
+systemd-repart before it is opened (onemind-data-repart.service, data_repart.py) and its filesystem by systemd-growfs
+when /data is mounted; this program then does nothing at all (native()). It still grows a data partition with the
+generic Linux type (vm, vm-do, arm64-efi, the other clouds, boxes installed before D-020), because repart matches
+partitions by type only and the generic type is also the system slots' type: no repart definition could single it out.
+
 An image written to a bigger disk (a 256 GiB NVMe, a Mac VM disk someone enlarged) has the layout of
 the build disk: the data partition stops where the 32 GiB image stopped. This runs at every boot,
 after /data is mounted, and is a no-op unless there is free space behind the data partition.
@@ -21,6 +28,7 @@ too when called with --fs (the cloud grow service does).
 import json, os, re, subprocess, sys
 
 LABEL = "onemind-data"
+DATA_TYPE = "d6bbb545-ec40-5f2a-9cfe-3c397e4d8112"   # OneMind's own data type (os/assemble/assemble.py DATA_TYPE_GUID)
 MIN_FREE_SECTORS = 8192          # 4 MiB at 512 bytes; below this the "free space" is rounding
 BACKUP_GPT_SECTORS = 33          # the backup table and header at the end of a GPT disk
 
@@ -33,6 +41,12 @@ def say(msg):
             c.write(line + "\n")
     except OSError:
         pass
+
+
+def native(table, label=LABEL):
+    """True when the data partition carries OneMind's own type: systemd-repart and systemd-growfs own it, not this."""
+    parts = (table.get("partitiontable") or {}).get("partitions") or []
+    return any(p.get("name") == label and str(p.get("type", "")).lower() == DATA_TYPE for p in parts)
 
 
 def plan(table, disk_sectors, label=LABEL):
@@ -145,6 +159,10 @@ def main(argv=()):
     disk = disk_of(part)
     sectors = int(run(["blockdev", "--getsz", disk]).strip())
     table = json.loads(run(["sfdisk", "--json", disk]))
+    if native(table):
+        say("the data partition carries OneMind's own type: systemd-repart grew it before it was opened "
+            "(onemind-data-repart.service) and systemd-growfs grows the filesystem when /data is mounted; nothing to do")
+        return 0
     todo, why = plan(table, sectors)
     grew = False
     if todo is None:

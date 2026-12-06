@@ -17,6 +17,9 @@ kmod iproute2 iptables nftables procps util-linux mount e2fsprogs dosfstools
 wireguard-tools
 # sfdisk (data_extend.py) is in its own package on Debian 13, not in util-linux
 fdisk
+# systemd-repart grows the data partition before it is opened (data_repart.py, onemind-data-repart.service);
+# Debian 13 ships it in its own package (257), not in systemd. systemd-growfs (x-systemd.growfs) is in systemd.
+systemd-repart
 # backups: online copies of the gateway and k3s SQLite databases (internal/backup, IMG-BACKUP-01)
 sqlite3
 ca-certificates curl socat zstd squashfs-tools
