@@ -351,6 +351,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/setup": CREDENTIAL,
     "GET /v1/auth/setup/status": CREDENTIAL,
     "GET /v1/instance/kiosk/screen": CREDENTIAL,
+    # #1769 box-screen lock: the screen itself locks, and only a person typing a password at the box unlocks it.
+    "POST /v1/auth/screen/lock": CREDENTIAL,
+    "POST /v1/auth/screen/unlock": CREDENTIAL,
     "POST /v1/auth/setup/options": CREDENTIAL,
     "POST /v1/auth/setup/kit": CREDENTIAL,
     "POST /v1/auth/setup/finish": CREDENTIAL,
