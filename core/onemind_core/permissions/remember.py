@@ -29,8 +29,9 @@ a malicious app screen could swap a wider rule under the owner's real passkey. S
      hardware (a `software` key is refused), which signs only after a strong biometric on every use;
    - the rule is one an L1 key may make anyway (D-028: dated and read-only), and it widens nothing past
      this request: the same type and requester, every parameter pinned to this request's value. The
-     phone key stays L1 until its attestation is verified (design PR 18b), so a write rule, a forever
-     rule or an open parameter still needs the proven key (L2), as on the dashboard.
+     phone key stays L1 until its attestation is verified (design PR 18b), so a write rule or a forever
+     rule still needs the proven key (L2). An open parameter does not raise the level: required_level
+     looks only at risk and forever, so an L1 key can make a dated read-only rule with open keys (D-028).
 6. Refused for: tainted or exposed requests, physical actions, anything above write (T2 to T4), every
    hard-floor item, a type no rule may cover, the owner's own requests, and before the owner has a
    passkey (F-8). The design allows remember for an exposed agent's read-only (T0) requests; the floor

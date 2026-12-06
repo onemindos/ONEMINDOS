@@ -14,6 +14,7 @@ import {
   enrolMessage,
   forget,
   levelLabel,
+  levelNote,
   loadRecord,
   makeSigner,
   type ApprovalKeyRecord,
@@ -99,6 +100,7 @@ export function ApprovalKeySection({
         <>
           <Row label="Kept in" value={WHERE[rec.securityLevel]} />
           <Row label="Box recorded" value={levelLabel(rec.level)} />
+          {levelNote(rec.level) ? <P muted small>{levelNote(rec.level)}</P> : null}
           {rec.attestationRefused ? (
             <P muted small>{`Not proven: ${attestationRefusalText(rec.attestationRefused)}.`}</P>
           ) : null}
