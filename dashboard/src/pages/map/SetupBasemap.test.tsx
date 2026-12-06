@@ -5,7 +5,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ flyTo: vi.fn(), jumpTo: vi.fn(), markers: [] as Array<{ lngLat?: number[]; removed: boolean }> }));
+const m = vi.hoisted(() => ({ flyTo: vi.fn(), jumpTo: vi.fn(), markers: [] as Array<{ lngLat?: number[]; removed: boolean; el?: HTMLElement }> }));
 vi.mock('maplibre-gl', () => {
   class Map {
     handlers: Record<string, () => void> = {};
@@ -17,8 +17,8 @@ vi.mock('maplibre-gl', () => {
     remove() {}
   }
   class Marker {
-    rec: { lngLat?: number[]; removed: boolean } = { removed: false };
-    constructor() { m.markers.push(this.rec); }
+    rec: { lngLat?: number[]; removed: boolean; el?: HTMLElement } = { removed: false };
+    constructor(o?: { element?: HTMLElement }) { this.rec.el = o?.element; m.markers.push(this.rec); }
     setLngLat(l: number[]) { this.rec.lngLat = l; return this; }
     addTo() { return this; }
     remove() { this.rec.removed = true; }
@@ -74,4 +74,26 @@ it('prefers a world overview pack, otherwise the first installed one, otherwise 
   expect(pickPack([pack('a', 'Rivera'), pack('b', 'World overview')])?.id).toBe('b');
   expect(pickPack([pack('a', 'Rivera')])?.id).toBe('a');
   expect(pickPack([])).toBeUndefined();
+});
+
+it('draws the built-in world when the owner has no world pack of their own, and the owner\'s world when they do', () => {
+  const builtin = { ...pack('world-overview', 'World overview (zoom 0-6)'), source: 'builtin' };
+  expect(pickPack([pack('a', 'Rivera'), builtin])?.id).toBe('world-overview');
+  expect(pickPack([pack('mine', 'My world'), pack('a', 'Rivera'), builtin])?.id).toBe('mine');
+});
+
+it('pins the phone where it shared its position, with its label in words, and at the box otherwise', async () => {
+  listed.packs = [{ ...pack('world-overview', 'World overview (zoom 0-6)'), source: 'builtin' }];
+  m.markers.length = 0;
+  const onStatus = vi.fn();
+  const box = { id: 'box', kind: 'box' as const, label: 'hill-hub' };
+  const view = { sdk, reduced: true, onStatus, fallback: <p>Loading</p>, location: { lat: 51.5, lon: -0.12 } };
+  const { rerender } = render(<SetupBasemapHost {...view} pins={[box, { id: 'phone', kind: 'phone', label: 'Your phone (shown at the box: it has not shared its position)' }]} />);
+  await waitFor(() => expect(m.markers.some((k) => k.el?.dataset.pin === 'phone' && !k.removed)).toBe(true));
+  const atBox = m.markers.find((k) => k.el?.dataset.pin === 'phone' && !k.removed)!;
+  expect(atBox.lngLat).toEqual([-0.12, 51.5]);
+  expect(atBox.el!.textContent).toBe('Your phone (shown at the box: it has not shared its position)');
+  rerender(<SetupBasemapHost {...view} pins={[box, { id: 'phone', kind: 'phone', label: 'Your phone, where it said it is', at: { lat: 51.52, lon: -0.1 } }]} />);
+  await waitFor(() => expect(m.markers.find((k) => k.el?.dataset.pin === 'phone' && !k.removed)?.lngLat).toEqual([-0.1, 51.52]));
+  expect(m.markers.find((k) => k.el?.dataset.pin === 'box' && !k.removed)?.lngLat).toEqual([-0.12, 51.5]);
 });

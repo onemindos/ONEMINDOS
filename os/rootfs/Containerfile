@@ -108,6 +108,17 @@ FROM onemind-buildbase AS machines-fetch
 COPY --chmod=755 os/rootfs/fetch-machines.sh /usr/local/sbin/fetch-machines
 RUN fetch-machines /opt/machines
 
+# Built-in world map (zoom 0-6) and offline place index (os/rootfs/fetch-basemap.sh, versions.lock.yaml builtin_map):
+# the map is never blank and the onboarding finds a town with no network. Same bytes for every arch; sha256-checked.
+FROM onemind-buildbase AS basemap-fetch
+ARG BUILDARCH
+RUN apt-get update && apt-get install -y python3 unzip && rm -rf /var/lib/apt/lists/*
+RUN fetch-onemind go "$BUILDARCH" /opt/go
+COPY --chmod=755 os/rootfs/fetch-basemap.sh os/rootfs/build-gazetteer.py /usr/local/lib/onemind-basemap/
+RUN GO=/opt/go/bin/go GOTOOLCHAIN=local GOCACHE=/tmp/go-build GOPATH=/tmp/gopath \
+    /usr/local/lib/onemind-basemap/fetch-basemap.sh /opt/maps \
+ && test -s /opt/maps/world-overview/archive.pmtiles && test -s /opt/maps/places/cities.sqlite
+
 FROM onemind-buildbase AS onemind-go
 ARG BUILDARCH
 ARG TARGETARCH
@@ -307,6 +318,7 @@ COPY apps/ /usr/lib/onemind/apps/
 COPY os/rootfs/layers/onemind/ /
 COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
+COPY --from=basemap-fetch /opt/maps/ /usr/lib/onemind/maps/
 COPY os/boards/${BOARD}/rootfs/ /
 COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
 COPY os/recovery/onemind-data-check-order /tmp/onemind/

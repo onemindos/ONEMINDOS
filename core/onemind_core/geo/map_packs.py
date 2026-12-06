@@ -72,6 +72,11 @@ class MapSettings:
     share_packs: bool = False
     peers: tuple[str, ...] = ()
     peer_token_file: Path | None = None
+    # Built-in packs in the read-only image (os/rootfs/fetch-basemap.sh): the zoom 0-6 world overview, so the map is
+    # never blank. Listed after the owner's own packs, which win; never added, removed or exported.
+    builtin_dir: Path | None = Path("/usr/lib/onemind/maps")
+    # The read-only offline place index (towns and cities, GeoNames) the onboarding and the Map search: geo/places.py.
+    places_index: Path | None = Path("/usr/lib/onemind/maps/places/cities.sqlite")
 
 
 class Record(BaseModel):
@@ -122,7 +127,8 @@ class InstalledPack(Record):
     sha256: Digest
     installed_at: AwareDatetime
     # Where the archive came from: the signed region catalogue, or a file the owner put on the box.
-    source: Literal["catalogue", "import"] = "catalogue"
+    # "builtin": shipped read-only in the OS image, the same on every box.
+    source: Literal["catalogue", "import", "builtin"] = "catalogue"
     # Only set on packs cut on this box: "extracted" (cut from a source the box did not hash-check) or
     # "extracted-verified" (cut from a local planet whose SHA-256 matched the signed catalogue).
     # "peer" / "peer-verified": copied from a joined box (the second also matched the signed catalogue).
@@ -447,13 +453,29 @@ class MapPacks:
             return None
         return None
 
+    def _builtin(self) -> list[InstalledPack]:
+        """The packs the image ships. A folder only counts when its record says it is built in."""
+        root = self.settings.builtin_dir
+        try:
+            if root is None or root.is_symlink() or not root.is_dir():
+                return []
+            folders = sorted(root.iterdir())
+        except OSError:
+            return []
+        return [pack for folder in folders if not folder.name.startswith(".") and re.fullmatch(PACK_ID_PATTERN, folder.name)
+                if (pack := self._installed(folder)) is not None and pack.source == "builtin"]
+
+    def _with_builtin(self, owned: list[InstalledPack]) -> list[InstalledPack]:
+        have = {pack.id for pack in owned}
+        return owned + [pack for pack in self._builtin() if pack.id not in have]
+
     def _sharing(self) -> dict:
         # Only said when on, so a box that does not share lists exactly what it always did.
         return {"sharing": True} if self.settings.share_packs else {}
 
     def list(self, region_id: str | None = None) -> Packs:
         if self.settings.packs_dir is None and region_id is None:
-            return Packs(packs=[], free_bytes=None, **self._sharing())
+            return Packs(packs=self._builtin(), free_bytes=None, **self._sharing())
         root = self._root()
         preview = {"available_region": self._region(region_id)} if region_id is not None else {}
         try:
@@ -462,18 +484,34 @@ class MapPacks:
         except OSError:
             raise ApiError(503, "unavailable", "The map packs volume could not be read",
                            reason="map_storage_unavailable") from None
-        return Packs(packs=packs, free_bytes=self._usage(root).free, **self._sharing(), **preview)
+        return Packs(packs=self._with_builtin(packs), free_bytes=self._usage(root).free, **self._sharing(), **preview)
 
     @contextmanager
     def open_archive(self, pack_id: str) -> Iterator[tuple[int, os.stat_result, str]]:
-        """Pin the installed archive for the duration of a download or range read."""
+        """Pin the installed archive for the duration of a download or range read: the owner's pack, else a built-in one."""
+        if not re.fullmatch(PACK_ID_PATTERN, pack_id):
+            raise ApiError(404, "not_found", "Map pack not found")
+        try:
+            opened = self._open_in(self.settings.packs_dir, pack_id)
+        except ApiError:
+            builtin = self.settings.builtin_dir
+            if builtin is None or pack_id not in {pack.id for pack in self._builtin()}:
+                raise
+            opened = self._open_in(builtin, pack_id)
+        fd, st, digest = opened
+        try:
+            yield fd, st, digest
+        finally:
+            os.close(fd)
+
+    def _open_in(self, root: Path | None, pack_id: str) -> tuple[int, os.stat_result, str]:
         missing = ApiError(404, "not_found", "Map pack not found")
-        if self.settings.packs_dir is None or not re.fullmatch(PACK_ID_PATTERN, pack_id):
+        if root is None:
             raise missing
         unavailable = ApiError(503, "unavailable", "The map packs volume could not be read",
                                reason="map_storage_unavailable")
         try:
-            root_fd = os.open(self.settings.packs_dir, paths.O_DIR)
+            root_fd = os.open(root, paths.O_DIR)
         except OSError:
             raise unavailable from None
         try:
@@ -499,12 +537,10 @@ class MapPacks:
             raise unavailable from None
         finally:
             os.close(root_fd)
-        try:
-            if st.st_size != pack.bytes:
-                raise missing
-            yield fd, st, pack.sha256
-        finally:
+        if st.st_size != pack.bytes:
             os.close(fd)
+            raise missing
+        return fd, st, pack.sha256
 
     def _add_plan(self, region_id: str) -> tuple[Path, Region]:
         root = self._root()

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Where the owner's place is, worked out on this device only. The box has no address index
-// (apps/offline-maps/README.md: "No search box (geocoding)"), so a street address cannot be turned
-// into a position offline. What can be: coordinates typed in any common form, or a link copied from
-// a map app (the numbers are read out of the text; the link is never opened). Nothing here makes a
-// network request, so nobody outside the box learns the address.
+// Where the owner's place is, worked out on this device only: coordinates typed in any common form, or a
+// link copied from a map app (the numbers are read out of the text; the link is never opened). Nothing here
+// makes a network request, so nobody outside the box learns the address. A town or city name is looked up
+// on the box itself (GET /v1/map/places, the GeoNames index in the image) at city-centre precision; the box
+// has no street index yet, so a street address alone cannot be placed more exactly.
 
 export interface PlaceLocation {
   lat: number;
   lon: number;
   /** How the owner gave it, shown on the map so the position is never mistaken for a lookup. */
-  source: 'typed' | 'link' | 'device';
+  source: 'typed' | 'link' | 'device' | 'place';
+  /** For source "place": the town or city it was found as ("Springfield, Illinois, US"), city-centre precision. */
+  label?: string;
 }
 
 /** Local grids need a usable east-west direction; past 85° a 100 m step east spans whole degrees. */
