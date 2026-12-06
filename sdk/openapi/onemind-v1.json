@@ -12067,6 +12067,7 @@
               "map.pack.tak_export",
               "mesh.device.add",
               "mesh.reach.set",
+              "mesh.settings.set",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -67110,8 +67111,28 @@
     },
     "/v1/mesh/settings": {
       "put": {
-        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL. It applies at once.\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.\nTurning it off stops minting keys and fails joins still waiting for their mesh check; it does not\nstop the coordinator or disconnect machines and phones that already joined.",
+        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL.\n\nTurning it off applies at once (200, the settings): it stops minting keys and fails joins still\nwaiting for their mesh check; it does not stop the coordinator or disconnect machines and phones\nthat already joined. Any change that adds reach (turning it on, a provider, a control URL) files\nthe action mesh.settings.set (202), which an owner approves with step-up like mesh.reach.set; the\nchange applies when it is approved. The same values again change nothing (200).\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.",
         "operationId": "mesh.settings_update",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -67130,6 +67151,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "mesh.settings.set filed; an owner approves it"
           },
           "401": {
             "content": {
