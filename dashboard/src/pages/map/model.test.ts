@@ -103,6 +103,23 @@ describe('mapItems', () => {
     expect(byKey('camera:far-away').coordinate).toEqual([11, 46]);
   });
 
+  it('draws a surveyed asset position (PUT /v1/assets/{id}/position, core geo/positions.py) on its site', () => {
+    // The exact shape the gateway writes into the asset-state bucket: a pose in the site's frame plus lat/lon.
+    const p = at(12, 7);
+    const placed = mapItems({ now: NOW, nodes: [], nodeStatus: status, machines: [], site: SITE, assets: new Map([
+      value('device', 'Cart_1', 'state', {
+        time: ago(3), quality: 'unknown', source: { kind: 'gateway', id: 'geo' },
+        value: { age_s: 3, source: 'survey', area_id: null, floor_id: 'ground' },
+        pose: { frame: 'home', x: 12, y: 7, z: 0 },
+        position: { lat: p.lat, lon: p.lon, heading_deg: 45, accuracy_m: 0.5 },
+      } as AssetValue['datapoint']),
+    ]) });
+    const cart = placed.find((i) => i.key === 'device:Cart_1')!;
+    expect(cart.place).toEqual({ x: 12, y: 7, frame: 'home' });
+    expect(cart.coordinate).toEqual([expect.closeTo(p.lon, 6), expect.closeTo(p.lat, 6)]);
+    expect(cart.unplaced).toBeUndefined();
+  });
+
   it('places only explicitly shared Find locations on the surveyed map', () => {
     const fix = at(10, 5);
     const devices = [
