@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1780
 branch: alpha/revive-sync
 ---
 Two stranded features land. Asset positions on OneMap: an owner places a camera, device, machine or sensor on a surveyed site (PUT /v1/assets/id/position, or onemind map position set), the box works out where that is on the earth from the site's anchors, keeps the newest position and its age (GET .../position, onemind map position get), and puts it into the asset feed the Map draws from, so it appears on the Map live. OneMind Sync (D-033) with Reminders as the first synced type: each person's devices push changes with their own idempotency keys and read a change feed with a cursor (/v1/sync/reminders/push and /changes); a stale edit is kept as a conflict copy and never overwrites, every item id is a UUID made on the device and names the hub it was made on (D-037), a cursor from before a restore answers 410 so the device starts again, and only a person syncs their own items (agents are refused). New onemind reminders list, add, done, undone and remove commands use it. Supersedes branch feat/geo-position-stream and the box half of spike PR 1299; the approval reconfirm route was already replaced on main by POST /v1/approval-policies/id/confirm.
