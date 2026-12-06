@@ -13,14 +13,15 @@ afterEach(() => { vi.unstubAllGlobals(); state.mock = false; });
 const moment = { id: 'mom_1', app: 'calendar', kind: 'soon', ref: { kind: 'record', id: 'r1' }, title: 'Dentist', line: 'In 20 minutes', place: 'Town',
   class: 'timely', actions: [{ label: 'Open calendar', href: '/apps/calendar' }], created_at: '2026-12-03T10:00:00Z', expires_at: '2026-12-03T11:00:00Z', why: 'It starts within the hour.' };
 
-function gateway(list: unknown[], settings = { muted: ['mail'], push_limit: 3, pushes_used: 1, push_window_resets_at: null }) {
+function gateway(list: unknown[], settings = { muted: ['mail'], push_limit: 3, pushes_used: 1, push_window_resets_at: null },
+  availability: { available: boolean; reason: string | null } = { available: true, reason: null }) {
   const calls: { m: string; p: string; body?: unknown }[] = [];
   let cur = { ...settings };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const p = new URL(url).pathname;
     const m = init?.method ?? 'GET';
     calls.push({ m, p, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (p === '/v1/me/moments') return Response.json({ mode: 'calm', moments: list, held: 2, more: 0 });
+    if (p === '/v1/me/moments') return Response.json({ mode: 'calm', moments: list, held: 2, more: 0, ...availability });
     if (p === '/v1/me/moments/settings' && m === 'PUT') { cur = { ...cur, ...JSON.parse(String(init?.body)) }; return Response.json(cur); }
     if (p === '/v1/me/moments/settings') return Response.json(cur);
     if (p === '/v1/me/moments/mom_1/dismiss') return Response.json(cur);
@@ -55,6 +56,15 @@ it('dismisses by scope and edits the push limit and the muted list', async () =>
   expect(calls.filter((c) => c.m === 'PUT').at(-1)?.body).toEqual({ muted: ['mail'], push_limit: 1 });
   await user.click(within(settings).getByRole('button', { name: 'Stop muting mail' }));
   expect(calls.filter((c) => c.m === 'PUT').at(-1)?.body).toEqual({ muted: [], push_limit: 1 });
+});
+
+it('says why the rail is empty when nothing on the box offers moments (alpha truth batch)', async () => {
+  const reason = 'Moments are not available on this box yet, because no app on this box offers moments yet; the rail stays empty until one does.';
+  gateway([], undefined, { available: false, reason });
+  render(<MemoryRouter><HomeMoments /></MemoryRouter>);
+  expect(await screen.findByText(reason)).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing needs you right now/)).toBeNull(); // not a calm box: nothing could ever arrive
+  expect(screen.queryByRole('button', { name: 'Moment settings' })).toBeNull();
 });
 
 it('draws nothing in demo mode instead of inventing moments', () => {

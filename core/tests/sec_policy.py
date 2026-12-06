@@ -1679,6 +1679,8 @@ POLICY |= {
                                              f"{_AB}: owner or agent files agentbrowser.site.allow (an app's agent may not ask for hermes); only an owner's approval adds it"),
     ("DELETE", "/v1/agent-browser/sites/{site_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/agent-browser/sites/abs_missing"),
                                                          f"{_AB}: only the owner takes a site away; the one probed does not exist"),
+    ("GET", "/v1/agent-browser"): Row(AB_USERS, w.p_static("/v1/agent-browser"),
+                                      "agent browser status: the same callers as the session list (owner, agent)"),
     ("GET", "/v1/agent-browser/sessions"): Row(AB_USERS, w.p_static("/v1/agent-browser/sessions"),
                                                f"{_AB}: owner sees all sessions, an agent its own"),
     ("POST", "/v1/agent-browser/sessions"): Row(grid(409, 403, 403, 403, 409), w.p_missing("/v1/agent-browser/sessions", json={}),

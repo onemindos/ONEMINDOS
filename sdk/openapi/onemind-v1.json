@@ -1089,6 +1089,32 @@
         "title": "AgentBrowserSite",
         "type": "object"
       },
+      "AgentBrowserStatus": {
+        "properties": {
+          "available": {
+            "description": "This box can run agent browser sessions",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot (available false), in plain words",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "AgentBrowserStatus",
+        "type": "object"
+      },
       "AgentBrowserVisit": {
         "properties": {
           "decision": {
@@ -10433,6 +10459,10 @@
             "title": "Message",
             "type": "string"
           },
+          "model_choice": {
+            "$ref": "#/components/schemas/ModelChoice",
+            "description": "Whether choosing a model here changes what transcribes (not yet)"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/DictationModel"
@@ -10456,7 +10486,8 @@
           "engine_configured",
           "active_model",
           "kit",
-          "models"
+          "models",
+          "model_choice"
         ],
         "title": "DictationStatus",
         "type": "object"
@@ -18375,6 +18406,30 @@
         "title": "Mode",
         "type": "object"
       },
+      "ModelChoice": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ModelChoice",
+        "type": "object"
+      },
       "Moment": {
         "properties": {
           "actions": {
@@ -18515,6 +18570,11 @@
       },
       "MomentList": {
         "properties": {
+          "available": {
+            "description": "Something on this box offers moments; false means the rail stays empty",
+            "title": "Available",
+            "type": "boolean"
+          },
           "held": {
             "description": "Moments the mode holds back for now",
             "title": "Held",
@@ -18544,13 +18604,26 @@
             "description": "Moments beyond the five shown",
             "title": "More",
             "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the rail is not available (available false)",
+            "title": "Reason"
           }
         },
         "required": [
           "mode",
           "moments",
           "held",
-          "more"
+          "more",
+          "available"
         ],
         "title": "MomentList",
         "type": "object"
@@ -36717,6 +36790,55 @@
         "summary": "Deny Action",
         "tags": [
           "actions"
+        ]
+      }
+    },
+    "/v1/agent-browser": {
+      "get": {
+        "description": "Whether this box can run the agent browser at all, read from the same switch that refuses a session\n(agent_browser_off), so a screen can say so before anyone files a site request (alpha truth batch).",
+        "operationId": "agentbrowser.status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrowserStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:read"
+            ]
+          }
+        ],
+        "summary": "Status",
+        "tags": [
+          "agent-browser"
         ]
       }
     },

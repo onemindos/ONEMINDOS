@@ -669,6 +669,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/agent-browser/sites": DOOR,
     "POST /v1/agent-browser/sites": DOOR,
     "DELETE /v1/agent-browser/sites/{site_id}": OVERSIGHT,
+    "GET /v1/agent-browser": DOOR,
     "GET /v1/agent-browser/sessions": DOOR,
     "POST /v1/agent-browser/sessions": DOOR,
     "DELETE /v1/agent-browser/sessions/{session_id}": DOOR,

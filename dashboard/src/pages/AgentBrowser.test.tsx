@@ -13,12 +13,13 @@ function mount(token: string) {
   return render(<MemoryRouter initialEntries={['/settings/agents']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
 }
 const json = (body: unknown, code = 200) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } });
-function gateway(sites: unknown[] = [{ id: 'site1', agent: 'ops-agent', entry: '*.example.org', plan_sha256: 'x', action_id: 'a1', approved_by: 'owner', created_at: '2026-11-26T12:00:00Z' }]) {
+function gateway(sites: unknown[] = [{ id: 'site1', agent: 'ops-agent', entry: '*.example.org', plan_sha256: 'x', action_id: 'a1', approved_by: 'owner', created_at: '2026-11-26T12:00:00Z' }], status: unknown = { available: true, reason: null }) {
   const sessions: unknown[] = [{ id: 'sess1', agent: 'ops-agent', state: 'running', pages: 2, max_pages: 20, pages_left: 18, created_at: '2026-11-26T12:00:00Z', expires_at: '2026-11-26T13:00:00Z', ended_reason: null }];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
     if (path === '/v1/agents/kill-switch') return json({ on: false, changed_by: null, changed_at: null, reason: null });
+    if (path === '/v1/agent-browser' && method === 'GET') return json(status);
     if (path === '/v1/agent-browser/sites' && method === 'GET') return json(sites);
     if (path === '/v1/agent-browser/sites' && method === 'POST') return json({ id: 'act-77', state: 'awaiting_approval' }, 201);
     if (path === '/v1/agent-browser/sites/site1' && method === 'DELETE') { sites.length = 0; return json({ removed: true, id: 'site1' }); }
@@ -100,4 +101,15 @@ it.each(['adult-demo', 'child-demo', 'guest-demo'])('does not show the card or r
   await new Promise((r) => setTimeout(r, 50));
   expect(screen.queryByRole('article', { name: 'Agent browser' })).not.toBeInTheDocument();
   expect(fetch.mock.calls.some(([u]) => String(u).includes('/v1/agent-browser/'))).toBe(false);
+});
+
+it('says the agent browser is not available on this box and offers no request or sessions (alpha truth batch)', async () => {
+  const reason = 'The agent browser is not available on this box yet, because the locked-down browser it runs in is not part of OneMind yet.';
+  const fetch = gateway([], { available: false, reason });
+  mount('owner-demo');
+  const card = await screen.findByRole('article', { name: 'Agent browser' });
+  expect(await within(card).findByText(reason)).toBeInTheDocument();
+  expect(within(card).queryByRole('form', { name: 'Ask to allow a site' })).toBeNull();
+  expect(within(card).queryByText('Browsing sessions')).toBeNull();
+  expect(calls(fetch, 'POST')).toHaveLength(0);
 });

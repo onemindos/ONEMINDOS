@@ -39,10 +39,15 @@ TAGS = ["agent-browser"]
 # A retried request with the same key gets the same answer: the same action, session or visit result.
 IdemHeader = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 
-register_route_scope("GET,HEAD", r"/v1/agent-browser/(sites|sessions)", ("actions:read",))
+register_route_scope("GET,HEAD", r"/v1/agent-browser(/sites|/sessions)?", ("actions:read",))
 register_route_scope("POST", r"/v1/agent-browser/(sites|sessions)", ("actions:request",))
 register_route_scope("POST,DELETE", r"/v1/agent-browser/sessions/[^/]+(/visit)?", ("actions:request",))
 register_route_scope("DELETE", r"/v1/agent-browser/sites/[^/]+", ("*",))
+
+
+class AgentBrowserStatus(BaseModel):
+    available: bool = Field(description="This box can run agent browser sessions")
+    reason: str | None = Field(default=None, description="Why it cannot (available false), in plain words")
 
 
 class AgentBrowserSite(BaseModel):
@@ -144,6 +149,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     gw.on_startup(startup)
     gw.on_shutdown(shutdown)
+
+    @app.get("/v1/agent-browser", operation_id="agentbrowser.status", tags=TAGS, response_model=AgentBrowserStatus,
+             responses=error_responses(401, 403), openapi_extra={"security": [{"bearer": ["actions:read"]}]})
+    def status(p: Principal = Depends(principal)):
+        """Whether this box can run the agent browser at all, read from the same switch that refuses a session
+        (agent_browser_off), so a screen can say so before anyone files a site request (alpha truth batch)."""
+        svc.caller(p, "read the agent browser status")
+        if svc.cfg.enabled:
+            return AgentBrowserStatus(available=True)
+        return AgentBrowserStatus(available=False, reason=(
+            "The agent browser is not available on this box yet, because the locked-down browser it runs in is "
+            "not part of OneMind yet."))
 
     @app.get("/v1/agent-browser/sites", operation_id="agentbrowser.sites.list", tags=TAGS,
              responses={200: {"model": list[AgentBrowserSite]}, **error_responses(401, 403)})

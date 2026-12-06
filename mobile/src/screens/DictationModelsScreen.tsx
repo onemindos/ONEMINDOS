@@ -41,14 +41,15 @@ export function DictationModelsScreen() {
     {problem ? <P>{problem}</P> : null}
     {status ? <>
       <H2>Models</H2>
-      <Card>
+      {/* The box says whether choosing changes anything (model_choice); until it does, offer no choice that fails. */}
+      {status.model_choice?.available !== true ? <Card><P>{status.model_choice?.reason ?? 'Choosing a speech model is not available on this box yet.'}</P></Card> : <Card>
         {status.models.map(m => <Row key={m.id} label={m.label}
           value={`${size(m.size_mb)} · ${m.active ? 'in use' : m.installed ? 'installed' : 'not installed'}`} />)}
         {owner ? status.models.filter(m => m.installed && !m.active).map(m =>
           <Button key={m.id} label={`Use ${m.label}`} variant="secondary" onPress={() => void choose(m.id)} />) : null}
         {status.models.some(m => !m.installed)
           ? <P muted small>Models come in the {status.kit} from Market. Install it on your box, then choose a model here.</P> : null}
-      </Card>
+      </Card>}
       <H2>History</H2>
       <Card>
         {history.length === 0 ? <P>Nothing dictated yet. Each dictation is kept on your box in Notes.</P>
