@@ -31,7 +31,7 @@ export interface FeaturesStepProps {
   alreadyPaired?: boolean;
   /** Reach from anywhere as the box reports it (undefined while unknown). */
   reach?: ReachStatus;
-  /** For tests: how often to ask the box, in ms. */
+  /** How often to ask the box during the first minute, in ms; it slows down after that. */
   pollMs?: number;
   /** For tests: the clock used to expire the pairing code. */
   now?: () => number;
@@ -45,7 +45,7 @@ const THEMES: Array<{ id: ThemeChoice; label: string }> = [
   { id: 'dark', label: 'Dark' },
 ];
 
-export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPhone, onCheckPhone, onPaired, alreadyPaired = false, reach, pollMs = 3000, onTheme, onBrief, now = Date.now }: FeaturesStepProps) {
+export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPhone, onCheckPhone, onPaired, alreadyPaired = false, reach, pollMs = 1000, onTheme, onBrief, now = Date.now }: FeaturesStepProps) {
   const [paired, setPaired] = useState(alreadyPaired);
   const [phone, setPhone] = useState<Phone>({ kind: 'idle' });
   const live = useRef(true);
@@ -73,22 +73,50 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
   // window where the timer asked the box again and a second "yes" reported the same phone twice.
   const shown = phone.kind === 'shown' && !expired && !paired ? phone.pairing : undefined;
   const reported = useRef(alreadyPaired);
+  // Fast at first (the person is holding the phone up), then slower, so a view left open does not ask the box
+  // every second for hours. It stops for good when the code expires, and sleeps while the tab is hidden.
+  const [, recheck] = useState(0);
+  const nowRef = useRef(now);
+  nowRef.current = now;
+  const checkRef = useRef(onCheckPhone);
+  checkRef.current = onCheckPhone;
+  const pairedRef = useRef(onPaired);
+  pairedRef.current = onPaired;
+  const hasCheck = !!onCheckPhone;
   useEffect(() => {
-    if (!shown || !onCheckPhone || reported.current) return;
+    if (!shown || !hasCheck || reported.current) return;
+    const started = nowRef.current();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
-    const timer = setInterval(() => {
-      if (busy || reported.current) return;
+    let stopped = false;
+    const delay = () => {
+      const waited = nowRef.current() - started;
+      return waited < 60_000 ? pollMs : waited < 300_000 ? pollMs * 5 : pollMs * 15;
+    };
+    const schedule = () => {
+      if (stopped || busy || reported.current || document.hidden) return;
+      timer = setTimeout(tick, delay());
+    };
+    const tick = () => {
+      timer = undefined;
+      if (stopped || busy || reported.current) return;
+      if (secondsLeft(shown.expiresAt, nowRef.current()) === 0) { stopped = true; recheck((x) => x + 1); return; }
       busy = true;
-      onCheckPhone(shown).then((yes) => {
+      checkRef.current?.(shown).then((yes) => {
         if (!yes || reported.current || !live.current) return;
         reported.current = true;
-        clearInterval(timer);
+        stopped = true;
         setPaired(true);
-        onPaired?.();
-      }, () => undefined).finally(() => { busy = false; });
-    }, pollMs);
-    return () => clearInterval(timer);
-  }, [shown, onCheckPhone, onPaired, pollMs]);
+        pairedRef.current?.();
+      }, () => undefined).finally(() => { busy = false; schedule(); });
+    };
+    const onVisibility = () => {
+      if (document.hidden) { if (timer) clearTimeout(timer); timer = undefined; } else if (!timer && !busy) tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    schedule();
+    return () => { stopped = true; if (timer) clearTimeout(timer); document.removeEventListener('visibilitychange', onVisibility); };
+  }, [shown, hasCheck, pollMs]);
 
   return (
     <div className="oms-features">
