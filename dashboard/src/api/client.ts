@@ -29,7 +29,7 @@ import {
   type Action,
   type ActionRequest,
   type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
-  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
+  type AppDependencies, type AppHostPorts, type CommunitySource, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
   type ApiErrorBody,
   type CatalogApp,
   type Instance,
@@ -124,7 +124,6 @@ export interface OneMindApi extends WiringApi {
   sources?(): Promise<CommunitySource[]>;
   /** Files a `source.add` request; it waits in Approvals until the owner approves it. */
   requestSourceAdd?(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }): Promise<Action>;
-  convertCompose?(body: { app_id: string; name?: string; compose: string }): Promise<ComposeResult>;
   /** Market 2.0 task 7 (owner only): pins images, checks and scans a Compose file; installs nothing. */
   planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
   /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
@@ -561,11 +560,6 @@ export class HttpApi implements OneMindApi {
   async kits() {
     const raw = await this.sdkCall<Kit[]>('GET', '/v1/kits', undefined, true);
     if (!Array.isArray(raw) || raw.some((k) => !k || typeof k.id !== 'string' || typeof k.name !== 'string' || !Array.isArray(k.apps) || k.apps.some((m) => !m || typeof m.id !== 'string' || typeof m.status !== 'string'))) throw new ApiError(200, 'unknown', 'Invalid gateway kits');
-    return raw;
-  }
-  async convertCompose(body: { app_id: string; name?: string; compose: string }) {
-    const raw = await this.sdkCall<ComposeResult>('POST', '/v1/deploy/compose', body);
-    if (typeof raw.ok !== 'boolean' || !raw.files || typeof raw.files !== 'object' || !Array.isArray(raw.refusals) || !Array.isArray(raw.warnings) || Object.values(raw.files).some((v) => typeof v !== 'string')) throw new ApiError(200, 'unknown', 'Invalid gateway Compose result');
     return raw;
   }
   // ---- app secrets (§12.1 sealed input, §12.18). The SDK types these bodies as unknown, so each is checked here.

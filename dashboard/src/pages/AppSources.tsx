@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Market tabs for contract §12.22 (#57): community sources pinned at a commit, and Compose import.
+// Market tab for contract §12.22 (#57): community sources pinned at a commit.
 // Adding a source is a `source.add` request: nothing is fetched until the owner approves it in
-// Approvals. Compose import only converts (POST /v1/deploy/compose); it writes nothing on the box.
+// Approvals. A Compose file goes through Bring any app (POST /v1/deploy/compose/plan), not here.
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, Dialog, PageHeader, useToast } from '@onemind/ui';
-import { ApiError, type ComposeResult } from '../api/types';
+import { ApiError } from '../api/types';
 import type { SourceAddParams } from '../api/client';
 import { errorText, useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
@@ -83,50 +83,5 @@ export function Sources() {
       <p>Add source <strong>{review.name}</strong> from {review.url} pinned at commit <code>{review.commit}</code>.</p>
       <p className="om-hint">Nothing runs now. An owner must approve this request in Approvals.</p>
     </Dialog>}
-  </>;
-}
-
-export function ComposeImport() {
-  const { api, canDecide } = useSignedIn();
-  const notOwner = canDecide === 'no';
-  const [appId, setAppId] = useState('');
-  const [name, setName] = useState('');
-  const [text, setText] = useState('');
-  const [result, setResult] = useState<ComposeResult>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const convert = async () => {
-    if (!api.convertCompose || notOwner) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      setResult(await api.convertCompose({ app_id: appId, compose: text, ...(name ? { name } : {}) }));
-    } catch (e) {
-      setResult(undefined);
-      setError(errorText(e).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <>
-    <PageHeader title="Import a Compose file" lede="Convert a docker-compose.yml into a OneMind app folder. The conversion writes nothing and installs nothing." />
-    <StoreTabs current="compose" />
-    {notOwner && <p role="note">{OWNER_ONLY('import a Compose file')}</p>}
-    <form onSubmit={(e) => { e.preventDefault(); void convert(); }}>
-      <p><label>App id<input required pattern="[a-z0-9]([a-z0-9\-]{0,57}[a-z0-9])?" maxLength={59} value={appId} onChange={(e) => setAppId(e.target.value)} /></label></p>
-      <p><label>Display name (optional)<input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label></p>
-      <p><label>Compose file<textarea required rows={12} value={text} onChange={(e) => setText(e.target.value)} /></label></p>
-      <Button type="submit" disabled={busy || notOwner}>Convert</Button>
-    </form>
-    {error && <p role="alert">{error}</p>}
-    {result && <section aria-label="Conversion result">
-      <h2>{result.ok ? `Converted ${result.app_id}` : `${result.app_id} cannot be imported`}</h2>
-      {result.refusals.length > 0 && <div role="alert"><p>Refused by the install sandbox rules:</p><ul>{result.refusals.map((r, i) => <li key={i}>{r.rule}{r.service ? ` (${r.service})` : ''} {r.field}: {r.message}</li>)}</ul></div>}
-      {result.warnings.length > 0 && <><h3>Warnings</h3><ul>{result.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></>}
-      {result.ok && <>
-        <p>Nothing was installed. To offer this app, commit these files to a git repository and add it under Sources; its install then waits for owner approval like any other.</p>
-        {Object.entries(result.files).map(([path, body]) => <details key={path}><summary>{path}</summary><pre>{body}</pre></details>)}
-      </>}
-    </section>}
   </>;
 }

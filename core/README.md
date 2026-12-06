@@ -195,9 +195,10 @@ umbrelOS-level app management, with the rule kept: every change is a request an 
   `_REQUESTS`) and the KV buckets `asset-state` and `layer-meta`, file storage only, inside half of the cap, again
   after every NATS reconnect; NATS down never stops it serving. The state is on `app.state.jetstream` for the
   Engine feed (#619).
-- **Compose import:** `POST /v1/deploy/compose` (owner) turns a Compose file into a private app
-  folder and refuses, with the sandbox's rule ids, anything the sandbox would refuse (privileged,
-  host network, bind mounts, unpinned images, root user, …). It writes and installs nothing.
+- **Compose import:** `POST /v1/deploy/compose/plan` (owner) turns a Compose file into a private app
+  folder, pins its images, and refuses, with the sandbox's rule ids, anything the sandbox would refuse
+  (privileged, host network, bind mounts, root user, …). It records a revision and installs nothing; the
+  owner approves the `app.install` it names. (The old convert-only `POST /v1/deploy/compose` is folded into it.)
 - **Community sources:** `source.add|move|remove` pin a Git repository to one commit. git runs
   with hooks, symlinks, submodules and LFS off and only https; nothing in the checkout runs. Apps
   from a source are `community` at most and need an **on-box** scan record (their own `scan.json`

@@ -682,10 +682,14 @@ def test_install_creates_the_database_role_and_secret_before_the_app(client, bk,
     assert base64.b64decode(data["PGHOST"]).decode() == "postgres.onemind-db.svc.cluster.local"
     for blob in (json.dumps(done), settings.audit_path.read_text()):
         assert password not in blob
-    dbs = client.get("/v1/databases", headers=OWNER).json()
+    # GET /v1/databases was removed (no client, alpha truth batch); the description backups use stays, never a password.
+    gw = client.app.state.gateway
+    installed = {i for i, st in gw.repo.list_app_states().items() if st.status == "installed"}
+    dbs = client.app.state.databases.describe(list(gw.catalog.load().values()), installed)
     assert dbs == [{"app_id": "notes", "engine": "postgres", "database": "app_notes", "role": "app_notes", "secret": "notes-db",
                     "namespace": "app-notes", "host": "postgres.onemind-db.svc.cluster.local", "port": 5432, "installed": True}]
-    assert client.get("/v1/databases", headers=AGENT).status_code == 403
+    assert password not in json.dumps(dbs)
+    assert client.get("/v1/databases", headers=OWNER).status_code in (404, 405)  # the route is gone
 
 
 def test_install_fails_cleanly_when_the_database_cannot_be_prepared(client, bk, settings, clock):

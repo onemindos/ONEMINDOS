@@ -4869,41 +4869,6 @@
         "title": "BudgetBody",
         "type": "object"
       },
-      "BuiltinApp": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "spec": {
-            "additionalProperties": true,
-            "title": "Spec",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "spec"
-        ],
-        "title": "BuiltinApp",
-        "type": "object"
-      },
       "BuiltinAppEntry": {
         "properties": {
           "cli_group": {
@@ -5016,29 +4981,6 @@
           "nats_subjects"
         ],
         "title": "BuiltinAppEntry",
-        "type": "object"
-      },
-      "BuiltinBackupUnit": {
-        "properties": {
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "kind",
-          "name"
-        ],
-        "title": "BuiltinBackupUnit",
         "type": "object"
       },
       "BuiltinRecord": {
@@ -5162,103 +5104,6 @@
           "version"
         ],
         "title": "BuiltinRecord",
-        "type": "object"
-      },
-      "BuiltinSettingsPage": {
-        "properties": {
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "id",
-          "title",
-          "source"
-        ],
-        "title": "BuiltinSettingsPage",
-        "type": "object"
-      },
-      "BuiltinTool": {
-        "properties": {
-          "action_type": {
-            "title": "Action Type",
-            "type": "string"
-          },
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "app_id",
-          "action_type",
-          "title"
-        ],
-        "title": "BuiltinTool",
-        "type": "object"
-      },
-      "BuiltinsOut": {
-        "description": "Every switched-on built-in the caller may see, and what the gateway built from their descriptors.",
-        "properties": {
-          "apps": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinApp"
-            },
-            "title": "Apps",
-            "type": "array"
-          },
-          "backup_units": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinBackupUnit"
-            },
-            "title": "Backup Units",
-            "type": "array"
-          },
-          "settings_pages": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinSettingsPage"
-            },
-            "title": "Settings Pages",
-            "type": "array"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinTool"
-            },
-            "title": "Tools",
-            "type": "array"
-          }
-        },
-        "required": [
-          "apps",
-          "settings_pages",
-          "backup_units",
-          "tools"
-        ],
-        "title": "BuiltinsOut",
         "type": "object"
       },
       "Calculation": {
@@ -7175,43 +7020,6 @@
           "sha256"
         ],
         "title": "Completion",
-        "type": "object"
-      },
-      "ComposeBody": {
-        "additionalProperties": false,
-        "properties": {
-          "app_id": {
-            "maxLength": 59,
-            "minLength": 1,
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
-            "title": "App Id",
-            "type": "string"
-          },
-          "compose": {
-            "maxLength": 262144,
-            "minLength": 1,
-            "title": "Compose",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          }
-        },
-        "required": [
-          "app_id",
-          "compose"
-        ],
-        "title": "ComposeBody",
         "type": "object"
       },
       "ComposePlanBody": {
@@ -51222,39 +51030,6 @@
         ]
       }
     },
-    "/v1/builtins": {
-      "get": {
-        "description": "Provisional: folds into GET /v1/surfaces (the surface registry). The descriptors of the\nswitched-on built-in apps, with the Settings pages, backup units and request-only MCP tools\nbuilt from them. A switched-off built-in is left out of every list.",
-        "operationId": "builtins.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BuiltinsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          }
-        },
-        "summary": "List Builtins",
-        "tags": [
-          "apps"
-        ],
-        "x-onemind-provisional": "Folds into GET /v1/surfaces (surface registry) when it lands; do not build on this route."
-      }
-    },
     "/v1/calculator": {
       "get": {
         "description": "Evaluate decimal arithmetic without storing the expression.",
@@ -53947,125 +53722,6 @@
         "summary": "Revoke",
         "tags": [
           "data"
-        ]
-      }
-    },
-    "/v1/databases": {
-      "get": {
-        "description": "Apps' databases on the shared PostgreSQL. Never a password: those live in each app's Secret.",
-        "operationId": "databases.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          }
-        },
-        "summary": "Databases",
-        "tags": [
-          "databases"
-        ]
-      }
-    },
-    "/v1/deploy/compose": {
-      "post": {
-        "operationId": "deploy.compose",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComposeBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "stale_precondition, expired, conflict or policy_refused"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request body over its limit (payload_too_large)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
-          }
-        },
-        "summary": "Deploy Compose",
-        "tags": [
-          "deploy"
         ]
       }
     },

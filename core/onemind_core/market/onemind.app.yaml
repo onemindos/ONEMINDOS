@@ -9,12 +9,12 @@ metadata:
   description: The app catalog, installed apps, Built in apps and community sources.
 spec:
   routes:
-    owns: [/v1/apps, /v1/system-apps, /v1/builtins, /v1/sources, /v1/deploy]
+    owns: [/v1/apps, /v1/system-apps, /v1/sources, /v1/deploy]
     calls:
       - GET /v1/apps
       - GET /v1/apps/{app_id}
       - GET /v1/system-apps
-      - GET /v1/builtins
+      - GET /v1/surfaces
       - POST /v1/actions
   search: {provider: market, types: [app]}
   notifications:
