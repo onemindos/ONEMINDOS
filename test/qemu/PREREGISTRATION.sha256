@@ -123,3 +123,4 @@ e0083ae0a1253b7d3e28e9ccf1baa1394ad4e317329be68fcd550e0af964f2dd  CRITERIA-FIRST
 3e21d6cb1b15690b06b7f569a58aea483c0856dd24df78ee15cdf007f17feb9f  CRITERIA-BOXBUNDLE.md  2026-12-04T01:55:00Z  (box export phase 2: FB1 recovery bundle crypto, renumbered from F17 which the clock check holds on train core-2)
 d4e1a158170d8d70bb5f998e256b4450ace30e10a470431b1c95f7156a067879  CRITERIA-FIRSTBOOT.md  2026-12-05T22:21:44Z  (#1719: section 37, F40, every box has its own name and its certificate names it; before the code)
 e15e11b453c011ca5a69296652f381d45a854df621b17fc8929f868efddbadd7  CRITERIA-FIRSTBOOT.md  2026-12-06T10:01:46Z  (alpha live bug: section 38, F41, the gateway's kubectl under its own AppArmor profile; before the code)
+0d50e62e6e5e040416df20af4c74553f103addb18d7a3fcb061c3ba423d666a0  CRITERIA-FIRSTBOOT.md  2026-12-06T10:27:40Z  (alpha: sections 39 and 40, F42 an app installs end to end and F43 onemindd and onemind-host refused nothing; before the code)
