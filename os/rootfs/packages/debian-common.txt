@@ -36,6 +36,9 @@ wsdd2 ncdu
 # "Check my connection" (I26): `mtr --report --json`, run by the host service in a sandboxed transient unit (internal/mtr).
 # 0.16 MB with --no-install-recommends (recommends are off, see configure-apt).
 mtr-tiny
+# QR codes on the box's own screen and the setup page (onemind_screen.qr_matrix; Debian-native audit row 60):
+# qrencode 4.1.1 (LGPL-2.1+, run as a separate program, unmodified) with libqrencode4.
+qrencode
 # Native calendar and contacts (D5): use Radicale over a private systemd socket, via Gunicorn WSGI.
 radicale gunicorn
 # Desktop apps from Flathub (#1097): Flatpak itself. One system installation on /data (installations.d/onemind.conf), so the

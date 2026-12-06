@@ -329,25 +329,18 @@ RUN set -eu; \
 # with update-alternatives instead (#226).
 RUN set -eu; \
     rm -f /.keep /usr/lib/onemind/apps/README.md; \
-    groupadd --system --gid 961 onemind; \
-    useradd --system --uid 961 --gid onemind --home-dir /data/onemind/gateway --no-create-home \
-      --shell /usr/sbin/nologin onemind; \
-    groupadd --system --gid 962 onemind-nats; \
-    useradd --system --uid 962 --gid onemind-nats --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin onemind-nats; \
-    groupadd --system --gid 963 onemind-headscale; \
-    useradd --system --uid 963 --gid onemind-headscale --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin onemind-headscale; \
-    groupadd --system --gid 964 onemind-radio; \
+    # System accounts from sysusers.d (Debian native, audit row 26). Their fixed ids 961-965 keep the owners of the \
+    # files on /data from one image to the next, so the build stops if any account got another id. \
+    systemd-sysusers /usr/lib/sysusers.d/onemind.conf /usr/lib/sysusers.d/onemind-kiosk.conf; \
+    for a in onemind:961 onemind-nats:962 onemind-headscale:963 onemind-kiosk:965; do \
+      test "$(getent passwd "${a%%:*}" | cut -d: -f3,4)" = "${a#*:}:${a#*:}" || { echo "account ${a%%:*}: wrong id"; exit 1; }; done; \
+    test "$(getent group onemind-radio | cut -d: -f3)" = 964; \
     if grep -Eq '^network:[[:space:]]*networkmanager([[:space:]]|$)' /tmp/onemind/board/board.yaml; then \
       cp -a /tmp/onemind/networkmanager/. /; \
       cat /usr/lib/onemind/fstab.networkmanager >> /etc/fstab; \
       mkdir -p /etc/NetworkManager/system-connections /var/lib/NetworkManager; \
       echo networkmanager > /usr/lib/onemind/network-stack; \
     else echo networkd > /usr/lib/onemind/network-stack; fi; \
-    groupadd --system --gid 965 onemind-kiosk; \
-    useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin --comment "OneMind kiosk" onemind-kiosk; \
     systemctl enable onemind-firstboot.service onemind-firewall.service avahi-daemon.service onemind-mdns-aliases.service >/dev/null; \
     # The OneMind AppArmor profiles (I28) must compile here, not first at boot: their units refuse to start without them. \
     for f in /etc/apparmor.d/onemind*; do apparmor_parser --skip-kernel-load --skip-cache --skip-read-cache "$f"; done; \
@@ -391,7 +384,7 @@ RUN set -eu; \
     /usr/lib/onemind/onemind-firstboot headscale-configtest; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
     command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
-    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
+    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping qrencode; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
     /usr/lib/onemind/gateway/venv/bin/python3 -I -c "import onemind_core" ; \
@@ -416,7 +409,9 @@ RUN set -eu; \
       chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
       systemctl mask unbound-resolvconf.service >/dev/null; \
       systemctl enable chrony.service unbound.service >/dev/null; \
-    else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+      systemctl add-wants time-sync.target chrony-wait.service >/dev/null; \
+    else systemctl enable systemd-timesyncd.service >/dev/null; \
+      systemctl add-wants time-sync.target systemd-time-wait-sync.service >/dev/null; fi; \
     # /etc/fstab is final here: order the data check after every bind from /data in it (rv7 OS-01). \
     mkdir -p /usr/lib/systemd/system/onemind-data-check.service.d; \
     sh /tmp/onemind/onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf; \
