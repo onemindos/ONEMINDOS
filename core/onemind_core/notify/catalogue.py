@@ -206,7 +206,13 @@ _SPECS = [
     Spec("app.unhealthy", "open", "apps", "warning", "{app_id} is not working",
          "{reason}", dedupe="app:{app_id}:health", audience=OWNERS_AND_ADULTS,
          link="/apps/{app_id}", fix=_fix("app.restart", "app_id"), notify_resolve=True),
-    Spec("app.healthy", "resolve", "apps", resolves=("app:{app_id}:health",)),
+    Spec("app.healthy", "resolve", "apps", resolves=("app:{app_id}:health", "app:{app_id}:rollback")),
+    # App rollback (appstore/releases.py): an app updated in the last day has not been healthy for the owner's minutes.
+    # The fix files app.rollback without data: the owner approves it, and chooses on the app page to restore data.
+    Spec("app.rollback_suggested", "open", "apps", "warning", "{app_id} is not healthy since its update",
+         "Not healthy for {minutes} minutes since the update to {from_version}. You can roll it back to "
+         "{to_version}; its data stays as it is unless you choose to restore it.",
+         dedupe="app:{app_id}:rollback", link="/apps/{app_id}", fix=_fix("app.rollback", "app_id")),
     Spec("app.crashlooping", "open", "apps", "warning", "{app_id} keeps restarting",
          "{restarts} restarts in {window_min} minutes. Last exit: {last_exit_reason}.",
          dedupe="app:{app_id}:crashloop", link="/apps/{app_id}", fix=_fix("app.restart", "app_id")),

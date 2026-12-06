@@ -242,6 +242,11 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           "GET /v1/mesh", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
+    _area("get_app_releases", "App releases", "An installed app's kept releases (version, images, whether its data from "
+          "before the next update was kept) and which release app.rollback would return to. To roll back, file "
+          "request_action type app.rollback; the owner approves it. Same data as GET /v1/apps/{app_id}/releases.",
+          "GET /v1/apps/{app_id}/releases", "apps:read", {"app_id": {"type": "string", "minLength": 1, "maxLength": 59}},
+          ["app_id"]),
     _area("read_app_logs", "App logs", f"The last lines of an installed app's log for troubleshooting, at most "
           f"{LOG_LINES_MAX}; asking for more returns {LOG_LINES_MAX} with truncated true. Same lines as "
           "GET /v1/apps/{app_id}/logs, redacted.", "GET /v1/apps/{app_id}/logs", "logs:read",

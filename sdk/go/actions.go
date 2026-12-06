@@ -29,6 +29,11 @@ type ActionRequest struct {
 	// SD card or eMMC, which the hub refuses by default.
 	TargetNode     string
 	AllowSDStorage bool
+	// ToRevision and RestoreData are for app.rollback: the kept release to return to (0 = the one before the
+	// running release; GET /v1/apps/{app_id}/releases) and the owner's choice to also put back the data from
+	// just before the update.
+	ToRevision  int
+	RestoreData bool
 	// ExpiresIn defaults to 24 h and is counted on the hub's clock.
 	ExpiresIn time.Duration
 	// IdempotencyKey defaults to a fresh UUIDv4, reused on every retry of this one call.
@@ -117,6 +122,12 @@ func (s *ActionsService) Request(ctx context.Context, r ActionRequest) (*Action,
 	}
 	if r.AllowSDStorage {
 		body.Params["allow_sd_storage"] = true
+	}
+	if r.ToRevision > 0 {
+		body.Params["to_revision"] = r.ToRevision
+	}
+	if r.RestoreData {
+		body.Params["restore_data"] = true
 	}
 	if fresh {
 		body.ExpiresAt = s.c.HubNow().Add(r.ExpiresIn).UTC().Format(time.RFC3339)

@@ -833,6 +833,8 @@ POLICY |= {
                                            "the app's risk level: any reader; a child sees only shared apps (404)"),
     ("GET", "/v1/apps/{app_id}/plan"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/plan"),
                                            "a preview of an install: any reader; a child sees only shared apps (404)"),
+    ("GET", "/v1/apps/{app_id}/releases"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/releases"),
+                                               "app rollback: the kept releases of an app; any reader, a child sees only shared apps (404)"),
     ("POST", "/v1/plans"): Row(grid(200, 403, 403, 403, 200), w.p_missing("/v1/plans", json={"type": "app.install", "params": {"app_id": w.TARGET_APP}}),
                                "an owner or agent may preview an action; a plan changes nothing"),
     # ---- app store depth (contract 12.22) ---------------------------------------------------------------------

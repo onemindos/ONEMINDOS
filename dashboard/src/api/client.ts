@@ -28,7 +28,7 @@ import {
   ApiError,
   type Action,
   type ActionRequest,
-  type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
+  type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings, type AppReleases,
   type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
   type ApiErrorBody,
   type CatalogApp,
@@ -105,6 +105,8 @@ export interface OneMindApi extends WiringApi {
   voiceCommand?(clip: Blob, labels: string[]): Promise<string>;
   appSettings?(id: string): Promise<AppSettings>;
   appLogs?(id: string): Promise<string>;
+  /** The app's kept releases and what rolling it back would return (GET /v1/apps/{id}/releases). */
+  appReleases?(id: string): Promise<AppReleases>;
   /** Which secret keys an app declares and whether each is set. Never a value. */
   appSecrets?(id: string): Promise<AppSecrets>;
   /** The box key the browser seals secret values to. */
@@ -470,6 +472,7 @@ export class HttpApi implements OneMindApi {
   machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
+  appReleases(id: string) { return this.sdkCall<AppReleases>('GET', `/v1/apps/${encodeURIComponent(id)}/releases`); }
   async voiceCommand(clip: Blob, labels: string[]) {
     const bytes = new Uint8Array(await new Promise<ArrayBuffer>((resolve, reject) => {
       const read = new FileReader();

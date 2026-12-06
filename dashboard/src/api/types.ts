@@ -117,8 +117,11 @@ export interface CatalogApp {
 }
 
 export type ActionType = components['schemas']['PlainActionRequest']['type'] | components['schemas']['PlacedActionRequest']['type']
-  | components['schemas']['ConfigureActionRequest']['type'];
-export type AppParams = components['schemas']['PlacedActionParams'] & Partial<Pick<components['schemas']['ConfigureActionParams'], 'settings'>> & { name?: undefined };
+  | components['schemas']['ConfigureActionRequest']['type'] | components['schemas']['RollbackActionRequest']['type'];
+export type AppParams = components['schemas']['PlacedActionParams'] & Partial<Pick<components['schemas']['ConfigureActionParams'], 'settings'>>
+  & Partial<Pick<components['schemas']['RollbackActionParams'], 'to_revision' | 'restore_data'>> & { name?: undefined };
+/** GET /v1/apps/{app_id}/releases: the kept releases of one app and what app.rollback would return to. */
+export type AppReleases = components['schemas']['AppReleasesView'];
 export type PlanPreview = components['schemas']['PlanPreview'];
 /** Body of POST /v1/actions/{id}/approve (§12.4): the plan read, the passkey assertion, the sealed secrets form. */
 export type ApproveBody = components['schemas']['onemind_core__routers__actions__ApproveBody'];

@@ -78,3 +78,19 @@ it('lets a non-owner read the policy but not change it', async () => {
   expect(screen.queryByRole('button', { name: 'Save update policy' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Resume whoami' })).not.toBeInTheDocument();
 });
+
+it('sets what happens when an updated app stays unhealthy (app rollback)', async () => {
+  const calls = mount();
+  const u = userEvent.setup();
+  const mode = await screen.findByLabelText('When an updated app stays unhealthy');
+  expect(mode).toHaveValue('notify');
+  await u.selectOptions(mode, 'rollback');
+  const minutes = screen.getByLabelText('Unhealthy for this many minutes');
+  await u.clear(minutes);
+  await u.type(minutes, '5');
+  await u.click(screen.getByRole('button', { name: 'Save update policy' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { after_update_unhealthy: string; unhealthy_minutes: number };
+  expect(put.after_update_unhealthy).toBe('rollback');
+  expect(put.unhealthy_minutes).toBe(5);
+});
