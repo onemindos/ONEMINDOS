@@ -10924,7 +10924,8 @@
           "source": {
             "enum": [
               "compose",
-              "helm"
+              "helm",
+              "image"
             ],
             "title": "Source",
             "type": "string"
@@ -10988,6 +10989,14 @@
               "$ref": "#/components/schemas/FlathubApp"
             },
             "title": "Installed",
+            "type": "array"
+          },
+          "not_native": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NotNativeApp"
+            },
+            "title": "Not Native",
             "type": "array"
           },
           "service": {
@@ -13426,8 +13435,11 @@
               "authenticator.allowlist.add",
               "data.grant",
               "desktop.app.install",
+              "desktop.app.launch",
               "desktop.app.remove",
               "desktop.app.update",
+              "desktop.source.trust",
+              "desktop.source.untrust",
               "device.command",
               "exposure.mesh",
               "exposure.private",
@@ -16079,6 +16091,65 @@
           "available"
         ],
         "title": "Housekeeping",
+        "type": "object"
+      },
+      "ImagePlanBody": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "anyOf": [
+              {
+                "maxLength": 59,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new app's id; by default made from the image name",
+            "title": "App Id"
+          },
+          "image": {
+            "description": "An image name such as nginx:1.27 or ghcr.io/owner/app:1.2; pinned to its digest on this box",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Image",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The port the app's web page listens on, if any",
+            "title": "Port"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "ImagePlanBody",
         "type": "object"
       },
       "ImportBody": {
@@ -22673,6 +22744,60 @@
           "id"
         ],
         "title": "NodeUSBDevice",
+        "type": "object"
+      },
+      "NotNativeApp": {
+        "description": "A desktop app with no native Linux build to install yet, the reason, and the path that works today.",
+        "properties": {
+          "alternative": {
+            "title": "Alternative",
+            "type": "string"
+          },
+          "alternative_app": {
+            "title": "Alternative App",
+            "type": "string"
+          },
+          "alternative_installed": {
+            "default": false,
+            "title": "Alternative Installed",
+            "type": "boolean"
+          },
+          "alternative_name": {
+            "title": "Alternative Name",
+            "type": "string"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "native_linux": {
+            "default": false,
+            "title": "Native Linux",
+            "type": "boolean"
+          },
+          "upstream": {
+            "title": "Upstream",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "upstream",
+          "checked",
+          "why",
+          "alternative_app",
+          "alternative_name",
+          "alternative"
+        ],
+        "title": "NotNativeApp",
         "type": "object"
       },
       "NoteAttachment": {
@@ -30721,6 +30846,15 @@
               "type": "string"
             },
             "title": "Sandbox",
+            "type": "array"
+          },
+          "trusted_sources": {
+            "default": [],
+            "description": "Remotes an owner approved (desktop.source.trust). Installs need `flathub` here.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Trusted Sources",
             "type": "array"
           }
         },
@@ -58856,6 +58990,95 @@
         ]
       }
     },
+    "/v1/deploy/image/plan": {
+      "post": {
+        "description": "One-step image install: paste an image name. The box pins it to the digest it finds, checks and scans it\nlike any app and returns the plan. Nothing is installed: an owner approves the app.install the plan names.",
+        "operationId": "deploy.image_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImagePlanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployPlanResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Plan Image",
+        "tags": [
+          "deploy"
+        ]
+      }
+    },
     "/v1/desktop-apps": {
       "get": {
         "description": "Whether the box can run Flathub desktop apps, the installed ones (with their folder and whether an\nupdate is waiting), the sandbox every app gets, and whether the streaming session app is installed.",
@@ -58975,7 +59198,7 @@
     },
     "/v1/desktop-apps/{app_id}/launch": {
       "post": {
-        "description": "Request that an installed app start in the streaming session. It starts after an owner approves\nthe returned action. Retry with the same Idempotency-Key to retrieve that action.",
+        "description": "Request that an installed app open on the box's own screen (default) or in the streaming session. It opens\nafter an owner approves the returned action. Retry with the same Idempotency-Key to retrieve that action.",
         "operationId": "desktopapps.launch",
         "parameters": [
           {
@@ -58984,6 +59207,22 @@
             "required": true,
             "schema": {
               "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The box's own screen (default) or the streaming session",
+            "in": "query",
+            "name": "where",
+            "required": false,
+            "schema": {
+              "default": "screen",
+              "description": "The box's own screen (default) or the streaming session",
+              "enum": [
+                "screen",
+                "stream"
+              ],
+              "title": "Where",
               "type": "string"
             }
           },

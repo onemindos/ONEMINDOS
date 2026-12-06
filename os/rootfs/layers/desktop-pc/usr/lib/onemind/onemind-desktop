@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -30,7 +31,22 @@ def open_url(target: str) -> str:
 FOOT_CONFIG = "/etc/xdg/onemind-foot/foot.ini"
 # What the session hands to an app started from its systemd user manager.
 PASS_ENV = ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "HOME",
-            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
+            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS")
+
+# Native desktop apps (founder, 2026-12-06: "Flatpak should be working too"). Debian's flatpak exports each app's
+# launcher into the installation (etc/flatpak/installations.d/onemind.conf); putting that folder first on
+# XDG_DATA_DIRS makes the launcher (fuzzel) list them. greetd sources no profile, so Debian's
+# /etc/profile.d/flatpak.sh never runs here: the session sets it itself.
+FLATPAK_EXPORTS = "/data/onemind/flatpak/exports/share"
+DATA_DIRS = "/usr/local/share:/usr/share"
+# Flatpak reads per-user sandbox overrides from FLATPAK_USER_DIR/overrides; pointing it at an empty read-only folder
+# keeps the owner-approved sandbox (internal/flatpak SandboxArgs) the one that applies, as in the streamed session.
+FLATPAK_USER_DIR = "/usr/share/onemind-flatpak-user"
+# An approved desktop.app.launch: root writes "<app id>\t<nonce>" here (internal/flatpak Launch); the session's
+# onemind-desktop-launch.path runs `onemind-desktop launch-request` when it changes.
+SCREEN_LAUNCH = "/data/onemind/desktop-session/screen-launch"
+LAUNCH_MAX_AGE_S = 120
+APP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}")
 BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -50,12 +66,58 @@ def app_command(app: str, extra: list[str], home: Path) -> list[str]:
 def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
     """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
     kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
-    dashboard and sudo works in the terminal for the owner account."""
+    dashboard and sudo works in the terminal for the owner account. greetd's ProtectSystem=strict also keeps /data
+    read-only there, which would leave a Flatpak app unable to save into its granted folder."""
     pass_env = [f"--setenv={key}={env[key]}" for key in PASS_ENV if env.get(key)]
     # UMask 0027: a file the browser saves into /data/onemind/screen-downloads (setgid group onemind, Chromium policy
     # onemind-downloads.json) is readable by the gateway, which takes it into quarantine (worklist 60); others see nothing.
+    pass_env.append(f"--setenv=FLATPAK_USER_DIR={FLATPAK_USER_DIR}")
     return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", "--property=UMask=0027",
             f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
+
+
+def data_dirs(current: str | None) -> str:
+    """XDG_DATA_DIRS with the Flatpak exports first, once."""
+    rest = [d for d in (current or DATA_DIRS).split(":") if d and d != FLATPAK_EXPORTS]
+    return ":".join([FLATPAK_EXPORTS, *rest])
+
+
+def flatpak_command(app_id: str) -> list[str]:
+    if not APP_ID.fullmatch(app_id) or len(app_id) > 255:
+        raise SystemExit(f"onemind-desktop: {app_id!r} is not a Flatpak application id")
+    return ["/usr/bin/flatpak", "run", app_id]
+
+
+def read_launch_request(path: Path, state: Path, now: float) -> str | None:
+    """The app id of a new, fresh, well-formed launch request, or None. The request is written only by root
+    (internal/flatpak Launch); each nonce opens once, and an old file (a re-read after login) opens nothing."""
+    try:
+        st = path.stat()
+        text = path.read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if st.st_uid != 0 or now - st.st_mtime > LAUNCH_MAX_AGE_S:
+        return None
+    parts = text.strip().split("\t")
+    if len(parts) != 2 or not APP_ID.fullmatch(parts[0]) or len(parts[0]) > 255 or not parts[1].isdigit():
+        return None
+    try:
+        last = int(state.read_text().strip() or 0)
+    except (OSError, ValueError):
+        last = 0
+    if int(parts[1]) <= last:
+        return None
+    state.write_text(parts[1] + "\n")
+    return parts[0]
+
+
+def run_unit(command: list[str], env: dict[str, str]) -> int:
+    try:
+        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
+            return 0
+    except OSError:
+        pass
+    return 1
 
 
 def launch(app: str, extra: list[str], env: dict[str, str]) -> int:
@@ -120,14 +182,28 @@ def main() -> int:
         os.execv(args[0], args)
     if mode[0] in ("browser", "terminal", "files"):
         return launch(mode[0], mode[1:], dict(os.environ))
+    if mode[0] == "run" and len(mode) > 1:
+        # The launcher's launch-prefix (fuzzel.ini): every app it starts runs from the user manager.
+        command = mode[2:] if mode[1] == "--" else mode[1:]
+        if not command:
+            raise SystemExit("Usage: onemind-desktop run COMMAND...")
+        return run_unit(command, dict(os.environ))
+    if mode == ["app"] or (mode[0] == "app" and len(mode) == 2):
+        return run_unit(flatpak_command(mode[1] if len(mode) == 2 else ""), dict(os.environ))
+    if mode == ["launch-request"]:
+        state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-screen-launch.last"
+        app_id = read_launch_request(Path(SCREEN_LAUNCH), state, time.time())
+        return 0 if app_id is None else run_unit(flatpak_command(app_id), dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]")
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
+                         " | app APP_ID | run COMMAND... | launch-request")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets.
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     with tempfile.TemporaryDirectory(prefix="onemind-desktop-", dir=runtime) as run:
         env = dict(os.environ, **keyboard_env())
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
-                   ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0])
+                   ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0],
+                   XDG_DATA_DIRS=data_dirs(env.get("XDG_DATA_DIRS")))
         # The account's home is /home/<user> on /data (tmpfiles.d/onemind-desktop.conf), so the desktop keeps
         # its state. Without one (the data disk is missing) the session still starts, in a throwaway home.
         if not Path(env.get("HOME") or "/nonexistent").is_dir():

@@ -51,6 +51,9 @@ func (f *fakeFlatpak) Run(_ context.Context, args ...string) ([]byte, error) {
 	case "remote-add":
 		f.remote = true
 		return nil, nil
+	case "remote-delete":
+		f.remote = false
+		return nil, nil
 	case "remote-ls":
 		if !f.remote {
 			return nil, errors.New("Flathub is not configured")
@@ -93,8 +96,10 @@ func (f *fakeFlatpak) Prepare(_ context.Context, appDir, folder string) error {
 	return os.MkdirAll(folder, 0o755)
 }
 
+// box is a Manager whose installation already trusts Flathub (the owner approved desktop.source.trust).
 func box(t *testing.T) (*Manager, *fakeFlatpak) {
 	f := newFake()
+	f.remote = true
 	dir := t.TempDir()
 	return &Manager{Run: f, FilesDir: filepath.Join(dir, "apps"), SessionDir: filepath.Join(dir, "session"),
 		Have: func(string) bool { return true }}, f
@@ -112,30 +117,50 @@ func TestSearchFindsObsidianByNameFirstThenSummary(t *testing.T) {
 	}
 }
 
-func TestFirstApprovedInstallEnablesFlathubWithoutWritesFromReads(t *testing.T) {
+func TestFlathubIsAddedOnlyByTheTrustedSourceRuleNeverByAnInstallOrARead(t *testing.T) {
 	m, f := box(t)
+	f.remote = false
 	m.InstallDir = t.TempDir()
 	ctx := context.Background()
 	apps, err := m.Installed(ctx)
 	if err != nil || len(apps) != 0 {
 		t.Fatalf("fresh install list: %+v, %v", apps, err)
 	}
+	if names, err := m.Sources(ctx); err != nil || slices.Contains(names, Remote) {
+		t.Fatalf("a fresh box trusts no Flathub: %v %v", names, err)
+	}
 	_, err = m.Search(ctx, "obsidian")
-	if r, ok := IsRefusal(err); !ok || r.Reason != "flathub_not_configured" {
+	if r, ok := IsRefusal(err); !ok || r.Reason != "source_not_trusted" {
 		t.Fatalf("fresh Flathub search: %v", err)
 	}
-	if f.remote || len(f.calls) != 2 || f.calls[0][1] != "list" || f.calls[1][1] != "remotes" {
-		t.Fatalf("reads should check only local state before opt-in: %v", f.calls)
+	// An approved install alone no longer adds the remote: it is refused, and nothing is installed.
+	err = m.Install(ctx, "md.obsidian.Obsidian")
+	if r, ok := IsRefusal(err); !ok || r.Reason != "source_not_trusted" || f.installed["md.obsidian.Obsidian"] {
+		t.Fatalf("install without the trusted source: %v installed=%v", err, f.installed)
+	}
+	for _, args := range f.calls {
+		if args[1] == "remote-add" || args[1] == "install" || contains(args, "--appstream") {
+			t.Fatalf("a read or a refused install changed the installation: %v", f.calls)
+		}
+	}
+	f.calls = nil
+	if err := m.TrustSource(ctx, "flathub"); err != nil {
+		t.Fatal(err)
+	}
+	if !f.remote || !slices.Equal(f.calls[0][1:], []string{"remote-add", "--if-not-exists", Remote, RemoteURL}) {
+		t.Fatalf("trusting Flathub did not add the fixed remote first: %v", f.calls)
+	}
+	if got := f.calls[len(f.calls)-1][1:]; !slices.Equal(got, []string{"update", "--appstream", "--noninteractive", Remote}) {
+		t.Fatalf("trusting Flathub did not seed AppStream: %v", f.calls)
 	}
 	f.calls = nil
 	if err := m.Install(ctx, "md.obsidian.Obsidian"); err != nil {
 		t.Fatal(err)
 	}
-	if !f.remote || len(f.calls) < 2 || !slices.Equal(f.calls[0][1:], []string{"remote-add", "--if-not-exists", Remote, RemoteURL}) || f.calls[1][1] != "install" {
-		t.Fatalf("first approved install did not configure Flathub first: %v", f.calls)
-	}
-	if got := f.calls[len(f.calls)-1][1:]; !slices.Equal(got, []string{"update", "--appstream", "--noninteractive", Remote}) {
-		t.Fatalf("first approved install did not seed AppStream: %v", f.calls)
+	for _, args := range f.calls {
+		if args[1] == "remote-add" {
+			t.Fatalf("an install added a remote: %v", f.calls)
+		}
 	}
 	f.calls = nil
 	hits, err := m.Search(ctx, "obsidian")
@@ -146,6 +171,38 @@ func TestFirstApprovedInstallEnablesFlathubWithoutWritesFromReads(t *testing.T) 
 		if args[1] == "remote-add" || contains(args, "--appstream") {
 			t.Fatalf("configured search must be read-only: %v", f.calls)
 		}
+	}
+}
+
+func TestOnlyFlathubCanBeTrustedAndItCannotBeDroppedUnderAnInstalledApp(t *testing.T) {
+	m, f := box(t)
+	f.remote = false
+	ctx := context.Background()
+	for _, bad := range []string{"", "other-flathub", "https://example.org/repo.flatpakrepo", "--user"} {
+		if r, ok := IsRefusal(m.TrustSource(ctx, bad)); !ok || r.Reason != "unknown_source" {
+			t.Errorf("%q trusted", bad)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("flatpak ran for an unknown source: %v", f.calls)
+	}
+	if r, ok := IsRefusal(m.UntrustSource(ctx, "flathub")); !ok || r.Reason != "source_not_trusted" {
+		t.Fatal("untrusting a source that is not trusted must be refused")
+	}
+	if err := m.TrustSource(ctx, "flathub"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Install(ctx, "md.obsidian.Obsidian"); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := IsRefusal(m.UntrustSource(ctx, "flathub")); !ok || r.Reason != "source_in_use" || !f.remote {
+		t.Fatal("Flathub must stay while an app from it is installed")
+	}
+	if err := m.Remove(ctx, "md.obsidian.Obsidian"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.UntrustSource(ctx, "flathub"); err != nil || f.remote {
+		t.Fatalf("untrust: %v remote=%v", err, f.remote)
 	}
 }
 
@@ -255,19 +312,51 @@ func TestUpdateAndRemoveNeedAnInstalledAppAndRemoveKeepsTheFolder(t *testing.T) 
 
 func TestLaunchWritesTheSessionFileOnlyForInstalledApps(t *testing.T) {
 	m, _ := box(t)
+	m.Now = func() time.Time { return time.Unix(1700000000, 42) }
 	ctx := context.Background()
-	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian")); !ok || r.Reason != "not_installed" {
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", OnScreen)); !ok || r.Reason != "not_installed" {
 		t.Fatal("launch of an app that is not installed must be refused")
 	}
 	if err := m.Install(ctx, "md.obsidian.Obsidian"); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Launch(ctx, "md.obsidian.Obsidian"); err != nil {
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", "elsewhere")); !ok || r.Reason != "bad_target" {
+		t.Fatal("an unknown target must be refused")
+	}
+	if err := m.Launch(ctx, "md.obsidian.Obsidian", InStream); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(m.SessionDir, "launch"))
 	if string(b) != "md.obsidian.Obsidian\n" {
-		t.Fatalf("launch file %q", b)
+		t.Fatalf("stream launch file %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(m.SessionDir, ScreenLaunch)); err == nil {
+		t.Fatal("a stream launch must not reach the screen")
+	}
+	// The default is the box's own screen, with a nonce so each approved launch opens once.
+	if err := m.Launch(ctx, "md.obsidian.Obsidian", ""); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(filepath.Join(m.SessionDir, ScreenLaunch))
+	if string(b) != "md.obsidian.Obsidian\t1700000000000000042\n" {
+		t.Fatalf("screen launch file %q", b)
+	}
+	st, _ := os.Stat(filepath.Join(m.SessionDir, ScreenLaunch))
+	if st.Mode().Perm() != 0o644 {
+		t.Fatalf("screen launch file mode %v", st.Mode())
+	}
+}
+
+func TestTheGrantedFolderIsWritableByTheBoxScreensAccount(t *testing.T) {
+	if !strings.Contains(prepareScript, `install -d -o 1000 -g 965 -m 2775 "$2"`) {
+		t.Fatalf("granted folder step: %s", prepareScript)
+	}
+	if ScreenGID != 965 {
+		t.Fatal("ScreenGID must match sysusers.d/onemind-kiosk.conf")
+	}
+	conf, err := os.ReadFile("../../os/rootfs/layers/onemind/usr/lib/sysusers.d/onemind-kiosk.conf")
+	if err != nil || !strings.Contains(string(conf), "u onemind-kiosk 965 ") {
+		t.Fatalf("the screen account is no longer 965: %v", err)
 	}
 }
 
@@ -352,7 +441,7 @@ func TestSystemdUnitsAreHardenedAndGivenOnlyWhatTheirWorkNeeds(t *testing.T) {
 	}
 	pp := strings.Join(r.prepareArgs("/data/onemind/desktop-apps/x.y.Z", "/data/onemind/desktop-apps/x.y.Z/files"), " ")
 	for _, want := range []string{"CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE", "PrivateNetwork=yes", "RestrictNamespaces=yes",
-		"ReadWritePaths=/data/onemind/desktop-apps", "install -d -o 0 -g 0 -m 0755", "-o 1000 -g 1000 -m 0755", "[ -L"} {
+		"ReadWritePaths=/data/onemind/desktop-apps", "install -d -o 0 -g 0 -m 0755", "-o 1000 -g 965 -m 2775", "[ -L"} {
 		if !strings.Contains(pp, want) {
 			t.Errorf("prepare unit lacks %q", want)
 		}

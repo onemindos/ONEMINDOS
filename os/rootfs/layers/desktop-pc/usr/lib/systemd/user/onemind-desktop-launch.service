@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reads one launch request and starts the app from this user manager (onemind-desktop launch-request): the app id
+# must be well formed, the request fresh and its nonce new, so each approval opens the app once.
+[Unit]
+Description=OneMind Desktop: open an approved app on this screen
+ConditionUser=onemind-kiosk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/onemind/onemind-desktop launch-request

@@ -37,11 +37,16 @@ class RecordingHost:
         self.calls: list[tuple[str, str]] = []
         self.fail: FlatpakHostError | None = None
         self.up = True
+        self.trusted = ["flathub"]   # the owner approved desktop.source.trust (the trust tests start without it)
+        self.where: list[str] = []
 
     def status(self):
         if not self.up:
             return False, "flatpak_unavailable", "This box cannot run desktop apps yet: no host", []
         return True, "", "", list(self.installed.values())
+
+    def sources(self):
+        return list(self.trusted)
 
     def search(self, q):
         self.calls.append(("search", q))
@@ -65,8 +70,17 @@ class RecordingHost:
         self._do("remove", app_id)
         del self.installed[app_id]
 
-    def launch(self, app_id):
+    def launch(self, app_id, where="screen"):
         self._do("launch", app_id)
+        self.where.append(where)
+
+    def trust(self, source):
+        self._do("trust", source)
+        self.trusted.append(source)
+
+    def untrust(self, source):
+        self._do("untrust", source)
+        self.trusted.remove(source)
 
 
 @pytest.fixture
@@ -259,7 +273,64 @@ def test_launch_needs_an_installed_app_and_separate_owner_approval(box, settings
     assert box.post(f"{action_path}/approve", headers=OWNER).status_code == 200
     assert settled(box, request)["state"] == "succeeded"
     assert box.svc.host.calls.count(("launch", OBSIDIAN)) == 1
+    assert box.svc.host.where == ["screen"]       # the box's own screen unless the stream is asked for
     assert "desktopapp.launched" in [e["event"] for e in audit_events(settings)]
+    stream = box.post(f"{path}?where=stream", headers={**OWNER, "Idempotency-Key": "launch-stream"})
+    assert stream.status_code == 202 and stream.json()["params"] == {"app_id": OBSIDIAN, "where": "stream"}
+    assert box.post(f"/v1/actions/{stream.json()['id']}/approve", headers=OWNER).status_code == 200
+    assert settled(box, stream)["state"] == "succeeded" and box.svc.host.where == ["screen", "stream"]
+    assert box.post(f"{path}?where=desk", headers={**OWNER, "Idempotency-Key": "launch-bad"}).status_code == 422
+
+
+def trust(c, kind="trust", who=OWNER, source="flathub"):
+    c.n += 1
+    return c.post("/v1/actions", headers=who, json={
+        "type": f"desktop.source.{kind}", "params": {"source": source}, "idempotency_key": f"src{c.n}",
+        "expires_at": (c.clock.now + timedelta(hours=1)).isoformat()})
+
+
+def test_flathub_is_trusted_only_by_an_owner_approved_rule_and_installs_wait_for_it(box, settings):
+    box.svc.host.trusted = []
+    view = box.get("/v1/desktop-apps", headers=OWNER).json()
+    assert view["service"]["trusted_sources"] == []
+    refused = ask(box, "install")
+    assert refused.status_code == 409 and refused.json()["reason"] == "source_not_trusted"   # refused, not filed
+    assert ask(box, "install", who=AGENT).json()["reason"] == "source_not_trusted"
+    # Only an owner may ask to trust a source: an agent or another adult cannot even file it.
+    assert trust(box, who=AGENT).status_code == 403 and trust(box, who=ADULT).status_code == 403
+    assert trust(box, source="https://example.org/x.flatpakrepo").status_code == 422
+    r = trust(box)
+    assert r.status_code == 201 and r.json()["state"] == "awaiting_approval"
+    assert box.svc.host.trusted == [] and box.svc.host.calls == []     # filing adds nothing
+    assert approve(box, r, who=AGENT).status_code == 403
+    assert approve(box, r).status_code == 200
+    assert settled(box, r)["state"] == "succeeded" and box.svc.host.calls == [("trust", "flathub")]
+    assert "desktopapp.source.trusted" in [e["event"] for e in audit_events(settings)]
+    assert box.get("/v1/desktop-apps", headers=OWNER).json()["service"]["trusted_sources"] == ["flathub"]
+    assert trust(box).json()["reason"] == "already_trusted"
+    install = ask(box, "install")
+    approve(box, install)
+    assert settled(box, install)["state"] == "succeeded"
+    assert trust(box, "untrust").json()["reason"] == "source_in_use"
+
+
+def test_untrusting_flathub_is_an_approval_and_a_stale_card_is_refused(box):
+    r = trust(box, "untrust")
+    assert r.status_code == 201
+    approve(box, r)
+    assert settled(box, r)["state"] == "succeeded" and box.svc.host.trusted == []
+    assert trust(box, "untrust").json()["reason"] == "source_not_trusted"
+    again = trust(box)
+    box.svc.host.trusted.append("flathub")      # trusted by other means meanwhile
+    assert approve(box, again).status_code == 409 and ("trust", "flathub") not in box.svc.host.calls
+
+
+def test_hermes_desktop_is_shown_honestly_with_the_path_that_works(box):
+    view = box.get("/v1/desktop-apps", headers=OWNER).json()
+    [hermes] = [a for a in view["not_native"] if a["name"] == "Hermes Desktop"]
+    assert hermes["native_linux"] is False and "no Linux download" in hermes["why"]
+    assert hermes["alternative_app"] == "hermes-agent" and hermes["alternative_installed"] is False
+    assert hermes["checked"] == "2026-12-06" and hermes["upstream"].startswith("https://github.com/NousResearch/")
 
 
 def test_the_host_client_speaks_the_host_protocol():
@@ -269,7 +340,8 @@ def test_the_host_client_speaks_the_host_protocol():
     answers = [(200, {"available": False, "unavailable_reason": "Flatpak is not installed", "installed": []}),
                (200, {"available": True, "unavailable_reason": None, "installed": [{"app_id": OBSIDIAN}]}),
                (200, {"results": CATALOG}), (200, {"ok": "true"}), (409, {"error": "refused", "reason": "not_installed", "message": "x"}),
-               (200, {"ok": "true"}), (500, {"error": "internal", "reason": "flatpak_update", "message": "x"}), (200, {"ok": "true"})]
+               (200, {"ok": "true"}), (500, {"error": "internal", "reason": "flatpak_update", "message": "x"}), (200, {"ok": "true"}),
+               (200, {"available": True, "installed": [], "trusted_sources": ["flathub"]}), (200, {"ok": "true"}), (200, {"ok": "true"})]
     srv = socket.socket(socket.AF_UNIX)
     srv.bind(sock)
     srv.listen(8)
@@ -303,13 +375,17 @@ def test_the_host_client_speaks_the_host_protocol():
         host.update(OBSIDIAN)
     assert e2.value.reason == "host_error"
     host.remove(OBSIDIAN)
+    assert host.sources() == ["flathub"]
+    host.trust("flathub")
+    host.untrust("flathub")
     t.join(5)
     srv.close()
     shutil.rmtree(short, ignore_errors=True)
     assert seen == [("GET", "/v1/flatpak"), ("GET", "/v1/flatpak"), ("GET", "/v1/flatpak/search?q=obs%20idian"),
                     ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/install"), ("DELETE", f"/v1/flatpak/apps/{OBSIDIAN}"),
-                    ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/launch"), ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/update"),
-                    ("DELETE", f"/v1/flatpak/apps/{OBSIDIAN}")]
+                    ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/launch?where=screen"), ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/update"),
+                    ("DELETE", f"/v1/flatpak/apps/{OBSIDIAN}"), ("GET", "/v1/flatpak"), ("POST", "/v1/flatpak/sources/flathub"),
+                    ("DELETE", "/v1/flatpak/sources/flathub")]
 
 
 def test_no_socket_means_unavailable_with_a_reason(tmp_path):

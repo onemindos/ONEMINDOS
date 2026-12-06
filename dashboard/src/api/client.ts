@@ -165,6 +165,8 @@ export interface OneMindApi extends WiringApi {
   planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
   /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
   planHelm?(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }): Promise<DeployPlan>;
+  /** One-step image install (owner only): pins an image name to its digest on the box, checks and scans it; installs nothing. */
+  planImage?(body: { image: string; app_id?: string; name?: string; port?: number }): Promise<DeployPlan>;
   /** Market 3.0 task 13: the kits on this box with each member's status, tier and risk level. Read only. */
   kits?(): Promise<Kit[]>;
   /** One kit with the state of each member (GET /v1/kits/{kit_id}); 404 when the box has no such kit. */
@@ -609,7 +611,10 @@ export class HttpApi implements OneMindApi {
   async planHelm(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }) {
     return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/helm/plan', body, false, undefined, false), 'helm');
   }
-  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm') {
+  async planImage(body: { image: string; app_id?: string; name?: string; port?: number }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/image/plan', body, false, undefined, false), 'image');
+  }
+  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm' | 'image') {
     const facts = raw.facts;
     if (raw.source !== source || (raw.verdict !== 'ready' && raw.verdict !== 'blocked') || !Array.isArray(raw.problems) || !Array.isArray(raw.notes) || !Array.isArray(raw.warnings) || !Array.isArray(raw.refusals)
       || (raw.verdict === 'ready' && (typeof raw.app_id !== 'string' || !raw.action_type))

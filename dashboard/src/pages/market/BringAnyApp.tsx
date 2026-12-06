@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Market 2.0 task 7 and Market 3.0 task 13 (D-026): bring any app. An owner pastes or uploads a Compose file, or
-// names a Helm chart, and sees the plan before anything runs: what will run, its images, ports and storage, and the
+// Market 2.0 task 7 and Market 3.0 task 13 (D-026): bring any app. An owner pastes an image name (one-step image
+// install, founder 2026-12-06), pastes or uploads a Compose file, or names a Helm chart, and sees the plan before
+// anything runs: what will run, its images, ports and storage, and the
 // risks the box's checks and scan found. Planning installs nothing. The install is the ordinary app.install request,
 // reviewed here and approved by a person in Approvals; an agent may ask, never approve.
 import { useState } from 'react';
@@ -15,7 +16,8 @@ import { useShell } from '../../shell/Shell';
 import { AppRisk } from '../AppRisk';
 import { StoreTabs } from '../Market';
 
-type Source = 'compose' | 'helm';
+type Source = 'image' | 'compose' | 'helm';
+const SOURCE_LABEL: Record<Source, string> = { image: 'Image name', compose: 'Compose file', helm: 'Helm chart' };
 const APP_ID = '[a-z]([-a-z0-9]{0,57}[a-z0-9])?';
 const MAX_FILE = 256 * 1024;
 const list = (ports: number[]) => (ports.length ? ports.join(', ') : 'none');
@@ -26,7 +28,7 @@ export function PlanView({ plan }: { plan: DeployPlan }) {
   const scanTone = scan?.result === 'pass' ? 'ok' : scan ? 'bad' : 'neutral';
   return <>
     <h2>{plan.verdict === 'ready' ? `${plan.name || plan.app_id} is ready to request` : 'Not ready'}</h2>
-    <p>Source: {plan.source === 'compose' ? 'Compose file' : 'Helm chart'}.{plan.revision ? <> Revision {plan.revision}.</> : null}{' '}
+    <p>Source: {SOURCE_LABEL[plan.source]}.{plan.revision ? <> Revision {plan.revision}.</> : null}{' '}
       Scan: <StatusPill tone={scanTone} label={scan ? scan.result : 'not run'} /></p>
     {plan.refusals.length > 0 && <div role="alert"><p>Refused by the install sandbox rules:</p>
       <ul aria-label="Refusals">{plan.refusals.map((r, i) => <li key={i}>{r.rule}{r.service ? ` (${r.service})` : ''} {r.field}: {r.message}</li>)}</ul></div>}
@@ -59,7 +61,9 @@ export function BringAnyApp() {
   const navigate = useNavigate();
   const sdk = useGateway(token);
   const notOwner = canDecide === 'no';
-  const [source, setSource] = useState<Source>('compose');
+  const [source, setSource] = useState<Source>('image');
+  const [image, setImage] = useState('');
+  const [port, setPort] = useState('');
   const [appId, setAppId] = useState('');
   const [name, setName] = useState('');
   const [compose, setCompose] = useState('');
@@ -69,7 +73,7 @@ export function BringAnyApp() {
   const [plan, setPlan] = useState<DeployPlan>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const canPlan = source === 'compose' ? !!api.planCompose : !!api.planHelm;
+  const canPlan = source === 'image' ? !!api.planImage : source === 'compose' ? !!api.planCompose : !!api.planHelm;
 
   const load = async (file: File | undefined) => {
     if (!file) return;
@@ -83,9 +87,14 @@ export function BringAnyApp() {
     setError(undefined);
     try {
       const base = { app_id: appId, ...(name ? { name } : {}) };
-      setPlan(source === 'compose'
-        ? await api.planCompose!({ ...base, compose })
-        : await api.planHelm!({ ...base, chart: chart.trim(), version: version.trim(), ...(repo.trim() ? { repo: repo.trim() } : {}) }));
+      const next = source === 'image'
+        ? await api.planImage!({ image: image.trim(), ...(appId ? { app_id: appId } : {}), ...(name ? { name } : {}), ...(port ? { port: Number(port) } : {}) })
+        : source === 'compose'
+          ? await api.planCompose!({ ...base, compose })
+          : await api.planHelm!({ ...base, chart: chart.trim(), version: version.trim(), ...(repo.trim() ? { repo: repo.trim() } : {}) });
+      setPlan(next);
+      // One step for an image: a ready plan goes straight to the reviewed install request (the plan stays on screen).
+      if (source === 'image' && next.verdict === 'ready' && next.app_id && next.action_type && hub.canRequest !== 'no') requestFor(next);
     } catch (e) {
       setPlan(undefined);
       setError(errorText(e).message);
@@ -95,25 +104,33 @@ export function BringAnyApp() {
   };
   const ready = plan?.verdict === 'ready' && plan.app_id && plan.action_type;
   // The same reviewed request as the Market's Install button: the exact plan is shown, then it waits in Approvals.
+  const requestFor = (p: DeployPlan) => {
+    void shell.requestApp(p.action_type!, p.app_id!).then((id) => id && navigate(href.approval(id)));
+  };
   const request = () => {
     if (!plan || !ready) return;
-    void shell.requestApp(plan.action_type!, plan.app_id!).then((id) => id && navigate(href.approval(id)));
+    requestFor(plan);
   };
   const askBlocked = hub.canRequest === 'no' ? 'Your account can look but not request installs. Ask the owner.' : undefined;
 
   return <>
-    <PageHeader title="Bring any app" lede="Paste or upload a Compose file, or name a Helm chart. The box checks and scans it and shows you the plan. Nothing runs until an owner approves the install." />
+    <PageHeader title="Bring any app" lede="Paste an image name, paste or upload a Compose file, or name a Helm chart. The box checks and scans it and shows you the plan. Nothing runs until an owner approves the install." />
     <StoreTabs current="bring" />
     {notOwner && <p role="note">Only an owner can plan an app. This account is not an owner, so the form cannot be sent.</p>}
     <form onSubmit={(e) => { e.preventDefault(); void check(); }}>
       <fieldset>
         <legend>Where the app comes from</legend>
+        <label><input type="radio" name="source" checked={source === 'image'} onChange={() => { setSource('image'); setPlan(undefined); }} /> Image name</label>{' '}
         <label><input type="radio" name="source" checked={source === 'compose'} onChange={() => { setSource('compose'); setPlan(undefined); }} /> Compose file</label>{' '}
         <label><input type="radio" name="source" checked={source === 'helm'} onChange={() => { setSource('helm'); setPlan(undefined); }} /> Helm chart</label>
       </fieldset>
-      <p><label>App id<input required pattern={APP_ID} maxLength={59} value={appId} onChange={(e) => setAppId(e.target.value)} /></label></p>
+      {source === 'image' && <>
+        <p><label>Image name<input required maxLength={300} value={image} placeholder="nginx:1.27" onChange={(e) => setImage(e.target.value)} /></label><small>For example nginx:1.27 or ghcr.io/owner/app:1.2. The box pins it to the exact digest it finds.</small></p>
+        <p><label>Web port (optional)<input type="number" min={1} max={65535} value={port} onChange={(e) => setPort(e.target.value)} /></label></p>
+      </>}
+      <p><label>{source === 'image' ? 'App id (optional)' : 'App id'}<input required={source !== 'image'} pattern={APP_ID} maxLength={59} value={appId} onChange={(e) => setAppId(e.target.value)} /></label>{source === 'image' && <small>Made from the image name when empty.</small>}</p>
       <p><label>Display name (optional)<input maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label></p>
-      {source === 'compose' ? <>
+      {source === 'image' ? null : source === 'compose' ? <>
         <p><label>Compose file<textarea required rows={12} maxLength={MAX_FILE} value={compose} onChange={(e) => setCompose(e.target.value)} /></label></p>
         <p><label>Or upload a file<input type="file" accept=".yml,.yaml,text/yaml,text/plain" onChange={(e) => void load(e.target.files?.[0])} /></label></p>
       </> : <>
@@ -121,7 +138,7 @@ export function BringAnyApp() {
         <p><label>Version<input required minLength={5} maxLength={80} value={version} onChange={(e) => setVersion(e.target.value)} /></label><small>One exact version, never a range.</small></p>
         <p><label>Repository (https)<input type="url" pattern="https://.+" maxLength={300} value={repo} onChange={(e) => setRepo(e.target.value)} /></label></p>
       </>}
-      <Button type="submit" disabled={busy || notOwner || !canPlan}>Check and plan</Button>
+      <Button type="submit" disabled={busy || notOwner || !canPlan}>{source === 'image' ? 'Check and request the install' : 'Check and plan'}</Button>
     </form>
     <p className="om-hint">Checking pins every image to the exact version the box finds, applies the install rules and scans the images. It installs nothing.</p>
     {!canPlan && <p role="alert">This gateway client cannot plan apps.</p>}
