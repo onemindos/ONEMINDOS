@@ -1318,6 +1318,30 @@ class HeadlessOwner(Box):
         self.assertNotIn("OWNER TOKEN", self.serial() + self.console())
         self.assertIn("ONEMIND OWNER TOKEN", self.screen())
 
+    def test_the_box_code_reaches_a_serial_console_only_with_the_same_opt_in(self):
+        """#1724: a VM whose console is serial-only must still see the six-digit box code, under the same rule as
+        the owner token: the owner's secrets_serial = yes (kept in state.json for later boots) or the credential."""
+        ttys0 = os.path.join(self.p.dev, "ttyS0")
+        self.assertEqual(fb.presence_serials(self.p), [])                  # not set up: nothing
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = yes\n")
+        fb.apply(self.p)
+        self.assertEqual(fb.load_state(self.p)["secrets_serial"], "yes")
+        self.assertEqual(fb.presence_serials(self.p), [ttys0])            # never the screen's tty0: it draws its own
+        self.put("sys/class/tty/console/active", "tty0\n")                # no serial system console: nothing
+        self.assertEqual(fb.presence_serials(self.p), [])
+
+    def test_without_the_opt_in_the_box_code_stays_off_serial(self):
+        self.put("boot/efi/onemind.conf", "role = hub\n")
+        fb.apply(self.p)
+        self.assertNotIn("secrets_serial", fb.load_state(self.p))
+        self.assertEqual(fb.presence_serials(self.p), [])
+        self.put("run/credentials/@system/onemind.secrets-serial", "yes\n")   # whoever runs the machine opts in
+        self.assertEqual(fb.presence_serials(self.p), [os.path.join(self.p.dev, "ttyS0")])
+        self.assertEqual(fb.write_terminals(fb.presence_serials(self.p), "ONEMIND BOX CODE: 123 456"), 1)
+        self.assertEqual(self.serial(), "ONEMIND BOX CODE: 123 456\n")      # text mode reads its \r\n as \n
+        self.assertNotIn("123 456", self.screen() + self.console())
+        self.assertNotIn("123 456", self.out.getvalue())                  # never the journal
+
 
 class Wizard(Box):
     def serve(self):

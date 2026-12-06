@@ -1385,6 +1385,8 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
     node_id = hashlib.sha256(secrets.token_bytes(32)).hexdigest()[:12]
     write(os.path.join(p.etc, "node-id"), node_id + "\n", 0o644)
     st = {"schema": SCHEMA, "role": role, "name": cfg["name"], "source": source, "node_id": node_id, "mesh": 1}
+    if cfg.get("secrets_serial") == "yes":
+        st["secrets_serial"] = "yes"       # the owner's opt-in, kept: the box code (presence_serials) follows it later
     owner = None
     if role == "hub":
         box = box_name(socket.gethostname())
@@ -1516,6 +1518,34 @@ def show_secret(p: Paths, msg: str, serial: bool = False) -> int:
             continue
         try:
             os.write(fd, (msg + "\n").encode("utf-8", "replace"))
+            n += 1
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return n
+
+
+def presence_serials(p: Paths) -> list[str]:
+    """The serial ports among the kernel's system consoles that may show the box confirmation code (D-028: the
+    six-digit code that claims an unclaimed box or confirms an approval, #1724). The same rule as the owner token and
+    the setup code: only with the onemind.secrets-serial credential or the owner's own secrets_serial = yes (kept in
+    state.json), because a serial log is often stored where others read it. The screen's terminals are left out:
+    onemind-screen draws the code there itself."""
+    st = load_state(p) or {}
+    return [d for d in secret_terminals(p, st.get("secrets_serial") == "yes") if SERIAL_TTY.match(os.path.basename(d))]
+
+
+def write_terminals(devices: list[str], msg: str) -> int:
+    """One line to each terminal: never raises, never blocks (O_NONBLOCK), never creates a file, never the journal."""
+    n = 0
+    for dev in devices:
+        try:
+            fd = os.open(dev, os.O_WRONLY | os.O_APPEND | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            os.write(fd, (msg + "\r\n").encode("utf-8", "replace"))
             n += 1
         except OSError:
             pass
