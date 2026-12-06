@@ -344,6 +344,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/auth/sessions/{session_id}": CREDENTIAL,
     "POST /v1/auth/setup": CREDENTIAL,
     "GET /v1/auth/setup/status": CREDENTIAL,
+    "GET /v1/instance/kiosk/screen": CREDENTIAL,
     "POST /v1/auth/setup/options": CREDENTIAL,
     "POST /v1/auth/setup/kit": CREDENTIAL,
     "POST /v1/auth/setup/finish": CREDENTIAL,

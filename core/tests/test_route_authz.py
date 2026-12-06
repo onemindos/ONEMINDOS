@@ -42,6 +42,7 @@ PUBLIC = {
     ("GET", "/openapi.json"),                  # the contract; reveals the version only
     ("POST", "/v1/auth/setup"),                # first owner; screen code or headless install token
     ("GET", "/v1/auth/setup/status"),          # no account fields, just whether the box is ready
+    ("GET", "/v1/instance/kiosk/screen"),      # 404 unless the kernel says the box screen's own account called over loopback
     ("POST", "/v1/auth/setup/options"),        # code stays on the screen
     ("POST", "/v1/auth/recovery/options"),     # no user data, screen is on the home network
     ("POST", "/v1/auth/recovery/reset"),       # requires both the screen code and the private kit code

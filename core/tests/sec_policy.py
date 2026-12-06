@@ -1546,6 +1546,10 @@ POLICY |= {
     # enabled=false only removes a flag file that is not there on a test box, so the probe changes nothing.
     ("PUT", "/v1/instance/kiosk"): Row(ONLY_OWNER, w.p_kiosk_put,
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
+    # The box code reaches only the box screen's account over loopback (screenpeer.py); every principal, token or
+    # not, is 404 from anywhere else, so the route is no oracle.
+    ("GET", "/v1/instance/kiosk/screen"): Row(cells(404), w.p_static("/v1/instance/kiosk/screen"),
+                                              f"{_KIOSK}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------

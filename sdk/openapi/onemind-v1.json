@@ -16632,6 +16632,32 @@
         "title": "KioskChange",
         "type": "object"
       },
+      "KioskScreen": {
+        "properties": {
+          "box_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBoxCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phone_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenPhonePair"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "KioskScreen",
+        "type": "object"
+      },
       "KioskState": {
         "properties": {
           "apply": {
@@ -28547,6 +28573,51 @@
           "class"
         ],
         "title": "ScannedLicence",
+        "type": "object"
+      },
+      "ScreenBoxCode": {
+        "properties": {
+          "code": {
+            "description": "the 6-digit box code (D-034); typed back where OneMind asks for it",
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Unix time when it stops working (2 minutes after it was made)",
+            "title": "Expires At",
+            "type": "integer"
+          },
+          "what": {
+            "description": "what it confirms, in plain words",
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "what",
+          "expires_at"
+        ],
+        "title": "ScreenBoxCode",
+        "type": "object"
+      },
+      "ScreenPhonePair": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "number"
+          },
+          "payload": {
+            "description": "the one-use onemind-join:v2 QR payload the phone app scans",
+            "title": "Payload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "expires_at"
+        ],
+        "title": "ScreenPhonePair",
         "type": "object"
       },
       "SealedInput": {
@@ -63298,6 +63369,38 @@
           }
         },
         "summary": "Set Kiosk",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/kiosk/screen": {
+      "get": {
+        "description": "What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an\nowner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone\nelse (the LAN, apps, other local accounts), so it is no oracle.",
+        "operationId": "instance.kiosk.screen",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KioskScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Kiosk Screen",
         "tags": [
           "instance"
         ]
