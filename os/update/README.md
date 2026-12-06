@@ -83,6 +83,27 @@ These are founder decisions ([CHANNEL.md §6–7](CHANNEL.md)). The pipeline nam
 
 The script refuses to run in CI. Root keys can also live on hardware tokens (a YubiKey, or any PKCS#11 device; ECDSA P-256, made on the device so it never leaves it): `tuf-repo.py` signs through `securesystemslib`'s `HSMSigner` for a key given as `hsm:<id>?label=<token>`, with the module from `$PYKCS11LIB` and the PIN typed at a prompt. `scripts/tuf-bootstrap-root.sh token-pub` exports a token's public key and `rotate-root` moves a channel's root from the sticks onto the tokens (new `<N+1>.root.json`, signed by 2 old and 2 new keys); rehearse it with `rehearse-rotate`. The runbook is [CEREMONY.md](CEREMONY.md#rotate-the-root-onto-hardware-keys-rel-02-272); CI tests it with SoftHSM (`tests/test_tuf_hsm.py`), real devices are the founder's trial.
 
+## Staged rollout: 10% → 50% → 100%
+
+A release can go to a small share of boxes first ([CHANNEL.md §5.1](CHANNEL.md)). Each box decides for itself from a hash of its own machine id and the version; nothing reports back. The percent is signed into `targets.json`, so only the online targets key can change it. The owner of a box can always install a held release at once.
+
+**Default:** 100%. Every new build goes to every box at once, as before, until you choose otherwise.
+
+**A rollout, step by step** (Actions → security-nightly → Run workflow, on `main`, `dry_run` unticked):
+
+1. **Start at 10%.** Either set the repository variable `ONEMIND_ROLLOUT_PERCENT = 10` (every scheduled nightly then starts at 10%), or run the workflow once with `force_rebuild` ticked and `rollout_percent = 10`. Note the version in the run summary (for example `0.1.20261207022301`).
+2. **Watch.** Wait as long as you like. Read your own boxes, owner reports, and issues.
+3. **Widen to 50%.** Run the workflow with `rollout_version = 0.1.20261207022301` and `rollout_percent = 50`. It builds nothing. The `timestamp` job re-signs the channel metadata over the same files and uploads it.
+4. **Widen to 100%.** The same, with `rollout_percent = 100`. Boxes in the 10% and 50% waves already have it. The rest see it on their next check (hourly): offered to the owner (the default, policy notify), or installed in the maintenance window where the owner chose automatic updates.
+
+**Pause:** run with `rollout_version` and `rollout_paused` ticked (leave `rollout_percent` empty to keep the percent). Boxes not yet updated wait; updated boxes keep it. **Resume:** the same run with `rollout_paused` unticked. A bad release is then fixed forward: publish the next build, which has a higher version.
+
+**Security fix:** publish at 100% (the default). If `ONEMIND_ROLLOUT_PERCENT` is set lower, run the build with `rollout_percent = 100`.
+
+**The stable channel:** `release.yml` promotes at 100%. To stage a promotion, run security-nightly with `rollout_channel = stable` and the version right after promoting.
+
+Locally (or offline), the same command: `tuf-repo.py rollout --repo <channel dir> --root <root.json> --version <v> --percent 50 --targets-key ... --snapshot-key ... --timestamp-key ...`, then `tuf-repo.py verify`, then upload `targets.json`, `snapshot.json` and `timestamp.json` in that order.
+
 **Moving the hosting:** see [CHANNEL.md §7](CHANNEL.md). Any static host that serves the flat files works. Change `url` in `channel.json` and `os/rootfs/layers/base/etc/onemind/update.conf`, and keep the old URL serving for a release cycle.
 
 ## Running it locally

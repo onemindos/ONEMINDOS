@@ -59,6 +59,30 @@ it('offers no install button when nothing is on offer and says when a node has n
   expect(screen.queryByRole('button', { name: /Request install/ })).not.toBeInTheDocument();
 });
 
+it('shows a staged rollout wave and lets the owner update now anyway', async () => {
+  const sent: unknown[] = [];
+  const wave = { version: '0.1.2', percent: 10, paused: false, start: '2026-12-01T00:00:00Z', waiting: true, reason: 'later wave' };
+  mount((method, path, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-3', type: 'os.update.install', state: 'awaiting_approval' }, 201); }
+    return response(path === '/v1/os/updates' ? { ...status, nodes: [{ ...node, staged_rollout: wave }] } : history);
+  });
+  expect(await screen.findByText('Rolling out in stages: 10% of boxes so far, this machine is in a later wave')).toBeInTheDocument();
+  expect(screen.getByText(/this machine is in a later wave. You can still update now/)).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Update now anyway: request install of 0.1.2' }));
+  expect(await screen.findByText(/Install request act-3: awaiting_approval/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'os.update.install', params: { node_id: 'box0123456789', version: '0.1.2' } })]);
+});
+
+it('says when this machine is in the current wave, and when the rollout is paused', async () => {
+  const inWave = { version: '0.1.2', percent: 50, paused: false, waiting: false };
+  const paused = { version: '0.1.2', percent: 50, paused: true, waiting: true };
+  mount((_, path) => response(path === '/v1/os/updates' ? { ...status, nodes: [{ ...node, staged_rollout: inWave }, { ...node, node_id: 'pi', hostname: 'pi', staged_rollout: paused }] } : history));
+  expect(await screen.findByText('Rolling out in stages: 50% of boxes so far, this machine is in this wave')).toBeInTheDocument();
+  expect(screen.getByText('Rollout paused by the publisher; this machine waits')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Request install of 0.1.2' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Update now anyway: request install of 0.1.2' })).toBeInTheDocument();
+});
+
 it('shows a refused install request', async () => {
   mount((method, path) => method === 'POST' ? response({ error: 'policy_refused', message: 'Version 0.1.2 is not the update node offers' }, 409)
     : response(path === '/v1/os/updates' ? status : history));

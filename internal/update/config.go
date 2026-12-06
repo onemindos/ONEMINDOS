@@ -75,10 +75,12 @@ type Config struct {
 	DownloadDir string // bundles (RAUC's data directory)
 	GateDir     string // the health gate's state: pending (trial marker), bad-releases
 	// ESPMarker is the pre-install handler's copy of the trial marker on the ESP.
-	ESPMarker  string
-	OSRelease  string // ONEMIND_VERSION / ONEMIND_BOARD
-	RAUCConf   string // compatible=
-	RAUCBinary string
+	ESPMarker string
+	OSRelease string // ONEMIND_VERSION / ONEMIND_BOARD
+	RAUCConf  string // compatible=
+	// MachineIDFile holds the box identity the staged rollout hashes (rollout.go); read on the box only.
+	MachineIDFile string
+	RAUCBinary    string
 	// RebootCommand is run (argv, split on spaces) to reboot at a safe point.
 	RebootCommand []string
 	// RebootInhibitFile: while it exists the reboot waits (mission-safe reboot,
@@ -117,6 +119,7 @@ func Defaults(channel string) Config {
 		ESPMarker:         "/boot/efi/onemind/pending",
 		OSRelease:         "/usr/lib/os-release",
 		RAUCConf:          "/etc/rauc/system.conf",
+		MachineIDFile:     "/etc/machine-id",
 		RAUCBinary:        "/usr/bin/rauc",
 		RebootCommand:     []string{"systemctl", "reboot"},
 		RebootInhibitFile: "/run/onemind/reboot-inhibit",
@@ -259,6 +262,8 @@ func parseConfig(b []byte, catalog bool) (*Config, error) {
 			c.OSRelease = v
 		case "rauc_conf":
 			c.RAUCConf = v
+		case "machine_id_file":
+			c.MachineIDFile = v
 		case "rauc_binary":
 			c.RAUCBinary = v
 		case "reboot_command":
