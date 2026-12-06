@@ -69,22 +69,12 @@ cli notifications.channels.update s3-notifications
 cli notifications.read s3-notifications
 cli notifications.read_all s3-notifications
 cli notifications.send s3-notifications
-group s4-storage-domains issue=#1232 S4: storage plans, actions and the recovery key, and domain names (ask, approve, remove a host) have no screen; StorageCare is in PR #1190.
-dashboard storage.operations.get s4-storage-domains
+group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains.check and domains.remove commands are still to build.
 dashboard storage.recovery_key.take s4-storage-domains
 cli domains.check s4-storage-domains
 cli domains.remove s4-storage-domains
 cli storage.recovery_key.take s4-storage-domains
-group s5-backups issue=#1232 S5: backup content selection, verification history, run and snapshot detail and destination removal have no screen; several backup writes have no command.
-dashboard backups.content.set s5-backups
-dashboard backups.destinations.remove s5-backups
-dashboard backups.runs.get s5-backups
-dashboard backups.snapshots.file s5-backups
-dashboard backups.snapshots.get s5-backups
-dashboard backups.snapshots.tree s5-backups
-dashboard backups.verify s5-backups
-dashboard backups.copies.request s5-backups
-dashboard restores.get s5-backups
+group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); several backup writes still have no `onemind` command.
 cli backups.content.set s5-backups
 cli backups.destinations.add s5-backups
 cli backups.destinations.remove s5-backups
@@ -151,12 +141,6 @@ group later-os-fleet issue=#1232 Later: the OS fleet and staged rollouts console
 dashboard os.fleet later-os-fleet
 dashboard os.rollouts.get later-os-fleet
 dashboard os.rollouts.list later-os-fleet
-group later-search-share-restore-tips issue=#1232 Later: search, the Send to menu (share targets and types), onboarding restore and tips state and what's new have no dashboard screen.
-dashboard share.send later-search-share-restore-tips
-dashboard share.targets later-search-share-restore-tips
-dashboard share.types later-search-share-restore-tips
-dashboard tips.set_state later-search-share-restore-tips
-dashboard onboarding.restore.copy later-search-share-restore-tips
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
 group found-owner-screens issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls with an API but no dashboard screen.
@@ -282,12 +266,6 @@ cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
 cli me.home.save cli-visual-layout
-group recovery-locked-out issue=#1197 The person who is locked out has no session, so these steps belong on the sign-in page, which this PR does not build; the `onemind recovery` commands run the flow from a terminal (start, code, status, complete).
-dashboard recovery.start recovery-locked-out
-dashboard recovery.code recovery-locked-out
-dashboard recovery.status recovery-locked-out
-dashboard recovery.complete recovery-locked-out
-dashboard recovery.complete_options recovery-locked-out
 cli recovery.complete_options cli-browser-ceremony
 group legacy-household-screens issue=#1208 The owner's and adults' household views of a claim: the certificate and the invitations list have no dashboard screen yet (the invitations are accepted in the phone app).
 dashboard legacy.claims.certificate legacy-household-screens
@@ -404,6 +382,12 @@ indirect dashboard migrate.revert Migrate.tsx sends POST through post(..., fill(
 indirect dashboard backups.destinations.add backups/Destinations.tsx sends POST through useFiling file('/v1/backups/destinations')
 indirect dashboard restores.request backups/Restore.tsx sends POST through useFiling file('/v1/restores')
 indirect dashboard care.checkup Care.tsx sends GET through read(sdk, endpoint) from backups/shared.ts
+indirect dashboard backups.content.set backups/Content.tsx sends POST through useFiling file('/v1/backups/content')
+indirect dashboard backups.verify backups/Content.tsx sends POST through useFiling file('/v1/backups/verify')
+indirect dashboard backups.snapshots.file backups/Detail.tsx SnapshotBrowser downloads with gatewayFetch (GET, the SDK client speaks JSON only) so the owner's file arrives as a download
+indirect dashboard share.targets files/api.ts FilesApi.shareTargets sends GET through get(SHARE.targets)
+indirect dashboard share.send files/api.ts FilesApi.shareSend sends POST through post(SHARE.send)
+indirect dashboard share.types files/api.ts FilesApi.shareTypes sends GET through get(SHARE.types)
 # A path held in a constant or variable and passed to sdk.call, fetch or a link.
 indirect dashboard machines.console MachineConsole.tsx sends POST through sdk.call with the filled route
 indirect dashboard machines.upload Machines.tsx sends POST through sdk.call with the filled route

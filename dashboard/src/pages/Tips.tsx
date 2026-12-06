@@ -63,6 +63,7 @@ function TipLinks({ tips }: { tips: readonly Tip[] }) {
   return <ul>{tips.map(tip => <li key={tip.id}>
     <Link to={tipPath(tip.id)}>{tip.title}</Link>
     {tip.state === 'done' && <span> · Done</span>}
+    {tip.state === 'dismissed' && <span> · Dismissed</span>}
   </li>)}</ul>;
 }
 
@@ -159,6 +160,32 @@ function dashboardTarget(path: string) {
   return routable ? { pathname, search, hash } : undefined;
 }
 
+type TipState = components['schemas']['TipStateIn']['state'];
+const STATE_LABEL: Record<string, string> = { new: 'Not read yet', seen: 'Read', dismissed: 'Dismissed', done: 'Done' };
+
+/** Your own mark on a tip (POST /v1/tips/{id}/state): done, dismissed, or back to new. It changes only what you see. */
+function TipState({ client, id, state, onChanged }: { client: OneMind; id: string; state: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = async (next: TipState) => {
+    setBusy(true); setError('');
+    try {
+      await fromHub(client.call<unknown>({ method: 'POST', path: `/v1/tips/${encodeURIComponent(id)}/state`, body: { state: next } satisfies components['schemas']['TipStateIn'], redirect: 'error' }));
+      onChanged();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  return <div>
+    <p>Your mark: <strong>{STATE_LABEL[state] ?? state}</strong></p>
+    <div className="dash-actions">
+      {state !== 'done' && <Button size="sm" disabled={busy} onClick={() => void set('done')}>Mark as done</Button>}
+      {state !== 'dismissed' && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void set('dismissed')}>Dismiss this tip</Button>}
+      {(state === 'done' || state === 'dismissed') && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void set('new')}>Show it as new again</Button>}
+    </div>
+    {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}
+  </div>;
+}
+
 function TipDetail({ client, id }: { client: OneMind; id: string }) {
   const res = usePoll(() => fromHub(client.tips.get(id)), 0);
   return <div className="dash-stack">
@@ -176,6 +203,7 @@ function TipDetail({ client, id }: { client: OneMind; id: string }) {
         {target
           ? <Link className="om-btn om-btn-primary" to={target}>Open</Link>
           : <p>The screen for this tip is unavailable.</p>}
+        <TipState client={client} id={id} state={tip.state ?? 'new'} onChanged={() => void res.reload()} />
       </Card>;
     }}</Load>
   </div>;
