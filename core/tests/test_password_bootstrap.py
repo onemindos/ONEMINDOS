@@ -202,3 +202,27 @@ def test_settings_ai_key_and_rule_work_with_the_password(lvc):
                                                       "method": "password"}, headers=csrf(lvc))
     assert opts.status_code == 409 and opts.json()["reason"] == "password_step_up_refused", opts.text
 
+
+
+def test_the_terminal_opens_with_the_password(lvc, clock):
+    """Train alpha-4: the dashboard Terminal (#1756) asks a fresh step-up each time; under D-046 a password-only owner
+    gives it by typing the password again, and once the account has a passkey the password no longer does."""
+    lvc.app.state.terminal.ready = lambda: True
+    setup_owner(lvc)
+    clock.advance(3600)  # long after the sign-in
+    r = lvc.post("/v1/terminal/sessions", headers=csrf(lvc))
+    assert r.json()["details"][0]["step_up"]["op"] == "terminal.sessions.create", r.text
+    headers = _password_step_up(lvc, r)
+    ok = lvc.post("/v1/terminal/sessions", headers=headers)
+    assert ok.status_code == 201 and ok.json()["path"] == "/v1/terminal/ws", ok.text
+    assert lvc.post("/v1/terminal/sessions", headers=headers).status_code == 401  # the grant is single use
+
+    add_key(lvc, SoftAuthenticator(), "phone")
+    clock.advance(3600)
+    r = lvc.post("/v1/terminal/sessions", headers=csrf(lvc))
+    assert r.status_code == 401, r.text
+    step = r.json()["details"][0]["step_up"]
+    assert not step.get("password_available"), step
+    opts = lvc.post("/v1/auth/step-up/options", json={"op": step["op"], "target": step["target"], "body": step["body"],
+                                                      "method": "password"}, headers=csrf(lvc))
+    assert opts.status_code == 409 and opts.json()["reason"] == "password_step_up_refused", opts.text
