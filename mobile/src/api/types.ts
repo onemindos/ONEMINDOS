@@ -122,7 +122,7 @@ export interface CatalogApp {
 export type ActionType = 'app.install' | 'app.remove' | (string & {});
 
 /** §12.40 lifecycle types the phone files. `app.delete_data` is left to the dashboard (destructive, confirm text). */
-export const LIFECYCLE_TYPES = ['app.start', 'app.stop', 'app.restart', 'app.update', 'app.remove'] as const;
+export const LIFECYCLE_TYPES = ['app.start', 'app.stop', 'app.restart', 'app.update', 'app.rollback', 'app.remove'] as const;
 export type LifecycleType = (typeof LIFECYCLE_TYPES)[number];
 
 /** §3 action states. */

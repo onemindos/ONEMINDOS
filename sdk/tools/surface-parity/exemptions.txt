@@ -146,7 +146,6 @@ cli migrate.cutover s8-cli-groups
 cli migrate.import s8-cli-groups
 cli migrate.revert s8-cli-groups
 cli physical.lockout.set s8-cli-groups
-cli plans.create s8-cli-groups
 cli shares.smb.password s8-cli-groups
 cli tips.set_state s8-cli-groups
 cli updates.policy.resume s8-cli-groups

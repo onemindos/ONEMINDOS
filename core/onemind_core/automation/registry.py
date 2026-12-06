@@ -114,6 +114,8 @@ def risk_of(action_type: str, params: dict | None = None) -> str:
         return "destructive"
     if action_type == "app.configure" and params.get("sealed"):
         return "sensitive"
+    if action_type == "app.rollback" and params.get("restore_data"):
+        return "sensitive"  # puts earlier data back in place (the current data is kept as a snapshot)
     return base
 
 

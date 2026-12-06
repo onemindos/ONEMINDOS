@@ -108,6 +108,8 @@ func decodeParams(raw json.RawMessage, v any) error {
 
 func (a *Agent) runJobKind(ctx context.Context, j Job) (any, error) {
 	switch j.Kind {
+	case KindVolumesProbe, KindVolumesSnapshot, KindVolumesRestore, KindVolumesForget:
+		return a.runVolumesJob(ctx, j) // one app's local data snapshots (appsnap.go)
 	case "backup.copy":
 		var p copyJob
 		if err := decodeParams(j.Params, &p); err != nil {

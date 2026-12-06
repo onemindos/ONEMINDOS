@@ -18,6 +18,7 @@ const VERB: Record<string, string> = {
   'app.stop': 'Stop',
   'app.restart': 'Restart',
   'app.update': 'Update',
+  'app.rollback': 'Roll back',
 };
 
 export function actionTitle(a: Pick<Action, 'type' | 'params'>): string {

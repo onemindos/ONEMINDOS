@@ -57,6 +57,10 @@ TYPES: dict[str, LifecycleType] = {
     "app.stop": LifecycleType("stopping", _S({"installed", "failed", "unknown"}), False, "stopped", "write"),
     "app.restart": LifecycleType("restarting", _S({"installed", "failed", "unknown"}), False, "installed", "write"),
     "app.update": LifecycleType("updating", _S({"installed", "failed"}), False, "installed", "write"),
+    # Back to the app's previous release (appstore/releases.py): its kept manifest, images and settings, and
+    # with params.restore_data its data from just before the update. Write; restore_data makes it sensitive
+    # (automation/registry.py). The OS and other apps are never touched.
+    "app.rollback": LifecycleType("rolling_back", _S({"installed", "failed"}), False, "installed", "write"),
     "app.configure": LifecycleType("configuring", _S({"installed"}), False, "installed", "write"),
     # Remove keeps the data (contract §12.5): the app is gone, its volumes stay. `removed` is shown
     # to clients as status not_installed with data_kept true.
@@ -68,6 +72,8 @@ TYPES: dict[str, LifecycleType] = {
 }
 ACTION_TYPES = tuple(TYPES)
 TRANSIENT = frozenset(t.claim for t in TYPES.values())  # statuses that mean "an action is running"
+# Types that deploy a release of the app: rendered, checked against the install rules and health-gated.
+DEPLOYS = frozenset({"app.install", "app.update", "app.rollback"})
 
 SETTING_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 # Settings are plain configuration. Anything that looks like a secret must go through the sealed
@@ -138,6 +144,7 @@ _SUMMARY = {
     "app.stop": "Stop {name}: scale its workloads to zero. Its data is untouched.",
     "app.restart": "Restart {name}: roll its workloads one by one.",
     "app.update": "Update {name} from {frm} to {to}. If it is not healthy afterwards, the previous revision is restored.",
+    "app.rollback": "Roll {name} back from {frm} to {to}: its earlier manifest, images and settings return.",
     "app.configure": "Change the settings of {name}, then restart it.",
     "app.remove": "Remove {name}. Its workloads are deleted; its data stays on the box.",
     "app.delete_data": "Permanently delete all stored data of {name}. This cannot be undone.",
@@ -145,7 +152,7 @@ _SUMMARY = {
 
 
 # Action types whose executor opens the app's dependency network paths (§12.22).
-OPENS_PATHS = frozenset({"app.install", "app.update", "app.configure"})
+OPENS_PATHS = frozenset({"app.install", "app.update", "app.rollback", "app.configure"})
 
 
 def _plugin_grants(app: AppEntry) -> list[str]:
@@ -218,11 +225,16 @@ def _egress_warning(entry: str) -> str:
 
 def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRuntime | None, status: str | None,
                 network: tuple[list[dict], list[str]] | None = None,
-                streams: list[dict] | None = None, sched: dict | None = None) -> dict:
+                streams: list[dict] | None = None, sched: dict | None = None,
+                rollback: dict | None = None, data_note: str | None = None) -> dict:
     """The plan for one action, with `plan_sha256`. Pure: no cluster call, no write.
 
     network: (paths, warnings) from the dependency resolver (§12.22); an app without dependencies
     passes None or empty lists, and its plan and fingerprint stay exactly as before.
+    rollback: app.rollback only, the kept release it returns to (appstore/releases.py Release.plan_facts):
+    {revision, settings, data_tag, data_taken_at, data_reason}; `app` is that release's kept copy.
+    data_note: app.update only, what happens to the app's data (a snapshot first, or why not). It is shown,
+    not hashed: it depends on the disk, not on what the owner approves to run.
     """
     md = app.manifest.get("metadata") or {}
     to_version = str(md.get("version")) if md.get("version") is not None else None
@@ -233,7 +245,7 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
     obj: dict = {"kind": "App", "id": app.id, "action": action_type, "bundle_sha256": bundle}
     warnings: list[str] = []
     volumes: list[dict] = []
-    if action_type in ("app.install", "app.update"):
+    if action_type in DEPLOYS:
         obj["to_version"] = to_version
     if action_type == "app.update":
         obj["from_version"] = frm
@@ -241,8 +253,37 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
             warnings.append("The catalog offers the version that is already installed; nothing would change.")
         warnings.append(
             "Health-gated: the update is kept only if every workload becomes ready; otherwise the previous "
-            "revision is restored. Volume snapshots before the update arrive with box backups."
+            "revision is restored."
         )
+        warnings.append(data_note or "Data: no snapshot of the app's data is taken before this update.")
+        warnings.append("The version running now is kept, so you can roll the app back to it later.")
+    if action_type == "app.rollback":
+        rb = rollback or {}
+        restore = bool(params.get("restore_data"))
+        obj["from_version"] = frm
+        obj["to_revision"] = rb.get("revision")
+        obj["restore_data"] = restore
+        obj["data_snapshot"] = rb.get("data_tag") if restore else None
+        obj["settings"] = dict(rb.get("settings") or {})
+        warnings.append(f"Returns {name} to version {to_version or '?'} (kept release {rb.get('revision')}): the manifest, "
+                        "images and settings it ran with before. Nothing else on the box changes.")
+        if restore:
+            volumes.append({"kind": "PersistentVolumeClaim", "namespace": ns, "selector": "all", "effect": "restored",
+                            "snapshot": rb.get("data_tag")})
+            warnings.append(f"Data: the app is stopped, its current data is kept as a snapshot, and its data from just "
+                            f"before the update (taken {rb.get('data_taken_at') or 'at that update'}) is put back. What "
+                            "changed since then stays in the kept snapshot, so nothing is lost.")
+        elif rb.get("data_tag"):
+            volumes.append({"kind": "PersistentVolumeClaim", "namespace": ns, "selector": "all", "effect": "kept"})
+            warnings.append("Data is not touched. A snapshot from just before the update exists: choose to restore "
+                            "data if the newer version changed it in a way the older one cannot read.")
+        else:
+            volumes.append({"kind": "PersistentVolumeClaim", "namespace": ns, "selector": "all", "effect": "kept"})
+            warnings.append("Data is not touched, and data rollback is not available for this release: "
+                            f"{rb.get('data_reason') or 'no snapshot was taken before the update'}.")
+        warnings.append("Secrets and the app's login stay as they are now.")
+        warnings.append("Health-gated: the earlier version must become ready. If it does not, the app is marked "
+                        "failed and both copies of the data stay on the box.")
     if action_type == "app.configure":
         obj["settings"] = dict(params.get("settings") or {})
     if action_type in ("app.remove", "app.stop"):
@@ -251,7 +292,7 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
         volumes.append({"kind": "PersistentVolumeClaim", "namespace": ns, "selector": "all", "effect": "deleted"})
         obj["namespace"] = ns
         warnings.append("All files and databases of this app are deleted. There is no undo.")
-    if action_type in ("app.install", "app.update"):
+    if action_type in DEPLOYS:
         grants = _plugin_grants(app)
         if grants:
             # Hashed with the plan: the owner approves these exact grants, and a different set
@@ -267,7 +308,7 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
                         "runs at once with no approval, so only approve it if it truly changes nothing."
                         if tool["effect"] == "read" else "waits for your approval each time it is used."))
     images: list[str] = []
-    if action_type in ("app.install", "app.update"):
+    if action_type in DEPLOYS:
         # S-02 (rv6): hashed with the plan, so the owner approves what the app runs, what it reaches and who it acts as.
         images = plan_images(app)
         obj["images"] = images
@@ -291,13 +332,13 @@ def render_plan(action_type: str, params: dict, app: AppEntry, runtime: AppRunti
             warnings.append(f"Opens a network path: {path['from']} → {path['to']} on TCP {path['port']} "
                             f"(needs {path['requirement']}).")
         warnings.extend(net_warnings)
-    if streams and action_type in ("app.install", "app.update"):
+    if streams and action_type in DEPLOYS:
         obj["streams"] = streams  # hashed: a different limit or subject is a different plan
         for s in streams:
             warnings.append(f"Creates an event stream on the hub: {s['name']} keeps up to {s['max_bytes']} bytes "
                             f"for {s['max_age_s']} seconds on {', '.join(s['subjects'])}; the oldest events are dropped at the limit.")
     nodes: list[dict] = []
-    if sched and action_type in ("app.install", "app.update"):
+    if sched and action_type in DEPLOYS:
         # hashed: another machine, GPU request or data disk is a different plan; free space is shown, not hashed
         obj["placement"] = {k: v for k, v in sched.items() if k != "free_gb"}
         nodes.append({"node_id": sched["node_id"], "pinned": sched["pin"], "gpu": sched["gpu"]})
@@ -383,6 +424,11 @@ class ExecContext:
     dependency_sync: bool = False
     # CORE-FABRIC-4 (#171): placement.schedule for an install or update (pin to a machine, GPU request).
     placement: dict | None = None
+    # app.update and app.rollback (appstore/releases.py): run while the app is stopped, after its workloads
+    # are scaled to zero and before the release is applied. It takes the pre-update data snapshot (update)
+    # or keeps the current data and puts the pre-update data back (rollback). It returns None when done,
+    # or why it could not; the executor then starts the app again as it was and the action fails.
+    data_step: Callable[[list[dict]], str | None] | None = field(default=None, repr=False)
 
 
 # ---- sealed credentials (PD-07) ----------------------------------------------------------

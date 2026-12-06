@@ -45,7 +45,7 @@ MCP_SCOPES = (
     "instance:read", "nodes:read", "apps:read", "actions:read:own", "audit:read:own",
     "actions:request:app.install", "actions:request:app.remove", "actions:request:app.start",
     "actions:request:app.stop", "actions:request:app.restart", "actions:request:app.update",
-    "actions:request:app.configure", "actions:request:app.delete_data",
+    "actions:request:app.configure", "actions:request:app.delete_data", "actions:request:app.rollback",
     # Area read tools (#632, surfaces/core.py AREA_TOOLS), named as in identity/scopes.py.
     "backups:read", "updates:read", "alerts:read", "files:read", "logs:read", "work:read",
     "builtin-records:read", "weather:read", "monitoring:read",

@@ -120,6 +120,7 @@ func updatePolicyCommand(a *App) *cobra.Command {
 					{"same major only", str(m["same_major_only"])},
 					{"pause after failures", str(m["backoff_after_failures"])},
 					{"AI power schedule", on},
+					{"after an update, unhealthy", str(m["after_update_unhealthy"]) + " after " + str(m["unhealthy_minutes"]) + " min"},
 					{"customised", str(m["customized"])},
 				}
 				if p := list(m["paused_apps"]); len(p) > 0 {
@@ -130,8 +131,8 @@ func updatePolicyCommand(a *App) *cobra.Command {
 		},
 	})
 
-	var window string
-	var coolOff, backoff int
+	var window, afterUpdate string
+	var coolOff, backoff, unhealthyMin int
 	var sameMajor bool
 	set := &cobra.Command{
 		Use:   "set",
@@ -139,7 +140,8 @@ func updatePolicyCommand(a *App) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			f := cmd.Flags()
-			if !f.Changed("window") && !f.Changed("cool-off-hours") && !f.Changed("same-major-only") && !f.Changed("backoff-after-failures") {
+			if !f.Changed("window") && !f.Changed("cool-off-hours") && !f.Changed("same-major-only") && !f.Changed("backoff-after-failures") &&
+				!f.Changed("after-update-unhealthy") && !f.Changed("unhealthy-minutes") {
 				return usageErr(cmd, "nothing to change: give at least one flag")
 			}
 			cur, err := a.gwDo(http.MethodGet, "/v1/update-policy", nil)
@@ -149,7 +151,8 @@ func updatePolicyCommand(a *App) *cobra.Command {
 			// PUT replaces the whole policy, so start from what is there now.
 			c := obj(cur)
 			body := map[string]any{}
-			for _, k := range []string{"window_id", "cool_off_hours", "same_major_only", "backoff_after_failures", "ai_schedule"} {
+			for _, k := range []string{"window_id", "cool_off_hours", "same_major_only", "backoff_after_failures", "ai_schedule",
+				"after_update_unhealthy", "unhealthy_minutes"} {
 				if v, ok := c[k]; ok && v != nil {
 					body[k] = v
 				}
@@ -166,6 +169,12 @@ func updatePolicyCommand(a *App) *cobra.Command {
 			if f.Changed("backoff-after-failures") {
 				body["backoff_after_failures"] = backoff
 			}
+			if f.Changed("after-update-unhealthy") {
+				body["after_update_unhealthy"] = afterUpdate
+			}
+			if f.Changed("unhealthy-minutes") {
+				body["unhealthy_minutes"] = unhealthyMin
+			}
 			v, err := a.gwDo(http.MethodPut, "/v1/update-policy", body)
 			if err != nil {
 				return err
@@ -181,6 +190,8 @@ func updatePolicyCommand(a *App) *cobra.Command {
 	set.Flags().IntVar(&coolOff, "cool-off-hours", 0, "wait this long after a release before updating to it (0 to 720)")
 	set.Flags().BoolVar(&sameMajor, "same-major-only", true, "never auto-update across a major version")
 	set.Flags().IntVar(&backoff, "backoff-after-failures", 0, "pause an app's auto-update after this many failures in a row (1 to 10)")
+	set.Flags().StringVar(&afterUpdate, "after-update-unhealthy", "", "an updated app not healthy for --unhealthy-minutes: off, notify (alert with a Roll back button) or rollback (also file the rollback request)")
+	set.Flags().IntVar(&unhealthyMin, "unhealthy-minutes", 0, "minutes an updated app may be unhealthy before --after-update-unhealthy acts (3 to 240)")
 	root.AddCommand(set)
 	return root
 }
