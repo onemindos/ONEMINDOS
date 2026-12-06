@@ -57,7 +57,7 @@ class CompileFunction(unittest.TestCase):
         body = function_body(INSTALL.read_text(encoding="utf-8"), "compile_gateway_stdlib")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
-            std = t / "lib" / "python3.12"
+            std = t / "lib" / "python3.13"
             (std / "json").mkdir(parents=True)
             (std / "test").mkdir()
             (std / "json" / "__init__.py").write_text("X = 1\n")
