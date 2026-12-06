@@ -261,6 +261,7 @@ dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
 indirect dashboard oneradio.get OneRadio.tsx sends GET through getJson(sdk, '/v1/oneradio') (usePoll)
 indirect cli sync.reminders.push reminders.go sends a.gwDo(http.MethodPost, remindersPush, ...) with const remindersPush
+indirect cli kits.install kits.go kits install sends a.gwDoKeyed(http.MethodPost, path, ...) with path "/v1/kits/{id}/install"
 
 # ---- G10: the OneMind app is the mesh client ---------------------------------------------------
 group phone-attest-enrol issue=#1705 #1697: the attestation nonce goes into a key that the phone's own secure hardware makes and attests, so only the phone app can use it. A dashboard tab or a terminal has no Android Keystore to attest a key with. The phone app is the caller (#1705).
