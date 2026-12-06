@@ -426,8 +426,13 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/tips/whats-new": PERSON,
     "GET /v1/tips/{tip_id}": PERSON,
     "POST /v1/tips/{tip_id}/state": PERSON,
+    # OneMind Sync for app records (D-033, docs/design/SYNC.md): a person's own devices; an agent is refused and
+    # gets each app's REST read tools and request-only tools instead
+    "GET /v1/sync/reminders/changes": PERSON,
+    "POST /v1/sync/reminders/push": PERSON,
     # ---- shared map configuration
     "GET /v1/sites": SITE_MAP,
+    "GET /v1/assets/{id}/position": SITE_MAP,  # a surveyed position; agents read assets through the asset feed
     "GET /v1/instance/mode": PERSON,
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
@@ -569,6 +574,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/share": WRITE,
     "POST /v1/shares/smb/{share_id}/stop": WRITE,
     "POST /v1/sites": WRITE,
+    "PUT /v1/assets/{id}/position": WRITE,
     "POST /v1/storage/actions": WRITE,
     "POST /v1/storage/plans": WRITE,
     "POST /v1/storage/removable/{name}/eject": WRITE,

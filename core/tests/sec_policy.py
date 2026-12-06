@@ -923,6 +923,14 @@ POLICY |= {
         "/v1/sync/locks/lck_00000000000000000000000000"), f"{_FILES}: the holder or an owner releases (none here)"),
     ("GET", "/v1/sync/versions"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/sync/versions?root=shared&path=/a"),
                                       f"{_FILES}: versions (#699) follow read access; the probe's file is missing"),
+    # OneMind Sync for app records (D-033, docs/design/SYNC.md): each person syncs only their own items; the "*" route
+    # scope keeps a child's narrow token out (as on file sync) and the handler refuses every non-person.
+    ("GET", "/v1/sync/reminders/changes"): Row(grid(200, 200, 200, 403, 403), w.p_static("/v1/sync/reminders/changes"),
+                                               "docs/design/SYNC.md; core/tests/test_sync_reminders.py: your own items only"),
+    ("POST", "/v1/sync/reminders/push"): Row(grid(200, 200, 200, 403, 403), w.p_missing("/v1/sync/reminders/push", json={
+        "ops": [{"key": "probe-0001", "item_id": "00000000-0000-4000-8000-000000000001", "op": "upsert", "base_version": None,
+                 "data": {"title": "probe"}}]}),
+        "docs/design/SYNC.md; core/tests/test_sync_reminders.py: a person pushes their own items; an agent never writes them"),
     ("GET", "/v1/files/preview"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/preview?root=shared&path=/a"),
                                       f"{_FILES}: people browse; an agent needs a grant"),
     ("GET", "/v1/files/thumbnail"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/thumbnail?root=shared&path=/a"),
@@ -1678,6 +1686,10 @@ POLICY |= {
     ("GET", "/v1/sites"): Row(CHILD_CANNOT, w.p_static("/v1/sites"), "Site inventory, nodes:read"),
     ("POST", "/v1/sites"): Row({**OWNER_ONLY, "owner": 422}, w.p_missing("/v1/sites", json={}),
                                "Only an owner may create a site; probe has no anchors"),
+    ("PUT", "/v1/assets/{id}/position"): Row({**OWNER_ONLY, "owner": 422},
+        w.p_missing("/v1/assets/probe/position", json={}), "Only an owner may place an asset; probe has no body"),
+    ("GET", "/v1/assets/{id}/position"): Row({k: (404 if v == 200 else v) for k, v in CHILD_CANNOT.items()},
+        w.p_static("/v1/assets/probe/position"), "Read asset position with nodes:read; probe has no observation"),
 }
 
 # ---- the agent browser (#694: core/onemind_core/routers/agentbrowser.py) --------------------------------------
