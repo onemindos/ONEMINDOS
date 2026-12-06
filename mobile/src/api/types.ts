@@ -1049,3 +1049,37 @@ export interface PhoneSensorRequest {
   expires_at: string;
   state: 'pending' | 'allowed' | 'denied' | 'expired';
 }
+
+// ---- Files and Photos beyond browsing (surface parity, phone scope) ----
+/** `GET /v1/files/stat`. */
+export interface FileStat { root: string; path: string; name: string; type: string; size: number | null; mtime: string }
+/** `GET /v1/files/preview`: what the box can show of a file without sending all of it. */
+export interface FilePreview { mime: string; kind: string; size: number; inline_safe: boolean; image?: { width: number; height: number } | null; text?: { excerpt: string; truncated: boolean } }
+/** `POST /v1/files/ops` bodies the phone sends. A rename or trash may come back as a request waiting for approval. */
+export type FileOpBody =
+  | { op: 'mkdir'; root: string; path: string }
+  | { op: 'rename'; root: string; path: string; name: string }
+  | { op: 'trash'; root: string; path: string }
+  | { op: 'restore_trash'; trash_id: string };
+export type FileOpResult = Record<string, unknown> & { id?: string; state?: string };
+export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
+export interface FileGrant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
+export interface FileRequest {
+  id: string; type: string; risk: string; state: string; reason: string | null; plan_sha256: string; expires_at: string;
+  plan: { summary?: string; password?: boolean; items?: { root?: string; path?: string; kind?: string }[] };
+  requested_by: { id: string; kind: string }; deny_reason: string | null;
+}
+export interface ShareLink { id: string; name: string; created_by: string; state: string; items: { kind: string; root?: string; path?: string; hidden?: boolean }[]; password: boolean; created_at: string; expires_at: string; opened_count: number }
+export interface CreatedShare { id: string; state: string; one_time: { token: string; path: string; url: string } }
+export interface HeldDownload { id: string; name: string; person_id?: string | null; reason: string; received_at: string; sha256: string; size: number; state: string; verdict: string }
+export interface AppPassword { id: string; person_id: string; label: string; scopes: string[]; created_at: string; last_used_at: string | null }
+export interface AppPasswords { app_passwords: AppPassword[]; pim_dav?: { enabled?: boolean } }
+export interface MadeAppPassword { username: string; password: string }
+/** `GET /v1/photos/library`: what the box holds of this person's photos, and how safe each is. */
+export type PhotoLevel = 'on_box' | 'in_backup' | 'in_verified_backup';
+export interface PhotoItem { id: string; file_name: string; level: PhotoLevel; size: number; taken_at: string }
+export interface PhotoPage { items: PhotoItem[]; next_cursor?: string | null }
+export interface PhotoPin { id: string; file_name: string; lat: number; lon: number; taken_at: string }
+export interface PhotoReceipt { client_key: string; hash: string; level: PhotoLevel; received_at: string }
+export interface PhotoReceiptPage { items: PhotoReceipt[]; next_cursor?: string | null }
+export interface PhotosSwitch { enabled: boolean; can_change: boolean; operator_off: boolean; owner_switch_on: boolean; pending_action_id?: string | null }
