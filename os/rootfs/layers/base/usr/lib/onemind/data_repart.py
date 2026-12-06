@@ -20,6 +20,12 @@ changes nothing) unless all of this holds:
   - nothing holds it yet (not opened by dm-crypt, not mounted);
   - repart's own dry run (--json) matches our definition to that partition and nothing else, and plans no new partition
     and no change to any other partition.
+Before the dry run, when the disk is bigger than its GPT says (an image written to, or a VM disk enlarged to, a bigger
+disk), it first moves the backup GPT header to the real end of the disk with util-linux's own
+`sfdisk --relocate gpt-bak-std` (see relocate_needed()). systemd-repart does not: it takes the free space from the
+header's last usable LBA, so without this it sees no space behind the data partition, and when that partition ends off a
+4 KiB boundary (the images end it on the last usable sector) it refuses outright ("Can't fit requested partitions into
+available free space (1004K)", CRITERIA-CLOUD.md C4 on cloud-proxmox, lab VM 701 journal, 2026-12-06).
 After the real run it reads the table again and logs loudly if anything but the data partition's size changed.
 
 Boards whose data partition has the generic Linux type (vm, vm-do, arm64-efi, the clouds other than Proxmox, boxes from
@@ -144,6 +150,24 @@ def check_plan(rows, part, sector_size=512):
 
 
 KEYS = ("start", "size", "type", "uuid", "name", "attrs")
+SLACK = 1 << 20     # bytes: less than this between two places is alignment, not room to grow
+RELOCATE = ["sfdisk", "--no-reread", "--no-tell-kernel", "--relocate", "gpt-bak-std"]
+
+
+def relocate_needed(table, disk_bytes):
+    """True when the disk is bigger than its GPT: the last usable LBA stops more than SLACK before the disk's end (the
+    backup header and its 16 KiB entry array take only the last few sectors). `sfdisk --relocate gpt-bak-std` then moves
+    the backup header to the end and the last usable LBA with it: a rewrite of the GPT headers only, no partition moves,
+    which is why the kernel need not be told (--no-tell-kernel) and the disk may be in use (--no-reread)."""
+    pt = table["partitiontable"]
+    sector = int(pt.get("sectorsize", 512))
+    return disk_bytes - (int(pt["lastlba"]) + 1) * sector > SLACK
+
+
+def room_behind(table, part):
+    """Bytes between the end of `part` and the GPT's last usable LBA."""
+    pt = table["partitiontable"]
+    return (int(pt["lastlba"]) + 1 - int(part["start"]) - int(part["size"])) * int(pt.get("sectorsize", 512))
 
 
 def compare(before, after, label=LABEL):
@@ -176,13 +200,24 @@ def holders(node, sys_root="/sys"):
         return []
 
 
-def mounted(node):
+def mounted(node, mountinfo="/proc/self/mountinfo"):
+    """True when `node` is mounted. By device number, and by mount source too: btrfs reports an anonymous device
+    number (0:NN) in mountinfo, never the partition's, so the number alone misses a mounted btrfs."""
     try:
         st = os.stat(node).st_rdev
         want = f"{os.major(st)}:{os.minor(st)}"
-        with open("/proc/self/mountinfo") as f:
-            return any(line.split()[2] == want for line in f)
-    except (OSError, IndexError):
+        real = os.path.realpath(node)
+        with open(mountinfo) as f:
+            for line in f:
+                fields = line.split()
+                if fields[2] == want:
+                    return True
+                if "-" in fields:
+                    after = fields[fields.index("-") + 1:]
+                    if len(after) > 1 and after[1].startswith("/dev/") and os.path.realpath(after[1]) == real:
+                        return True
+        return False
+    except (OSError, IndexError, ValueError):
         return False
 
 
@@ -207,6 +242,20 @@ def main():
     node = part["node"]
     if holders(node) or mounted(node):
         say(f"{node} is already open or mounted; a partition is never resized under its user, so nothing is done this boot")
+        return 0
+    if relocate_needed(before, int(run(["blockdev", "--getsize64", disk]).strip())):
+        run([*RELOCATE, disk])
+        moved = table_of(disk)
+        problems = compare(before, moved)
+        if problems:
+            say("WARNING: moving the backup GPT header changed the partition table: " + "; ".join(problems))
+            return 0
+        say(f"moved the backup GPT header to the end of {disk} (sfdisk --relocate gpt-bak-std): the disk is bigger "
+            "than its partition table said")
+        before = moved
+        part = next(p for p in before["partitiontable"]["partitions"] if p["node"] == node)
+    if room_behind(before, part) < SLACK:
+        say(f"{node} already fills {disk}")
         return 0
     sector = int(before["partitiontable"].get("sectorsize", 512))
     plan = json.loads(run([REPART, "--dry-run=yes", *REPART_ARGS, disk]))
