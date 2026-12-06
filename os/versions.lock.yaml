@@ -270,6 +270,22 @@ identity:             # BD-03 / D-015: Kanidm as a host service on the hub. Not 
     licence: MPL-2.0                 # LICENSE.md and Cargo.toml read at the tag, 2026-11-25
     release_assets: none             # the GitHub release ships no binaries; the lab built the .deb files from the tag (UMB-ACCT-1)
     source: GitHub tag ref and release v1.12.1 (published 2026-11-13), read 2026-11-25; archive hashed from a fresh clone of the tag
+builtin_map:          # the world map and place index inside the image (os/rootfs/fetch-basemap.sh), same for every arch
+  world:
+    source: https://build.protomaps.com/20260811.pmtiles   # Protomaps basemap v4.15.1, last build of its version (kept)
+    maxzoom: 6
+    tool: github.com/protomaps/go-pmtiles@v1.31.2           # pmtiles extract; same bytes on two runs, 2026-12-06
+    sha256: de38ee3e52e2c7785cc191e8b9e24a0833ac7b6ca9e3ae193f231345636162ee
+    bytes: 44759579
+    licence: ODbL-1.0 (OpenStreetMap contributors), Natural Earth public domain
+  places:
+    cities_url: https://web.archive.org/web/20261101130822id_/http://download.geonames.org/export/dump/cities1000.zip
+    cities_sha256: b147460ad1e6d31e2f887fa4472fce5c9fc933c22319b9627b2d7834a0b1ebfc
+    admin1_url: https://web.archive.org/web/20261103104743id_/https://download.geonames.org/export/dump/admin1CodesASCII.txt
+    admin1_sha256: 2e4867f5397acb056ea26377601b57af37cb4c81399770225018e9e439e91ad3
+    licence: CC-BY-4.0 (GeoNames)
+    built_bytes: 13504512   # the SQLite index build-gazetteer.py makes from these two files
+
 map_builder:          # offline map builder kit: tools/maps/ (MAP-3, I4). Runs on the R530 or a droplet only.
   go_pmtiles:
     version: v1.31.2

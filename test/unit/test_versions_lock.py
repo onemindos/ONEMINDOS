@@ -28,6 +28,19 @@ class Pins(unittest.TestCase):
                 self.assertIn(sha, s)
         self.assertIn(LOCK["k3s"]["version"].replace("+", "%2B"), s)
 
+    def test_builtin_map_pins(self):
+        s = read("os/rootfs/fetch-basemap.sh")
+        w, p = LOCK["builtin_map"]["world"], LOCK["builtin_map"]["places"]
+        self.assertIn(f"BUILD_URL={w['source']}", s)
+        self.assertIn(f"MAXZOOM={w['maxzoom']}", s)
+        self.assertIn(f"PMTILES_MODULE={w['tool']}", s)
+        self.assertIn(f"WORLD_SHA={w['sha256']}", s)
+        self.assertIn(f"WORLD_BYTES={w['bytes']}", s)
+        for key in ("cities", "admin1"):
+            self.assertIn(f"{key.upper()}_URL={p[key + '_url']}", s)
+            self.assertIn(f"{key.upper()}_SHA={p[key + '_sha256']}", s)
+        self.assertIn("COPY --from=basemap-fetch /opt/maps/ /usr/lib/onemind/maps/", read("os/rootfs/Containerfile"))
+
     def test_actions_pinned_by_commit(self):
         wf = os.path.join(ROOT, ".github", "workflows")
         pins = LOCK["tools"]["github_actions"]

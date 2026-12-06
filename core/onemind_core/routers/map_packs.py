@@ -17,6 +17,7 @@ from ..geo.map_packs import (
     Packs,
     Regions,
 )
+from ..geo.places import PlaceMatches, Places
 from ..identity.scopes import register_route_scope
 from .files import file_response
 
@@ -28,6 +29,7 @@ register_route_scope("GET", r"/v1/map/packs/[^/]+/archive", ("nodes:read",))
 register_route_scope("GET,HEAD", r"/v1/map/regions", ("nodes:read",))
 register_route_scope("GET,HEAD", r"/v1/map/imports", ("nodes:read",))
 register_route_scope("GET", r"/v1/map/packs/[^/]+/tak", ("nodes:read",))
+register_route_scope("GET,HEAD", r"/v1/map/places", ("nodes:read",))
 
 PackPath = Annotated[str, Path(max_length=64, json_schema_extra={"pattern": PACK_ID_PATTERN})]
 ArchiveRange = Annotated[str | None, Header(alias="Range", max_length=256)]
@@ -37,6 +39,18 @@ ARCHIVE_CONTENT = {"application/octet-stream": {"schema": {"type": "string", "fo
 def register(app: FastAPI, gw: Gateway) -> None:
     service = MapPacks(gw, gw.settings.section(MapSettings))
     app.state.map_packs = service
+    places = Places(service.settings.places_index)
+    app.state.map_places = places
+
+    @app.get("/v1/map/places", tags=["map"], operation_id="map.places_search",
+             openapi_extra={"security": [{"bearer": ["nodes:read"]}]},
+             response_model_exclude_unset=False, responses=error_responses(401, 403, 422, 503))
+    def search_places(q: Annotated[str, Query(min_length=1, max_length=256)],
+                      _: Principal = Depends(gw.principal),
+                      limit: Annotated[int, Query(ge=1, le=20)] = 5) -> PlaceMatches:
+        """Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:
+        no street index exists on the box yet. Nothing is sent to an outside service."""
+        return places.search(q, limit)
 
     @app.get("/v1/map/packs", tags=["map"], operation_id="map.packs_list",
              response_model_exclude_unset=True, responses=error_responses(401, 403, 404, 409, 422, 503))
