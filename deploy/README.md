@@ -83,7 +83,7 @@ sudo ./onemind-bundle-amd64/src/deploy/install.sh --role hub --bundle ./onemind-
 |---|---|
 | `onemindd-linux-<arch>`, `onemind-linux-<arch>` | node agent and CLI, static, built from `cmd/` (local Go, or the pinned Go container) |
 | `onemind-box-recovery-linux-<arch>` | exact USB recovery command on a compatible developer hub |
-| `gateway-runtime-linux-<arch>.tar.gz` | Python 3.12 + the gateway venv: install.sh's own `uv sync --frozen` step, run for `/opt/onemind` in the pinned Debian container |
+| `gateway-runtime-linux-<arch>.tar.gz` | Python 3.13 + the gateway venv: install.sh's own `uv sync --frozen` step, run for `/opt/onemind` in the pinned Debian container |
 | `dashboard/` | the built dashboard (`npm ci --ignore-scripts`, in the pinned Node container) |
 | `downloads/` | k3s, its pinned `install.sh`, **k3s airgap images** (pause, CoreDNS, ...) and NATS: the same files and sha256 as `pins.env` |
 | `src/` | `deploy/`, `apps/`, `sdk/schema/` from your checkout (tracked and new files; gitignored ones such as compose tokens never) |
@@ -110,7 +110,7 @@ when Go is installed); `--no-airgap` leaves the images out (k3s then pulls them)
 | k3s `v1.37.2+k3s1` | binary from `os/versions.lock.yaml` (sha256-checked), then upstream `install.sh` **at the tag commit, sha256-pinned**, run with `INSTALL_K3S_SKIP_DOWNLOAD=true` (it only writes the unit, links and uninstall scripts). The hub is a **server** with a separate `agent-token`; nodes join as **agents** with that token, so a node can never join as a server and holds no admin kubeconfig (D-B6.2, checked in the test) | `/usr/local/bin/k3s`, `/etc/rancher/k3s/config.yaml` |
 | NATS `v2.15.3` (hub; D-B6.5) | release tarball, sha256-pinned; unit `onemind-nats` as a dynamic user | `/usr/local/bin/nats-server`, `/etc/onemind/nats.conf` |
 | `onemindd` + `onemind` CLI | **built from this checkout with Go 1.26.11** (pinned tarball): no release artifact exists yet. Static, `-trimpath`. Unit = `systemd/onemindd.service` | `/usr/local/bin/`, `/etc/onemind/onemindd.env` |
-| gateway (hub) | `core/` installed by **uv 0.13.7** (pinned) from `core/uv.lock` (`--frozen`, hash-checked); uv downloads Python 3.12 and checks its hash. Runs as user `onemind`, `ONEMIND_EXECUTOR=kubernetes` | `/opt/onemind/{core,venv,python,apps,sdk}`, `/etc/onemind/gateway.env`, data in `/var/lib/onemind` |
+| gateway (hub) | `core/` installed by **uv 0.13.7** (pinned) from `core/uv.lock` (`--frozen`, hash-checked); uv downloads Python 3.13 and checks its hash. Runs as user `onemind`, `ONEMIND_EXECUTOR=kubernetes` | `/opt/onemind/{core,venv,python,apps,sdk}`, `/etc/onemind/gateway.env`, data in `/var/lib/onemind` |
 | dashboard (hub) | `npm ci --ignore-scripts` + `vite build` with **Node v24.22.3** (pinned), run as user `onemind` (never root: npm packages are third-party code), served by the gateway via `ONEMIND_DASHBOARD_DIST` | `/opt/onemind/dashboard` |
 | toolchains + downloads | only what the role needs | `/opt/onemind/toolchain`, `/var/cache/onemind` |
 
