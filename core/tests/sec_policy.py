@@ -914,6 +914,8 @@ POLICY |= {
                                              "Market 2.0 task 7: a Compose plan pins images on the box, so owner only like /v1/custom-apps/plan; the probe's text is not Compose (422)"),
     ("POST", "/v1/deploy/helm/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/helm/plan", json={"app_id": "imp", "chart": "x", "version": "1.2.3"}),
                                           "Market 2.0 task 7: a Helm plan renders a chart on the box, so owner only like /v1/custom-apps/plan; a bare chart name with no repo is refused (422) before any render"),
+    ("POST", "/v1/deploy/image/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/image/plan", json={"image": "https://x"}),
+                                           "one-step image install (founder 2026-12-06): pins an image on the box, so owner only like /v1/deploy/compose/plan; a URL is not an image name (422)"),
     ("GET", "/v1/market/catalogue"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/catalogue"),
                                          "Market catalogue read: apps:read like /v1/apps; each caller sees only the apps shared with them"),
     ("GET", "/v1/market/updates"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/updates"),

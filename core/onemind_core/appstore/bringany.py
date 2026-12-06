@@ -9,6 +9,7 @@ Now there are three inputs, and all of them end in one place, `CustomApps.plan_l
 | Git repo | fetches the commit and reads `onemind.app.yaml` (custom.py, unchanged) |
 | Compose file | converts it (compose.py). A service image without a digest is looked up on the box and pinned; I-01 still runs on the result |
 | Helm chart | renders it with `helm template` in a sandboxed Job, never with k3s's HelmChart CRD (a chart applied that way can create any cluster object without our checks) |
+| Image name | one-step image install (founder 2026-12-06): the name becomes a one-service Compose file, then the Compose path (the tag is pinned to the digest the box finds, the scan runs) |
 
 From there it is the Git path: the manifests go through the sandbox rules (K-01 refuses ClusterRoles and other cluster
 objects, F-04 refuses hostPath, and so on), the on-box image scan runs, a revision is recorded, and the install is the
@@ -279,6 +280,23 @@ def _claim(doc: dict, name: str) -> dict:
     return {"name": name[:120], "size": str(size)[:30] if size is not None else None}
 
 
+def image_app_id(ref: str) -> str:
+    """A DNS-label app id from an image name: `ghcr.io/acme/Uptime_Kuma:2` -> `uptime-kuma`."""
+    last = ref.split("@", 1)[0].rsplit("/", 1)[-1].split(":", 1)[0].lower()
+    label = re.sub(r"[^a-z0-9-]+", "-", last)
+    label = re.sub(r"^[^a-z]+", "", label)[:59].strip("-")
+    return label or "app"
+
+
+def image_problems(image: str, port: int | None) -> list[str]:
+    out = []
+    if not (TAG_REF_RE.match(image) or DIGEST_IMAGE_RE.match(image)) or "//" in image or ".." in image:
+        out.append("image must be an image name such as nginx:1.27 or ghcr.io/owner/app:1.2 (no scheme, no spaces)")
+    if port is not None and not 1 <= port <= 65535:
+        out.append("port must be 1-65535")
+    return out
+
+
 class BringAny:
     """POST /v1/deploy/compose/plan and /v1/deploy/helm/plan: one plan shape for every input."""
 
@@ -322,6 +340,22 @@ class BringAny:
             return self._blocked(p, "compose", url, app_id, [], res.refusals, warnings)
         plan = self.store.custom.plan_local(p, url, "compose", app_id, res.files)
         return {**plan, "source": "compose", "refusals": [], "warnings": warnings, "facts": plan_facts(res.files)}
+
+    def plan_image(self, p: Principal, image: str, app_id: str | None, name: str | None, port: int | None) -> dict:
+        """One-step image install: an image name becomes a one-service Compose app and takes the Compose path, so
+        the digest is pinned on this box, the sandbox rules and the scan run, and the install waits for an owner."""
+        image = image.strip()
+        problems = image_problems(image, port)
+        if problems:
+            raise ApiError(422, "conflict", "; ".join(problems))
+        app_id = app_id or image_app_id(image)
+        service: dict[str, Any] = {"image": image}
+        if port:
+            service["ports"] = [str(port)]
+        text = yaml.safe_dump({"services": {app_id: service}}, sort_keys=False)
+        plan = self.plan_compose(p, app_id, name, text)
+        return {**plan, "source": "image",
+                "notes": [*(plan.get("notes") or []), f"One-step install of the image {image}: it runs as one service with no host access."]}
 
     def plan_helm(self, p: Principal, app_id: str, name: str | None, chart: str, version: str, repo: str | None) -> dict:
         problems = chart_problems(chart, version, repo)

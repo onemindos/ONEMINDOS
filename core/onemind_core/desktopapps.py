@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Desktop apps from Flathub (issue #1097, D-026, D-027): search, install, update, remove and launch.
+"""Desktop apps from Flathub (issue #1097, D-026, D-027): trust the source, search, install, update, remove, launch.
 
 Debian 13 packages Flatpak, so OneMind builds none of it. The box side is `onemindd host serve`
 (internal/flatpak): it drives one Flatpak installation on /data, so the apps survive a reboot and an A/B update,
@@ -9,6 +9,10 @@ half, and it holds no desired state of its own: Flatpak's installation is the tr
 Rules this module keeps:
 - Installing, updating, removing and launching require owner approval (risk "actuate").
   The request and approval are checked against the host so a stale card is refused.
+- Flathub is a trusted source only after its own owner-approved request (`desktop.source.trust`, founder
+  2026-12-06: "app downloads go through the gateway, with trusted-source rules"). Only an owner may ask for it (an
+  agent cannot), the host adds the remote only for that action, and an install is refused while it is missing.
+- A launch opens the app on the box's own screen (the desktop session) by default, or in the streaming session.
 - The host's list of Flathub apps is read through the gateway, never from the browser, so the dashboard needs no
   new network rule and the box's own remote is the only one used.
 - When the host service or Flatpak is missing the routes say `available: false` with the reason; a request is
@@ -28,7 +32,7 @@ from pydantic import BaseModel, Field
 from .actions import FeatureAction
 from .auth import Principal
 from .context import Gateway
-from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams
+from .desktopapp_params import DESKTOP_APP_INSTALL, FlatpakAppParams, LaunchParams, SourceParams
 from .errors import ApiError
 from .executors import ExecResult
 from .sections import config_section
@@ -37,6 +41,8 @@ from .storage import StorageClient, StorageTimeout, StorageUnavailable
 log = logging.getLogger("onemind.desktopapps")
 TYPES = {"install": DESKTOP_APP_INSTALL, "update": "desktop.app.update", "remove": "desktop.app.remove"}
 LAUNCH = "desktop.app.launch"
+SOURCE_TYPES = {"trust": "desktop.source.trust", "untrust": "desktop.source.untrust"}
+FLATHUB = "flathub"
 STREAM_APP = "desktop-apps"  # the Neko app that streams the session (apps/_bases/desktop, #799)
 UNAVAILABLE = ("flatpak_unavailable",
                "This box cannot run desktop apps yet: the host service that drives Flatpak is not reachable.")
@@ -69,11 +75,16 @@ class FlatpakHost(Protocol):
     def status(self) -> tuple[bool, str, str, list[dict]]:
         """(available, reason, message, installed apps)."""
 
+    def sources(self) -> list[str]:
+        """The remotes the box's installation trusts (read from the host each time)."""
+
     def search(self, q: str) -> list[dict]: ...
     def install(self, app_id: str) -> None: ...
     def update(self, app_id: str) -> None: ...
     def remove(self, app_id: str) -> None: ...
-    def launch(self, app_id: str) -> None: ...
+    def launch(self, app_id: str, where: str = "screen") -> None: ...
+    def trust(self, source: str) -> None: ...
+    def untrust(self, source: str) -> None: ...
 
 
 class HostFlatpakClient:
@@ -109,6 +120,14 @@ class HostFlatpakClient:
         why = doc.get("unavailable_reason") if status == 200 else None
         return False, "flatpak_unavailable", f"This box cannot run desktop apps yet: {why or 'the host service gave no answer.'}", []
 
+    def sources(self) -> list[str]:
+        try:
+            status, doc = self._call(self.read, "GET", "/v1/flatpak")
+        except FlatpakHostError:
+            return []
+        names = doc.get("trusted_sources") if status == 200 else None
+        return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
     def search(self, q: str) -> list[dict]:
         from urllib.parse import quote
         doc = self._ok(*self._call(self.read, "GET", f"/v1/flatpak/search?q={quote(q, safe='')}"))
@@ -123,8 +142,14 @@ class HostFlatpakClient:
     def remove(self, app_id: str) -> None:
         self._ok(*self._call(self.write, "DELETE", f"/v1/flatpak/apps/{app_id}"))
 
-    def launch(self, app_id: str) -> None:
-        self._ok(*self._call(self.read, "POST", f"/v1/flatpak/apps/{app_id}/launch"))
+    def launch(self, app_id: str, where: str = "screen") -> None:
+        self._ok(*self._call(self.read, "POST", f"/v1/flatpak/apps/{app_id}/launch?where={where}"))
+
+    def trust(self, source: str) -> None:
+        self._ok(*self._call(self.write, "POST", f"/v1/flatpak/sources/{source}"))
+
+    def untrust(self, source: str) -> None:
+        self._ok(*self._call(self.write, "DELETE", f"/v1/flatpak/sources/{source}"))
 
 
 class FlathubApp(BaseModel):
@@ -170,12 +195,52 @@ def curated(installed_ids: set[str]) -> list[dict]:
     return [{**c, "risk": "green" if c["verified_by"] else "amber", "installed": c["app_id"] in installed_ids} for c in CURATED]
 
 
+# Desktop apps people ask for that have no native Linux build to install yet, said plainly with what to use instead.
+# Hermes Desktop, checked 2026-12-06: the GitHub releases of NousResearch/hermes-agent (v0.23.6 and the canary builds)
+# attach no files (https://api.github.com/repos/NousResearch/hermes-agent/releases); the official desktop guide says
+# "Linux AppImages are built on canary and opt-in --with linux stable releases, but no download page lists them yet"
+# and points Linux at a source install (https://hermes-agent.nousresearch.com/docs/user-guide/desktop); Flathub has no
+# Hermes app (search of https://flathub.org/api/v2/search). So nothing is pinned or downloaded: OneMind installs a
+# build only from a pinned, checked source. The card offers the path that works today.
+NOT_NATIVE: tuple[dict, ...] = (
+    {"name": "Hermes Desktop", "upstream": "https://github.com/NousResearch/hermes-agent", "checked": "2026-12-06",
+     "why": "Nous Research publishes no Linux download of Hermes Desktop yet (no AppImage, Flatpak or .deb on its "
+            "releases or download page), so the box has nothing it can check and install.",
+     "alternative_app": "hermes-agent", "alternative_name": "Hermes Agent",
+     "alternative": "Install Hermes Agent from the Market: it runs on the box and its web dashboard opens in a OneMind "
+                    "window. Hermes Desktop on a Mac or Windows computer can also connect to the box's Hermes."},
+)
+
+
+def not_native(app_states: dict) -> list[dict]:
+    out = []
+    for c in NOT_NATIVE:
+        st = app_states.get(c["alternative_app"])
+        out.append({**c, "native_linux": False, "alternative_installed": bool(st and st.status == "installed")})
+    return out
+
+
 class ServiceInfo(BaseModel):
     available: bool
     reason: str | None = None
     message: str | None = None
     remote: str
     sandbox: list[str]
+    trusted_sources: list[str] = Field(default=[], description="Remotes an owner approved (desktop.source.trust). Installs need `flathub` here.")
+
+
+class NotNativeApp(BaseModel):
+    """A desktop app with no native Linux build to install yet, the reason, and the path that works today."""
+
+    name: str
+    upstream: str
+    checked: str
+    why: str
+    native_linux: bool = False
+    alternative_app: str
+    alternative_name: str
+    alternative: str
+    alternative_installed: bool = False
 
 
 class StreamInfo(BaseModel):
@@ -188,6 +253,7 @@ class DesktopAppsView(BaseModel):
     installed: list[FlathubApp]
     stream: StreamInfo
     curated: list[CuratedApp] = []
+    not_native: list[NotNativeApp] = []
 
 
 class SearchResult(BaseModel):
@@ -207,9 +273,10 @@ class DesktopAppsService:
     def view(self) -> dict:
         ok, reason, message, apps = self.host.status()
         return {"service": {"available": ok, "reason": None if ok else reason, "message": None if ok else message,
-                            "remote": "flathub", "sandbox": SANDBOX},
+                            "remote": FLATHUB, "sandbox": SANDBOX, "trusted_sources": self.host.sources() if ok else []},
                 "installed": apps, "stream": self.stream(),
-                "curated": curated({str(a.get("app_id")) for a in apps})}
+                "curated": curated({str(a.get("app_id")) for a in apps}),
+                "not_native": not_native(self.gw.repo.list_app_states())}
 
     def search(self, q: str) -> dict:
         try:
@@ -223,8 +290,20 @@ class DesktopAppsService:
         ok, reason, message, apps = self.host.status()
         if not ok:
             return reason, message
+        if kind in SOURCE_TYPES:
+            trusted = FLATHUB in self.host.sources()
+            if kind == "trust" and trusted:
+                return "already_trusted", "Flathub is already a trusted source on this box."
+            if kind == "untrust" and not trusted:
+                return "source_not_trusted", "Flathub is not a trusted source on this box."
+            if kind == "untrust" and apps:
+                return "source_in_use", "Remove the desktop apps installed from Flathub first."
+            return None
         have = {a.get("app_id") for a in apps}
         app_id = params["app_id"]
+        if kind == "install" and app_id not in have and FLATHUB not in self.host.sources():
+            return ("source_not_trusted", "Flathub is not a trusted source on this box yet. Ask to trust it first; "
+                    "an owner approves that once, then installs can be requested.")
         if kind == "install" and app_id in have:
             return "already_installed", f"{app_id} is already installed."
         if kind != "install" and app_id not in have:
@@ -247,12 +326,16 @@ class DesktopAppsService:
 
     def runner(self, kind: str):
         done = {"install": "installed, sandboxed to its own folder", "update": "updated",
-                "remove": "removed (its folder of files stays)", "launch": "started in the desktop session"}
+                "remove": "removed (its folder of files stays)", "launch": "opened",
+                "trust": "is now a trusted source", "untrust": "is no longer a trusted source"}
 
         def run(a, finish) -> None:
-            app_id = a.params["app_id"]
+            app_id = a.params.get("app_id") or a.params.get("source")
             try:
-                getattr(self.host, kind)(app_id)
+                if kind == "launch":
+                    self.host.launch(app_id, a.params.get("where") or "screen")
+                else:
+                    getattr(self.host, kind)(app_id)
             except FlatpakHostError as e:
                 reason, message = e.reason, e.message
             except Exception as e:  # noqa: BLE001 - an approved action must always end
@@ -260,7 +343,9 @@ class DesktopAppsService:
                 reason, message = "internal_error", f"The {kind} failed on the gateway ({type(e).__name__}); check the app list."
             else:
                 if kind == "launch":
-                    self.gw.audit.append("desktopapp.launched", None, a.id, {"app_id": app_id})
+                    self.gw.audit.append("desktopapp.launched", None, a.id, {"app_id": app_id, "where": a.params.get("where") or "screen"})
+                if kind in SOURCE_TYPES:
+                    self.gw.audit.append(f"desktopapp.source.{kind}ed", None, a.id, {"source": app_id})
                 finish(ExecResult("succeeded", f"{app_id} {done[kind]}.", steps=[{"step": f"flatpak {kind}", "app_id": app_id, "result": "ok"}]))
                 return
             finish(ExecResult("failed", message, steps=[{"step": f"flatpak {kind}", "app_id": app_id, "result": reason}]))
@@ -273,4 +358,10 @@ class DesktopAppsService:
                 "actuate", self.runner(kind), frozenset({"agent"}), check=self.recheck(kind), params_model=FlatpakAppParams,
                 check_request=self.check_request(kind), background=True))
         self.gw.actions.register_type(LAUNCH, FeatureAction(
-            "actuate", self.runner("launch"), frozenset(), check=self.recheck("launch"), background=True))
+            "actuate", self.runner("launch"), frozenset(), check=self.recheck("launch"), background=True,
+            params_model=LaunchParams))
+        for kind, action in SOURCE_TYPES.items():
+            # The trusted-source rule itself: only an owner asks (no agent), only an owner approves.
+            self.gw.actions.register_type(action, FeatureAction(
+                "actuate", self.runner(kind), frozenset(), check=self.recheck(kind), params_model=SourceParams,
+                check_request=self.check_request(kind), background=True))

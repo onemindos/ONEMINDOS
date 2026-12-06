@@ -106,6 +106,15 @@ class ComposePlanBody(JsonBody):
     compose: str = Field(min_length=1, max_length=MAX_COMPOSE_BYTES)
 
 
+class ImagePlanBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    image: str = Field(min_length=1, max_length=300, description="An image name such as nginx:1.27 or ghcr.io/owner/app:1.2; pinned to its digest on this box")
+    app_id: str | None = Field(default=None, min_length=1, max_length=59, pattern=APP_ID_RE.pattern,
+                               description="The new app's id; by default made from the image name")
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    port: int | None = Field(default=None, ge=1, le=65535, description="The port the app's web page listens on, if any")
+
+
 class HelmPlanBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
@@ -152,7 +161,7 @@ class PlanFacts(BaseModel):
 class DeployPlanResult(CustomPlanResult):
     """A Compose or Helm plan (Market 2.0 task 7): the custom app plan, plus what the conversion said."""
 
-    source: Literal["compose", "helm"]
+    source: Literal["compose", "helm", "image"]
     refusals: list[ComposeRefusal] = []
     warnings: list[str] = []
     facts: PlanFacts = PlanFacts()
@@ -409,6 +418,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
         like a Git repo. Nothing is installed: an owner approves the app.install the plan names."""
         not_builtin(p, body.app_id)
         return store.bring.plan_compose(p, body.app_id, body.name, body.compose)
+
+    @app.post("/v1/deploy/image/plan", operation_id="deploy.image_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
+              response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))
+    def plan_image(body: ImagePlanBody, p: Principal = Depends(principal)):
+        """One-step image install: paste an image name. The box pins it to the digest it finds, checks and scans it
+        like any app and returns the plan. Nothing is installed: an owner approves the app.install the plan names."""
+        from ..appstore.bringany import image_app_id
+        not_builtin(p, body.app_id or image_app_id(body.image.strip()))
+        return store.bring.plan_image(p, body.image, body.app_id, body.name, body.port)
 
     @app.post("/v1/deploy/helm/plan", operation_id="deploy.helm_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
               response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, F58, F66, FB1, FP1-FP3; F36, F44 and F67 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2361,9 +2361,13 @@ def desktop_firstboot(vm, args, env):
         record("F36", False, str(exc))
     try:
         f44(vm)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F44", False, str(exc))
+    try:
+        f67(vm)
+        vm.poweroff()
+    except (TimeoutError, RuntimeError) as exc:
+        record("F67", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -2546,6 +2550,141 @@ def f58(vm):
         record("F58", False, str(exc))
 
 
+# F66 (CRITERIA-FIRSTBOOT.md section 46): Flatpak is Debian's package, its one system installation is on /data, and
+# no remote exists until an owner approves the trusted source. Runs after F47 with the owner token; downloads nothing.
+F66_PROBE = r"""
+import datetime, glob, json, os, re, subprocess, sys, time, urllib.error, urllib.request
+GW, TOKEN, SOCK = "http://127.0.0.1:8080", sys.argv[1], "/run/onemind/host.sock"
+APP = "org.gnome.Calculator"
+def fact(k, v):
+    print(f"F66 {k}={json.dumps(v)}", flush=True)
+def sh(cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout
+def remotes():
+    rc, out = sh(["flatpak", "--installation=onemind", "remotes", "--columns=name"])
+    return rc == 0, [l.strip() for l in out.splitlines() if l.strip()]
+def no_remote():
+    ok, names = remotes()
+    repos = glob.glob("/etc/flatpak/remotes.d/*.flatpakrepo")
+    return {"listed": ok, "names": names, "remotes_d": repos, "none": ok and not names and not repos}
+def api(method, path, body=None):
+    h = {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN}
+    req = urllib.request.Request(GW + path, method=method, headers=h, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"null")
+        except Exception: return e.code, None
+    except Exception as e:
+        return 0, str(e)
+def action(kind, params):
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return api("POST", "/v1/actions", {"type": kind, "params": params, "idempotency_key": f"f66-{kind}-{time.time_ns()}", "expires_at": exp})
+rc, owner = sh(["dpkg", "-S", "/usr/bin/flatpak"])
+fact("a", {"exec": os.access("/usr/bin/flatpak", os.X_OK), "pkg": owner.split(":", 1)[0].strip() if rc == 0 else None})
+try:
+    conf = open("/etc/flatpak/installations.d/onemind.conf").read()
+except OSError:
+    conf = ""
+_, inst = sh(["flatpak", "--installations"])
+_, target = sh(["findmnt", "-n", "-o", "TARGET", "--target", "/data/onemind/flatpak"])
+fact("b", {"conf": "Path=/data/onemind/flatpak" in conf.splitlines(), "installations": "/data/onemind/flatpak" in inst,
+           "mount": target.strip()})
+fact("c", no_remote())
+out = subprocess.run(["curl", "-s", "-w", "\n%{http_code}", "--unix-socket", SOCK, "-X", "POST",
+                      f"http://host/v1/flatpak/apps/{APP}/install"], capture_output=True, text=True, timeout=120).stdout
+body, _, code = out.rpartition("\n")
+try:
+    reason = json.loads(body).get("reason")
+except ValueError:
+    reason = None
+fact("d", {"status": int(code) if code.isdigit() else 0, "reason": reason, "after": no_remote()})
+st, view = api("GET", "/v1/desktop-apps")
+svc = (view or {}).get("service") or {} if isinstance(view, dict) else {}
+st_i, inst_doc = action("desktop.app.install", {"app_id": APP})
+fact("e", {"view": st, "available": svc.get("available"), "trusted": svc.get("trusted_sources"),
+           "install": st_i, "install_reason": (inst_doc or {}).get("reason") if isinstance(inst_doc, dict) else None})
+st_t, trust = action("desktop.source.trust", {"source": "flathub"})
+trust = trust if isinstance(trust, dict) else {}
+time.sleep(10)
+after = no_remote()
+deny = api("POST", f"/v1/actions/{trust.get('id')}/deny")[0] if trust.get("id") else 0
+fact("f", {"status": st_t, "state": trust.get("state"), "after": after, "deny": deny})
+print("F66_DONE", flush=True)
+"""
+
+
+def f66_judge(facts):
+    """Checks from the probe's F66 facts (a pure function: test/unit tests it)."""
+    a, b, c, d, e, f = (facts.get(k, {}) for k in "abcdef")
+    return {
+        "a_debian_flatpak": a.get("exec") is True and a.get("pkg") == "flatpak",
+        "b_installation_on_data": b.get("conf") is True and b.get("installations") is True and b.get("mount") == "/data",
+        "c_no_remote": (c.get("none") is True),
+        "d_host_refuses": d.get("status") == 409 and d.get("reason") == "source_not_trusted" and (d.get("after") or {}).get("none") is True,
+        "e_gateway_refuses": e.get("view") == 200 and e.get("available") is True and isinstance(e.get("trusted"), list)
+                             and "flathub" not in e.get("trusted") and e.get("install") == 409 and e.get("install_reason") == "source_not_trusted",
+        "f_filing_adds_nothing": f.get("status") == 201 and f.get("state") == "awaiting_approval"
+                                 and (f.get("after") or {}).get("none") is True and f.get("deny") == 200,
+    }
+
+
+def f66(vm, token):
+    vm.mark("F66 Flatpak on /data, and no remote until an owner approves the trusted source")
+    path = "/run/f66-probe.py"
+    try:
+        send_file(vm, path, F66_PROBE.strip() + "\n")
+        _, out = vm.run(f"{PY} -I {path} '{token}'; rm -f {path}", 300)
+        facts = {}
+        for k, v in re.findall(r"^F66 (\w)=(.*?)\s*$", out, re.M):
+            try:
+                facts[k] = json.loads(v)
+            except ValueError:
+                facts[k] = {}
+        checks = f66_judge(facts)
+        record("F66", all(checks.values()) and "F66_DONE" in out, f"checks={checks} facts={facts}")
+    except Exception as exc:  # noqa: BLE001 - a harness failure is a FAIL with its reason, never a crash
+        record("F66", False, str(exc))
+
+
+# F67 (CRITERIA-FIRSTBOOT.md section 46): the box screen's launcher lists Flatpak apps and an approved launch can
+# reach the screen session. Runs right after F44 on the same boot (--desktop); reads only.
+F67_PROBE = r"""
+ok() { echo "$1=$2"; }
+p=$(pgrep -u onemind-kiosk -x labwc | head -n1)
+ok A "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep '^XDG_DATA_DIRS=' | head -n1 | cut -d= -f2-)"
+grep -qx 'launch-prefix=/usr/lib/onemind/onemind-desktop run' /etc/xdg/fuzzel/fuzzel.ini && ok B ok || ok B bad
+s=$SECONDS; st=
+until [ "$st" = active ] || [ $((SECONDS - s)) -ge 30 ]; do
+  st=$(systemctl --user -M onemind-kiosk@ is-active onemind-desktop-launch.path 2>/dev/null); [ "$st" = active ] || sleep 1
+done
+ok C "$st"
+grep -qx 'PathChanged=/data/onemind/desktop-session/screen-launch' /usr/lib/systemd/user/onemind-desktop-launch.path && ok CW ok || ok CW bad
+ok D "$(stat -c '%U:%a' /data/onemind/desktop-session 2>/dev/null)"
+setpriv --reuid=onemind-kiosk --regid=onemind-kiosk --clear-groups test -w /data/onemind/desktop-session && ok DW writable || ok DW no
+"""
+
+
+def f67_judge(got):
+    """Checks from the F67 probe's lines (a pure function: test/unit tests it)."""
+    dirs = got.get("A", "").split(":")
+    return {"a_exports_first": dirs[0] == "/data/onemind/flatpak/exports/share" and "/usr/share" in dirs,
+            "b_launch_prefix": got.get("B") == "ok",
+            "c_path_unit": got.get("C") == "active" and got.get("CW") == "ok",
+            "d_read_only_for_screen": got.get("D") == "root:755" and got.get("DW") == "no"}
+
+
+def f67(vm):
+    vm.mark("F67 the box screen's launcher lists Flatpak apps; approved launches reach the screen")
+    script = base64.b64encode(F67_PROBE.strip().encode()).decode()
+    _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
+    got = dict(re.findall(r"^(A|B|C|CW|D|DW)=(.*?)\s*$", out, re.M))
+    checks = f67_judge(got)
+    record("F67", all(checks.values()), f"checks={checks} facts={got}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=sorted(ARCH))
@@ -2554,7 +2693,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
@@ -2617,6 +2756,7 @@ def main():
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
+        f66(vm, token)   # section 46: Flatpak on /data and the trusted-source rule (downloads nothing)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

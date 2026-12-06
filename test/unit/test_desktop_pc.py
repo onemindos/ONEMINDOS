@@ -235,5 +235,106 @@ class EverydayApps(unittest.TestCase):
         self.assertIn('ONEMIND_CONFIG=$XDG_RUNTIME_DIR/onemind/config.yaml', text)
 
 
+class NativeApps(unittest.TestCase):
+    """Flatpak apps on the box's own screen (founder, 2026-12-06: "Flatpak should be working too")."""
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+
+    def test_the_session_puts_the_flatpak_launchers_first_on_xdg_data_dirs(self):
+        dirs = self.launcher["data_dirs"]
+        self.assertEqual(dirs(None), "/data/onemind/flatpak/exports/share:/usr/local/share:/usr/share")
+        self.assertEqual(dirs("/opt/x:/data/onemind/flatpak/exports/share:/usr/share"),
+                         "/data/onemind/flatpak/exports/share:/opt/x:/usr/share")
+        conf = (LAYERS / "onemind/etc/flatpak/installations.d/onemind.conf").read_text()
+        self.assertIn("Path=/data/onemind/flatpak", conf)   # the exports folder is that installation's
+        main = self.launcher["main"]
+        with tempfile.TemporaryDirectory() as runtime:
+            seen = {}
+
+            def launch(argv, *, env, check):
+                seen.update(env)
+                return type("ProcessResult", (), {"returncode": 0})()
+
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965),
+                  patch("subprocess.run", side_effect=launch)):
+                self.assertEqual(main(), 0)
+        self.assertTrue(seen["XDG_DATA_DIRS"].startswith("/data/onemind/flatpak/exports/share:"))
+        self.assertIn("/usr/share", seen["XDG_DATA_DIRS"].split(":"))
+
+    def test_launcher_apps_start_from_the_user_manager_with_the_approved_sandbox(self):
+        fuzzel = (LAYER / "etc/xdg/fuzzel/fuzzel.ini").read_text().splitlines()
+        self.assertIn("launch-prefix=/usr/lib/onemind/onemind-desktop run", fuzzel)
+        seen = []
+
+        def run(argv, *, env, check):
+            seen.append(argv)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        exported = ["/usr/bin/flatpak", "run", "--branch=stable", "--arch=x86_64", "--command=obsidian", "md.obsidian.Obsidian"]
+        with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
+              patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
+            self.assertEqual(self.launcher["main"](), 0)
+        argv = seen[0]
+        self.assertEqual(argv[:2], ["/usr/bin/systemd-run", "--user"])
+        self.assertEqual(argv[argv.index("--") + 1:], exported)
+        # Per-user overrides cannot widen the owner-approved sandbox: they would live in this read-only empty folder.
+        self.assertIn("--setenv=FLATPAK_USER_DIR=/usr/share/onemind-flatpak-user", argv)
+        self.assertTrue((LAYER / "usr/share/onemind-flatpak-user").is_dir())
+        self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-0", argv)
+
+    def test_an_app_is_opened_by_its_flatpak_id_only(self):
+        cmd = self.launcher["flatpak_command"]
+        self.assertEqual(cmd("md.obsidian.Obsidian"), ["/usr/bin/flatpak", "run", "md.obsidian.Obsidian"])
+        for bad in ("", "--user", "a.b", "md.obsidian.Obsidian --command=sh", "../x.y.z"):
+            with self.assertRaises(SystemExit):
+                cmd(bad)
+
+    def test_an_approved_launch_request_opens_once_and_only_while_fresh(self):
+        read = self.launcher["read_launch_request"]
+        with tempfile.TemporaryDirectory() as tmp:
+            req, state = Path(tmp) / "screen-launch", Path(tmp) / "last"
+            req.write_text("md.obsidian.Obsidian\t1700000000000000042\n")
+            now = req.stat().st_mtime
+            owned_by_root = os.stat_result((*req.stat()[:4], 0, *req.stat()[5:]))
+            with patch.object(Path, "stat", return_value=owned_by_root):
+                self.assertEqual(read(req, state, now + 5), "md.obsidian.Obsidian")
+                self.assertIsNone(read(req, state, now + 6))                    # the same nonce opens once
+                req.write_text("md.obsidian.Obsidian\t1700000000000000043\n")
+                self.assertIsNone(read(req, state, now + 500))                  # an old request opens nothing
+                for bad in ("--user\t1700000000000000044\n", "md.obsidian.Obsidian\n", "a b.c.D\t1700000000000000045\n",
+                            "md.obsidian.Obsidian\t-1\n"):
+                    req.write_text(bad)
+                    self.assertIsNone(read(req, state, now + 5), bad)
+                req.write_text("org.gimp.GIMP\t1700000000000000050\n")
+                self.assertEqual(read(req, state, now + 5), "org.gimp.GIMP")
+            # A request the session itself could have written (not owned by root) is ignored.
+            req.write_text("org.gimp.GIMP\t1700000000000000060\n")
+            if os.geteuid() != 0:
+                self.assertIsNone(read(req, state, req.stat().st_mtime + 1))
+            self.assertIsNone(read(Path(tmp) / "missing", state, now))
+
+    def test_the_path_unit_watches_the_request_and_the_session_starts_it(self):
+        path = configparser.ConfigParser()
+        path.read(LAYER / "usr/lib/systemd/user/onemind-desktop-launch.path")
+        self.assertEqual(path["Path"]["PathChanged"], "/data/onemind/desktop-session/screen-launch")
+        self.assertEqual(path["Unit"]["ConditionUser"], "onemind-kiosk")
+        service = configparser.ConfigParser()
+        service.read(LAYER / "usr/lib/systemd/user/onemind-desktop-launch.service")
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/lib/onemind/onemind-desktop launch-request")
+        self.assertEqual(service["Service"]["Type"], "oneshot")
+        autostart = (LAYER / "etc/xdg/onemind-labwc/autostart").read_text()
+        self.assertIn("systemctl --user start onemind-desktop-launch.path", autostart)
+        self.assertIn("XDG_DATA_DIRS", autostart.split("dbus-update-activation-environment", 1)[1].splitlines()[0])
+        tmpfiles = (LAYERS / "onemind/usr/lib/tmpfiles.d/onemind-flatpak.conf").read_text()
+        self.assertIn("d /data/onemind/desktop-session 0755 root root -", tmpfiles.splitlines())   # readable, not writable
+        go = (ROOT / "internal/flatpak/flatpak.go").read_text()
+        self.assertIn('ScreenLaunch = "screen-launch"', go)
+
+
 if __name__ == "__main__":
     unittest.main()

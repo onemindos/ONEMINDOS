@@ -28,14 +28,14 @@ function setup(opts: { plan?: unknown; role?: 'owner' | 'adult' } = {}) {
   const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url, window.location.origin).pathname;
     if (init?.method === 'POST') writes.push({ path, body: JSON.parse(init.body as string) });
-    if (path === '/v1/deploy/compose/plan' || path === '/v1/deploy/helm/plan') return Response.json(opts.plan ?? READY);
+    if (path === '/v1/deploy/compose/plan' || path === '/v1/deploy/helm/plan' || path === '/v1/deploy/image/plan') return Response.json(opts.plan ?? READY);
     return Response.json({});
   });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => (new URL(String(url), window.location.origin).pathname === '/v1/apps/notes/risk' ? Response.json(RISK) : Response.json({}))));
   const http = new HttpApi({ token: 'test-only', fetchFn });
   const preview = async (type: 'app.install' | 'app.update', params: { app_id: string }) => ({ plan: { summary: `${type}: ${params.app_id}`, objects: [], volumes: [], warnings: [] }, plan_sha256: 'sha256:test', app_id: params.app_id, type, risk: 'write', policy_verdict: 'needs_approval', reason: null });
   const api = Object.assign(new MockApi('owner-demo'), {
-    planCompose: http.planCompose.bind(http), planHelm: http.planHelm.bind(http),
+    planCompose: http.planCompose.bind(http), planHelm: http.planHelm.bind(http), planImage: http.planImage.bind(http),
     appPlan: (id: string) => preview('app.install', { app_id: id }), previewAction: preview,
   });
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
@@ -44,6 +44,7 @@ function setup(opts: { plan?: unknown; role?: 'owner' | 'adult' } = {}) {
 }
 
 const fill = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await screen.findByRole('radio', { name: 'Compose file' }));
   await user.type(await screen.findByLabelText('App id'), 'notes');
   await user.click(screen.getByLabelText('Compose file', { selector: 'textarea' }));
   await user.paste('services:\n  web:\n    image: ghcr.io/example/web:1.4\n');
@@ -100,6 +101,35 @@ describe('bring any app', () => {
     expect(within(plan).getByText(/F-06 \(web\) privileged: a privileged container is root on the host/)).toBeInTheDocument();
     expect(within(plan).queryByRole('button', { name: /Review and request/ })).not.toBeInTheDocument();
     expect(within(plan).getByText(/Nothing was installed/)).toBeInTheDocument();
+  });
+
+  it('installs an image in one step: paste the name, see the plan, and the reviewed request opens at once', async () => {
+    const { user, writes, api } = setup({ plan: { ...READY, source: 'image' } });
+    const created = vi.spyOn(api, 'createAction');
+    expect(await screen.findByRole('radio', { name: 'Image name' })).toBeChecked();      // the first and default way
+    await user.type(screen.getByRole('textbox', { name: 'Image name' }), 'ghcr.io/example/web:1.4');
+    await user.type(screen.getByLabelText('Web port (optional)'), '3000');
+    await user.click(screen.getByRole('button', { name: 'Check and request the install' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('app.install: notes')).toBeInTheDocument();
+    const plan = screen.getByRole('region', { name: 'Plan' });
+    expect(within(plan).getByText(/Source: Image name/)).toBeInTheDocument();
+    expect(within(plan).getByText(DIGEST)).toBeInTheDocument();                           // the pinned digest is shown
+    expect(writes).toEqual([{ path: '/v1/deploy/image/plan', body: { image: 'ghcr.io/example/web:1.4', port: 3000 } }]);
+    expect(created).not.toHaveBeenCalled();                                                // nothing filed before the review
+    await user.click(within(dialog).getByRole('button', { name: 'Send request' }));
+    await waitFor(() => expect(created).toHaveBeenCalledTimes(1));
+    expect(created.mock.calls[0]?.[0]).toMatchObject({ type: 'app.install', params: { app_id: 'notes' } });
+  });
+
+  it('a blocked image plan opens no request', async () => {
+    const { user, api } = setup({ plan: { ...BLOCKED, source: 'image' } });
+    const created = vi.spyOn(api, 'createAction');
+    await user.type(await screen.findByRole('textbox', { name: 'Image name' }), 'nginx:1.27');
+    await user.click(screen.getByRole('button', { name: 'Check and request the install' }));
+    expect(await screen.findByText('Not ready')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(created).not.toHaveBeenCalled();
   });
 
   it('keeps the screen away from a non-owner and sends nothing', async () => {
