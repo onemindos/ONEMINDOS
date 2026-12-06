@@ -12,8 +12,8 @@ interface Way { title: string; body: string; to: string; icon: IconName; command
 export const WAYS: Way[] = [
   {
     title: 'A container image',
-    body: 'Put the image in a Compose file with one service. OneMind converts it and checks it against the install rules before anything runs.',
-    to: href.compose,
+    body: 'Put the image in a Compose file with one service. OneMind converts it, pins the image, checks it against the install rules and asks you once before anything runs.',
+    to: href.bring,
     icon: 'apps',
     open: 'Import a Compose file',
   },

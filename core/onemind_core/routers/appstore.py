@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract §12.22 app store depth: settings, dependencies, host ports, exposure, Compose
-conversion and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
-only read, except POST /v1/deploy/compose, which converts and writes nothing, and the plan routes (custom apps,
-Compose and Helm plans), which record a revision and install nothing."""
+plans and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
+only read, except the plan routes (custom apps, Compose and Helm plans), which record a revision and install nothing.
+The old convert-only POST /v1/deploy/compose is folded into POST /v1/deploy/compose/plan (alpha truth batch)."""
 
 from __future__ import annotations
 
@@ -29,13 +29,6 @@ from ..jsonbody import JsonBody
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from .apps import app_visible
-
-
-class ComposeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
-    name: str | None = Field(default=None, min_length=1, max_length=80)
-    compose: str = Field(min_length=1, max_length=MAX_COMPOSE_BYTES)
 
 
 class CustomPlanBody(JsonBody):
@@ -401,10 +394,6 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def app_exposure(app_id: str, request: Request, p: Principal = Depends(principal)):
         app_visible(gw, app_id, request, p)
         return store.exposure_view(app_id)
-
-    @app.post("/v1/deploy/compose", operation_id="deploy.compose", tags=["deploy"], responses=error_responses(401, 403, 409, 422))
-    def deploy_compose(body: ComposeBody, p: Principal = Depends(principal)):
-        return store.convert_compose(p, body.app_id, body.name, body.compose)
 
     def not_builtin(p: Principal, app_id: str) -> None:
         if not p.is_owner:

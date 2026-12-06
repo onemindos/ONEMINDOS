@@ -77,3 +77,19 @@ def test_only_installed_models_can_be_chosen_and_only_by_the_owner(fc):
 def test_a_clip_that_claims_another_format_is_refused(fc):
     wrong = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip(), "format": "m4a"})
     assert wrong.status_code == 422 and wrong.json()["reason"] == "invalid_audio"
+
+
+def test_model_choice_is_not_offered_while_the_engine_ignores_it(fc):
+    # The whisper worker's model is fixed by its own setting and no speech kit ships models (alpha truth batch):
+    # the status says the choice is not available and why, and never sends people to a Market kit that does not exist.
+    body = fc.get(PATH, headers=OWNER).json()
+    assert body["model_choice"]["available"] is False
+    assert "not available on this box yet, because" in body["model_choice"]["reason"]
+    assert "Market" not in body["message"]
+
+
+def test_a_running_engine_is_ready_without_a_chosen_model(fc, monkeypatch):
+    # The engine transcribes with its own model, so "no model chosen" must not hide a dictation key that works.
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "origin", "http://127.0.0.1:1")
+    body = fc.get(PATH, headers=OWNER).json()
+    assert body["state"] == "ready" and body["active_model"] is None

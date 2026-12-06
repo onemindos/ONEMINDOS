@@ -32,7 +32,9 @@ DEVICE_ID = r"^[a-z0-9][a-z0-9._-]{0,63}$"  # an id the device door registers; b
 DeviceType = Literal["robot", "drone", "vehicle", "sensor", "camera", "radio", "gateway"]
 Health = Literal["ok", "degraded", "offline"]
 TRAIL_MAX = 50
-COMMANDS_MAX = 20
+COMMANDS_MAX = 20  # pending commands per device; a full outbox refuses a new one (never drops an approved one)
+COMMAND_TTL_S = 300  # an approved command the adapter has not collected (or confirmed) by then has expired
+CommandState = Literal["queued", "delivered"]
 # CoT 2525 types: a drone is an air track, a robot or vehicle a ground track, the rest a ground sensor.
 COT_TYPE: dict[str, str] = {
     "drone": "a-f-A-M-F-Q", "robot": "a-f-G-E-V", "vehicle": "a-f-G-E-V-C",
@@ -67,7 +69,7 @@ class DeviceRecord(BaseModel):
     battery: float | None = None
     fix: dict[str, Any] | None = None  # lat, lon, alt, heading, speed, accuracy, at
     trail: list[list[float]] = []  # [lat, lon] oldest first, at most TRAIL_MAX
-    outbox: list[dict[str, Any]] = []  # approved device.command entries waiting for the adapter
+    outbox: list[dict[str, Any]] = []  # pending device.command entries (a QueuedCommand each), oldest first
     last_seen: str | None = None
 
 
@@ -124,6 +126,29 @@ class DeviceCommand(JsonBody):
     device_id: Annotated[str, Field(pattern=DEVICE_ID)]
     command: Annotated[str, Field(pattern=r"^[a-z][a-z0-9._-]{0,39}$")]
     args: Annotated[dict[str, Annotated[str, Field(max_length=120)] | float | int | bool], Field(max_length=8)] = {}
+
+
+class QueuedCommand(BaseModel):
+    """One approved device.command on its way to the adapter.
+
+    queued: approved, waiting for the adapter to collect it (POST .../commands/claim);
+    delivered: handed to the adapter exactly once, waiting for its ack (POST .../commands/{action_id}/ack).
+    The action stays `dispatched` until the ack (succeeded or failed) or expiry: a queued command that
+    expires was never sent (failed), a delivered one that expires has an unknown effect (outcome_unknown)."""
+    action_id: str
+    command: str
+    args: dict[str, Any] = {}
+    state: CommandState
+    queued_at: str
+    expires_at: str
+    delivered_at: str | None = None
+
+
+class CommandAck(JsonBody):
+    """The adapter's answer for one delivered command."""
+    model_config = ConfigDict(extra="forbid")
+    result: Literal["done", "failed"]
+    detail: Annotated[str, Field(max_length=200)] = ""
 
 
 def to_device(row: IntegrationDeviceRow) -> IntegrationDevice | None:

@@ -120,7 +120,7 @@ export function PushSection({
   const how = android
     ? 'Android receives pings from your configured UnifiedPush server, such as ntfy.'
     : 'Closed-app iPhone delivery requires an Apple push relay on the hub.';
-  const hardBlock = blocker === 'hub_unsupported' || blocker === 'needs_device' || blocker === 'no_module';
+  const hardBlock = blocker === 'hub_unsupported' || blocker === 'needs_device' || blocker === 'no_module' || blocker === 'ios_relay_missing';
   const address = boxNtfyAddress(hubUrl);
   const noDistributor = blocker === 'no_distributor';
   const distributorHost = android && rec?.platform === 'unifiedpush' ? urlHost(rec.handle) : undefined;

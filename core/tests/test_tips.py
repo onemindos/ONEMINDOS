@@ -281,7 +281,7 @@ def test_a_switched_off_tips_app_answers_409(tc, clock):
 
 
 def test_the_descriptor_backs_up_the_dismiss_state(tc):
-    out = tc.get("/v1/builtins", headers=OWNER).json()
+    out = tc.get("/v1/surfaces", headers=OWNER).json()
     assert "tips" in {a["id"] for a in out["apps"]}
     assert {"app_id": "tips", "kind": "table", "name": "tips_state"} in out["backup_units"]
     assert "tips" in {s.feature for s in registered_schemas()}

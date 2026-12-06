@@ -82,10 +82,13 @@ export function TipsGuide({ client }: { client: OneMind }) {
       ? <p role="status">Your account cannot view the getting started guide.</p>
       : <Load res={res} what="Loading the guide">{data => data.pack
         ? <><Checklist tips={data.tips} ids={data.checklist} /><TipSetupStatus client={client} /></>
-        : <p>This hub has no Tips pack for its current version.</p>}</Load>}
+        : <p>{NO_PACK}</p>}</Load>}
     <Link to={tipsPath}>Browse all Tips</Link>
   </Card>;
 }
+
+// The hub answered with no pack: nothing in OneMind builds or installs a signed Tips pack into the image yet.
+const NO_PACK = 'Tips are not available on this box yet, because this OneMind image does not ship a signed Tips pack yet.';
 
 /** What changed in the running version (GET /v1/tips/whats-new), newest first as the pack lists it. */
 function WhatsNew({ client }: { client: OneMind }) {
@@ -119,7 +122,7 @@ function TipsIndex({ client }: { client: OneMind }) {
   return <div className="dash-stack">
     <PageHeader title="Tips" actions={<CopyLink />} />
     <Load res={res} what="Loading Tips">{data => {
-      if (!data.pack) return <p>This hub has no Tips pack for its current version.</p>;
+      if (!data.pack) return <p>{NO_PACK}</p>;
       const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const tips = data.tips.filter(tip => {
         if (collection && tip.collection !== collection) return false;

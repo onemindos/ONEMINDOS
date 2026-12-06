@@ -167,14 +167,6 @@ export type DeployPlan = components['schemas']['DeployPlanResult'];
 export type Kit = components['schemas']['Kit'];
 export type KitMember = components['schemas']['KitMember'];
 
-/** POST /v1/deploy/compose (PD-13): a conversion only; it writes nothing on the box. */
-export interface ComposeResult {
-  ok: boolean;
-  app_id: string;
-  files: Record<string, string>;
-  refusals: Array<{ service: string | null; rule: string; field: string; message: string }>;
-  warnings: string[];
-}
 
 /** §3 action states. */
 export type ActionState =

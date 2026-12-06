@@ -685,6 +685,19 @@ export interface FirstRunSettings extends Omit<FirstRunSettingsBody, 'box_name' 
   saved: boolean;
 }
 
+/** What `PUT /v1/onboarding/settings` did to the box clock: saving never changes it by itself; the hub files the
+ *  owner-approved `system.set_timezone` action (state awaiting_approval), or says the box already uses the zone
+ *  (in_use) or why nothing was filed (not_filed). */
+export interface TimeZoneRequest {
+  state: 'in_use' | 'not_filed' | (string & {});
+  action_id: string | null;
+  message: string | null;
+}
+
+export interface FirstRunSettingsSaved extends FirstRunSettings {
+  time_zone_request?: TimeZoneRequest;
+}
+
 /** §12.40 `GET /v1/apps/{id}/plan?type=` and `POST /v1/plans`: what an action would do. Files nothing. */
 export interface PlanPreview {
   type?: string;

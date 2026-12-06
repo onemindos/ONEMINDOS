@@ -36,6 +36,7 @@ import {
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
+  type FirstRunSettingsSaved,
   type AppearanceView,
   type HomeBody,
   type HomeView,
@@ -426,7 +427,7 @@ export interface OneMindApi {
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
   /** Full replacement; the hub validates the name, zone and destination (422) and writes nothing on a refusal. */
-  saveOnboardingSettings(body: FirstRunSettingsBody): Promise<FirstRunSettings>;
+  saveOnboardingSettings(body: FirstRunSettingsBody): Promise<FirstRunSettingsSaved>;
   // §12.40 app lifecycle. `appPlan` files nothing; the request goes through `createAction` and waits for an owner.
   appPlan(appId: string, type: LifecycleType | 'app.install'): Promise<PlanPreview>;
   // §12.12 backups. Both writes only FILE a request (`approve: false` is always sent); an owner approves it.
@@ -1102,7 +1103,7 @@ export class HttpApi implements OneMindApi {
     return this.req<FirstRunSettings>('GET', '/v1/onboarding/settings');
   }
   saveOnboardingSettings(body: FirstRunSettingsBody) {
-    return this.req<FirstRunSettings>('PUT', '/v1/onboarding/settings', body);
+    return this.req<FirstRunSettingsSaved>('PUT', '/v1/onboarding/settings', body);
   }
   appPlan(appId: string, type: LifecycleType | 'app.install') {
     return this.req<PlanPreview>('GET', `/v1/apps/${enc(appId)}/plan?type=${enc(type)}`);

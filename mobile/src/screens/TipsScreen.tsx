@@ -9,6 +9,8 @@ import { loadTips, tipsError, tipsScope } from '../tips/pack';
 import { Button, Card, H1, Loading, P, Screen } from '../ui/bits';
 
 type Props = NativeStackScreenProps<RootParams, 'Tips'>;
+// The hub has no signed Tips pack: nothing in OneMind builds or installs one into the image yet (alpha truth batch).
+const NO_PACK = 'Tips are not available on this box yet, because this OneMind image does not ship a signed Tips pack yet.';
 
 function PackScreen({ client, scope, route, navigation }: Props & { client: OneMind; scope: string }) {
   const resolved = useLoad(async () => {
@@ -37,7 +39,7 @@ function PackScreen({ client, scope, route, navigation }: Props & { client: OneM
       </>
       : pack.tips.length > 0
         ? pack.tips.map(entry => <Button key={entry.id} label={entry.title} variant="secondary" onPress={() => navigation.push('Tips', { id: entry.id })} />)
-        : <P>No tips are available for this account.</P>)}
+        : <P>{pack.noPack ? NO_PACK : 'No tips are available for this account.'}</P>)}
   </Screen>;
 }
 

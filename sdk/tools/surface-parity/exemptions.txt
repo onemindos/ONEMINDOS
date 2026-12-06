@@ -123,7 +123,6 @@ cli automation.rules.update s8-cli-groups
 cli content.auto_update s8-cli-groups
 cli content.changes s8-cli-groups
 cli content.plan s8-cli-groups
-cli deploy.compose s8-cli-groups
 cli fabric.ticket_revoke s8-cli-groups
 cli files.app_passwords.create s8-cli-groups
 cli files.app_passwords.revoke s8-cli-groups
@@ -224,8 +223,6 @@ cli agents.resume found-owner-commands
 group door issue=#1232 A door for machines, not a person's screen: the MCP endpoint, the protocol and surface registries, Prometheus metrics, the built-in and database listings for operators, loopback forward-auth, token refresh and the web-push key. Confirm per row when a screen is wanted.
 dashboard auth.forward door
 dashboard auth.refresh door
-dashboard builtins.list door
-dashboard databases.list door
 dashboard mcp.post door
 dashboard meta.protocol door
 dashboard monitoring.metrics door
@@ -478,10 +475,14 @@ dashboard integrations.list integrations-door-screens
 dashboard integrations.devices integrations-door-screens
 group integration-devices-bridge issue=#1496 Lane J3 (#1496): the devices panel on the Map reads the list; register, telemetry and commands are the device-bridge calls a device or bridge makes with its own token, and a person removing a device or reading the CoT feed has no screen or command yet.
 dashboard integrationdevices.commands integration-devices-bridge
+dashboard integrationdevices.commands_ack integration-devices-bridge
+dashboard integrationdevices.commands_claim integration-devices-bridge
 dashboard integrationdevices.cot integration-devices-bridge
 dashboard integrationdevices.register integration-devices-bridge
 dashboard integrationdevices.remove integration-devices-bridge
 dashboard integrationdevices.telemetry integration-devices-bridge
+cli integrationdevices.commands_ack integration-devices-bridge
+cli integrationdevices.commands_claim integration-devices-bridge
 cli integrationdevices.register integration-devices-bridge
 cli integrationdevices.remove integration-devices-bridge
 cli integrationdevices.telemetry integration-devices-bridge

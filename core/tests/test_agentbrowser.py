@@ -303,6 +303,13 @@ def test_who_may_use_it(ab):
 def test_off_by_default(client):
     r = client.post(f"{BASE}/sessions", json={}, headers=AGENT)
     assert r.status_code == 409 and r.json()["reason"] == "agent_browser_off"
+    # The owner's screen reads the same switch: not available, and why, before anyone files a request.
+    status = client.get(BASE, headers=OWNER).json()
+    assert status["available"] is False and "not available on this box yet, because" in status["reason"]
+
+
+def test_status_says_available_when_the_browser_is_set_up(ab):
+    assert ab["c"].get(BASE, headers=OWNER).json() == {"available": True, "reason": None}
 
 
 def test_idempotency_key_replays_without_a_second_pod_or_page(ab):

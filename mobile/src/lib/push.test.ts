@@ -14,6 +14,7 @@ import {
   parsePing,
   PushError,
   pushBlocker,
+  blockerMessage,
   rotateEndpoint,
   unifiedPushTransport,
   urlHost,
@@ -155,18 +156,25 @@ describe('registering push with the box', () => {
     expect(installField(withMyDevices, undefined)).toEqual({});
   });
 
-  it('says the hub cannot push to iPhones when it refuses apns (no relay yet)', async () => {
+  it('never registers an iPhone while the iOS relay is not built, and says why (alpha truth batch)', async () => {
+    // The hub refuses apns until its relay ships (CORE-NOTIFY-4), so the phone must not ask for a token or register.
     const pushRegister = jest.fn(async () => {
       throw new ApiError(422, 'conflict', 'apns needs the iOS relay');
     });
     const api = v0Api({ pushRegister });
+    const getPermissionsAsync = jest.fn(async () => ({ granted: true, canAskAgain: true }));
+    const getDevicePushTokenAsync = jest.fn(async () => ({ type: 'ios', data: 'a1b2c3' }));
     const N = {
-      getPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+      getPermissionsAsync,
       requestPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
-      getDevicePushTokenAsync: async () => ({ type: 'ios', data: 'a1b2c3' }),
+      getDevicePushTokenAsync,
       unregisterForNotificationsAsync: async () => undefined,
     } as never;
-    await expect(enablePush(api, apnsTransport(N, true), opts)).rejects.toMatchObject({ blocker: 'hub_unsupported' });
+    expect(await pushBlocker(apnsTransport(N, true), opts)).toBe('ios_relay_missing');
+    await expect(enablePush(api, apnsTransport(N, true), opts)).rejects.toMatchObject({ blocker: 'ios_relay_missing' });
+    expect(pushRegister).not.toHaveBeenCalled();
+    expect(getDevicePushTokenAsync).not.toHaveBeenCalled();
+    expect(blockerMessage('ios_relay_missing', 'ios')).toMatch(/not available on iPhone yet, because/);
   });
 
   it('re-registers when the distributor moves the endpoint', async () => {

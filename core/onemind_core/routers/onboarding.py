@@ -112,6 +112,21 @@ class OnboardingSettingsView(BaseModel):
     saved: bool
 
 
+class TimeZoneRequest(BaseModel):
+    """What saving the first-run zone did to the box clock. Saving never changes the clock by itself: the
+    change is the owner-approved `system.set_timezone` action (routers/clock.py), filed here.
+    in_use: the box already runs in that zone, nothing filed; not_filed: the request could not be filed
+    (message says why), the clock keeps its old zone; otherwise the filed action's state (awaiting_approval
+    until the owner approves it)."""
+    state: str = Field(description="in_use, not_filed, or the filed action's state (awaiting_approval, succeeded, ...)")
+    action_id: str | None = Field(description="The system.set_timezone action to approve; null when none was filed")
+    message: str | None = Field(description="Why nothing was filed (state not_filed)")
+
+
+class OnboardingSettingsSaved(OnboardingSettingsView):
+    time_zone_request: TimeZoneRequest
+
+
 class OnboardingKit(BaseModel):
     state: Literal["missing", "issued", "confirmed"]
     confirmed_at: str | None
@@ -225,8 +240,35 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return svc.read()
 
+    def request_zone(p: Principal, zone: str) -> dict:
+        """File the saved zone as system.set_timezone for the owner to approve (never applied here). The key
+        matches the dashboard's own first-run request, so its later POST replays this action."""
+        from .clock import ACTION, REQUEST_TTL, known_zone, parse_time  # same module family; avoids an import cycle
+        link = app.state.hostlink
+        unreachable = {"state": "not_filed", "action_id": None,
+                       "message": "the host service is not reachable, so the box clock keeps its old time zone; "
+                                  "set it in Settings, Date and time"}
+        if link.problem(ACTION) is not None:
+            return unreachable
+        try:
+            status, body = link.client.call("GET", "/v1/time")
+        except Exception:  # unreachable or timed out: say so, never guess the zone
+            return unreachable
+        current = parse_time(body, gw.clock()) if status == 200 else None
+        if current is not None and current.available and current.zone == zone:
+            return {"state": "in_use", "action_id": None, "message": None}
+        if not known_zone(zone):
+            return {"state": "not_filed", "action_id": None, "message": f"this box does not know the time zone {zone}"}
+        try:
+            action, _ = gw.actions.request_feature(
+                p, ACTION, {"zone": zone}, idempotency_key=f"first-run-zone-{zone}",
+                expires_at=gw.clock() + REQUEST_TTL, reason="Time zone chosen in first-run setup")
+        except ApiError as e:
+            return {"state": "not_filed", "action_id": None, "message": e.message}
+        return {"state": action["state"], "action_id": action["id"], "message": None}
+
     @app.put("/v1/onboarding/settings", operation_id="onboarding.settings.save", tags=["onboarding"],
-             response_model=OnboardingSettingsView, responses=error_responses(401, 403, 422))
+             response_model=OnboardingSettingsSaved, responses=error_responses(401, 403, 422))
     def save(body: OnboardingSettingsBody, response: Response, p: Principal = Depends(owner)):
         dest = body.backup_destination_id
         if dest is None and body.backup_choice != "later":
@@ -241,7 +283,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         result = svc.save(values, now=gw.clock())
         gw.audit.append("onboarding.settings.saved", p.as_dict(), None, values)
         response.headers["Cache-Control"] = "no-store"
-        return result
+        return {**result, "time_zone_request": request_zone(p, values["time_zone"])}
 
     @app.post("/v1/onboarding/restore/apps", operation_id="onboarding.restore.app", tags=["onboarding"], status_code=202,
               responses=error_responses(401, 403, 404, 409, 422, 503))

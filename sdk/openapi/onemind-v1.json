@@ -1089,6 +1089,32 @@
         "title": "AgentBrowserSite",
         "type": "object"
       },
+      "AgentBrowserStatus": {
+        "properties": {
+          "available": {
+            "description": "This box can run agent browser sessions",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot (available false), in plain words",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "AgentBrowserStatus",
+        "type": "object"
+      },
       "AgentBrowserVisit": {
         "properties": {
           "decision": {
@@ -4850,41 +4876,6 @@
         "title": "BudgetBody",
         "type": "object"
       },
-      "BuiltinApp": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "spec": {
-            "additionalProperties": true,
-            "title": "Spec",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "spec"
-        ],
-        "title": "BuiltinApp",
-        "type": "object"
-      },
       "BuiltinAppEntry": {
         "properties": {
           "cli_group": {
@@ -4997,29 +4988,6 @@
           "nats_subjects"
         ],
         "title": "BuiltinAppEntry",
-        "type": "object"
-      },
-      "BuiltinBackupUnit": {
-        "properties": {
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "kind",
-          "name"
-        ],
-        "title": "BuiltinBackupUnit",
         "type": "object"
       },
       "BuiltinRecord": {
@@ -5143,103 +5111,6 @@
           "version"
         ],
         "title": "BuiltinRecord",
-        "type": "object"
-      },
-      "BuiltinSettingsPage": {
-        "properties": {
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "source": {
-            "title": "Source",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "id",
-          "title",
-          "source"
-        ],
-        "title": "BuiltinSettingsPage",
-        "type": "object"
-      },
-      "BuiltinTool": {
-        "properties": {
-          "action_type": {
-            "title": "Action Type",
-            "type": "string"
-          },
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "app_id",
-          "action_type",
-          "title"
-        ],
-        "title": "BuiltinTool",
-        "type": "object"
-      },
-      "BuiltinsOut": {
-        "description": "Every switched-on built-in the caller may see, and what the gateway built from their descriptors.",
-        "properties": {
-          "apps": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinApp"
-            },
-            "title": "Apps",
-            "type": "array"
-          },
-          "backup_units": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinBackupUnit"
-            },
-            "title": "Backup Units",
-            "type": "array"
-          },
-          "settings_pages": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinSettingsPage"
-            },
-            "title": "Settings Pages",
-            "type": "array"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinTool"
-            },
-            "title": "Tools",
-            "type": "array"
-          }
-        },
-        "required": [
-          "apps",
-          "settings_pages",
-          "backup_units",
-          "tools"
-        ],
-        "title": "BuiltinsOut",
         "type": "object"
       },
       "Calculation": {
@@ -6856,6 +6727,31 @@
         "title": "Clip",
         "type": "object"
       },
+      "CommandAck": {
+        "additionalProperties": false,
+        "description": "The adapter's answer for one delivered command.",
+        "properties": {
+          "detail": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "CommandAck",
+        "type": "object"
+      },
       "Comment": {
         "additionalProperties": false,
         "properties": {
@@ -7131,43 +7027,6 @@
           "sha256"
         ],
         "title": "Completion",
-        "type": "object"
-      },
-      "ComposeBody": {
-        "additionalProperties": false,
-        "properties": {
-          "app_id": {
-            "maxLength": 59,
-            "minLength": 1,
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
-            "title": "App Id",
-            "type": "string"
-          },
-          "compose": {
-            "maxLength": 262144,
-            "minLength": 1,
-            "title": "Compose",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          }
-        },
-        "required": [
-          "app_id",
-          "compose"
-        ],
-        "title": "ComposeBody",
         "type": "object"
       },
       "ComposePlanBody": {
@@ -10415,6 +10274,10 @@
             "title": "Message",
             "type": "string"
           },
+          "model_choice": {
+            "$ref": "#/components/schemas/ModelChoice",
+            "description": "Whether choosing a model here changes what transcribes (not yet)"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/DictationModel"
@@ -10438,7 +10301,8 @@
           "engine_configured",
           "active_model",
           "kit",
-          "models"
+          "models",
+          "model_choice"
         ],
         "title": "DictationStatus",
         "type": "object"
@@ -18358,6 +18222,30 @@
         "title": "Mode",
         "type": "object"
       },
+      "ModelChoice": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ModelChoice",
+        "type": "object"
+      },
       "Moment": {
         "properties": {
           "actions": {
@@ -18498,6 +18386,11 @@
       },
       "MomentList": {
         "properties": {
+          "available": {
+            "description": "Something on this box offers moments; false means the rail stays empty",
+            "title": "Available",
+            "type": "boolean"
+          },
           "held": {
             "description": "Moments the mode holds back for now",
             "title": "Held",
@@ -18527,13 +18420,26 @@
             "description": "Moments beyond the five shown",
             "title": "More",
             "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the rail is not available (available false)",
+            "title": "Reason"
           }
         },
         "required": [
           "mode",
           "moments",
           "held",
-          "more"
+          "more",
+          "available"
         ],
         "title": "MomentList",
         "type": "object"
@@ -21661,6 +21567,70 @@
         "title": "OnboardingSettingsBody",
         "type": "object"
       },
+      "OnboardingSettingsSaved": {
+        "properties": {
+          "backup_choice": {
+            "enum": [
+              "usb",
+              "peer",
+              "s3",
+              "later"
+            ],
+            "title": "Backup Choice",
+            "type": "string"
+          },
+          "backup_destination_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Destination Id"
+          },
+          "box_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Box Name"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
+          },
+          "time_zone_request": {
+            "$ref": "#/components/schemas/TimeZoneRequest"
+          }
+        },
+        "required": [
+          "box_name",
+          "time_zone",
+          "backup_choice",
+          "backup_destination_id",
+          "saved",
+          "time_zone_request"
+        ],
+        "title": "OnboardingSettingsSaved",
+        "type": "object"
+      },
       "OnboardingSettingsView": {
         "properties": {
           "backup_choice": {
@@ -24537,6 +24507,61 @@
           "gold"
         ],
         "title": "QualityEvidence",
+        "type": "object"
+      },
+      "QueuedCommand": {
+        "description": "One approved device.command on its way to the adapter.\n\nqueued: approved, waiting for the adapter to collect it (POST .../commands/claim);\ndelivered: handed to the adapter exactly once, waiting for its ack (POST .../commands/{action_id}/ack).\nThe action stays `dispatched` until the ack (succeeded or failed) or expiry: a queued command that\nexpires was never sent (failed), a delivered one that expires has an unknown effect (outcome_unknown).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "args": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Args",
+            "type": "object"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "queued_at": {
+            "title": "Queued At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "delivered"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "command",
+          "state",
+          "queued_at",
+          "expires_at"
+        ],
+        "title": "QueuedCommand",
         "type": "object"
       },
       "QuickAddBody": {
@@ -33350,6 +33375,47 @@
         "title": "TimeView",
         "type": "object"
       },
+      "TimeZoneRequest": {
+        "description": "What saving the first-run zone did to the box clock. Saving never changes the clock by itself: the\nchange is the owner-approved `system.set_timezone` action (routers/clock.py), filed here.\nin_use: the box already runs in that zone, nothing filed; not_filed: the request could not be filed\n(message says why), the clock keeps its old zone; otherwise the filed action's state (awaiting_approval\nuntil the owner approves it).",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The system.set_timezone action to approve; null when none was filed",
+            "title": "Action Id"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing was filed (state not_filed)",
+            "title": "Message"
+          },
+          "state": {
+            "description": "in_use, not_filed, or the filed action's state (awaiting_approval, succeeded, ...)",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "action_id",
+          "message"
+        ],
+        "title": "TimeZoneRequest",
+        "type": "object"
+      },
       "TipClip": {
         "properties": {
           "caption": {
@@ -36678,6 +36744,55 @@
         "summary": "Deny Action",
         "tags": [
           "actions"
+        ]
+      }
+    },
+    "/v1/agent-browser": {
+      "get": {
+        "description": "Whether this box can run the agent browser at all, read from the same switch that refuses a session\n(agent_browser_off), so a screen can say so before anyone files a site request (alpha truth batch).",
+        "operationId": "agentbrowser.status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrowserStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:read"
+            ]
+          }
+        ],
+        "summary": "Status",
+        "tags": [
+          "agent-browser"
         ]
       }
     },
@@ -51061,39 +51176,6 @@
         ]
       }
     },
-    "/v1/builtins": {
-      "get": {
-        "description": "Provisional: folds into GET /v1/surfaces (the surface registry). The descriptors of the\nswitched-on built-in apps, with the Settings pages, backup units and request-only MCP tools\nbuilt from them. A switched-off built-in is left out of every list.",
-        "operationId": "builtins.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BuiltinsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          }
-        },
-        "summary": "List Builtins",
-        "tags": [
-          "apps"
-        ],
-        "x-onemind-provisional": "Folds into GET /v1/surfaces (surface registry) when it lands; do not build on this route."
-      }
-    },
     "/v1/calculator": {
       "get": {
         "description": "Evaluate decimal arithmetic without storing the expression.",
@@ -53786,125 +53868,6 @@
         "summary": "Revoke",
         "tags": [
           "data"
-        ]
-      }
-    },
-    "/v1/databases": {
-      "get": {
-        "description": "Apps' databases on the shared PostgreSQL. Never a password: those live in each app's Secret.",
-        "operationId": "databases.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          }
-        },
-        "summary": "Databases",
-        "tags": [
-          "databases"
-        ]
-      }
-    },
-    "/v1/deploy/compose": {
-      "post": {
-        "operationId": "deploy.compose",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComposeBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "stale_precondition, expired, conflict or policy_refused"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request body over its limit (payload_too_large)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
-          }
-        },
-        "summary": "Deploy Compose",
-        "tags": [
-          "deploy"
         ]
       }
     },
@@ -61507,7 +61470,7 @@
     },
     "/v1/integration-devices/{device_id}/commands": {
       "get": {
-        "description": "Approved commands waiting for the adapter, oldest first.",
+        "description": "Approved commands not yet finished, oldest first, each `queued` or `delivered`. Reading hands\nnothing out: the adapter collects with POST .../commands/claim.",
         "operationId": "integrationdevices.commands",
         "parameters": [
           {
@@ -61528,8 +61491,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/QueuedCommand"
                   },
                   "title": "Response Integrationdevices.Commands",
                   "type": "array"
@@ -61587,6 +61549,216 @@
           }
         ],
         "summary": "Commands",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/claim": {
+      "post": {
+        "description": "The adapter collects its queued commands, oldest first. Each is handed out exactly once: it is\n`delivered` from then on and never returned by a later claim. While a Stop holds, queued commands\nend `failed` and none is handed out.",
+        "operationId": "integrationdevices.commands_claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QueuedCommand"
+                  },
+                  "title": "Response Integrationdevices.Commands Claim",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Claim",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/{action_id}/ack": {
+      "post": {
+        "description": "The adapter's answer for one delivered command: done finishes the action `succeeded`, failed\nfinishes it `failed`. A command it never collected cannot be acknowledged (409).",
+        "operationId": "integrationdevices.commands_ack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandAck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedCommand"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Ack",
         "tags": [
           "integrations"
         ]
@@ -71972,7 +72144,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OnboardingSettingsView"
+                  "$ref": "#/components/schemas/OnboardingSettingsSaved"
                 }
               }
             },

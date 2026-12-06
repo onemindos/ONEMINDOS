@@ -26,7 +26,7 @@ const backup: Tip = {
   collection: 'start', opens: { dashboard: '/backups', phone: 'onemind://backups' }, clip: null, state: 'done',
 };
 
-function mount(route: string, tip = market) {
+function mount(route: string, tip = market, packed = true) {
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const request = new URL(String(url));
     const path = request.pathname;
@@ -37,7 +37,7 @@ function mount(route: string, tip = market) {
           ? [{ id: backup.id, title: backup.title, provider: 'tips', app_id: 'tips', type: 'tip', link: `onemind://app/tips/${backup.id}` }]
           : []);
       case '/v1/tips':
-        return Response.json({ pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] });
+        return Response.json(packed ? { pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] } : { pack: null, tips: [] });
       case '/v1/tips/collections':
         return Response.json({
           collections: [{ id: 'apps', title: 'Apps', count: 1 }, { id: 'start', title: 'Getting started', count: 1 }],
@@ -156,6 +156,11 @@ it('does not turn an external path into an Open link', async () => {
   expect(await screen.findByText('The screen for this tip is unavailable.')).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Open' })).not.toBeInTheDocument();
   expect(fetch.mock.calls.every(([url]) => new URL(String(url)).origin === window.location.origin)).toBe(true);
+});
+
+it('says Tips is not available on a box with no signed pack, and why (alpha truth batch)', async () => {
+  mount('/tips', market, false);
+  expect(await screen.findByText(/Tips are not available on this box yet, because this OneMind image does not ship a signed Tips pack yet/)).toBeInTheDocument();
 });
 
 it('shows the actual checklist in Troubleshoot', async () => {
