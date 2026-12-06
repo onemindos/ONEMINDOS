@@ -61,7 +61,8 @@ ROLE_UNITS = {
     "hub": ["onemind-starting.service", "onemind-nats.service", "onemind-nats-accounts.path", "onemindd.service", "onemind-gateway.service",
             "onemind-gateway-kube.service", "onemind-gateway-kube.timer", "tailscaled.service", "onemind-headscale.service",
             "onemind-mesh-setup.service", "onemind-rescue.service", "onemind-host.service",
-            "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service", "onemind-turn.service"],
+            "onemind-storage.service", "onemind-images.service", "onemind-k3s-settle.service", "onemind-turn.service",
+            "onemind-recovery-console.service"],
     # A worker and a leaf both get the mesh and a local NATS leaf (internal/fabric Installer.Apply).
     "worker": ["tailscaled.service", "onemind-nats-leaf.service", "onemindd.service", "onemind-fabric-join.service"],
     "leaf": ["tailscaled.service", "onemind-nats-leaf.service", "onemindd.service", "onemind-fabric-join.service"],
@@ -70,7 +71,7 @@ ROLE_UNITS = {
 LEGACY_ROLE_UNITS = {
     "hub": ["onemind-nats.service", "onemindd.service", "onemind-gateway.service", "onemind-gateway-kube.service",
             "onemind-gateway-kube.timer", "onemind-rescue.service", "onemind-host.service", "onemind-k3s-settle.service",
-            "onemind-turn.service"],
+            "onemind-turn.service", "onemind-recovery-console.service"],
     "worker": ["onemindd.service"],
     "leaf": ["onemind-nats.service", "onemindd.service"],
 }

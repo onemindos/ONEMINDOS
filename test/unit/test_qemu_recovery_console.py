@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 QEMU = os.path.join(ROOT, "test", "qemu")
+UNIT_NAME = "onemind-recovery-console.service"
 
 
 def load(name):
@@ -90,6 +91,25 @@ class RC1(unittest.TestCase):
         self.assertIn("systemctl enable onemind-recovery-console.service", cf)
         self.assertFalse(Path(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system/multi-user.target.wants",
                               "onemind-recovery-console.service").exists())
+
+    def test_the_console_waits_for_firstboot_and_is_a_hub_unit(self):
+        # RC1 on train/alpha-4 and alpha-6: enabled, never active, NRestarts=0. The gateway it ordered after is started
+        # at runtime by firstboot, so on the first boot the console ran beside firstboot, found no state.json yet and its
+        # ConditionPathExists skipped it for the whole boot. Every enabled unit with that condition orders after firstboot.
+        units = Path(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system")
+        for unit in sorted(units.glob("*.service")):
+            text = unit.read_text()
+            if "ConditionPathExists=/data/onemind/firstboot/state.json" in text and "WantedBy=" in text:
+                with self.subTest(unit=unit.name):
+                    after = " ".join(l.partition("=")[2] for l in text.splitlines() if l.startswith("After="))
+                    self.assertIn("onemind-firstboot.service", after.split())
+        # the setup wizard writes state.json after boot; firstboot then starts the hub's units, this one with them
+        spec = importlib.util.spec_from_file_location(
+            "onemind_firstboot", os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py"))
+        fb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fb)
+        self.assertIn(UNIT_NAME, fb.ROLE_UNITS["hub"])
+        self.assertIn(UNIT_NAME, fb.LEGACY_ROLE_UNITS["hub"])
 
     def test_criteria_are_preregistered(self):
         data = Path(QEMU, "CRITERIA-RECOVERY.md").read_bytes()
