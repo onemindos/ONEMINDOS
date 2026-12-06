@@ -1699,6 +1699,13 @@ POLICY |= {
         f"{_RADIO}: only the owner says what a radio is; an agent never confirms one, and nothing is probed or sent"),
 }
 
+# ---- OneRadio (founder 2026-12-06: core/onemind_core/routers/oneradio.py) ------------------------------------------
+POLICY |= {
+    ("GET", "/v1/oneradio"): Row(CHILD_CANNOT, w.p_static("/v1/oneradio"),
+                                 "core/onemind_core/routers/oneradio.py: the image's radio tools and kits with the receivers and "
+                                 "radio cards of the hardware profile /v1/nodes shows; a child has no nodes:read"),
+}
+
 # ---- motion lockout (#723: core/onemind_core/routers/physical.py) ----------------------------------------------
 # Owner only for reading too (MotionLockout.owner_only audits every refusal). The probe turns the lockout on,
 # which never needs a passkey; turning it off needs a fresh passkey once passkeys are active

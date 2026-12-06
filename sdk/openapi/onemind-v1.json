@@ -23010,6 +23010,300 @@
         "title": "OnboardingStateView",
         "type": "object"
       },
+      "OneRadioAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "OneRadioAvailability",
+        "type": "object"
+      },
+      "OneRadioKit": {
+        "description": "A OneRadio kit: one Debian Hamradio blend task (or Meshtastic), listed with what this box has.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "description": "the kit's signed system extension is merged on this box",
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioKitPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "task": {
+            "description": "the Debian metapackage the kit follows, e.g. hamradio-datamodes",
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "task",
+          "description",
+          "packages",
+          "installed"
+        ],
+        "title": "OneRadioKit",
+        "type": "object"
+      },
+      "OneRadioKitPackage": {
+        "properties": {
+          "gui": {
+            "description": "needs a screen",
+            "title": "Gui",
+            "type": "boolean"
+          },
+          "in_image": {
+            "description": "this box's image already has the package",
+            "title": "In Image",
+            "type": "boolean"
+          },
+          "installed_kib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the package's own installed size in KiB (not its dependencies)",
+            "title": "Installed Kib"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the Debian 13 version the kit table was checked against",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "installed_kib",
+          "gui",
+          "in_image"
+        ],
+        "title": "OneRadioKitPackage",
+        "type": "object"
+      },
+      "OneRadioReceiver": {
+        "description": "An SDR receiver on a machine, matched by USB id in its latest heartbeat. Never opened or probed.",
+        "properties": {
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "kind": {
+            "description": "rtl-sdr",
+            "title": "Kind",
+            "type": "string",
+            "x-onemind-open-enum": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_status": {
+            "description": "online | stale | offline",
+            "title": "Node Status",
+            "type": "string",
+            "x-onemind-open-enum": true
+          },
+          "usb_id": {
+            "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$",
+            "title": "Usb Id",
+            "type": "string"
+          },
+          "usb_port": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+-[0-9]+(\\.[0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usb Port"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_status",
+          "kind",
+          "usb_id",
+          "usb_port"
+        ],
+        "title": "OneRadioReceiver",
+        "type": "object"
+      },
+      "OneRadioTool": {
+        "description": "One OneRadio core tool: a Debian package the image installs, with the version its package list says.",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the program to run, e.g. rigctl; null for a library or driver",
+            "title": "Command"
+          },
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "present": {
+            "description": "the image's package list (/usr/lib/onemind/packages.txt) names the package",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the installed Debian version; null when not present",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "package",
+          "command",
+          "purpose",
+          "present",
+          "version"
+        ],
+        "title": "OneRadioTool",
+        "type": "object"
+      },
+      "OneRadioView": {
+        "description": "GET /v1/oneradio: the box's radio side, read-only.",
+        "properties": {
+          "kit_install": {
+            "$ref": "#/components/schemas/OneRadioAvailability"
+          },
+          "kits": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioKit"
+            },
+            "title": "Kits",
+            "type": "array"
+          },
+          "messages": {
+            "$ref": "#/components/schemas/OneRadioAvailability"
+          },
+          "package_list": {
+            "description": "the image's package list could be read; false off the image",
+            "title": "Package List",
+            "type": "boolean"
+          },
+          "radios": {
+            "items": {
+              "$ref": "#/components/schemas/RadioCard"
+            },
+            "title": "Radios",
+            "type": "array"
+          },
+          "receivers": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioReceiver"
+            },
+            "title": "Receivers",
+            "type": "array"
+          },
+          "schema": {
+            "const": "onemind.oneradio/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "package_list",
+          "tools",
+          "receivers",
+          "radios",
+          "kits",
+          "kit_install",
+          "messages"
+        ],
+        "title": "OneRadioView",
+        "type": "object"
+      },
       "OneTimeKit": {
         "description": "The printable page and key material. Keep offline.",
         "properties": {
@@ -38085,7 +38379,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, get_oneradio, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -75790,6 +76084,48 @@
         "summary": "State",
         "tags": [
           "onboarding"
+        ]
+      }
+    },
+    "/v1/oneradio": {
+      "get": {
+        "description": "OneRadio: the ham radio and LoRa tools in this box's image (with their Debian versions), the RTL-SDR\nreceivers and USB radios the machines report, the OneRadio kits (the Debian Hamradio blend tasks and\nMeshtastic) with what this image already has, and why kit install and messages on the map are not\navailable yet. Read-only: nothing is opened, probed or sent.",
+        "operationId": "oneradio.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneRadioView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Get Oneradio",
+        "tags": [
+          "nodes"
         ]
       }
     },

@@ -8,6 +8,7 @@ from dataclasses import replace
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response
 
+from ..apimodels import OneRadioView
 from ..auth import Principal
 from ..builtin_apps.mcp import RecordTools, current_request
 from ..context import Gateway
@@ -35,6 +36,12 @@ READS = [t.name for t in CORE_TOOLS if t.effect == "read" and "mcp" in t.exposur
 REQUESTS = [t.name for t in CORE_TOOLS if t.effect != "read" and "mcp" in t.exposure]
 
 
+def oneradio_view(state, gw: Gateway) -> dict:
+    """The same view GET /v1/oneradio serves (routers/oneradio.py, ORDER 112, registered before this one)."""
+    nodes = gw.registry.list()
+    return OneRadioView.model_validate(state.oneradio.view(nodes, state.radios.cards(nodes))).model_dump(mode="json", by_alias=True)
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     actions = gw.actions
     principal = gw.principal
@@ -56,6 +63,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         builtin_actions=app.state.surfaces.mcp_actions,
         record_tools=RecordTools(app.state.builtin_apps, CHANGE),
         area_reads=AreaReads(app.state, gw, lambda: app_rows(gw), can_see_alert),  # backups, logs, ... (#632)
+        oneradio=lambda: oneradio_view(app.state, gw),  # GET /v1/oneradio's view
     )
     limits = Limits(gw.settings.section(McpSettings), gw.clock)
     catalogue = Catalogue(services, limits, route_enabled=app.state.surfaces.route_enabled)

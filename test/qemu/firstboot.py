@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -1261,6 +1261,101 @@ def f45(vm):
     _, out = vm.run("; ".join(cmd), 120)
     c = f45_judge(out)
     record("F45", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+
+# F60 and F61 (section 48, OneRadio): the headless ham radio core from Debian is in the image, runs, starts nothing by
+# itself, and GET /v1/oneradio reports it with the versions dpkg has. Not applicable (pass) on the Ubuntu CI hedge.
+F60_PACKAGES = ("libhamlib-utils", "direwolf", "rtl-sdr", "ax25-tools", "ax25-apps", "soapysdr-tools", "soapysdr-module-rtlsdr")
+F60_EXEC = ("/usr/bin/rtl_test", "/usr/bin/rtl_fm", "/usr/sbin/kissattach", "/usr/bin/axlisten", "/usr/bin/rotctl")
+F60_DAEMONS = ("direwolf", "rigctld", "rotctld", "rtl_tcp")
+
+
+def f60_judge(out):
+    """F60's verdict from the guest's output (pure, so test/unit can feed it canned text). None: not applicable."""
+    g = lambda k: (re.findall(rf"^{re.escape(k)}=(.*?)\s*$", out, re.M) or [""])[-1]
+    if g("OSID") == "ubuntu":
+        return None
+    block = lambda k: "\n".join(re.findall(rf"^{re.escape(k)}\|(.*)$", out, re.M))
+    soapy = block("SOAPY")
+    return {"installed": all(g(f"PKG_{p}") == "install ok installed" for p in F60_PACKAGES),
+            "rigctl": g("RIGCTL_RC") == "0" and "Hamlib 4." in block("RIGCTL"),
+            "direwolf": g("DW_RC") not in ("", "124") and "Dire Wolf" in block("DW"),
+            "executables": all(g(f"X_{x}") == "yes" for x in F60_EXEC),
+            "soapysdr": g("SOAPY_RC") == "0" and "Lib Version" in soapy
+            and any("factories" in l.lower() and "rtlsdr" in l for l in soapy.splitlines()),
+            "direwolf_masked": g("DW_ENABLED") == "masked",
+            "nothing_running": g("PGREP") == "none"}
+
+
+def f60(vm):
+    """The OneRadio core tools are installed from Debian, run, and none of them starts by itself."""
+    pre = lambda k: f"sed 's/^/{k}|/'"
+    cmd = [". /etc/os-release; echo OSID=$ID",
+           *[f"echo PKG_{p}=$(dpkg-query -W -f='${{Status}}' {p} 2>/dev/null)" for p in F60_PACKAGES],
+           # o=$(...) keeps the program's own exit code in $? (POSIX), then the output is printed line by line, prefixed.
+           f"o=$(rigctl --version 2>&1); echo RIGCTL_RC=$?; printf '%s\\n' \"$o\" | head -n 5 | {pre('RIGCTL')}",
+           f"o=$(timeout 10 direwolf -h </dev/null 2>&1); echo DW_RC=$?; printf '%s\\n' \"$o\" | head -n 20 | {pre('DW')}",
+           *[f"echo X_{x}=$(test -x {x} && echo yes || echo no)" for x in F60_EXEC],
+           f"o=$(timeout 20 SoapySDRUtil --info </dev/null 2>&1); echo SOAPY_RC=$?; printf '%s\\n' \"$o\" | head -n 40 | {pre('SOAPY')}",
+           "echo DW_ENABLED=$(systemctl is-enabled direwolf.service 2>/dev/null)",
+           # 'none' only when pgrep itself ran and found nothing (exit 1); written no''ne so the echoed line cannot match.
+           "found=''; for d in " + " ".join(F60_DAEMONS) + "; do pgrep -x $d >/dev/null; rc=$?; "
+           "[ $rc -eq 0 ] && found=\"$found $d\"; [ $rc -gt 1 ] && found=\"$found pgrep-error\"; done; "
+           "[ -z \"$found\" ] && echo PGREP=no''ne || echo PGREP=$found"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f60_judge(out)
+    if c is None:
+        record("F60", True, "not applicable: the Ubuntu CI hedge carries no OneRadio core")
+        return
+    record("F60", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+
+
+F61_PY = r"""
+import json, subprocess, sys, urllib.error, urllib.request
+token, pkgs = sys.argv[1], sys.argv[2].split(",")
+req = urllib.request.Request("http://127.0.0.1:8080/v1/oneradio", headers={"Authorization": "Bearer " + token})
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        code, body = r.status, json.loads(r.read())
+except urllib.error.HTTPError as e:
+    code, body = e.code, None
+except (OSError, ValueError):
+    code, body = None, None
+dpkg = {}
+for p in pkgs:
+    q = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
+    dpkg[p] = q.stdout.strip() if q.returncode == 0 else None
+print("F61 " + json.dumps({"code": code, "body": body, "dpkg": dpkg}))
+"""
+
+
+def f61_judge(out, packages=F60_PACKAGES):
+    """F61's verdict from the guest's output (pure). None: not applicable (Ubuntu hedge)."""
+    if (re.findall(r"^OSID=(.*?)\s*$", out, re.M) or [""])[-1] == "ubuntu":
+        return None
+    try:
+        res = json.loads((re.findall(r"^F61 (\{.*\})\s*$", out, re.M) or ["{}"])[-1])
+    except ValueError:
+        res = {}
+    body, dpkg = res.get("body") if isinstance(res.get("body"), dict) else {}, res.get("dpkg") or {}
+    tools = {t.get("package"): t for t in body.get("tools") or [] if isinstance(t, dict)}
+    kits = body.get("kits")
+    return {"answers": res.get("code") == 200 and body.get("schema") == "onemind.oneradio/v1",
+            "tools_match_dpkg": all(p in tools and tools[p].get("present") is True and bool(dpkg.get(p))
+                                    and tools[p].get("version") == dpkg.get(p) for p in packages),
+            "kits_listed": isinstance(kits, list) and bool(kits)
+            and all(isinstance(k, dict) and isinstance(k.get("packages"), list) and k["packages"] for k in kits)}
+
+
+def f61(vm, token):
+    """GET /v1/oneradio reports the OneRadio core from the image's own package list."""
+    send_file(vm, "/run/f61.py", F61_PY)
+    _, out = vm.run(". /etc/os-release; echo OSID=$ID; "
+                    f"{PY} -I /run/f61.py '{token}' {','.join(F60_PACKAGES)} 2>&1 | tail -n 5; rm -f /run/f61.py", 120)
+    c = f61_judge(out)
+    if c is None:
+        record("F61", True, "not applicable: the Ubuntu CI hedge carries no OneRadio core")
+        return
+    record("F61", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
 
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
@@ -2710,6 +2805,8 @@ def main():
         vm.mark("F43 the node agent and the host helper are refused nothing (alpha E3)"); f43(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
+        vm.mark("F60 the OneRadio core tools are in the image, run and start nothing by themselves"); f60(vm)
+        vm.mark("F61 GET /v1/oneradio reports the OneRadio core from the image's package list"); f61(vm, token)
         vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
         vm.mark("F48 the rescue console's owner terminal: off by default, the owner's switch, never a shell on the token (section 47)"); f48(vm, token)
