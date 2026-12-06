@@ -6,7 +6,9 @@ Flow (contract §12.5 feature action, #186 E2):
    in awaiting_approval; nothing is granted yet, and the approval card shows the app, the kind,
    the device node and the reason.
 2. Only a person with role owner approves it (actions.py refuses everyone else, and a standing
-   approval never covers an unregistered-in-automation type). `activate` checks again that the
+   approval never covers an unregistered-in-automation type), at the security-settings level (L2,
+   identity/levels.py TYPE_ROWS, as for a plugin key change; D-028). It is on the hard floor's
+   grants-access list (permissions/floor.py), so the password alone never approves it (D-045). `activate` checks again that the
    approval came from an owner before it writes the grant.
 3. The executor asks `allowance(app_id)` at every render; the sandbox (policy.py) then allows
    exactly the granted node, host network or capability for that app, nothing wider.

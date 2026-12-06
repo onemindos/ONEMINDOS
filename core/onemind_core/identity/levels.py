@@ -94,6 +94,9 @@ TYPE_ROWS = {
     "agent.team.hire": "security.settings",  # MH-17: a new hire widens what an agent team may do
     "plugin.key.enroll": "security.settings",
     "plugin.key.revoke": "security.settings",
+    # Endpoint audit 2026-12-06: a host grant makes the app's namespace privileged (a device node, a GPU, the host
+    # network or SYS_NICE), so it is a security setting like a plugin key change, not its sensitive tier's L1.
+    "host.grant": "security.settings",
 }
 
 # Owner routes that add power, by operation id: the row their step-up meets (body-bound for L2+).
