@@ -64,13 +64,13 @@ func automationCommands(a *App) []*cobra.Command {
 		},
 	}
 	create.Flags().StringVar(&file, "file", "", "the rule as JSON: name, trigger, conditions, actions")
-	post := func(use, short, suffix, done string) *cobra.Command {
+	post := func(method, use, short, route, done string) *cobra.Command {
 		return &cobra.Command{
 			Use:   use + " RULE_ID",
 			Short: short,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(_ *cobra.Command, args []string) error {
-				v, err := a.gwDo(http.MethodPost, "/v1/automation/rules/"+pathID(args[0])+suffix, nil)
+				v, err := a.gwDo(method, idPath(route, args[0]), nil)
 				if err != nil {
 					return err
 				}
@@ -78,8 +78,8 @@ func automationCommands(a *App) []*cobra.Command {
 			},
 		}
 	}
-	enable := post("enable", "Turn a rule on (POST .../enable); needs a dry run first", "/enable", "Turned on %s.")
-	disable := post("disable", "Turn a rule off (POST .../disable)", "/disable", "Turned off %s.")
+	enable := post(http.MethodPost, "enable", "Turn a rule on (POST .../enable), needs a dry run first", "/v1/automation/rules/{rule_id}/enable", "Turned on %s.")
+	disable := post(http.MethodPost, "disable", "Turn a rule off (POST .../disable)", "/v1/automation/rules/{rule_id}/disable", "Turned off %s.")
 	dry := &cobra.Command{
 		Use:   "dry-run RULE_ID",
 		Short: "Show what a rule would have done, without doing it (POST .../dry-run)",
@@ -156,7 +156,7 @@ func automationCommands(a *App) []*cobra.Command {
 		},
 	}
 	var reason string
-	sw := func(use, short, route, done string) *cobra.Command {
+	sw := func(method, use, short, route, done string) *cobra.Command {
 		c := &cobra.Command{
 			Use:   use,
 			Short: short,
@@ -166,7 +166,7 @@ func automationCommands(a *App) []*cobra.Command {
 				if reason != "" {
 					body["reason"] = reason
 				}
-				v, err := a.gwDo(http.MethodPost, route, body)
+				v, err := a.gwDo(method, route, body)
 				if err != nil {
 					return err
 				}
@@ -176,8 +176,8 @@ func automationCommands(a *App) []*cobra.Command {
 		c.Flags().StringVar(&reason, "reason", "", "why, kept in the history")
 		return c
 	}
-	pause := sw("pause", "Stop every rule at once (POST /v1/automation/pause); owner only", "/v1/automation/pause", "Automation is paused. No rule will file a request until you resume.")
-	resume := sw("resume", "Let rules run again (POST /v1/automation/resume); owner only", "/v1/automation/resume", "Automation is running again.")
+	pause := sw(http.MethodPost, "pause", "Stop every rule at once (POST /v1/automation/pause), owner only", "/v1/automation/pause", "Automation is paused. No rule will file a request until you resume.")
+	resume := sw(http.MethodPost, "resume", "Let rules run again (POST /v1/automation/resume), owner only", "/v1/automation/resume", "Automation is running again.")
 
 	policies := &cobra.Command{Use: "policies", Short: "Standing approvals: requests an owner pre-approved within limits (owner only)"}
 	policies.AddCommand(&cobra.Command{

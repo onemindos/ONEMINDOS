@@ -90,6 +90,13 @@ SDK_OVERRIDES: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {
         "Events.Subscribe": (("GET", "/v1/events"),),
         "Work.Complete": (("GET", "/v1/work/projects/{project_id}/tasks/{task_id}"),
                           ("PATCH", "/v1/work/projects/{project_id}/tasks/{task_id}")),
+        # The Work SDK builds these paths from projectPath()/taskPath(), so no literal shows the route.
+        "Work.AddMember": (("PUT", "/v1/work/projects/{project_id}/members/{person_id}"),),
+        "Work.RemoveMember": (("DELETE", "/v1/work/projects/{project_id}/members/{person_id}"),),
+        "Work.AddComment": (("POST", "/v1/work/projects/{project_id}/tasks/{task_id}/comments"),),
+        "Work.DeleteComment": (("DELETE", "/v1/work/projects/{project_id}/tasks/{task_id}/comments/{comment_id}"),),
+        "Work.AddSection": (("POST", "/v1/work/projects/{project_id}/sections"),),
+        "Work.DeleteSection": (("DELETE", "/v1/work/projects/{project_id}/sections/{section_id}"),),
     },
 }
 

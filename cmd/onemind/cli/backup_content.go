@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/http"
 	"strconv"
 
 	"github.com/spf13/cobra"
@@ -99,7 +100,7 @@ func backupContentCommand(a *App) *cobra.Command {
 			if on {
 				what = "including " + args[0] + "'s content"
 			}
-			return a.backupRequest(what, "/v1/backups/content", body, reason, true)
+			return a.backupRequest(what, http.MethodPost, "/v1/backups/content", body, reason, true)
 		},
 	}
 	set.Flags().BoolVar(&on, "include", false, "back this app's downloadable content up")
