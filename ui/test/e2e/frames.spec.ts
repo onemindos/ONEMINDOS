@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // WK-1 (docs/testing/CI-MATRIX.md 1.5, open and intermittent): WebKit on the Linux runner sometimes stops
 // producing frames on Home, Appearance and the App Store. Frame liveness: count requestAnimationFrame
-// callbacks; a live page delivers at least MIN_FRAMES in one second. Every engine runs it. In WebKit it is a
-// ratchet like flows.spec.ts "WK-1 ratchet" (test.fail): when the stall is gone for good it turns red
-// ("expected to fail, but passed"), and the fix deletes the marker, the WK-1 skips in visual.spec.ts and the
-// ratchet in flows.spec.ts.
+// callbacks; a live page delivers at least MIN_FRAMES in one second. Every engine runs it. Tagged @wk1 like
+// flows.spec.ts "WK-1 ratchet": it gates in Chromium and Firefox; in WebKit CI runs it in an informational
+// step of its own (founder 2026-12-06, real Safari proven fine), so neither a stall nor a healthy run decides
+// the webkit job. When WebKit passes run after run, drop the WebKit exclusion in ui-quality.yml and the WK-1
+// skips in visual.spec.ts.
 import { expect, test, type Page } from '@playwright/test';
 import { FIXED_TIME, UI_URL } from './screens';
 
@@ -46,10 +47,9 @@ const SCREENS = [
   { name: 'App Store', route: '#/store' },
 ] as const;
 
-test.describe('frame liveness', () => {
+test.describe('frame liveness', { tag: '@wk1' }, () => {
   for (const s of SCREENS) {
-    test(`${s.name} keeps producing frames`, async ({ page, browserName }) => {
-      test.fail(browserName === 'webkit', 'WK-1: WebKit stops producing frames on this screen');
+    test(`${s.name} keeps producing frames`, async ({ page }) => {
       await page.clock.setFixedTime(FIXED_TIME);
       await page.goto(`${UI_URL}?theme=light${s.route}`);
       await expect(page.locator('#om-main')).toBeVisible();

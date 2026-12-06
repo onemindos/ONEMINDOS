@@ -82,12 +82,12 @@ test('ui demo: every main navigation entry opens its screen', async ({ page }) =
   expect(errors, 'uncaught exceptions or console errors').toEqual([]);
 });
 
-// WK-1 (docs/testing/CI-MATRIX.md §1.5): in WebKit on the Linux runner, Home stops producing frames,
-// so a click there never passes Playwright's actionability check. Expected to fail in WebKit only.
-// When it starts passing there, Playwright reports "expected to fail, but passed": delete the
-// test.fail line and the WK-1 skips in visual.spec.ts.
-test('WK-1 ratchet: a click on Home works', async ({ page, browserName }) => {
-  test.fail(browserName === 'webkit', 'WK-1: WebKit stops producing frames on Home');
+// WK-1 (docs/testing/CI-MATRIX.md §1.5): in WebKit on the Linux runner, Home sometimes stops producing
+// frames, so a click there never passes Playwright's actionability check. Real Safari is fine. Tagged @wk1:
+// in Chromium and Firefox it gates like any test; in WebKit CI runs it in its own informational step
+// (founder 2026-12-06), whose result is a notice, never the job's verdict. Once WebKit passes it run after
+// run, drop the WebKit exclusion in ui-quality.yml and the WK-1 skips in visual.spec.ts.
+test('WK-1 ratchet: a click on Home works', { tag: '@wk1' }, async ({ page }) => {
   await page.clock.setFixedTime(FIXED_TIME);
   await page.goto(`${UI_URL}?theme=light#/home`);
   const nav = page.getByRole('navigation', { name: 'Main', exact: true });
