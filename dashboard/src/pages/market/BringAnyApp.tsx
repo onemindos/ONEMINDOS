@@ -5,7 +5,7 @@
 // risks the box's checks and scan found. Planning installs nothing. The install is the ordinary app.install request,
 // reviewed here and approved by a person in Approvals; an agent may ask, never approve.
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { Button, PageHeader, StatusPill } from '@onemind/ui';
 import type { DeployPlan } from '../../api/types';
 import { errorText, useHub } from '../../data/hub';
@@ -59,9 +59,11 @@ export function BringAnyApp() {
   const hub = useHub();
   const shell = useShell();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const sdk = useGateway(token);
   const notOwner = canDecide === 'no';
-  const [source, setSource] = useState<Source>('image');
+  // Bring any app opens on Image name (one-step image install); the old Import Compose address opens on Compose.
+  const [source, setSource] = useState<Source>(pathname === href.compose ? 'compose' : 'image');
   const [image, setImage] = useState('');
   const [port, setPort] = useState('');
   const [appId, setAppId] = useState('');
