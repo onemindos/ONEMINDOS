@@ -384,7 +384,7 @@ RUN set -eu; \
     /usr/lib/onemind/onemind-firstboot headscale-configtest; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
     command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
-    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
+    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping qrencode; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
     /usr/lib/onemind/gateway/venv/bin/python3 -I -c "import onemind_core" ; \
