@@ -1651,6 +1651,15 @@ def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
             write(path, env.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
 
 
+def ensure_flags_readable(p: Paths) -> None:
+    """On every hub boot: let the gateway open the trial flag (ONEMIND_TRIAL_FILE) by name. The folder is made under
+    this unit's UMask=0077 (root 0700), and then GET /v1/os/about failed on the alpha lab box. 0711: it may enter,
+    not list; every file in it is 0644 or the gateway's to read anyway (state.json, trial.json, the markers)."""
+    folder = os.path.dirname(p.trial_flag)
+    if os.path.isdir(folder):
+        os.chmod(folder, 0o711)
+
+
 # What k3s writes under its --data-dir. /data/k3s itself and /data/k3s/storage are made on every box by
 # onemind-data-layout.service and tmpfiles.d/onemind-backup.conf, so they stay.
 K3S_WRITES = ("server", "agent", "data")
@@ -1692,6 +1701,7 @@ def start_units(p: Paths, st: dict) -> None:
         ensure_files_history(p, ids)
         ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
+        ensure_flags_readable(p)           # the gateway reads the trial flag (GET /v1/os/about)
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)

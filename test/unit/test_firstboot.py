@@ -218,6 +218,32 @@ class Files(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def test_the_gateway_can_open_the_trial_flag_on_a_new_and_an_old_box(self):
+        # Alpha lab box: /data/onemind/firstboot was root 0700, so the gateway's look for trial.json raised
+        # PermissionError and GET /v1/os/about answered 500 (91 times). Every hub boot lets it in (0711: it opens the
+        # flag by name, it cannot list the folder); a box with no folder yet gets none made.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                folder = os.path.dirname(p.trial_flag)
+                fb.ensure_flags_readable(p)
+                self.assertFalse(os.path.exists(folder))
+                os.makedirs(folder)                                  # what the alpha lab box has: root 0700
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+                fb.ensure_flags_readable(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                fb.ensure_flags_readable(p)                          # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+        finally:
+            os.umask(old)
+
+    def test_every_hub_boot_repairs_both_folders_before_the_gateway_starts(self):
+        src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
+        hub = src[src.index("def start_units("):src.index("units = ROLE_UNITS")]
+        self.assertIn("ensure_map_storage(p, ids)", hub)
+        self.assertIn("ensure_flags_readable(p)", hub)
+
     def test_hosts_block_like_install_sh(self):
         with tempfile.TemporaryDirectory() as d:
             h = os.path.join(d, "hosts")
