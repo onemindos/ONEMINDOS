@@ -26,6 +26,8 @@ register_route_scope("POST", r"/v1/me/moments/[^/]+/dismiss", ("notifications:re
 def register(app: FastAPI, gw: Gateway) -> None:
     moments = Moments(app, gw)
     app.state.moments = moments
+    moments.register_producer("agents")
+    gw.actions.proposal_listeners.append(moments.offer_proposal)
 
     def person(p: Principal = Depends(gw.principal)) -> Principal:
         if p.kind != "person":

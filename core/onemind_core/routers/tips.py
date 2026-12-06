@@ -56,6 +56,7 @@ class TipsPackInfo(BaseModel):
 
 class TipList(BaseModel):
     pack: TipsPackInfo | None = Field(description="None when no signed pack for this OS version was found")
+    reason: str | None = Field(description="Why Tips are hidden (no signed pack, or a pack that failed its check); None when shown")
     tips: list[TipView]
 
 

@@ -195,6 +195,17 @@ def test_kill_switch_ends_the_session(ab):
     assert c.post(f"{BASE}/sessions", json={}, headers=AGENT).status_code == 403  # agents refused at the door
 
 
+def test_retiring_an_agent_ends_only_its_sessions(ab):
+    c, svc, cluster = ab["c"], ab["svc"], ab["cluster"]
+    approve_site(c, "example.org")
+    mine, theirs = start(c), start(c, headers=OWNER)
+    assert len(cluster.pods()) == 2
+    svc.gw.actions.retire_agent(svc.sessions[mine["id"]].owner["id"], "agent_cancelled", strict=True)
+    states = {s["id"]: s for s in c.get(f"{BASE}/sessions", headers=OWNER).json()}
+    assert states[mine["id"]]["state"] == "ended" and states[mine["id"]]["ended_reason"] == "agent_retired"
+    assert states[theirs["id"]]["state"] != "ended" and len(cluster.pods()) == 1
+
+
 def test_budget_caps_pages(ab):
     c = ab["c"]
     approve_site(c, "*.example.org")

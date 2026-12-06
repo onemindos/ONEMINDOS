@@ -37,7 +37,7 @@ function mount(route: string, tip = market, packed = true) {
           ? [{ id: backup.id, title: backup.title, provider: 'tips', app_id: 'tips', type: 'tip', link: `onemind://app/tips/${backup.id}` }]
           : []);
       case '/v1/tips':
-        return Response.json(packed ? { pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] } : { pack: null, tips: [] });
+        return Response.json(packed ? { pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] } : { pack: null, reason: 'Tips are hidden, because the Tips pack on this box did not pass its check (its signature does not match the release key).', tips: [] });
       case '/v1/tips/collections':
         return Response.json({
           collections: [{ id: 'apps', title: 'Apps', count: 1 }, { id: 'start', title: 'Getting started', count: 1 }],
@@ -160,7 +160,7 @@ it('does not turn an external path into an Open link', async () => {
 
 it('says Tips is not available on a box with no signed pack, and why (alpha truth batch)', async () => {
   mount('/tips', market, false);
-  expect(await screen.findByText(/Tips are not available on this box yet, because this OneMind image does not ship a signed Tips pack yet/)).toBeInTheDocument();
+  expect(await screen.findByText(/Tips are hidden, because the Tips pack on this box did not pass its check \(its signature does not match the release key\)/)).toBeInTheDocument();
 });
 
 it('shows the actual checklist in Troubleshoot', async () => {

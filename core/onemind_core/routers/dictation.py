@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import Field, StringConstraints
 
 from ..auth import Principal
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, atomic_write
+from ..builtin_apps.records import CreateRecordRequest, RecordInput
 from ..builtin_apps.recorder.whisper import MAX_AUDIO_BYTES, RecorderSettings, Transcriber
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -119,7 +119,6 @@ def unquote(body: str) -> str:
 def register(app: FastAPI, gw: Gateway):
     transcriber: Transcriber = app.state.recorder_transcriber
     models_dir = gw.settings.section(DictationSettings).models_dir
-    choice = gw.settings.audit_path.parent / "dictation-model"
     records = app.state.builtin_apps.records
     principal = Depends(gw.principal)
     errors = error_responses(401, 403, 404, 413, 422, 429, 503)
@@ -135,20 +134,14 @@ def register(app: FastAPI, gw: Gateway):
     def installed(file):
         return models_dir is not None and (models_dir / file).exists()
 
-    def chosen():
-        try:
-            return choice.read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
-
     @app.get(PATH, operation_id="dictation.status", tags=["dictation"],
              openapi_extra={"security": [{"bearer": [READ]}]}, response_model=DictationStatus, responses=errors)
     def status(request: Request, response: Response, p: Principal = principal):
         authorize(request, p, "recorder")
         response.headers["Cache-Control"] = "no-store"
-        active = chosen()
-        rows = [DictationModel(id=i, label=label, engine=engine, size_mb=size, installed=installed(file),
-                               active=installed(file) and i == active)
+        # No model is "active" here: the speech worker transcribes with the model its own setting names and the
+        # gateway cannot read it, so claiming one would be a guess.
+        rows = [DictationModel(id=i, label=label, engine=engine, size_mb=size, installed=installed(file), active=False)
                 for i, label, engine, size, file in CATALOG]
         configured = transcriber.origin is not None
         if not configured:
@@ -169,10 +162,9 @@ def register(app: FastAPI, gw: Gateway):
         if row is None:
             raise ApiError(404, "not_found", "There is no such speech model")
         if not installed(row[4]):
-            raise ApiError(409, "conflict", f"That model is not installed. Install it with the {KIT} from Market.",
-                           reason="model_not_installed")
-        atomic_write(choice, body.id)
-        return status(request, response, p)
+            raise ApiError(409, "conflict", "That model is not installed on this box.", reason="model_not_installed")
+        # The worker would not use it: say so instead of saving a choice nothing reads.
+        raise ApiError(409, "conflict", MODEL_CHOICE.reason, reason="model_choice_unavailable")
 
     @app.post(PATH + "/transcribe", operation_id="dictation.transcribe", tags=["dictation"],
               openapi_extra={"security": [{"bearer": [WRITE]}]}, response_model=Dictated, responses=errors)
