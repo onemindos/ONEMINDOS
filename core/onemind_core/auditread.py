@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .audit import GENESIS, PRUNED_EVENT, chain_anchored, chain_hash, iter_lines, segments
+from .audit import GENESIS, PRUNED_EVENT, KeyedCheck, chain_anchored, chain_hash, checkpoint_path, iter_lines, segments
 from .auth import Principal
 from .boxbundle import CONFIG_APPLY
 from .filesig import cache_signature
@@ -125,8 +125,10 @@ def _has_private_config_patch(rec: dict) -> bool:
 
 
 class AuditReader:
-    def __init__(self, path: Path, clock: Callable[[], datetime], owned_action_ids: Callable[[str], set[str]]):
+    def __init__(self, path: Path, clock: Callable[[], datetime], owned_action_ids: Callable[[str], set[str]],
+                 key: bytes | None = None):
         self.path = path
+        self.key = key  # the box's audit key: keyed MACs and the signed checkpoint (audit.py)
         self.clock = clock
         self.owned_action_ids = owned_action_ids
         self._verify_cache: tuple[tuple, dict] | None = None
@@ -212,20 +214,26 @@ class AuditReader:
             sig = cache_signature(self.path.stat())
             # The live file's signature plus the names of the rotated segments: pruning or rotating
             # changes the chain without touching the live file's stat.
-            key = None if sig is None else (sig, tuple(p.name for _, _, p in segments(self.path)))
+            # The signed checkpoint too: replacing only it changes the answer.
+            cp = checkpoint_path(self.path)
+            cp_sig = cache_signature(cp.stat()) if cp.exists() else ()
+            key = None if sig is None or cp_sig is None else (sig, tuple(p.name for _, _, p in segments(self.path)), cp_sig)
         except OSError:
             key = None
         if from_seq is None and key is not None and self._verify_cache and self._verify_cache[0] == key:
             return self._verify_cache[1]
-        result = verify_file(self.path, from_seq)
+        result = verify_file(self.path, from_seq, self.key)
         result["checked_at"] = self.clock().isoformat().replace("+00:00", "Z")
         if from_seq is None:
             self._verify_cache = (key, result) if key is not None else None
         return result
 
 
-def verify_lines(lines: Iterator[bytes], from_seq: int | None = None, anchored: bool = False) -> dict:
-    """The audit.py rule, reporting the first bad seq. Shared by the API and its tests."""
+def verify_lines(lines: Iterator[bytes], from_seq: int | None = None, anchored: bool = False,
+                 keyed: KeyedCheck | None = None) -> dict:
+    """The audit.py rule, reporting the first bad seq. Shared by the API and its tests. `keyed` adds the keyed
+    MACs and the signed checkpoint (audit.KeyedCheck)."""
+    keyed = keyed or KeyedCheck(None, None)
     prev, n, head = GENESIS, 0, None
     anchor, accounted, first = None, False, True
     lines = iter(lines)
@@ -251,7 +259,8 @@ def verify_lines(lines: Iterator[bytes], from_seq: int | None = None, anchored: 
             prev, n, anchor = got_prev, seq - 1, (seq - 1, got_prev)
         first = False
         if from_seq is not None and isinstance(seq, int) and seq < from_seq:
-            # Before the range: only follow the chain.
+            # Before the range: only follow the chain (and what the keyed check needs to know).
+            keyed.record(rec, got_prev, got_hash)
             prev, n, head = got_hash, seq, {"seq": seq, "hash": got_hash}
             continue
         if got_prev != prev:
@@ -260,18 +269,24 @@ def verify_lines(lines: Iterator[bytes], from_seq: int | None = None, anchored: 
             return _bad(n, head, bad_seq, f"seq {seq!r} out of order (expected {bad_seq})")
         if chain_hash(prev, rec) != got_hash:
             return _bad(n, head, bad_seq, f"seq {bad_seq}: hash mismatch (record changed after it was written)")
+        why = keyed.record(rec, prev, got_hash)
+        if why:
+            return _bad(n, head, bad_seq, why)
         if anchor and rec.get("event") == PRUNED_EVENT:
             d = rec.get("data") or {}
             accounted = accounted or (d.get("through_seq"), d.get("through_hash")) == anchor
         prev, n, head = got_hash, seq, {"seq": seq, "hash": got_hash}
     if anchor and not accounted:
         return _bad(n, head, n + 1, "old records are missing and no audit.pruned event in the chain accounts for them")
-    return {"ok": True, "records": n, "head": head, "first_bad_seq": None, "reason": "ok", "last_checkpoint": None}
+    why, checkpoint = keyed.finish(n)
+    if why:
+        return {**_bad(n, head, n + 1, why), "last_checkpoint": checkpoint}
+    return {"ok": True, "records": n, "head": head, "first_bad_seq": None, "reason": "ok", "last_checkpoint": checkpoint}
 
 
 def _bad(n: int, head: dict | None, seq: int, reason: str) -> dict:
     return {"ok": False, "records": n, "head": head, "first_bad_seq": seq, "reason": reason, "last_checkpoint": None}
 
 
-def verify_file(path: Path, from_seq: int | None = None) -> dict:
-    return verify_lines(iter_lines(path), from_seq, chain_anchored(path))
+def verify_file(path: Path, from_seq: int | None = None, key: bytes | None = None) -> dict:
+    return verify_lines(iter_lines(path), from_seq, chain_anchored(path), KeyedCheck(key, path))

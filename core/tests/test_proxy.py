@@ -562,7 +562,8 @@ def test_actual_password_session_opens_lan_app_and_stays_off_mesh(settings, cloc
         setup_owner(lan)
         login = lan.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
         assert login.status_code == 200, login.text
-        cookie = f"onemind_session={login.json()['access_token']}"
+        # The app-host cookie as POST /v1/auth/app-session seals it around this session (appsession.py).
+        cookie = f"onemind_session={app.state.app_sessions.mint(login.json()['access_token'], None)[0]}"
         proxy = next(m.kwargs["proxy"] for m in app.user_middleware if m.cls is AppProxyMiddleware)
         proxy.route_for = lambda _: AppRoute(app_id="uptime-kuma", host="upstream", port=80,
                                              access="adults", name="Test app")

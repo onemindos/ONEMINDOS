@@ -41,7 +41,7 @@ ORDER = 220
 
 def register(app: FastAPI, gw: Gateway) -> None:
     principal = gw.principal
-    reader = AuditReader(gw.settings.audit_path, gw.clock, owned_action_ids(gw))
+    reader = AuditReader(gw.settings.audit_path, gw.clock, owned_action_ids(gw), key=getattr(gw.audit, "key", None))
 
     def readable(p: Principal) -> Principal:
         if not can_read_own(p):

@@ -3862,6 +3862,18 @@
             "title": "Hash",
             "type": "string"
           },
+          "mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "keyed MAC of the record's place in the chain (box audit key); absent on records written before the log was keyed. Part of the hashed body when present.",
+            "title": "Mac"
+          },
           "prev_hash": {
             "title": "Prev Hash",
             "type": "string"
@@ -3899,7 +3911,7 @@
         "type": "object"
       },
       "AuditVerify": {
-        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` stays null until signed checkpoints ship (H-10).",
+        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` is the signed checkpoint {seq, hash, ok} the log was checked\nagainst (H-10, audit.py), or null when the gateway has no audit key or the log is not keyed yet.",
         "properties": {
           "checked_at": {
             "title": "Checked At",
@@ -11938,6 +11950,7 @@
               "map.pack.tak_export",
               "mesh.device.add",
               "mesh.reach.set",
+              "mesh.settings.set",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -14145,6 +14158,18 @@
               }
             ],
             "title": "Device Class"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
           },
           "granted_at": {
             "format": "date-time",
@@ -26644,6 +26669,135 @@
           "expires_at"
         ],
         "title": "RevokeRequest",
+        "type": "object"
+      },
+      "RevokedHostGrant": {
+        "description": "How the revocation reached the app: rendered again and re-applied without the grant, stopped because\nit cannot run without it, not running, due (stopped or busy: start and restart wait for a new render) or\nfailed (the app could not be stopped; see the audit event hostgrant.enforce_failed).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "approved_by": {
+            "title": "Approved By",
+            "type": "string"
+          },
+          "device_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Class"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "enforcement": {
+            "enum": [
+              "redeployed",
+              "stopped",
+              "not_running",
+              "due",
+              "failed"
+            ],
+            "title": "Enforcement",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "device",
+              "gpu",
+              "host-network",
+              "realtime"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          }
+        },
+        "required": [
+          "id",
+          "app_id",
+          "kind",
+          "device_class",
+          "path",
+          "reason",
+          "active",
+          "granted_at",
+          "approved_by",
+          "action_id",
+          "revoked_at",
+          "revoked_by",
+          "enforcement"
+        ],
+        "title": "RevokedHostGrant",
         "type": "object"
       },
       "RiskCard": {
@@ -40580,7 +40734,7 @@
     },
     "/v1/apps/{app_id}/credentials": {
       "get": {
-        "description": "The app's generated login. Only the owner; every look is audited; never an agent.",
+        "description": "The app's generated login. Only the owner, after a fresh check (a passkey, or a password and\nauthenticator code, in the last few minutes, or a step-up made for this app: the 401 names it); every\nlook is audited with how it was proved; never an agent.",
         "operationId": "apps.credentials",
         "parameters": [
           {
@@ -41992,6 +42146,7 @@
     },
     "/v1/auth/app-session": {
       "delete": {
+        "description": "Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either.",
         "operationId": "auth.app_session_clear",
         "responses": {
           "204": {
@@ -46376,6 +46531,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           }
         },
         "summary": "List Rules",
@@ -46556,6 +46721,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           },
           "404": {
             "content": {
@@ -46958,6 +47133,7 @@
     },
     "/v1/automation/runs": {
       "get": {
+        "description": "The owner and adults see every run; an agent only the runs of rules it made itself.",
         "operationId": "automation.runs.list",
         "parameters": [
           {
@@ -47008,6 +47184,16 @@
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -47046,6 +47232,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           }
         },
         "summary": "List Schedules",
@@ -60716,7 +60912,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HostGrant"
+                  "$ref": "#/components/schemas/RevokedHostGrant"
                 }
               }
             },
@@ -67381,8 +67577,28 @@
     },
     "/v1/mesh/settings": {
       "put": {
-        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL. It applies at once.\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.\nTurning it off stops minting keys and fails joins still waiting for their mesh check; it does not\nstop the coordinator or disconnect machines and phones that already joined.",
+        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL.\n\nTurning it off applies at once (200, the settings): it stops minting keys and fails joins still\nwaiting for their mesh check; it does not stop the coordinator or disconnect machines and phones\nthat already joined. Any change that adds reach (turning it on, a provider, a control URL) files\nthe action mesh.settings.set (202), which an owner approves with step-up like mesh.reach.set; the\nchange applies when it is approved. The same values again change nothing (200).\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.",
         "operationId": "mesh.settings_update",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -67401,6 +67617,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "mesh.settings.set filed; an owner approves it"
           },
           "401": {
             "content": {

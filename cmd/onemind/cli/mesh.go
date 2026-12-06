@@ -105,7 +105,8 @@ type meshView struct {
 
 // meshSettingsCommand is `onemind mesh settings` (CORE-NET-8): the hub's mesh state and its next step.
 // With --enable, --disable, --provider or --control-url it changes the state through PUT
-// /v1/mesh/settings, which only the owner may call and which writes an audit entry.
+// /v1/mesh/settings, which only the owner may call and which writes an audit entry. --disable applies
+// at once; a change that adds reach files mesh.settings.set and applies when an owner approves it.
 func meshSettingsCommand(a *App) *cobra.Command {
 	var enable, disable bool
 	var provider, controlURL string
@@ -138,7 +139,28 @@ func meshSettingsCommand(a *App) *cobra.Command {
 			if len(body) == 0 {
 				err = c.Do(bg(), http.MethodGet, "/v1/mesh", nil, &v)
 			} else {
-				err = c.Do(bg(), http.MethodPut, "/v1/mesh/settings", body, &v)
+				// Turning the mesh off applies at once and answers the settings. Any change that adds reach
+				// files mesh.settings.set (202), which an owner approves; one key per run, so a dropped
+				// connection is retried safely and a second run is a new request.
+				var raw json.RawMessage
+				if err = c.DoIdempotent(bg(), http.MethodPut, "/v1/mesh/settings", freshKey(), body, &raw); err == nil {
+					var act struct {
+						meshDeviceAction
+						Type string `json:"type"`
+					}
+					if json.Unmarshal(raw, &act) == nil && act.Type == "mesh.settings.set" {
+						if a.G.JSON {
+							return printJSON(a.Stdout, act)
+						}
+						fmt.Fprintf(a.Stdout, "request %s: %s\n", sanitize(act.ID), sanitize(act.State))
+						if act.Plan != nil {
+							fmt.Fprintf(a.Stdout, "plan: %s\n", sanitize(act.Plan.Summary))
+						}
+						fmt.Fprintf(a.Stdout, "The change applies when an owner approves it: onemind actions approve %s\n", sanitize(act.ID))
+						return nil
+					}
+					err = json.Unmarshal(raw, &v)
+				}
 			}
 			if err != nil {
 				return err

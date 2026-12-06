@@ -521,6 +521,45 @@ def test_app_session_cookie(nc):
     assert nc.post("/v1/auth/app-session").status_code == 401
 
 
+def _app_cookie(nc, who=OWNER, host="box1.local") -> tuple[str, str]:
+    r = nc.post("/v1/auth/app-session", headers={**who, "Host": host})
+    assert r.status_code == 204, r.text
+    set_cookie = r.headers["set-cookie"]
+    return set_cookie.split(";", 1)[0].partition("=")[2], set_cookie
+
+
+def test_the_app_session_cookie_is_a_separate_short_lived_credential(nc, clock):
+    """Endpoint audit QUALITY-a-l #7: the cookie used to carry the caller's own bearer token for 12 hours across the
+    box domain. Now it is its own credential: sealed by the box, for app hosts only, short-lived, revocable, and
+    never accepted as an API bearer."""
+    value, set_cookie = _app_cookie(nc)
+    token = OWNER["Authorization"].split(" ", 1)[1]
+    assert value.startswith("om_app_") and token not in set_cookie
+    max_age = int(next(a.split("=", 1)[1] for a in set_cookie.split("; ") if a.lower().startswith("max-age=")))
+    assert max_age <= 3600
+    app = {"Host": "uptime-kuma.box1.local", "Cookie": f"onemind_session={value}"}
+    assert nc.get("/", headers=app).status_code == 404  # signed in (the app is just not installed)
+    # never an API credential, on the gateway host or as a bearer
+    assert nc.get("/v1/apps", headers={"Authorization": f"Bearer {value}"}).status_code == 401
+    assert nc.get("/v1/apps", headers={"Cookie": f"onemind_session={value}"}).status_code == 401
+    # the raw sign-in token in the cookie no longer opens an app
+    assert nc.get("/", headers={**app, "Cookie": f"onemind_session={token}"}).status_code == 401
+    # a forged or edited credential opens nothing
+    assert nc.get("/", headers={**app, "Cookie": f"onemind_session={value[:-4]}AAAA"}).status_code == 401
+    # short-lived
+    clock.advance(max_age + 1)
+    assert nc.get("/", headers=app).status_code == 401
+
+
+def test_an_app_session_is_revoked_by_clearing_it(nc):
+    value, _ = _app_cookie(nc)
+    app = {"Host": "uptime-kuma.box1.local", "Cookie": f"onemind_session={value}"}
+    assert nc.get("/", headers=app).status_code == 404
+    r = nc.delete("/v1/auth/app-session", headers={"Host": "box1.local", "Cookie": f"onemind_session={value}"})
+    assert r.status_code == 204
+    assert nc.get("/", headers=app).status_code == 401
+
+
 def test_an_agent_refused_an_app_session_is_audited(nc):
     assert nc.post("/v1/auth/app-session", headers=AGENT).status_code == 403
     lines = Path(nc.app.state.settings.audit_path).read_text().splitlines()

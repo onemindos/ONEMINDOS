@@ -131,6 +131,14 @@ def _core_v3(conn: Connection) -> None:
         conn.execute(text("ALTER TABLE actions ADD COLUMN approved_by VARCHAR(200)"))
 
 
+@CORE_SCHEMA.step(4, "index actions.created_at, so the agent budget reads only its 24-hour window")
+def _core_v4(conn: Connection) -> None:
+    from sqlalchemy import inspect, text
+
+    if not any(ix["column_names"] == ["created_at"] for ix in inspect(conn).get_indexes("actions")):
+        conn.execute(text("CREATE INDEX ix_actions_created_at ON actions (created_at)"))
+
+
 SCHEMA_BACKUP_DIR = "schema-backups"
 KEEP_SCHEMA_BACKUPS = 3  # per kind (before-*, newer-*): enough for an update, a go-back and one more try
 

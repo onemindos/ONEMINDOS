@@ -24,7 +24,7 @@ from onemind_core.audit import verify
 from onemind_core.auth import Principal
 from onemind_core.automation import AutomationSettings
 
-from conftest import AGENT, GUEST, OWNER, action_body
+from conftest import ADULT, AGENT, GUEST, OWNER, action_body
 from test_identity import LOCAL_PEER, setup_bearer_owner
 
 
@@ -129,15 +129,39 @@ def test_bad_rules_are_refused(client, body, needle):
     assert client.get("/v1/automation/rules", headers=OWNER).json() == []
 
 
-def test_only_the_owner_writes_rules_and_anyone_reads(client):
+def test_only_the_owner_writes_rules_and_the_owner_and_adults_read_them(client):
     body = remove_rule({"schedule": {"cron": "0 3 * * *"}})
     assert client.post("/v1/automation/rules", json=body, headers=AGENT).status_code == 403
     rule = create_rule(client, body)
     assert rule["enabled"] is False and rule["revision"] == 1 and rule["created_by"]["id"] == "owner"
-    assert client.get(f"/v1/automation/rules/{rule['id']}", headers=GUEST).json()["id"] == rule["id"]
+    assert client.get(f"/v1/automation/rules/{rule['id']}", headers=ADULT).json()["id"] == rule["id"]
     assert client.post(f"/v1/automation/rules/{rule['id']}/enable", headers=AGENT).status_code == 403
     assert client.delete(f"/v1/automation/rules/{rule['id']}", headers=AGENT).status_code == 403
     assert client.get("/v1/automation/rules/rule_nope", headers=OWNER).status_code == 404
+
+
+def test_agents_and_guests_do_not_read_the_households_rules_runs_or_schedules(client, clock):
+    """Endpoint audit QUALITY-a-l #9: an agent that reads the owner's rules can shape its requests to fit one (as
+    with standing approvals), and a guest has no business seeing the household's schedule. Rules and schedules are
+    for the owner and adults; an agent sees only the runs of rules it made (none today), never the household's."""
+    install(client, clock)
+    rule = enable(client, create_rule(client, remove_rule({"schedule": {"cron": "0 3 * * *"}}, catch_up="last"))["id"])
+    clock.advance(86400)
+    assert svc(client).tick(), "the schedule fired once"
+    for who in (OWNER, ADULT):
+        assert [r["id"] for r in client.get("/v1/automation/rules", headers=who).json()] == [rule["id"]]
+        assert client.get(f"/v1/automation/rules/{rule['id']}", headers=who).status_code == 200
+        assert client.get("/v1/automation/schedules", headers=who).json()[0]["rule_id"] == rule["id"]
+        assert client.get("/v1/automation/runs", headers=who).json()[0]["rule_id"] == rule["id"]
+    for who in (GUEST, AGENT):
+        assert client.get("/v1/automation/rules", headers=who).status_code == 403
+        assert client.get(f"/v1/automation/rules/{rule['id']}", headers=who).status_code == 403
+        assert client.get("/v1/automation/schedules", headers=who).status_code == 403
+    assert client.get("/v1/automation/runs", headers=GUEST).status_code == 403
+    assert client.get("/v1/automation/runs", headers=AGENT).json() == []  # only its own rules' runs
+    assert client.get("/v1/automation/runs", params={"rule_id": rule["id"]}, headers=AGENT).json() == []
+    assert any(e["event"] == "authz.denied" and e["data"].get("attempted") == "read automation rules"
+               for e in audit_events(client))
 
 
 def test_enable_needs_a_fresh_dry_run_of_the_current_revision(client, clock):
