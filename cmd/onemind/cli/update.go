@@ -117,6 +117,9 @@ func printStatus(c *update.Config, asJSON bool, out io.Writer) error {
 	}
 	fmt.Fprintf(tw, "current\t%s\n", dash(st.CurrentVersion))
 	fmt.Fprintf(tw, "available\t%s\n", avail)
+	if line := rolloutLine(st); line != "" {
+		fmt.Fprintf(tw, "rollout\t%s\n", line)
+	}
 	fmt.Fprintf(tw, "state\t%s\n", st.State)
 	fmt.Fprintf(tw, "last check\t%s\n", check)
 	fmt.Fprintf(tw, "last result\t%s\n", dash(st.LastResult))
@@ -136,6 +139,29 @@ func printStatus(c *update.Config, asJSON bool, out io.Writer) error {
 		fmt.Fprintf(tw, "history\t%s %s %s->%s %s\n", h.At, h.Result, dash(h.From), h.To, h.Detail)
 	}
 	return tw.Flush()
+}
+
+// rolloutLine says where this box stands in the staged rollout of the newest release (founder
+// 2026-12-06, internal/update/rollout.go), or "" when that release is open to every box.
+func rolloutLine(st *update.Status) string {
+	r := st.StagedRollout
+	if r == nil {
+		return ""
+	}
+	place := ""
+	if st.RolloutBucket != nil {
+		place = fmt.Sprintf(" (its place in line: %d of 100)", *st.RolloutBucket+1)
+	}
+	switch {
+	case r.Paused:
+		return r.Version + " is paused by the publisher; this box waits. Update now anyway: onemind update apply"
+	case r.Waiting && strings.Contains(r.Reason, "starts at"):
+		return r.Version + ": " + r.Reason + "; this box waits. Update now anyway: onemind update apply"
+	case r.Waiting:
+		return fmt.Sprintf("%s is rolling out to %d%% of boxes; this box is in a later wave%s. Update now anyway: onemind update apply",
+			r.Version, r.Percent, place)
+	}
+	return fmt.Sprintf("%s is rolling out to %d%% of boxes; this box is in this wave%s", r.Version, r.Percent, place)
 }
 
 // rollbackCommand is `onemind update rollback`: it files an os.rollback request for the owner and

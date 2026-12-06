@@ -41,4 +41,8 @@ window = 02:00-05:00
 # A robot or field kit creates this file while it must not restart; the
 # reboot then waits (mission-safe reboot, BD-09).
 #reboot_inhibit_file = /run/onemind/reboot-inhibit
+
+# Staged rollout (os/update/CHANNEL.md 5.1): the box hashes this id with the
+# release version to find its own wave. It is only read here, never sent.
+#machine_id_file = /etc/machine-id
 #check_interval = 1h

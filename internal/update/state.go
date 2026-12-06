@@ -233,6 +233,9 @@ type Status struct {
 	// check or bundle download. Empty until one has.
 	Mirror  string         `json:"mirror,omitempty"`
 	History []HistoryEntry `json:"history,omitempty"`
+	// RolloutBucket is this box's place in line (0..99) for the version in StagedRollout: it takes
+	// that release once the signed percent is above it. Local only: Report leaves it out.
+	RolloutBucket *int `json:"rollout_bucket,omitempty"`
 }
 
 func statusPath(c *Config) string { return filepath.Join(c.StateDir, "status.json") }

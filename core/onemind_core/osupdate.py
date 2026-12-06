@@ -195,6 +195,21 @@ def rollback_view(reported: bool, state: str | None, current: str | None, rauc: 
     return {"available": True, "version": version, "slot": o.get("bootname"), "reason": None, "message": None}
 
 
+def staged_rollout_view(v: object) -> dict | None:
+    """The publisher's signed staged rollout of the newest available version, as the box reported it
+    (internal/update/rollout.go; founder 2026-12-06), re-checked: None when the release is open to every box.
+    `waiting` true means the box is in a later wave (or the rollout is paused or not started); the owner can still
+    request the install. The box never reports its own place in line."""
+    if not isinstance(v, dict):
+        return None
+    pct = v.get("percent")
+    if isinstance(pct, bool) or not isinstance(pct, int) or not 0 <= pct <= 100 or not _text(v.get("version")):
+        return None
+    return {"version": _text(v.get("version")), "percent": pct, "paused": v.get("paused") is True,
+            "start": _text(v.get("start"), 32), "waiting": v.get("waiting") is True,
+            "reason": _text(v.get("reason"), 300)}
+
+
 def node_view(n: dict) -> dict:
     """One node's OS facts, from its heartbeat, with every field re-checked."""
     up = n.get("update") if isinstance(n.get("update"), dict) else None
@@ -228,6 +243,8 @@ def node_view(n: dict) -> dict:
         "policy": policy,
         "window": window,
         "settings_source": source,
+        # Staged rollout of the update on offer (null: open to every box, or an onemindd that predates it).
+        "staged_rollout": staged_rollout_view(up.get("staged_rollout")) if up else None,
         "rauc": view_rauc,
         "rollback": rollback_view(up is not None, state, current, view_rauc, _text(up.get("previous_version")) if up else None),
     }

@@ -68,10 +68,11 @@ func (a *App) updateApplyViaGateway(node, version string) error {
 		return err
 	}
 	var offered string
+	var wave map[string]any
 	found := false
 	for _, n := range list(obj(st)["nodes"]) {
 		if m := obj(n); str(m["node_id"]) == node {
-			found, offered = true, str(m["available_version"])
+			found, offered, wave = true, str(m["available_version"]), obj(m["staged_rollout"])
 		}
 	}
 	switch {
@@ -82,6 +83,11 @@ func (a *App) updateApplyViaGateway(node, version string) error {
 	}
 	if version == "" {
 		version = offered
+	}
+	if wave["waiting"] == true && str(wave["version"]) == version {
+		// The staged rollout has not reached this machine yet. Asking is the owner's explicit choice.
+		fmt.Fprintf(a.Stderr, "onemind: %s is rolling out in stages and %s is in a later wave; once approved it installs now, ahead of the rollout.\n",
+			version, node)
 	}
 	if in := obj(obj(st)["install"]); in["available"] == false {
 		// Filing would only make the owner approve with a passkey for an install that then fails, and

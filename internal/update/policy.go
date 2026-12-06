@@ -79,6 +79,7 @@ const (
 	DecideNothing      Decision = "nothing"       // no applicable newer release
 	DecideBlockedTrial Decision = "blocked-trial" // a previous update awaits the health gate's verdict
 	DecideOff          Decision = "off"           // policy off (opt-out)
+	DecideRolloutWait  Decision = "rollout-wait"  // staged rollout: this box is in a later wave, or it is paused
 	DecidePostponed    Decision = "postponed"     // owner postponed updates
 	DecideNotify       Decision = "notify"        // report only
 	DecideWait         Decision = "wait-window"   // auto, outside the maintenance window
@@ -94,11 +95,14 @@ type DecideInput struct {
 	TrialPending  bool      // gate marker present (trial running or install awaiting reboot)
 	HaveCandidate bool
 	Explicit      bool // the owner asked now (`onemind update apply`)
+	// RolloutHeld: the staged rollout holds every candidate for this box (rollout.go); RolloutWhy says why.
+	RolloutHeld bool
+	RolloutWhy  string
 }
 
 // Decide applies BD-09. The order matters: a pending gate verdict blocks
 // everything, even an explicit request; an explicit owner request overrides
-// opt-out, postpone, notify and the window (the owner is the human approver).
+// opt-out, the staged rollout, postpone, notify and the window (the owner is the human approver).
 func Decide(in DecideInput) (Decision, string) {
 	switch {
 	case !in.HaveCandidate:
@@ -109,6 +113,8 @@ func Decide(in DecideInput) (Decision, string) {
 		return DecideInstall, "owner requested apply"
 	case in.Policy == PolicyOff:
 		return DecideOff, "policy off (opt-out)"
+	case in.RolloutHeld:
+		return DecideRolloutWait, in.RolloutWhy + "; run `onemind update apply` to update now anyway"
 	case !in.PostponeUntil.IsZero() && in.Now.Before(in.PostponeUntil):
 		return DecidePostponed, "postponed until " + in.PostponeUntil.Format(time.RFC3339)
 	case in.Policy == PolicyNotify:

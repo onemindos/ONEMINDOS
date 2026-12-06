@@ -42,6 +42,8 @@ type Meta struct {
 	BuiltFromSnapshot string `json:"built_from_snapshot"`
 	SBOM              string `json:"sbom"`
 	CVEReport         string `json:"cve_report"`
+	// Rollout is the staged-rollout object as published (os/update/CHANNEL.md §5.1); nil = left out.
+	Rollout json.RawMessage `json:"rollout,omitempty"`
 }
 
 // Repo is an in-memory TUF repository.

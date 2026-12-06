@@ -42,6 +42,12 @@ A YubiKey can be named by its serial, hsm:2?yubikey=<serial> (its PKCS#11 token 
   build     --repo OUT --root root.json [--prev DIR] --release release-<board>.json ...
             --targets-key K --snapshot-key K --timestamp-key K [--keep 3]
             new targets/snapshot/timestamp versions on top of the previous channel metadata
+            [--rollout-percent 100] [--rollout-paused] [--rollout-start ISO-8601]
+            the staged rollout written into each NEW bundle target (CHANNEL.md §5.1; default 100%: every box)
+  rollout   --repo DIR --root root.json --version V [--board B ...] [--percent N] [--pause | --resume]
+            [--start ISO-8601] --targets-key K --snapshot-key K --timestamp-key K
+            widen, narrow, pause or resume the staged rollout of a release already on the channel: re-signs
+            targets/snapshot/timestamp over the SAME files (no rebuild, no RAUC key)
   catalog   --repo OUT --root root.json [--prev DIR] --bundle catalog-<version>.tar.gz
             --targets-key K --snapshot-key K --timestamp-key K [--keep 2]
             sign one Market catalogue release onto the catalogue channel (its own root and keys,
@@ -543,8 +549,115 @@ def copy_roots(src, dst, root_md):
     root_md.to_file(os.path.join(dst, "root.json"), SER)
 
 
+# ------------------------------------------------------------------ staged rollout (CHANNEL.md §5.1)
+def _iso(t):
+    return t.astimezone(datetime.timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def rollout_spec(percent=100, paused=False, start=None):
+    """The `rollout` custom field of a bundle target: {"percent": 0-100, "start": RFC 3339 UTC, "paused": bool}.
+
+    A box hashes its own machine id with the release version into a bucket 0-99 and installs on its own only
+    while bucket < percent, the rollout is not paused and start has passed (internal/update/rollout.go). The
+    field is inside the signed targets.json, so only the targets key can widen or unpause it."""
+    if isinstance(percent, bool) or not isinstance(percent, int) or not 0 <= percent <= 100:
+        raise SystemExit(f"rollout percent must be a whole number from 0 to 100, not {percent!r}")
+    if not isinstance(paused, bool):
+        raise SystemExit("rollout paused must be true or false")
+    when = now() if start is None else start
+    if isinstance(when, str):
+        try:
+            when = datetime.datetime.fromisoformat(when.replace("Z", "+00:00"))
+        except ValueError:
+            raise SystemExit(f"rollout start {start!r} is not an ISO 8601 time (e.g. 2026-12-07T14:00:00Z)")
+    if when.tzinfo is None:
+        raise SystemExit(f"rollout start {start!r} needs a time zone (end it with Z for UTC)")
+    return {"percent": percent, "start": _iso(when), "paused": paused}
+
+
+def rollout_problems(value):
+    """Why a published `rollout` field is not one a box reads as intended (empty: fine; absent: 100%)."""
+    if value is None:
+        return []
+    if not isinstance(value, dict):
+        return ["rollout is not an object"]
+    out = []
+    pct = value.get("percent", 100)
+    if isinstance(pct, bool) or not isinstance(pct, int) or not 0 <= pct <= 100:
+        out.append(f"rollout percent {pct!r} is not a whole number from 0 to 100")
+    if not isinstance(value.get("paused", False), bool):
+        out.append("rollout paused is not true or false")
+    if "start" in value:
+        try:
+            datetime.datetime.strptime(value["start"], "%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError):
+            out.append(f"rollout start {value['start']!r} is not RFC 3339 UTC (YYYY-MM-DDTHH:MM:SSZ)")
+    return out
+
+
+def _sign_chain(repo, tmd, smd, xmd, tsig, ssig, xsig):
+    """New targets, snapshot and timestamp versions over tmd's targets (the same files), signed and written."""
+    t = tmd.signed
+    t.version += 1
+    t.expires = expires("targets")
+    tmd.signatures.clear()
+    tmd.sign(tsig)
+    _write(tmd, repo, "targets.json")
+    s = smd.signed
+    s.version += 1
+    s.expires = expires("snapshot")
+    s.meta["targets.json"] = MetaFile(version=t.version)
+    smd.signatures.clear()
+    smd.sign(ssig)
+    sp = _write(smd, repo, "snapshot.json")
+    x = xmd.signed
+    x.version += 1
+    x.expires = expires("timestamp")
+    x.snapshot_meta = _meta_for(sp, s.version)
+    xmd.signatures.clear()
+    xmd.sign(xsig)
+    _write(xmd, repo, "timestamp.json")
+
+
+def rollout(repo, root_path, version, tk, sk, xk, percent=None, paused=None, start=None, boards=None):
+    """Change the staged rollout of `version` (every board, or only `boards`) on the channel in `repo`, in place.
+
+    Widening (10 -> 50 -> 100), narrowing, pausing and resuming re-sign targets.json over the same files: the
+    bundles, their hashes and lengths do not change, nothing is rebuilt and no RAUC key is used. Fields not
+    given keep their published value (a bundle published before rollouts existed counts as 100%, not paused).
+    Refuses metadata that does not verify against the trusted root, and a version the channel does not list."""
+    if percent is None and paused is None and start is None:
+        raise SystemExit("nothing to change: give --percent, --pause, --resume or --start")
+    root_md = Metadata[Root].from_file(root_path)
+    tmd = Metadata[Targets].from_file(os.path.join(repo, "targets.json"))
+    smd = Metadata[Snapshot].from_file(os.path.join(repo, "snapshot.json"))
+    xmd = Metadata[Timestamp].from_file(os.path.join(repo, "timestamp.json"))
+    verify_existing(root_md, tmd, smd, xmd, os.path.join(repo, "snapshot.json"))
+    tsig, ssig, xsig = load_signer(tk), load_signer(sk), load_signer(xk)
+    for role, sig in ((Targets.type, tsig), (Snapshot.type, ssig), (Timestamp.type, xsig)):
+        _check_signer(root_md.signed, role, sig)
+    hits = {p: tf for p, tf in tmd.signed.targets.items() if p.endswith(".raucb")
+            and (tf.custom or {}).get("version") == version and (not boards or tf.custom.get("board") in boards)}
+    if not hits:
+        listed = sorted({(tf.custom or {}).get("version", "?") for p, tf in tmd.signed.targets.items() if p.endswith(".raucb")})
+        raise SystemExit(f"the channel lists no bundle of {version}{' for ' + ', '.join(boards) if boards else ''}; "
+                         f"it lists {', '.join(listed) or 'none'}")
+    changed = {}
+    for p, tf in sorted(hits.items()):
+        old = tf.custom.get("rollout") or {}
+        if rollout_problems(old):
+            old = {}                                   # a broken published value is replaced, never carried on
+        new = rollout_spec(percent if percent is not None else old.get("percent", 100),
+                           paused if paused is not None else old.get("paused", False),
+                           start if start is not None else old.get("start"))
+        tf.unrecognized_fields["custom"] = {**tf.custom, "rollout": new}
+        changed[p] = new
+    _sign_chain(repo, tmd, smd, xmd, tsig, ssig, xsig)
+    return {"version": version, "targets": tmd.signed.version, "rollout": changed}
+
+
 # ------------------------------------------------------------------ build
-def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=False, dev_only=False):
+def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=False, dev_only=False, rollout=None):
     keep = keep or CONF["keep_versions_per_board"]
     os.makedirs(repo, exist_ok=True)
     root_md = Metadata[Root].from_file(root_path)
@@ -573,6 +686,9 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if record.get("dry_run") is not False and not allow_dry_run:
             raise SystemExit(f"{rel_path}: a dry-run (throwaway-key) bundle or no dry_run field; "
                              f"only --allow-dry-run (throwaway TUF keys) may list it")
+    rollout = rollout or rollout_spec()           # default: every box at once, as before staged rollouts
+    if rollout_problems(rollout):
+        raise SystemExit("; ".join(rollout_problems(rollout)))
     t = Targets(version=(old_t.signed.version + 1) if old_t else 1, spec_version=SPEC, expires=expires("targets"),
                 targets=dict(old_t.signed.targets) if old_t else {})
     for rel_path in releases:
@@ -597,7 +713,7 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                     "board": board, "version": ver, "compatible": rel["compatible"],
                     "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
-                    **reports}
+                    **reports, "rollout": dict(rollout)}
             else:
                 tf.unrecognized_fields["custom"] = {"board": board, "version": ver, "kind": kind}
             t.targets[tpath] = tf
@@ -776,6 +892,7 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                     problems.append(f"{path}: bundle is from a different trust channel")
                 if path != f"{b}/{v}/onemind-{b}-{v}.raucb":
                     problems.append(f"{path}: path does not match board/version {b}/{v}")
+                problems += [f"{path}: {p}" for p in rollout_problems(c.get("rollout"))]
                 if not dev_only:
                     for ref in ("sbom", "cve_report"):
                         if c.get(ref) not in targets:
@@ -835,6 +952,20 @@ def main(argv=None):
     b.add_argument("--keep", type=int)
     b.add_argument("--allow-dry-run", action="store_true", help="accept dry_run releases (throwaway keys only)")
     b.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
+    b.add_argument("--rollout-percent", type=int, default=100, help="share of boxes (0-100) that take the new bundles "
+                   "on their own (default 100: every box at once)")
+    b.add_argument("--rollout-paused", action="store_true", help="publish the new bundles paused (only an owner's "
+                   "explicit update installs them until `rollout --resume`)")
+    b.add_argument("--rollout-start", help="ISO 8601 time the rollout begins (default: now)")
+    ro = sub.add_parser("rollout")
+    ro.add_argument("--repo", required=True); ro.add_argument("--root", required=True)
+    ro.add_argument("--version", required=True); ro.add_argument("--board", action="append")
+    ro.add_argument("--percent", type=int); ro.add_argument("--start")
+    pz = ro.add_mutually_exclusive_group()
+    pz.add_argument("--pause", dest="paused", action="store_const", const=True)
+    pz.add_argument("--resume", dest="paused", action="store_const", const=False)
+    for role in ("targets", "snapshot", "timestamp"):
+        ro.add_argument(f"--{role}-key", required=True)
     c = sub.add_parser("catalog")
     c.add_argument("--repo", required=True); c.add_argument("--root", required=True); c.add_argument("--prev")
     c.add_argument("--bundle", required=True); c.add_argument("--keep", type=int, default=2)
@@ -882,8 +1013,11 @@ def main(argv=None):
               f"{md.signed.expires.isoformat()}; a box holding v{md.signed.version - 1} accepts it", file=sys.stderr)
     elif a.cmd == "build":
         res = build(a.repo, a.root, a.prev, a.release, a.targets_key, a.snapshot_key, a.timestamp_key, a.keep,
-                    a.allow_dry_run, a.dev_only)
+                    a.allow_dry_run, a.dev_only, rollout_spec(a.rollout_percent, a.rollout_paused, a.rollout_start))
         print(json.dumps(res, indent=1))
+    elif a.cmd == "rollout":
+        print(json.dumps(rollout(a.repo, a.root, a.version, a.targets_key, a.snapshot_key, a.timestamp_key,
+                                 a.percent, a.paused, a.start, a.board), indent=1))
     elif a.cmd == "catalog":
         print(json.dumps(catalog(a.repo, a.root, a.prev, a.bundle, a.targets_key, a.snapshot_key, a.timestamp_key,
                                  a.keep), indent=1))

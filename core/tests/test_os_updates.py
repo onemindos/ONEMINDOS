@@ -67,6 +67,28 @@ def test_node_without_update_service_and_hostile_fields(box):
     assert n["rauc"] == {"present": False, "booted_slot": None, "slots": []}
 
 
+def test_status_reports_the_staged_rollout_and_the_owner_can_still_install(box):
+    """Founder 2026-12-06: a box in a later wave shows "rolling out" (not "update available") and the owner may
+    still request the install, which the approval then runs ahead of the rollout."""
+    box.report()
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] is None                      # open to every box, or an older onemindd
+    wave = {"version": "0.1.2", "percent": 10, "paused": False, "start": "2026-12-07T14:00:00Z", "waiting": True,
+            "reason": "rolling out in stages: 10% of boxes so far, and this box is in a later wave", "bucket": 37}
+    box.report(update={"staged_rollout": wave})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] == {k: v for k, v in wave.items() if k != "bucket"}   # nothing else is passed on
+    assert ask(box, {"node_id": "box0123456789", "version": "0.1.2"}).status_code == 201
+
+
+@pytest.mark.parametrize("bad", [{"version": "0.1.2", "percent": 101}, {"version": "0.1.2", "percent": True},
+                                 {"version": "0.1.2", "percent": "10"}, {"percent": 10}, "10%", [10]])
+def test_a_malformed_staged_rollout_is_dropped(box, bad):
+    box.report(update={"staged_rollout": bad})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] is None
+
+
 def test_install_files_an_owner_approval_and_never_installs(box):
     box.report()
     r = ask(box, {"node_id": "box0123456789", "version": "0.1.2"})

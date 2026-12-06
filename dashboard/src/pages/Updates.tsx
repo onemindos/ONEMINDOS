@@ -29,6 +29,16 @@ function list(v: unknown, what: string) {
   return v.map((x) => record(x, what));
 }
 function text(v: unknown, missing = 'Not reported') { return typeof v === 'string' && v ? v : missing; }
+// Staged rollout (founder 2026-12-06): the publisher's signed share of boxes that take the update on their own.
+// The box works out alone whether it is in the current wave; the owner can always install now anyway.
+function waveText(w: Rec): string {
+  const pct = typeof w.percent === 'number' ? w.percent : 0;
+  const start = typeof w.start === 'string' ? w.start : '';
+  if (w.paused === true) return 'Rollout paused by the publisher; this machine waits';
+  if (w.waiting === true && start && Date.parse(start) > Date.now()) return `Rollout starts ${start}; this machine waits`;
+  return w.waiting === true ? `Rolling out in stages: ${pct}% of boxes so far, this machine is in a later wave`
+    : `Rolling out in stages: ${pct}% of boxes so far, this machine is in this wave`;
+}
 function apiError(e: unknown) {
   return e instanceof OneMindError ? new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason) : e;
 }
@@ -84,12 +94,15 @@ function LiveUpdates({ token }: { token: string }) {
         const rb = record(n.rollback ?? {}, 'update status');
         const back = rb.available === true && typeof rb.version === 'string' && rb.version ? rb.version : undefined;
         const offer = typeof n.available_version === 'string' && n.available_version ? n.available_version : undefined;
+        const wave = n.staged_rollout && typeof n.staged_rollout === 'object' ? record(n.staged_rollout, 'update status') : undefined;
+        const later = !!offer && wave?.waiting === true && wave.version === offer;
         return <Card key={node} as="article" title={text(n.hostname, node)}>
           {n.reported !== true ? <p>This machine runs no update service.</p> : <dl className="om-facts">
             <div><dt>Running version</dt><dd>{text(n.current_version)}</dd></div>
             <div><dt>Channel</dt><dd>{text(n.channel)}</dd></div>
             <div><dt>Update state</dt><dd>{text(n.state)}</dd></div>
             <div><dt>Update on offer</dt><dd>{offer ?? 'None'}</dd></div>
+            {offer && wave && <div><dt>Rollout</dt><dd>{waveText(wave)}</dd></div>}
             <div><dt>Booted slot</dt><dd>{text(rauc.booted_slot)}</dd></div>
             <div><dt>Last check</dt><dd>{text(n.last_check)}</dd></div>
             <div><dt>Last result</dt><dd>{text(n.last_result)}</dd></div>
@@ -98,7 +111,8 @@ function LiveUpdates({ token }: { token: string }) {
           {n.reported === true && <OsSettings client={client} node={n} available={s.settings.available === true} message={text(s.settings.message, '')}
             owner={canDecide !== 'no'} onFiled={(id, state) => { setFiled({ id, state, what: 'Settings change' }); void history.reload(); }} />}
           {slots.length > 0 && <ul aria-label={`Slots of ${node}`}>{slots.map((sl, i) => <li key={i}>Slot {text(sl.bootname, text(sl.name))} · {text(sl.state)} · {text(sl.boot_status)} · version {text(sl.bundle_version)}</li>)}</ul>}
-          {offer && <Button disabled={busy} onClick={() => void request('os.update.install', node, offer)}>Request install of {offer}</Button>}
+          {later && <p>This update is reaching boxes in stages, and this machine is in a later wave. You can still update now: it installs once you approve it, ahead of the rollout.</p>}
+          {offer && <Button disabled={busy} onClick={() => void request('os.update.install', node, offer)}>{later ? `Update now anyway: request install of ${offer}` : `Request install of ${offer}`}</Button>}
           {back && s.rollback.available !== true && <p className="om-note om-tone-warn" role="note">Going back from the hub is not available yet. {text(s.rollback.message, '')}</p>}
           {back && <>
             <p>Going back restarts this machine into {back}, the version it ran before. Your data stays. The owner confirms it with a passkey; nothing changes until then, and the health gate commits the old version after it boots.</p>

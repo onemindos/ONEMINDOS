@@ -293,8 +293,9 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	st.AvailableVersion = nil
 	if cand != nil {
 		v := cand.Meta.Version
-		st.AvailableVersion = &v
+		st.AvailableVersion = &v // the newest, even when the rollout holds it: the owner may still approve it
 	}
+	act, held, why := e.rollout(st, idx, box, bad, cand, mode, now)
 	if st.State == heartbeat.UpdateError {
 		st.State = heartbeat.UpdateIdle
 	}
@@ -306,6 +307,7 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	res.Decision, res.Reason = Decide(DecideInput{
 		Policy: policy, Window: window, Now: now, PostponeUntil: postpone,
 		TrialPending: box.MarkerPresent, HaveCandidate: cand != nil, Explicit: mode == ModeApply,
+		RolloutHeld: held, RolloutWhy: why,
 	})
 	st.Decision, st.Reason = string(res.Decision), res.Reason
 	avail := "none"
@@ -314,10 +316,13 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	}
 	e.Log.Info("update decision", "channel", e.Cfg.Channel, "current", box.Version, "available", avail,
 		"policy", policy, "window", window.String(), "decision", res.Decision, "reason", res.Reason)
+	if act != nil {
+		res.Candidate = act // what an install now would take (an older release while the newest is held)
+	}
 	if mode == ModeCheck || res.Decision != DecideInstall {
 		switch {
 		case res.Decision == DecideInstall: // ModeCheck
-			st.LastResult = "check: would install " + avail
+			st.LastResult = "check: would install " + act.Meta.Version
 		case (res.Decision == DecideNothing || res.Decision == DecideBlockedTrial) && st.State != heartbeat.UpdateIdle:
 			// keep the verdict / trial text the reconcile step reported
 		default:
@@ -325,11 +330,52 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 		}
 		return res, st.Save(e.Cfg)
 	}
-	if err := e.install(ctx, st, srcs[used:], idx, cand, box.Version); err != nil {
+	if err := e.install(ctx, st, srcs[used:], idx, act, box.Version); err != nil {
 		return res, err
 	}
 	res.Rebooted = e.maybeReboot(ctx, st, mode, noReboot)
 	return res, st.Save(e.Cfg)
+}
+
+// rollout applies the staged rollout (rollout.go) to the newest candidate. It records the rollout in
+// the status while the release is not open to every box, and returns the target to act on, whether
+// the rollout holds every candidate, and why. An explicit owner request (ModeApply: `onemind update
+// apply`, or an approved os.update.install for an exact version) overrides the rollout. While the
+// newest is held, an older applicable release that is open to this box is still taken: pausing a bad
+// release must not strand boxes on an even older one.
+func (e *Engine) rollout(st *Status, idx *Index, box Box, bad BadReleases, cand *Target, mode Mode, now time.Time) (*Target, bool, string) {
+	st.StagedRollout, st.RolloutBucket = nil, nil
+	if cand == nil {
+		return nil, false, ""
+	}
+	id := e.Cfg.Identity()
+	v := CheckRollout(cand, id, now)
+	if !v.Released || v.Rollout.Percent < 100 {
+		sr := &heartbeat.StagedRollout{Version: cand.Meta.Version, Percent: v.Rollout.Percent, Paused: v.Rollout.Paused,
+			Waiting: !v.Released, Reason: v.Why}
+		if !v.Rollout.Start.IsZero() {
+			sr.Start = v.Rollout.Start.UTC().Format(time.RFC3339)
+		}
+		if v.Released {
+			sr.Reason = fmt.Sprintf("rolling out in stages: %d%% of boxes so far, and this box is in this wave", v.Rollout.Percent)
+		}
+		b := v.Bucket
+		st.StagedRollout, st.RolloutBucket = sr, &b
+	}
+	if v.Released {
+		return cand, false, ""
+	}
+	if mode == ModeApply {
+		e.Log.Info("the owner asked to update now: installing ahead of the staged rollout", "version", cand.Meta.Version, "rollout", v.Why)
+		return cand, false, ""
+	}
+	alt, _ := selectWhere(e.Cfg, idx, box, bad, "", func(t *Target) bool { return CheckRollout(t, id, now).Released })
+	e.Log.Info("staged rollout holds the newest release for this box", "version", cand.Meta.Version, "why", v.Why,
+		"older_release_open", alt != nil)
+	if alt != nil {
+		return alt, false, ""
+	}
+	return nil, true, cand.Meta.Version + ": " + v.Why
 }
 
 // reconcile turns what the box shows after a (re)boot into the reported

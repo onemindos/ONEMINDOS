@@ -114,6 +114,8 @@ Custom metadata of a **bundle** target (all fields always present):
 }
 ```
 
+A bundle target also carries `"rollout"` (§5.1). It is the one optional field: a box treats it as absent when it is missing.
+
 **Fields:**
 - `compatible` is the RAUC compatible string from `os/boards/<board>/board.yaml`. It equals `[system] compatible` in the box's `/etc/rauc/system.conf`, and RAUC itself refuses a mismatch.
 - `sbom` and `cve_report` name the sibling targets, so they are verified the same way.
@@ -130,6 +132,39 @@ Custom metadata of a **bundle** target (all fields always present):
 3. Keep only those whose `min_from_version` is at or below the booted version.
 4. Take the highest remaining version.
 5. Never offer a release listed in the box's `bad-releases` (B4.2).
+
+6. Apply the staged rollout of §5.1 to the chosen release, unless the owner asked to install now.
+
+### 5.1 Staged rollout (founder, 2026-12-06)
+
+A release can reach a small share of boxes first, be paused, and widen over time. The parameters sit in the bundle target's custom metadata, so they are inside the signed `targets.json`:
+
+```json
+"rollout": {"percent": 10, "start": "2026-12-07T14:00:00Z", "paused": false}
+```
+
+| Field | Meaning | Missing |
+|---|---|---|
+| `percent` | Whole number 0 to 100: the share of boxes that take the release on their own | 100 |
+| `start` | RFC 3339 UTC time; before it, no box takes the release on its own | already started |
+| `paused` | `true` stops the spread; boxes that already updated keep the release | `false` |
+
+**On the box** (`internal/update/rollout.go`):
+- The box computes its own bucket: the first 8 bytes of `sha256("onemind-rollout/v1" 0x00 <machine id> 0x00 <version>)`, read big-endian, modulo 100. The result is 0 to 99, the same every time for one box and one release, and spread evenly over boxes. Because the version is in the hash, a box is not always among the first.
+- It takes the release on its own only when `bucket < percent`, the rollout is not paused, and `start` has passed. A box that cannot read its machine id counts as bucket 99, so it waits for 100%.
+- **The owner always decides last.** `onemind update apply`, or an approved `os.update.install` for that exact version, installs a held release anyway.
+- While the newest release is held, an older listed release that is open to the box is still taken. Pausing a bad release does not strand boxes on an even older one.
+- A `rollout` value the box cannot read holds that one release; the owner can still install it. The rest of the channel keeps working.
+- **Private and sovereign:** the decision is made on the box. Nothing is sent anywhere for it, no server takes part, and the bucket stays in the local status file only. Health reporting is not needed.
+- The box reports, in its heartbeat `update.staged_rollout`, the version, percent, pause state, start, and whether it is waiting for a later wave. It never reports its bucket.
+
+**On the publisher** (`os/update/tuf-repo.py`):
+- `build --rollout-percent N [--rollout-paused] [--rollout-start T]` writes the field into each new bundle target. The default is 100%, not paused, start = signing time, so nothing changes until a percent is chosen.
+- `rollout --version V [--board B] [--percent N] [--pause | --resume] [--start T]` changes a release already on the channel. It re-signs `targets.json`, `snapshot.json` and `timestamp.json` over the same files. Nothing is rebuilt and no RAUC key is used.
+- Only the online targets key can change a rollout. TUF's version checks stop anyone from replaying an older, narrower `targets.json`, and the 1-day timestamp stops anyone from freezing one.
+- A security-critical release is simply published at 100%.
+
+An updater from before this field ignores it and takes the release at once. Only boxes whose updater knows the field follow staged rollouts.
 
 **Retention and anti-rollback:**
 - The channel keeps the newest 3 versions per board.
