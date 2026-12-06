@@ -116,7 +116,8 @@ def test_pending_owner_session_cannot_open_an_installed_app_until_kit_confirmati
     proxy = next(m.kwargs["proxy"] for m in client.app.user_middleware if m.cls is AppProxyMiddleware)
     monkeypatch.setattr(proxy, "resolve_service", lambda namespace, port: "upstream.test")
     host = f"uptime-kuma.{proxy.box_domains[0]}"
-    cookie = f"onemind_session={login.json()['access_token']}"
+    # The app-host cookie as POST /v1/auth/app-session seals it around this session (appsession.py).
+    cookie = f"onemind_session={client.app.state.app_sessions.mint(login.json()['access_token'], None)[0]}"
     edge = TestClient(client.app, client=("127.0.0.1", 50000))
     forwarded = {"X-Forwarded-Host": host, "Cookie": cookie, "X-OneMind-Path": "lan"}
     assert client.get("/v1/me", headers=bearer).json()["setup_pending"] is True

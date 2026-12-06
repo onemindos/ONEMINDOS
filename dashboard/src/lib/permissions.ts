@@ -36,7 +36,7 @@ export function usePermSdk(): OneMind {
 /** The SDK's error as the dashboard's ApiError, so usePoll and the toasts read it. */
 export function asApiError(e: unknown): ApiError {
   if (e instanceof ApiError) return e;
-  if (e instanceof OneMindError) return new ApiError(e.status, e.code as ApiError['code'], e.message.replace(/^HTTP \d+ [a-z_]+: /, ''), e.reason);
+  if (e instanceof OneMindError) return new ApiError(e.status, e.code as ApiError['code'], e.message.replace(/^HTTP \d+ [a-z_]+: /, ''), e.reason, e.details);
   return new ApiError(0, 'unknown', e instanceof Error ? e.message : String(e));
 }
 

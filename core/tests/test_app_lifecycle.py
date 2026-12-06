@@ -394,6 +394,36 @@ def test_generated_credentials_are_sealed_owner_only_and_audited(with_credential
     assert executor.calls[0] == ("app.install", APP)
 
 
+def test_revealing_an_app_login_needs_a_fresh_check_and_is_audited(with_credentials, settings, clock, executor):
+    """Endpoint audit QUALITY-a-l: the plaintext app login used to go to any owner session with no fresh check.
+    Now, once the household has signed-in people, it takes a fresh step-up (as changing your own sign-in does),
+    made in place for this app, and every look is audited with how the owner proved it."""
+    from fastapi.testclient import TestClient
+
+    from onemind_core.app import create_app
+    from test_identity import LOCAL_PEER, SoftAuthenticator, csrf, id_settings, register_passkey, setup_owner, stepped
+
+    with TestClient(create_app(id_settings(settings), clock=clock, executor=executor), client=LOCAL_PEER) as c:
+        run(c, clock, "app.install", "i")
+        setup_owner(c)
+        register_passkey(c, SoftAuthenticator())
+        clock.advance(600)  # the sign-in is no longer fresh
+        path = f"/v1/apps/{APP}/credentials"
+        r = c.get(path, headers=csrf(c))
+        assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
+        step = next(d["step_up"] for d in r.json()["details"] if "step_up" in d)
+        assert step["op"] == "apps.credentials" and step["target"] == APP
+        # a static owner token has no sign-in to check: refused too, once the household exists
+        assert c.get(path, headers=OWNER).status_code == 401
+        events = [e for e in audit_events(settings) if e["event"] == "app.credentials.revealed"]
+        assert events == []
+        r = stepped(c, "GET", path)
+        assert r.status_code == 200 and r.json()["username"] == "admin", r.text
+        (seen,) = [e for e in audit_events(settings) if e["event"] == "app.credentials.revealed"]
+        assert seen["data"]["app_id"] == APP and seen["data"]["via"]
+        assert r.json()["password"] not in settings.audit_path.read_text()
+
+
 def test_credentials_survive_remove_and_go_with_delete_data(with_credentials, client, clock):
     run(client, clock, "app.install", "i")
     first = client.get(f"/v1/apps/{APP}/credentials", headers=OWNER).json()

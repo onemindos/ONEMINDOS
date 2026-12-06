@@ -35,12 +35,16 @@ type Engine struct {
 	Cfg         *Config
 	Installer   Installer
 	Snapshotter Snapshotter // nil = restic not configured
-	Rebooter    Rebooter
-	HTTP        *http.Client
-	Log         *slog.Logger
-	Now         func() time.Time             // local time
-	Free        func(string) (uint64, error) // free bytes on the download filesystem
-	TUFTime     time.Time                    // tests only: TUF reference time instead of now
+	// Local takes the local btrfs snapshot of the data subvolume before every
+	// install, with or without a backup destination (internal/datasnap). nil =
+	// none wired (tests); New wires onemind-data-snapshot.service.
+	Local    LocalSnapshotter
+	Rebooter Rebooter
+	HTTP     *http.Client
+	Log      *slog.Logger
+	Now      func() time.Time             // local time
+	Free     func(string) (uint64, error) // free bytes on the download filesystem
+	TUFTime  time.Time                    // tests only: TUF reference time instead of now
 	// Mirror, when set, is a directory (USB stick or mounted LAN share) laid
 	// out like the channel (CHANNEL.md section 3: TUF metadata files and the
 	// bundles side by side). Metadata and bundle are verified exactly as online:
@@ -155,6 +159,10 @@ func New(c *Config, log *slog.Logger) *Engine {
 		Log:       log,
 		Now:       boxclock.Now, // the box zone as it is now, not as it was at boot (C-07)
 		Free:      freeBytes,
+	}
+	e.Local = localSnapshotOff{}
+	if c.LocalSnapshot {
+		e.Local = localSnapshotUnit{StateDir: c.StateDir, Keep: c.LocalSnapshotKeep, UnitFile: localSnapshotUnitFile}
 	}
 	if c.ResticConfigured() {
 		e.Snapshotter = Restic{Binary: c.ResticBinary, Repository: c.ResticRepository, PasswordFile: c.ResticPasswordFile,
@@ -285,8 +293,9 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	st.AvailableVersion = nil
 	if cand != nil {
 		v := cand.Meta.Version
-		st.AvailableVersion = &v
+		st.AvailableVersion = &v // the newest, even when the rollout holds it: the owner may still approve it
 	}
+	act, held, why := e.rollout(st, idx, box, bad, cand, mode, now)
 	if st.State == heartbeat.UpdateError {
 		st.State = heartbeat.UpdateIdle
 	}
@@ -298,6 +307,7 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	res.Decision, res.Reason = Decide(DecideInput{
 		Policy: policy, Window: window, Now: now, PostponeUntil: postpone,
 		TrialPending: box.MarkerPresent, HaveCandidate: cand != nil, Explicit: mode == ModeApply,
+		RolloutHeld: held, RolloutWhy: why,
 	})
 	st.Decision, st.Reason = string(res.Decision), res.Reason
 	avail := "none"
@@ -306,10 +316,13 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 	}
 	e.Log.Info("update decision", "channel", e.Cfg.Channel, "current", box.Version, "available", avail,
 		"policy", policy, "window", window.String(), "decision", res.Decision, "reason", res.Reason)
+	if act != nil {
+		res.Candidate = act // what an install now would take (an older release while the newest is held)
+	}
 	if mode == ModeCheck || res.Decision != DecideInstall {
 		switch {
 		case res.Decision == DecideInstall: // ModeCheck
-			st.LastResult = "check: would install " + avail
+			st.LastResult = "check: would install " + act.Meta.Version
 		case (res.Decision == DecideNothing || res.Decision == DecideBlockedTrial) && st.State != heartbeat.UpdateIdle:
 			// keep the verdict / trial text the reconcile step reported
 		default:
@@ -317,11 +330,52 @@ func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version stri
 		}
 		return res, st.Save(e.Cfg)
 	}
-	if err := e.install(ctx, st, srcs[used:], idx, cand, box.Version); err != nil {
+	if err := e.install(ctx, st, srcs[used:], idx, act, box.Version); err != nil {
 		return res, err
 	}
 	res.Rebooted = e.maybeReboot(ctx, st, mode, noReboot)
 	return res, st.Save(e.Cfg)
+}
+
+// rollout applies the staged rollout (rollout.go) to the newest candidate. It records the rollout in
+// the status while the release is not open to every box, and returns the target to act on, whether
+// the rollout holds every candidate, and why. An explicit owner request (ModeApply: `onemind update
+// apply`, or an approved os.update.install for an exact version) overrides the rollout. While the
+// newest is held, an older applicable release that is open to this box is still taken: pausing a bad
+// release must not strand boxes on an even older one.
+func (e *Engine) rollout(st *Status, idx *Index, box Box, bad BadReleases, cand *Target, mode Mode, now time.Time) (*Target, bool, string) {
+	st.StagedRollout, st.RolloutBucket = nil, nil
+	if cand == nil {
+		return nil, false, ""
+	}
+	id := e.Cfg.Identity()
+	v := CheckRollout(cand, id, now)
+	if !v.Released || v.Rollout.Percent < 100 {
+		sr := &heartbeat.StagedRollout{Version: cand.Meta.Version, Percent: v.Rollout.Percent, Paused: v.Rollout.Paused,
+			Waiting: !v.Released, Reason: v.Why}
+		if !v.Rollout.Start.IsZero() {
+			sr.Start = v.Rollout.Start.UTC().Format(time.RFC3339)
+		}
+		if v.Released {
+			sr.Reason = fmt.Sprintf("rolling out in stages: %d%% of boxes so far, and this box is in this wave", v.Rollout.Percent)
+		}
+		b := v.Bucket
+		st.StagedRollout, st.RolloutBucket = sr, &b
+	}
+	if v.Released {
+		return cand, false, ""
+	}
+	if mode == ModeApply {
+		e.Log.Info("the owner asked to update now: installing ahead of the staged rollout", "version", cand.Meta.Version, "rollout", v.Why)
+		return cand, false, ""
+	}
+	alt, _ := selectWhere(e.Cfg, idx, box, bad, "", func(t *Target) bool { return CheckRollout(t, id, now).Released })
+	e.Log.Info("staged rollout holds the newest release for this box", "version", cand.Meta.Version, "why", v.Why,
+		"older_release_open", alt != nil)
+	if alt != nil {
+		return alt, false, ""
+	}
+	return nil, true, cand.Meta.Version + ": " + v.Why
 }
 
 // reconcile turns what the box shows after a (re)boot into the reported
@@ -359,7 +413,12 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 			st.State = heartbeat.UpdateRolledBack
 			st.PreviousVersion = "" // the other slot holds the version the gate turned away
 			st.LastResult = fmt.Sprintf("rolled back from %s to %s (gate verdict %s)", from, box.Version, v)
-			st.addHistory(HistoryEntry{At: now, From: box.Version, To: from, Result: heartbeat.UpdateRolledBack, Detail: "gate verdict " + v})
+			detail := "gate verdict " + v
+			if note := dataRestoreNote(e.Cfg, box.Version, from); note != "" {
+				st.LastResult += "; " + note
+				detail += "; " + note
+			}
+			st.addHistory(HistoryEntry{At: now, From: box.Version, To: from, Result: heartbeat.UpdateRolledBack, Detail: detail})
 		}
 		e.Log.Info("update verdict", "state", st.State, "detail", st.LastResult)
 	case prev != "" && prev != box.Version && bad.OwnerRolledBack(prev):
@@ -379,6 +438,7 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *Index, t *Target, from string) error {
 	to := t.Meta.Version
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
+	st.LocalSnapshot, st.LocalSnapshotSkipped = "", ""
 	st.PreviousVersion = "" // the install is about to overwrite the other slot
 	st.LastResult = "downloading " + to
 	if err := st.Save(e.Cfg); err != nil {
@@ -431,10 +491,15 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	} else {
 		st.Snapshot = id
 	}
+	// The local btrfs snapshot comes last, right before RAUC writes the slot: it
+	// is what the boot after an automatic rollback puts back (internal/datasnap).
+	if err := e.localSnapshot(ctx, st, from, to); err != nil {
+		return e.fail(st, from, err.Error())
+	}
 	for _, w := range st.Warnings {
 		e.Log.Warn(w)
 	}
-	e.Log.Info("installing", "bundle", bundle, "snapshot", st.Snapshot)
+	e.Log.Info("installing", "bundle", bundle, "snapshot", st.Snapshot, "local_snapshot", st.LocalSnapshot)
 	if err := e.Installer.Install(ctx, bundle); err != nil {
 		// RAUC's pre-install handler writes the trial marker before it writes
 		// any slot. If the write then failed, the marker is a lie: left in
@@ -503,6 +568,7 @@ func (e *Engine) maybeReboot(ctx context.Context, st *Status, mode Mode, noReboo
 		e.Log.Info("reboot deferred", "inhibit", e.Cfg.RebootInhibitFile)
 		return false
 	}
+	e.refreshLocalSnapshot(ctx, st)
 	st.LastResult = "rebooting into " + st.TargetVersion
 	if err := st.Save(e.Cfg); err != nil {
 		e.Log.Warn("save status", "err", err)

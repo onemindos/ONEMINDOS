@@ -1,6 +1,414 @@
 {
   "components": {
     "schemas": {
+      "AIChat": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "description": "ready: provider key and chat on; off: set up but turned off; on_box: the on-box model answers",
+            "enum": [
+              "ready",
+              "off",
+              "not_set_up",
+              "on_box"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "message"
+        ],
+        "title": "AIChat",
+        "type": "object"
+      },
+      "AIModelOption": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name"
+        ],
+        "title": "AIModelOption",
+        "type": "object"
+      },
+      "AIProvider": {
+        "properties": {
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "default_model"
+        ],
+        "title": "AIProvider",
+        "type": "object"
+      },
+      "AIRule": {
+        "properties": {
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "mode": {
+            "description": "agent:legacy's permission mode",
+            "title": "Mode",
+            "type": "string"
+          },
+          "on": {
+            "description": "the built-in AI may start installed apps without asking",
+            "title": "On",
+            "type": "boolean"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Id"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "paused",
+              "off"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "text": {
+            "description": "the written rule, as the owner reads it",
+            "items": {
+              "type": "string"
+            },
+            "title": "Text",
+            "type": "array"
+          }
+        },
+        "required": [
+          "on",
+          "state",
+          "mode",
+          "text"
+        ],
+        "title": "AIRule",
+        "type": "object"
+      },
+      "AIRuleChange": {
+        "additionalProperties": false,
+        "properties": {
+          "app_start": {
+            "description": "true: the built-in AI may start installed apps without asking",
+            "title": "App Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "app_start"
+        ],
+        "title": "AIRuleChange",
+        "type": "object"
+      },
+      "AISettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "chat_enabled": {
+            "default": false,
+            "description": "turn Legacy chat on with this provider",
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "expected_version": {
+            "description": "the version GET /v1/ai showed; 0 when nothing was saved yet",
+            "maximum": 2147483646.0,
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "type": "integer"
+          },
+          "key": {
+            "default": "keep",
+            "description": "keep the stored key, set a new one, or clear it",
+            "pattern": "^(keep|set|clear)$",
+            "title": "Key",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the provider's model id, e.g. claude-opus-5-5",
+            "title": "Model"
+          },
+          "provider": {
+            "description": "anthropic (more providers later)",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "title": "Provider",
+            "type": "string"
+          },
+          "sealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SealedInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with key=set: {\"values\": {\"provider\": {\"api_key\": \"...\"}}} sealed to GET /v1/secrets/public-key with the context onemind/app-secrets/@ai/<provider>"
+          }
+        },
+        "required": [
+          "provider",
+          "expected_version"
+        ],
+        "title": "AISettingsChange",
+        "type": "object"
+      },
+      "AITestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "pattern": "^[a-z][a-z0-9-]{0,31}$",
+            "title": "Provider",
+            "type": "string"
+          },
+          "sealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SealedInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a key to try, sealed like POST /v1/ai/settings; left out, the stored key is tried"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "AITestRequest",
+        "type": "object"
+      },
+      "AITestResult": {
+        "properties": {
+          "message": {
+            "description": "Connected: <model>, or why not, in plain words",
+            "title": "Message",
+            "type": "string"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AIModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message",
+          "models"
+        ],
+        "title": "AITestResult",
+        "type": "object"
+      },
+      "AIView": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/AIChat"
+          },
+          "chat_enabled": {
+            "title": "Chat Enabled",
+            "type": "boolean"
+          },
+          "data_notice": {
+            "title": "Data Notice",
+            "type": "string"
+          },
+          "key_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the only part of the key shown again; the key itself never is",
+            "title": "Key Last4"
+          },
+          "key_set": {
+            "title": "Key Set",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "pending_action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an ai.settings.set request waiting in Approvals",
+            "title": "Pending Action Id"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/AIProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "rule": {
+            "$ref": "#/components/schemas/AIRule"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "description": "send as expected_version with POST /v1/ai/settings",
+            "title": "Version",
+            "type": "integer"
+          },
+          "voice": {
+            "$ref": "#/components/schemas/AIVoice"
+          }
+        },
+        "required": [
+          "providers",
+          "provider",
+          "model",
+          "chat_enabled",
+          "key_set",
+          "key_last4",
+          "version",
+          "chat",
+          "voice",
+          "rule",
+          "data_notice"
+        ],
+        "title": "AIView",
+        "type": "object"
+      },
+      "AIVoice": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "message"
+        ],
+        "title": "AIVoice",
+        "type": "object"
+      },
       "About": {
         "description": "GET /v1/os/about.",
         "properties": {
@@ -1087,6 +1495,32 @@
           "created_at"
         ],
         "title": "AgentBrowserSite",
+        "type": "object"
+      },
+      "AgentBrowserStatus": {
+        "properties": {
+          "available": {
+            "description": "This box can run agent browser sessions",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it cannot (available false), in plain words",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "AgentBrowserStatus",
         "type": "object"
       },
       "AgentBrowserVisit": {
@@ -2788,6 +3222,159 @@
         "title": "AppQuality",
         "type": "object"
       },
+      "AppRelease": {
+        "properties": {
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "current": {
+            "description": "the release running now",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "data_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseData"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until an update replaced this release"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "installed_by": {
+            "description": "app.install | app.update",
+            "title": "Installed By",
+            "type": "string"
+          },
+          "recorded_at": {
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rolled_back_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the owner rolled back away from this release",
+            "title": "Rolled Back At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "revision",
+          "version",
+          "bundle_sha256",
+          "images",
+          "recorded_at",
+          "installed_by",
+          "current",
+          "data_snapshot",
+          "rolled_back_at"
+        ],
+        "title": "AppRelease",
+        "type": "object"
+      },
+      "AppReleasesView": {
+        "description": "The kept releases of one app, newest first, and what `app.rollback` would do now.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "auto_rollback": {
+            "$ref": "#/components/schemas/AutoRollback"
+          },
+          "can_roll_back": {
+            "title": "Can Roll Back",
+            "type": "boolean"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "data_rollback": {
+            "$ref": "#/components/schemas/DataRollback",
+            "description": "whether restore_data can bring back that release's data"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why there is nothing to roll back to; null when there is",
+            "title": "Reason"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/AppRelease"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
+          "rollback_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppRelease"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the release app.rollback returns to without to_revision"
+          }
+        },
+        "required": [
+          "app_id",
+          "current_revision",
+          "can_roll_back",
+          "reason",
+          "rollback_to",
+          "data_rollback",
+          "auto_rollback",
+          "releases"
+        ],
+        "title": "AppReleasesView",
+        "type": "object"
+      },
       "AppScope": {
         "additionalProperties": false,
         "properties": {
@@ -3127,6 +3714,12 @@
             "title": "Grace",
             "type": "boolean"
           },
+          "password_available": {
+            "default": false,
+            "description": "D-045: this request can be approved with the account password alone (no passkey or authenticator on the account, an L1 tier, on the home network); ask approve-options with method=password",
+            "title": "Password Available",
+            "type": "boolean"
+          },
           "password_totp_available": {
             "default": false,
             "description": "this request can use a password and authenticator code",
@@ -3366,7 +3959,8 @@
             "default": "passkey",
             "enum": [
               "passkey",
-              "password+totp"
+              "password+totp",
+              "password"
             ],
             "title": "Method",
             "type": "string"
@@ -3829,6 +4423,18 @@
             "title": "Hash",
             "type": "string"
           },
+          "mac": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "keyed MAC of the record's place in the chain (box audit key); absent on records written before the log was keyed. Part of the hashed body when present.",
+            "title": "Mac"
+          },
           "prev_hash": {
             "title": "Prev Hash",
             "type": "string"
@@ -3866,7 +4472,7 @@
         "type": "object"
       },
       "AuditVerify": {
-        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` stays null until signed checkpoints ship (H-10).",
+        "description": "GET /v1/audit/verify (§12.16). `last_checkpoint` is the signed checkpoint {seq, hash, ok} the log was checked\nagainst (H-10, audit.py), or null when the gateway has no audit key or the log is not keyed yet.",
         "properties": {
           "checked_at": {
             "title": "Checked At",
@@ -3928,6 +4534,25 @@
           "last_checkpoint"
         ],
         "title": "AuditVerify",
+        "type": "object"
+      },
+      "AutoRollback": {
+        "properties": {
+          "mode": {
+            "description": "off | notify | rollback (PUT /v1/update-policy after_update_unhealthy)",
+            "title": "Mode",
+            "type": "string"
+          },
+          "unhealthy_minutes": {
+            "title": "Unhealthy Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "unhealthy_minutes"
+        ],
+        "title": "AutoRollback",
         "type": "object"
       },
       "AutoUpdate": {
@@ -4249,6 +4874,63 @@
         "title": "BookRef",
         "type": "object"
       },
+      "BoxBundleBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle": {
+            "description": "The .omb file, base64.",
+            "maxLength": 1398105,
+            "minLength": 1,
+            "title": "Bundle",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "recovery_key": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Key"
+          },
+          "root_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed with the recovery kit; this box's own root if omitted.",
+            "title": "Root Fingerprint"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "BoxBundleBody",
+        "type": "object"
+      },
       "BoxChallenge": {
         "properties": {
           "challenge_id": {
@@ -4272,6 +4954,127 @@
           "expires_at"
         ],
         "title": "BoxChallenge",
+        "type": "object"
+      },
+      "BoxExportBody": {
+        "additionalProperties": false,
+        "properties": {
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional second way to open the file.",
+            "title": "Passphrase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recovery_key": {
+            "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+            "title": "Recovery Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "recovery_key"
+        ],
+        "title": "BoxExportBody",
+        "type": "object"
+      },
+      "BoxImportBody": {
+        "additionalProperties": false,
+        "properties": {
+          "bundle": {
+            "description": "The .omb file, base64.",
+            "maxLength": 1398105,
+            "minLength": 1,
+            "title": "Bundle",
+            "type": "string"
+          },
+          "passphrase": {
+            "anyOf": [
+              {
+                "maxLength": 1024,
+                "minLength": 12,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passphrase"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "recovery_key": {
+            "anyOf": [
+              {
+                "pattern": "^(?:[A-Z2-7]{4}-){12}[A-Z2-7]{4}$",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Key"
+          },
+          "root_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Printed with the recovery kit; this box's own root if omitted.",
+            "title": "Root Fingerprint"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
+        "title": "BoxImportBody",
         "type": "object"
       },
       "BoxPosition": {
@@ -4711,7 +5514,7 @@
             "type": "string"
           },
           "legacy": {
-            "description": "not_set_up: the box has no on-box model, so the brief is the plain facts",
+            "description": "not_set_up: no model is set up (no AI key in Settings > AI and no on-box model), so the brief is the plain facts",
             "enum": [
               "ready",
               "not_set_up",
@@ -4843,41 +5646,6 @@
         "title": "BudgetBody",
         "type": "object"
       },
-      "BuiltinApp": {
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "spec": {
-            "additionalProperties": true,
-            "title": "Spec",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "spec"
-        ],
-        "title": "BuiltinApp",
-        "type": "object"
-      },
       "BuiltinAppEntry": {
         "properties": {
           "cli_group": {
@@ -4990,29 +5758,6 @@
           "nats_subjects"
         ],
         "title": "BuiltinAppEntry",
-        "type": "object"
-      },
-      "BuiltinBackupUnit": {
-        "properties": {
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "app_id",
-          "kind",
-          "name"
-        ],
-        "title": "BuiltinBackupUnit",
         "type": "object"
       },
       "BuiltinRecord": {
@@ -5138,101 +5883,130 @@
         "title": "BuiltinRecord",
         "type": "object"
       },
-      "BuiltinSettingsPage": {
+      "BundleFile": {
         "properties": {
-          "app_id": {
-            "title": "App Id",
+          "bundle": {
+            "description": "The sealed .omb file, base64. It opens only with the kit or the passphrase.",
+            "title": "Bundle",
             "type": "string"
           },
-          "id": {
-            "title": "Id",
+          "filename": {
+            "title": "Filename",
             "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filename",
+          "sha256",
+          "size",
+          "bundle"
+        ],
+        "title": "BundleFile",
+        "type": "object"
+      },
+      "BundleInspection": {
+        "properties": {
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "excluded": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "layers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Layers",
+            "type": "array"
+          },
+          "plan": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
           },
           "source": {
+            "additionalProperties": true,
             "title": "Source",
-            "type": "string"
+            "type": "object"
           },
-          "title": {
-            "title": "Title",
-            "type": "string"
+          "unknown_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Layers",
+            "type": "array"
           }
         },
         "required": [
-          "app_id",
-          "id",
-          "title",
-          "source"
+          "bundle_sha256",
+          "source",
+          "layers",
+          "unknown_layers",
+          "excluded",
+          "skipped",
+          "plan"
         ],
-        "title": "BuiltinSettingsPage",
+        "title": "BundleInspection",
         "type": "object"
       },
-      "BuiltinTool": {
+      "BundlePreview": {
         "properties": {
-          "action_type": {
-            "title": "Action Type",
-            "type": "string"
-          },
-          "app_id": {
-            "title": "App Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "app_id",
-          "action_type",
-          "title"
-        ],
-        "title": "BuiltinTool",
-        "type": "object"
-      },
-      "BuiltinsOut": {
-        "description": "Every switched-on built-in the caller may see, and what the gateway built from their descriptors.",
-        "properties": {
-          "apps": {
+          "excluded": {
             "items": {
-              "$ref": "#/components/schemas/BuiltinApp"
+              "additionalProperties": true,
+              "type": "object"
             },
-            "title": "Apps",
+            "title": "Excluded",
             "type": "array"
           },
-          "backup_units": {
+          "layers": {
             "items": {
-              "$ref": "#/components/schemas/BuiltinBackupUnit"
+              "additionalProperties": true,
+              "type": "object"
             },
-            "title": "Backup Units",
+            "title": "Layers",
             "type": "array"
           },
-          "settings_pages": {
+          "not_yet": {
+            "description": "Layers this box cannot export yet.",
             "items": {
-              "$ref": "#/components/schemas/BuiltinSettingsPage"
+              "type": "string"
             },
-            "title": "Settings Pages",
-            "type": "array"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/BuiltinTool"
-            },
-            "title": "Tools",
+            "title": "Not Yet",
             "type": "array"
           }
         },
         "required": [
-          "apps",
-          "settings_pages",
-          "backup_units",
-          "tools"
+          "layers",
+          "excluded",
+          "not_yet"
         ],
-        "title": "BuiltinsOut",
+        "title": "BundlePreview",
         "type": "object"
       },
       "Calculation": {
@@ -6849,6 +7623,31 @@
         "title": "Clip",
         "type": "object"
       },
+      "CommandAck": {
+        "additionalProperties": false,
+        "description": "The adapter's answer for one delivered command.",
+        "properties": {
+          "detail": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Detail",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "done",
+              "failed"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "CommandAck",
+        "type": "object"
+      },
       "Comment": {
         "additionalProperties": false,
         "properties": {
@@ -7124,43 +7923,6 @@
           "sha256"
         ],
         "title": "Completion",
-        "type": "object"
-      },
-      "ComposeBody": {
-        "additionalProperties": false,
-        "properties": {
-          "app_id": {
-            "maxLength": 59,
-            "minLength": 1,
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
-            "title": "App Id",
-            "type": "string"
-          },
-          "compose": {
-            "maxLength": 262144,
-            "minLength": 1,
-            "title": "Compose",
-            "type": "string"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          }
-        },
-        "required": [
-          "app_id",
-          "compose"
-        ],
-        "title": "ComposeBody",
         "type": "object"
       },
       "ComposePlanBody": {
@@ -9325,6 +10087,30 @@
         "title": "CutoverBody",
         "type": "object"
       },
+      "DataRollback": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "DataRollback",
+        "type": "object"
+      },
       "DecideOffer": {
         "additionalProperties": false,
         "properties": {
@@ -10408,6 +11194,10 @@
             "title": "Message",
             "type": "string"
           },
+          "model_choice": {
+            "$ref": "#/components/schemas/ModelChoice",
+            "description": "Whether choosing a model here changes what transcribes (not yet)"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/DictationModel"
@@ -10431,7 +11221,8 @@
           "engine_configured",
           "active_model",
           "kit",
-          "models"
+          "models",
+          "model_choice"
         ],
         "title": "DictationStatus",
         "type": "object"
@@ -12067,6 +12858,7 @@
               "map.pack.tak_export",
               "mesh.device.add",
               "mesh.reach.set",
+              "mesh.settings.set",
               "node.wake",
               "os.rollback",
               "os.rollout.resume",
@@ -14275,6 +15067,18 @@
             ],
             "title": "Device Class"
           },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
           "granted_at": {
             "format": "date-time",
             "title": "Granted At",
@@ -14778,7 +15582,8 @@
             "default": "catalogue",
             "enum": [
               "catalogue",
-              "import"
+              "import",
+              "builtin"
             ],
             "title": "Source",
             "type": "string"
@@ -15827,6 +16632,32 @@
         "title": "KioskChange",
         "type": "object"
       },
+      "KioskScreen": {
+        "properties": {
+          "box_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBoxCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phone_pair": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenPhonePair"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "KioskScreen",
+        "type": "object"
+      },
       "KioskState": {
         "properties": {
           "apply": {
@@ -15887,6 +16718,62 @@
           "ready"
         ],
         "title": "Kit",
+        "type": "object"
+      },
+      "KitAttachBody": {
+        "additionalProperties": false,
+        "description": "The printed owner key, typed back: 13 groups of 4 letters and the check group. Held in memory only.",
+        "properties": {
+          "check": {
+            "maxLength": 4,
+            "minLength": 4,
+            "pattern": "^[A-Za-z2-7]{4}$",
+            "title": "Check",
+            "type": "string",
+            "writeOnly": true
+          },
+          "groups": {
+            "items": {
+              "maxLength": 4,
+              "minLength": 4,
+              "pattern": "^[A-Za-z2-7]{4}$",
+              "type": "string"
+            },
+            "maxItems": 13,
+            "minItems": 13,
+            "title": "Groups",
+            "type": "array",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "groups",
+          "check"
+        ],
+        "title": "KitAttachBody",
+        "type": "object"
+      },
+      "KitAttached": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Action"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kit": {
+            "$ref": "#/components/schemas/KitState"
+          }
+        },
+        "required": [
+          "action",
+          "kit"
+        ],
+        "title": "KitAttached",
         "type": "object"
       },
       "KitConfirmBody": {
@@ -18350,6 +19237,30 @@
         "title": "Mode",
         "type": "object"
       },
+      "ModelChoice": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ModelChoice",
+        "type": "object"
+      },
       "Moment": {
         "properties": {
           "actions": {
@@ -18490,6 +19401,11 @@
       },
       "MomentList": {
         "properties": {
+          "available": {
+            "description": "Something on this box offers moments; false means the rail stays empty",
+            "title": "Available",
+            "type": "boolean"
+          },
           "held": {
             "description": "Moments the mode holds back for now",
             "title": "Held",
@@ -18519,13 +19435,26 @@
             "description": "Moments beyond the five shown",
             "title": "More",
             "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the rail is not available (available false)",
+            "title": "Reason"
           }
         },
         "required": [
           "mode",
           "moments",
           "held",
-          "more"
+          "more",
+          "available"
         ],
         "title": "MomentList",
         "type": "object"
@@ -21653,6 +22582,70 @@
         "title": "OnboardingSettingsBody",
         "type": "object"
       },
+      "OnboardingSettingsSaved": {
+        "properties": {
+          "backup_choice": {
+            "enum": [
+              "usb",
+              "peer",
+              "s3",
+              "later"
+            ],
+            "title": "Backup Choice",
+            "type": "string"
+          },
+          "backup_destination_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Destination Id"
+          },
+          "box_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Box Name"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
+          },
+          "time_zone_request": {
+            "$ref": "#/components/schemas/TimeZoneRequest"
+          }
+        },
+        "required": [
+          "box_name",
+          "time_zone",
+          "backup_choice",
+          "backup_destination_id",
+          "saved",
+          "time_zone_request"
+        ],
+        "title": "OnboardingSettingsSaved",
+        "type": "object"
+      },
       "OnboardingSettingsView": {
         "properties": {
           "backup_choice": {
@@ -22453,6 +23446,27 @@
         "title": "PasswordOnlyBody",
         "type": "object"
       },
+      "PasswordProof": {
+        "description": "D-045: the account password typed again for one approval, over approve-options' challenge.",
+        "properties": {
+          "challenge": {
+            "maxLength": 128,
+            "title": "Challenge",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "password"
+        ],
+        "title": "PasswordProof",
+        "type": "object"
+      },
       "PasswordTotpProof": {
         "properties": {
           "challenge": {
@@ -23088,6 +24102,101 @@
           "items"
         ],
         "title": "PickUps",
+        "type": "object"
+      },
+      "Place": {
+        "additionalProperties": false,
+        "properties": {
+          "admin1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin1"
+          },
+          "country": {
+            "description": "ISO 3166-1 alpha-2 country code",
+            "title": "Country",
+            "type": "string"
+          },
+          "label": {
+            "description": "Name, state or province, country: what the screen shows",
+            "title": "Label",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "population": {
+            "minimum": 0.0,
+            "title": "Population",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "country",
+          "lat",
+          "lon",
+          "population",
+          "label"
+        ],
+        "title": "Place",
+        "type": "object"
+      },
+      "PlaceMatches": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "default": "Places: GeoNames (geonames.org), CC BY 4.0",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/Place"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "precision": {
+            "const": "city",
+            "default": "city",
+            "title": "Precision",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "not_installed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "street_level": {
+            "default": false,
+            "title": "Street Level",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "places"
+        ],
+        "title": "PlaceMatches",
         "type": "object"
       },
       "PlacedActionParams": {
@@ -24415,6 +25524,61 @@
         "title": "QualityEvidence",
         "type": "object"
       },
+      "QueuedCommand": {
+        "description": "One approved device.command on its way to the adapter.\n\nqueued: approved, waiting for the adapter to collect it (POST .../commands/claim);\ndelivered: handed to the adapter exactly once, waiting for its ack (POST .../commands/{action_id}/ack).\nThe action stays `dispatched` until the ack (succeeded or failed) or expiry: a queued command that\nexpires was never sent (failed), a delivered one that expires has an unknown effect (outcome_unknown).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "args": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Args",
+            "type": "object"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "queued_at": {
+            "title": "Queued At",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "delivered"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "command",
+          "state",
+          "queued_at",
+          "expires_at"
+        ],
+        "title": "QueuedCommand",
+        "type": "object"
+      },
       "QuickAddBody": {
         "additionalProperties": false,
         "description": "One line such as `Pay rent tomorrow at 5pm #Home @bills p1`; see work/parse.py.",
@@ -25668,6 +26832,43 @@
         "title": "RegistryRow",
         "type": "object"
       },
+      "ReleaseData": {
+        "properties": {
+          "available": {
+            "description": "a snapshot of this release's data from just before the next update exists",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why no snapshot exists (no btrfs data disk, no backup agent, ...)",
+            "title": "Reason"
+          },
+          "taken_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken At"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ReleaseData",
+        "type": "object"
+      },
       "RememberApproval": {
         "additionalProperties": false,
         "description": "Gateway permissions PR 12: the rule exactly as approve-options returned it under remember.rule.",
@@ -26497,6 +27698,135 @@
         "title": "RevokeRequest",
         "type": "object"
       },
+      "RevokedHostGrant": {
+        "description": "How the revocation reached the app: rendered again and re-applied without the grant, stopped because\nit cannot run without it, not running, due (stopped or busy: start and restart wait for a new render) or\nfailed (the app could not be stopped; see the audit event hostgrant.enforce_failed).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "approved_by": {
+            "title": "Approved By",
+            "type": "string"
+          },
+          "device_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Class"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "enforcement": {
+            "enum": [
+              "redeployed",
+              "stopped",
+              "not_running",
+              "due",
+              "failed"
+            ],
+            "title": "Enforcement",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "device",
+              "gpu",
+              "host-network",
+              "realtime"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          }
+        },
+        "required": [
+          "id",
+          "app_id",
+          "kind",
+          "device_class",
+          "path",
+          "reason",
+          "active",
+          "granted_at",
+          "approved_by",
+          "action_id",
+          "revoked_at",
+          "revoked_by",
+          "enforcement"
+        ],
+        "title": "RevokedHostGrant",
+        "type": "object"
+      },
       "RiskCard": {
         "properties": {
           "app_id": {
@@ -26606,6 +27936,125 @@
           "text"
         ],
         "title": "RiskReason",
+        "type": "object"
+      },
+      "RollbackActionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "maxLength": 59,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "restore_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Data"
+          },
+          "to_revision": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Revision"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "title": "RollbackActionParams",
+        "type": "object"
+      },
+      "RollbackActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "params": {
+            "$ref": "#/components/schemas/RollbackActionParams"
+          },
+          "plan_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Sha256"
+          },
+          "type": {
+            "const": "app.rollback",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "expires_at",
+          "type",
+          "params"
+        ],
+        "title": "RollbackActionRequest",
+        "type": "object"
+      },
+      "RollbackPlanRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "params": {
+            "$ref": "#/components/schemas/RollbackActionParams"
+          },
+          "type": {
+            "const": "app.rollback",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "params"
+        ],
+        "title": "RollbackPlanRequest",
         "type": "object"
       },
       "Room": {
@@ -27124,6 +28573,51 @@
           "class"
         ],
         "title": "ScannedLicence",
+        "type": "object"
+      },
+      "ScreenBoxCode": {
+        "properties": {
+          "code": {
+            "description": "the 6-digit box code (D-034); typed back where OneMind asks for it",
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "Unix time when it stops working (2 minutes after it was made)",
+            "title": "Expires At",
+            "type": "integer"
+          },
+          "what": {
+            "description": "what it confirms, in plain words",
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "what",
+          "expires_at"
+        ],
+        "title": "ScreenBoxCode",
+        "type": "object"
+      },
+      "ScreenPhonePair": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "number"
+          },
+          "payload": {
+            "description": "the one-use onemind-join:v2 QR payload the phone app scans",
+            "title": "Payload",
+            "type": "string"
+          }
+        },
+        "required": [
+          "payload",
+          "expires_at"
+        ],
+        "title": "ScreenPhonePair",
         "type": "object"
       },
       "SealedInput": {
@@ -28426,6 +29920,28 @@
               }
             ],
             "title": "Disk Recovery Key"
+          },
+          "owner_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key"
+          },
+          "owner_key_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Key Check"
           },
           "recovery_code": {
             "title": "Recovery Code",
@@ -30190,6 +31706,16 @@
             ],
             "title": "Credential"
           },
+          "password": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PasswordProof"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "password_totp": {
             "anyOf": [
               {
@@ -30302,9 +31828,11 @@
           },
           "method": {
             "default": "passkey",
+            "description": "D-046: password (owner under password_bootstrap)",
             "enum": [
               "passkey",
-              "password+totp"
+              "password+totp",
+              "password"
             ],
             "title": "Method",
             "type": "string"
@@ -33214,6 +34742,47 @@
         "title": "TimeView",
         "type": "object"
       },
+      "TimeZoneRequest": {
+        "description": "What saving the first-run zone did to the box clock. Saving never changes the clock by itself: the\nchange is the owner-approved `system.set_timezone` action (routers/clock.py), filed here.\nin_use: the box already runs in that zone, nothing filed; not_filed: the request could not be filed\n(message says why), the clock keeps its old zone; otherwise the filed action's state (awaiting_approval\nuntil the owner approves it).",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The system.set_timezone action to approve; null when none was filed",
+            "title": "Action Id"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing was filed (state not_filed)",
+            "title": "Message"
+          },
+          "state": {
+            "description": "in_use, not_filed, or the filed action's state (awaiting_approval, succeeded, ...)",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "action_id",
+          "message"
+        ],
+        "title": "TimeZoneRequest",
+        "type": "object"
+      },
       "TipClip": {
         "properties": {
           "caption": {
@@ -34102,6 +35671,16 @@
       "UpdatePolicyBody": {
         "additionalProperties": false,
         "properties": {
+          "after_update_unhealthy": {
+            "default": "notify",
+            "enum": [
+              "off",
+              "notify",
+              "rollback"
+            ],
+            "title": "After Update Unhealthy",
+            "type": "string"
+          },
           "ai_schedule": {
             "$ref": "#/components/schemas/AiSchedule"
           },
@@ -34123,6 +35702,13 @@
             "default": true,
             "title": "Same Major Only",
             "type": "boolean"
+          },
+          "unhealthy_minutes": {
+            "default": 10,
+            "maximum": 240.0,
+            "minimum": 3.0,
+            "title": "Unhealthy Minutes",
+            "type": "integer"
           },
           "window_id": {
             "default": "win_nightly",
@@ -35591,6 +37177,19 @@
             "description": "#173: the app id typed by the owner to accept a licence class that is not green (blocked or unknown). Required to approve app.install for such an app; ignored otherwise.",
             "title": "Accept Licence"
           },
+          "accept_scan": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The app id typed by the owner to install an app whose images all ship in this OS image with the scan the release shipped, when that scan was more than 7 days old on the release date (the approval answered 409 with reason scan_unconfirmed and the plan's offline.scan shows the date); ignored otherwise.",
+            "title": "Accept Scan"
+          },
           "box_code": {
             "anyOf": [
               {
@@ -35648,6 +37247,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OverrideInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "password": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PasswordProof"
               },
               {
                 "type": "null"
@@ -35855,7 +37464,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -36060,6 +37669,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteDataActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RollbackActionRequest"
                   },
                   {
                     "$ref": "#/components/schemas/FeatureActionRequest"
@@ -36532,6 +38144,55 @@
         "summary": "Deny Action",
         "tags": [
           "actions"
+        ]
+      }
+    },
+    "/v1/agent-browser": {
+      "get": {
+        "description": "Whether this box can run the agent browser at all, read from the same switch that refuses a session\n(agent_browser_off), so a screen can say so before anyone files a site request (alpha truth batch).",
+        "operationId": "agentbrowser.status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrowserStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:read"
+            ]
+          }
+        ],
+        "summary": "Status",
+        "tags": [
+          "agent-browser"
         ]
       }
     },
@@ -38667,6 +40328,361 @@
         ]
       }
     },
+    "/v1/ai": {
+      "get": {
+        "description": "The AI settings. The key is never returned: only whether one is stored and its last four characters.",
+        "operationId": "ai.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Get Ai",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/rules": {
+      "put": {
+        "description": "Turn the built-in AI's rule on (a loosening: the security-settings step-up, a proven key) or off (L0).",
+        "operationId": "ai.rules.set",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIRuleChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIRule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Set Rules",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/settings": {
+      "post": {
+        "description": "File a change for an owner to approve (the sensitive tier's step-up). A new key travels sealed.",
+        "operationId": "ai.settings.request_change",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AISettingsChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Request Change",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/test": {
+      "post": {
+        "description": "Ask the provider which models the key may use. Nothing is stored; the key is never echoed.",
+        "operationId": "ai.test",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AITestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AITestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Test Key",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
     "/v1/alerts": {
       "get": {
         "operationId": "alerts.list",
@@ -40319,7 +42335,7 @@
     },
     "/v1/apps/{app_id}/credentials": {
       "get": {
-        "description": "The app's generated login. Only the owner; every look is audited; never an agent.",
+        "description": "The app's generated login. Only the owner, after a fresh check (a passkey, or a password and\nauthenticator code, in the last few minutes, or a step-up made for this app: the 401 names it); every\nlook is audited with how it was proved; never an agent.",
         "operationId": "apps.credentials",
         "parameters": [
           {
@@ -40946,6 +42962,7 @@
                 "app.stop",
                 "app.restart",
                 "app.update",
+                "app.rollback",
                 "app.configure",
                 "app.remove",
                 "app.delete_data"
@@ -41008,6 +43025,86 @@
           }
         },
         "summary": "App Plan",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/releases": {
+      "get": {
+        "description": "The app's kept releases and what rolling it back would return (app.rollback). Changes nothing.",
+        "operationId": "apps.releases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppReleasesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "apps:read"
+            ]
+          }
+        ],
+        "summary": "App Releases",
         "tags": [
           "apps"
         ]
@@ -41731,6 +43828,7 @@
     },
     "/v1/auth/app-session": {
       "delete": {
+        "description": "Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either.",
         "operationId": "auth.app_session_clear",
         "responses": {
           "204": {
@@ -46115,6 +48213,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           }
         },
         "summary": "List Rules",
@@ -46295,6 +48403,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           },
           "404": {
             "content": {
@@ -46697,6 +48815,7 @@
     },
     "/v1/automation/runs": {
       "get": {
+        "description": "The owner and adults see every run; an agent only the runs of rules it made itself.",
         "operationId": "automation.runs.list",
         "parameters": [
           {
@@ -46747,6 +48866,16 @@
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -46785,6 +48914,16 @@
               }
             },
             "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
           }
         },
         "summary": "List Schedules",
@@ -47648,6 +49787,135 @@
           }
         },
         "summary": "Issue Kit",
+        "tags": [
+          "backups"
+        ]
+      }
+    },
+    "/v1/backups/kit/attach": {
+      "post": {
+        "description": "Add the owner key from the printed kit to the destinations added after it was issued\n(`uncovered_destinations` in GET /v1/backups/kit), so a new destination does not need a new kit (design 25a).\n\nThe key must be this box's current kit; it is held in memory for the approval only, never stored or logged.\nFiles backup.kit.attach and approves it as the owner in the same call when this session meets the level;\notherwise (401 step_up_required) the request waits in Approvals with the key held until it ends.",
+        "operationId": "backups.kit.attach",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitAttachBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitAttached"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Attach Kit",
         "tags": [
           "backups"
         ]
@@ -48761,6 +51029,453 @@
         "summary": "Verify",
         "tags": [
           "backups"
+        ]
+      }
+    },
+    "/v1/box/bundle/preview": {
+      "get": {
+        "description": "What a recovery bundle export would hold now: layers, sizes and what is left out. Writes nothing.",
+        "operationId": "box.bundle.preview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundlePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/exports": {
+      "post": {
+        "description": "File an owner approval to seal a recovery bundle for download. The kit key is held in memory only.",
+        "operationId": "box.exports.request",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxExportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Request Export",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/exports/{export_id}/file": {
+      "get": {
+        "description": "Download an approved export's sealed file, once, within an hour.",
+        "operationId": "box.exports.file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9-]{1,64}$",
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Export File",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/imports": {
+      "post": {
+        "description": "File a plan-bound box.import approval for the chosen sections. Nothing changes until the owner approves.",
+        "operationId": "box.imports.request",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Request Import",
+        "tags": [
+          "box"
+        ]
+      }
+    },
+    "/v1/box/imports/inspect": {
+      "post": {
+        "description": "Open a bundle in memory, check it and show what an import would change. Writes nothing.",
+        "operationId": "box.imports.inspect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxBundleBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleInspection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Inspect",
+        "tags": [
+          "box"
         ]
       }
     },
@@ -50913,39 +53628,6 @@
         "tags": [
           "apps"
         ]
-      }
-    },
-    "/v1/builtins": {
-      "get": {
-        "description": "Provisional: folds into GET /v1/surfaces (the surface registry). The descriptors of the\nswitched-on built-in apps, with the Settings pages, backup units and request-only MCP tools\nbuilt from them. A switched-off built-in is left out of every list.",
-        "operationId": "builtins.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BuiltinsOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          }
-        },
-        "summary": "List Builtins",
-        "tags": [
-          "apps"
-        ],
-        "x-onemind-provisional": "Folds into GET /v1/surfaces (surface registry) when it lands; do not build on this route."
       }
     },
     "/v1/calculator": {
@@ -53640,125 +56322,6 @@
         "summary": "Revoke",
         "tags": [
           "data"
-        ]
-      }
-    },
-    "/v1/databases": {
-      "get": {
-        "description": "Apps' databases on the shared PostgreSQL. Never a password: those live in each app's Secret.",
-        "operationId": "databases.list",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          }
-        },
-        "summary": "Databases",
-        "tags": [
-          "databases"
-        ]
-      }
-    },
-    "/v1/deploy/compose": {
-      "post": {
-        "operationId": "deploy.compose",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ComposeBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Missing or unknown bearer token (unauthenticated)"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "The principal may not do this (permission_denied)"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "stale_precondition, expired, conflict or policy_refused"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request body over its limit (payload_too_large)"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
-          }
-        },
-        "summary": "Deploy Compose",
-        "tags": [
-          "deploy"
         ]
       }
     },
@@ -60607,7 +63170,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HostGrant"
+                  "$ref": "#/components/schemas/RevokedHostGrant"
                 }
               }
             },
@@ -60806,6 +63369,38 @@
           }
         },
         "summary": "Set Kiosk",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/kiosk/screen": {
+      "get": {
+        "description": "What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an\nowner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone\nelse (the LAN, apps, other local accounts), so it is no oracle.",
+        "operationId": "instance.kiosk.screen",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KioskScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Kiosk Screen",
         "tags": [
           "instance"
         ]
@@ -61361,7 +63956,7 @@
     },
     "/v1/integration-devices/{device_id}/commands": {
       "get": {
-        "description": "Approved commands waiting for the adapter, oldest first.",
+        "description": "Approved commands not yet finished, oldest first, each `queued` or `delivered`. Reading hands\nnothing out: the adapter collects with POST .../commands/claim.",
         "operationId": "integrationdevices.commands",
         "parameters": [
           {
@@ -61382,8 +63977,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/QueuedCommand"
                   },
                   "title": "Response Integrationdevices.Commands",
                   "type": "array"
@@ -61441,6 +64035,216 @@
           }
         ],
         "summary": "Commands",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/claim": {
+      "post": {
+        "description": "The adapter collects its queued commands, oldest first. Each is handed out exactly once: it is\n`delivered` from then on and never returned by a later claim. While a Stop holds, queued commands\nend `failed` and none is handed out.",
+        "operationId": "integrationdevices.commands_claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QueuedCommand"
+                  },
+                  "title": "Response Integrationdevices.Commands Claim",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Claim",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/v1/integration-devices/{device_id}/commands/{action_id}/ack": {
+      "post": {
+        "description": "The adapter's answer for one delivered command: done finishes the action `succeeded`, failed\nfinishes it `failed`. A command it never collected cannot be acknowledged (409).",
+        "operationId": "integrationdevices.commands_ack",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommandAck"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueuedCommand"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "integrations:write"
+            ]
+          }
+        ],
+        "summary": "Ack",
         "tags": [
           "integrations"
         ]
@@ -64311,6 +67115,100 @@
         ]
       }
     },
+    "/v1/map/places": {
+      "get": {
+        "description": "Find a typed town or city on this box, offline (GeoNames index in the image). City-level positions only:\nno street index exists on the box yet. Nothing is sent to an outside service. `max` caps the matches (1-20): a\nbounded search, not a paged list, so it takes no `limit` or `cursor` (contract §12.1 paging is for lists).",
+        "operationId": "map.places_search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max",
+            "required": false,
+            "schema": {
+              "default": 5,
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Max",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaceMatches"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Search Places",
+        "tags": [
+          "map"
+        ]
+      }
+    },
     "/v1/map/regions": {
       "get": {
         "description": "The signed catalogue of regions this box can add, or why it has none (state not_configured).",
@@ -66969,8 +69867,28 @@
     },
     "/v1/mesh/settings": {
       "put": {
-        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL. It applies at once.\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.\nTurning it off stops minting keys and fails joins still waiting for their mesh check; it does not\nstop the coordinator or disconnect machines and phones that already joined.",
+        "description": "Change the mesh (owner only, audited): on or off, the provider, the control URL.\n\nTurning it off applies at once (200, the settings): it stops minting keys and fails joins still\nwaiting for their mesh check; it does not stop the coordinator or disconnect machines and phones\nthat already joined. Any change that adds reach (turning it on, a provider, a control URL) files\nthe action mesh.settings.set (202), which an owner approves with step-up like mesh.reach.set; the\nchange applies when it is approved. The same values again change nothing (200).\n\nTurning the mesh on with no provider chosen is refused with the next step. A provider that is\nchosen but not installed on this box is stored, and GET /v1/mesh says how to install it.",
         "operationId": "mesh.settings_update",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -66989,6 +69907,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "mesh.settings.set filed; an owner approves it"
           },
           "401": {
             "content": {
@@ -71732,7 +74660,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OnboardingSettingsView"
+                  "$ref": "#/components/schemas/OnboardingSettingsSaved"
                 }
               }
             },
@@ -74088,6 +77016,7 @@
                     "app.install": "#/components/schemas/PlacedPlanRequest",
                     "app.remove": "#/components/schemas/PlainPlanRequest",
                     "app.restart": "#/components/schemas/PlainPlanRequest",
+                    "app.rollback": "#/components/schemas/RollbackPlanRequest",
                     "app.start": "#/components/schemas/PlainPlanRequest",
                     "app.stop": "#/components/schemas/PlainPlanRequest",
                     "app.update": "#/components/schemas/PlacedPlanRequest"
@@ -74106,6 +77035,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteDataPlanRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RollbackPlanRequest"
                   }
                 ],
                 "title": "Body"

@@ -22,6 +22,7 @@ import { AppMachineFit } from './AppMachineFit';
 import { useGateway } from '../lib/gateway';
 import { AppRisk } from './AppRisk';
 import { AppNodeBackup } from './AppNodeBackup';
+import { AppLogin } from './OwnerPanels';
 
 const TONE: Record<AppDot, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', neutral: 'neutral', unknown: 'neutral' };
 const day = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? iso.slice(0, 10) : 'Not reported');
@@ -156,6 +157,8 @@ function BackupsTab({ appId, sdk, pro }: { appId: string; sdk?: OneMind; pro: bo
 }
 
 function AccessTab({ appId, sdk, view }: { appId: string; sdk?: OneMind; view?: AppView }) {
+  const { api } = useSignedIn();
+  const { role } = useShell();
   const access = usePoll(async () => { if (!sdk) throw new Error('no hub'); return readSharing(sdk, appId); }, 0);
   if (!sdk) return <Gone what="Sharing" />;
   return <Load res={access} what="Loading sharing">{(a) => {
@@ -167,6 +170,7 @@ function AccessTab({ appId, sdk, view }: { appId: string; sdk?: OneMind; view?: 
       <div><dt>Sign-in</dt><dd>{a.auth === 'app' ? 'The app’s own sign-in' : a.auth === 'onemind' ? 'OneMind sign-in' : 'Not reported'}</dd></div>
       {mine !== null && <div><dt>You</dt><dd>{mine ? 'You can open it' : 'You cannot open it'}</dd></div>}
     </dl>
+    {role === 'owner' && api.appCredentials && <AppLogin api={api} appId={appId} />}
     <p className="om-hint">Only an owner changes sharing, under <Link to="/settings/permissions">Settings &gt; Permissions &gt; By app</Link>; adding people asks for a passkey.</p>
     </>;
   }}</Load>;

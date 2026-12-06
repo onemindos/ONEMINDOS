@@ -30,6 +30,8 @@ type recGW struct {
 	// used by a different request.
 	replayState string
 	conflict    bool
+	// wave is the hub's staged_rollout in GET /v1/os/updates (nil: open to every box).
+	wave map[string]any
 }
 
 type rec struct {
@@ -161,7 +163,7 @@ func (g *recGW) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, 200, map[string]any{"install": install,
 			"nodes": []any{
-				map[string]any{"node_id": "hub1", "available_version": "0.2.0", "current_version": "0.1.0", "reported": true},
+				map[string]any{"node_id": "hub1", "available_version": "0.2.0", "current_version": "0.1.0", "reported": true, "staged_rollout": g.wave},
 				map[string]any{"node_id": "idle", "available_version": nil, "current_version": "0.1.0", "reported": true},
 			}})
 	case p == "/v1/actions" && r.Method == http.MethodPost:
@@ -512,5 +514,14 @@ func TestBackupRestoreNewFolder(t *testing.T) {
 	q := g.requests("POST", "/v1/restores")
 	if len(q) != 1 || q[0].body["target"] != "new_folder" {
 		t.Fatalf("sent %+v", q)
+	}
+}
+
+// design 25c: `onemind recovery kit console` works only on the box (it needs the console key file).
+func TestRecoveryKitConsoleNeedsTheBox(t *testing.T) {
+	isolate(t)
+	r := run(t, "", false, "recovery", "kit", "console", "--key-file", t.TempDir()+"/none")
+	if r.code != ExitError || !strings.Contains(r.errOut, "only on the box") {
+		t.Fatalf("%+v", r)
 	}
 }

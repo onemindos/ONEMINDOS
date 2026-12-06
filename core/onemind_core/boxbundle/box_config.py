@@ -63,8 +63,11 @@ def normalize_off_hours_days(updates: object) -> None:
                 entry["days"] = list(WEEKDAYS)
 
 
-def collect(db: Database) -> tuple[dict, list[dict]]:
-    """The box-config layer as data, plus the extra `excluded` lines it produced. Read-only."""
+def collect(db: Database, *, validate: bool = True) -> tuple[dict, list[dict]]:
+    """The box-config layer as data, plus the extra `excluded` lines it produced. Read-only.
+
+    `validate=False` skips the whole-layer schema check. Only callers that check what they use themselves pass it:
+    the cleartext settings export (which validates its own projection) and the import preview's view of this box."""
     onboarding = OnboardingService(db).read()
     policy = UpdatePolicyRepository(db).get()
     backups = BackupsRepository(db)
@@ -97,7 +100,7 @@ def collect(db: Database) -> tuple[dict, list[dict]]:
         },
     }
     normalize_off_hours_days(doc["updates"])
-    problems = problems_of(validator("boxConfig"), doc, redact_fields=ADDRESS_FIELDS)
+    problems = problems_of(validator("boxConfig"), doc, redact_fields=ADDRESS_FIELDS) if validate else []
     if problems:  # the box holds something the schema does not allow: never write a bundle that cannot be read back
         raise BundleRefused(problems)
     return doc, excluded

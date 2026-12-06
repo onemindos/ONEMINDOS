@@ -2,7 +2,8 @@
 # Grows the onemind-data partition and its ext4 to the end of the disk the image was written to
 # (IMG-02, #149; usr/lib/onemind/data_extend.py says what it will never do). Runs every boot, after /data is
 # mounted, before anything that fills /data. A no-op when there is nothing to grow. Enabled by the wants
-# symlink in multi-user.target.wants.
+# symlink in multi-user.target.wants. Since 2026-12-06 only for a data partition with the generic Linux type: one
+# with OneMind's own type is grown natively, by systemd-repart (onemind-data-repart.service) and systemd-growfs.
 [Unit]
 Description=OneMind: fit the data partition to the disk
 # Early boot, with no default dependencies. Deliberately NOT Before=onemind-firstboot.service: the grow is

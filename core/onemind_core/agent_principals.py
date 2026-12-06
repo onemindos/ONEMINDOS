@@ -83,8 +83,12 @@ class AgentPrincipals:
                 if a.requested_by.get("kind") == "agent" and a.requested_by.get("id") == pid]
 
     def used_24h(self, pid: str) -> int:
+        """Requests this agent filed in the last 24 hours. Only the window is read (an index range on
+        created_at), never the whole ledger (endpoint audit 2026-12-06)."""
         since = self.clock() - WINDOW
-        return sum(1 for a in self._mine(pid) if utc(a.created_at) > since)
+        return sum(1 for a in self.actions.repo.list_since(since)
+                   if a.requested_by.get("kind") == "agent" and a.requested_by.get("id") == pid
+                   and utc(a.created_at) > since)
 
     def check_request(self, p: Principal) -> None:
         """Refuse a fresh request from a cancelled agent or one over its daily budget."""

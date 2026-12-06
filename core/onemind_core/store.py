@@ -8,6 +8,10 @@ How a feature stores data (docs/leap/core/PLUMBING.md §3):
 3. Write a repository class that subclasses `SqlRepository` and takes the `Database`.
 4. To change a table that has shipped: change the model AND add `@SCHEMA.step(n)` (n = 2, 3, ...)
    that brings an existing database from n-1 to n. Steps never edit another feature's tables.
+   Steps are additive only: add tables, columns and indexes and fill them; never DROP or RENAME in
+   the release whose code stops using them (one release later at the earliest, with a written
+   `# additive-exception: <reason>`). Checked by scripts/check-additive-migrations.py
+   (test/unit/test_additive_migrations.py).
 
 `migrate(engine)` runs at gateway start: `create_all` (new tables appear at their current shape),
 then, per feature, either stamps a feature seen for the first time at its head version (its
@@ -26,6 +30,9 @@ run on, keeps the newer database beside it (`newer-*.db`, nothing is deleted) an
 in the audit log. What changed after the upgrade (new records, revocations, settings) is undone
 by that restore; the newer file still holds it. With no usable copy, or on PostgreSQL, the
 gateway refuses to start, as before, and never touches the newer database.
+Since 2026-12-06 an automatic rollback by the health gate also puts the whole data subvolume back
+as it was before the update (internal/datasnap), so this copy is mainly what an owner's go-back
+after a commit relies on.
 """
 
 from __future__ import annotations
@@ -129,6 +136,14 @@ def _core_v3(conn: Connection) -> None:
 
     if "approved_by" not in {c["name"] for c in inspect(conn).get_columns("actions")}:
         conn.execute(text("ALTER TABLE actions ADD COLUMN approved_by VARCHAR(200)"))
+
+
+@CORE_SCHEMA.step(4, "index actions.created_at, so the agent budget reads only its 24-hour window")
+def _core_v4(conn: Connection) -> None:
+    from sqlalchemy import inspect, text
+
+    if not any(ix["column_names"] == ["created_at"] for ix in inspect(conn).get_indexes("actions")):
+        conn.execute(text("CREATE INDEX ix_actions_created_at ON actions (created_at)"))
 
 
 SCHEMA_BACKUP_DIR = "schema-backups"

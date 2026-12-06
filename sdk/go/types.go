@@ -53,6 +53,8 @@ const (
 	ActionAppInstall = "app.install"
 	ActionAppRemove  = "app.remove"
 	ActionAppUpdate  = "app.update"
+	// ActionAppRollback returns one app to its previous kept release (and, when asked, its pre-update data).
+	ActionAppRollback = "app.rollback"
 	// Built-in apps are switched off and on, never removed (appstore/system.py).
 	ActionAppDisable = "app.disable"
 	ActionAppEnable  = "app.enable"

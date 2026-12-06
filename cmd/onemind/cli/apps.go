@@ -100,7 +100,7 @@ func appsCommands(a *App) []*cobra.Command {
 	install := requestCommand(a, onemind.ActionAppInstall, "install APP_ID", "Request an install, then approve it (owners)")
 	remove := requestCommand(a, onemind.ActionAppRemove, "remove APP_ID", "Request a removal, then approve it (owners)")
 	update := requestCommand(a, onemind.ActionAppUpdate, "update APP_ID", "Request the update the catalog offers, then approve it (owners); health-gated")
-	apps.AddCommand(list, info, install, remove, update, appBackupCommand(a), appAccessCommand(a))
+	apps.AddCommand(list, info, install, remove, update, appsRollbackCommand(a), appsReleasesCommand(a), appBackupCommand(a), appAccessCommand(a))
 	apps.AddCommand(systemAppsCommands(a)...)
 	apps.AddCommand(builtinRegistryCommand(a), builtinRecordsCommand(a, ""), appsKitsCommand(a))
 	return []*cobra.Command{apps}
@@ -156,7 +156,7 @@ var aiPolicyText = map[string]string{
 // session. Two audit entries: requested by you, approved by you (CLI.md §6.3).
 func requestCommand(a *App, typ, use, short string) *cobra.Command {
 	var noApprove, yes, allowSD bool
-	var acceptLicence, on string
+	var acceptLicence, acceptScan, on string
 	var wait time.Duration
 	cmd := &cobra.Command{
 		Use:   use,
@@ -218,7 +218,7 @@ func requestCommand(a *App, typ, use, short string) *cobra.Command {
 			if !ok {
 				return exitWith(ExitPending, "pending", fmt.Sprintf("left waiting for approval: onemind actions approve %s", act.Id))
 			}
-			if _, err := a.approveOrConfirmLicence(c, act, acceptLicence, yes, nil); err != nil {
+			if _, err := a.approveOrConfirmLicence(c, act, onemind.ApproveConfirmations{AcceptLicence: acceptLicence, AcceptScan: acceptScan}, yes, nil); err != nil {
 				if errors.Is(err, onemind.ErrPermissionDenied) {
 					return exitWith(ExitPermissionDenied, "permission_denied",
 						fmt.Sprintf("requested %s, but this principal may not approve; an owner runs: onemind actions approve %s", act.Id, act.Id))
@@ -232,6 +232,7 @@ func requestCommand(a *App, typ, use, short string) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&acceptLicence, "accept-licence", "", "APP_ID: accept a blocked or unknown licence class for this install (the owner, in person)")
+	cmd.Flags().StringVar(&acceptScan, "accept-scan", "", "APP_ID: install an app whose images ship with this OS with the scan its release shipped, when that scan is older than 7 days (the owner, in person)")
 	cmd.Flags().BoolVar(&noApprove, "no-approve", false, "only file the request (scripts, agents, non-owners)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "approve without asking (v0: owner token approvals; passkey step-up replaces this, §12.3)")
 	cmd.Flags().DurationVar(&wait, "wait", 10*time.Minute, "wait for the outcome (default 10m)")

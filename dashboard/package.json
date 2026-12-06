@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "VITE_MOCK=1 vite",
+    "dev:hub-pin": "node --experimental-strip-types --no-warnings build/dev-hub-pin.ts",
     "build": "tsc --noEmit && vite build && node src/screens/spatial/bundle-check.mjs dist",
     "build:mock": "tsc --noEmit && VITE_MOCK=1 vite build",
     "preview": "vite preview",

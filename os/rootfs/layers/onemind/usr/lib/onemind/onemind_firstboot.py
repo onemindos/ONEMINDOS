@@ -116,6 +116,10 @@ ONEMINDD = "/usr/bin/onemindd"
 HEADSCALE = "/usr/bin/headscale"
 TAILSCALE = "/usr/bin/tailscale"
 LAN_WAIT_S = 60          # how long `mesh` waits for a LAN IPv4 address (a slow DHCPv4 lease)
+# How long first boot waits for a LAN IPv4 address before it makes the box CA. The CA permits only the subnet the
+# box is on when it is made (core/onemind_core/ca.py, founder 2026-12-06), and first boot runs before
+# network-online.target, so without the wait a lease a few seconds late left the CA with no LAN subnet for life.
+CA_LAN_WAIT_S = 60
 JOIN_TIMEOUT = "20m"      # how long `onemind fabric join` waits for the owner's approval
 
 
@@ -147,6 +151,7 @@ class Paths:
         self.join_code = j("data", "onemind", "secrets", "join-code")
         self.fabric_state = j("data", "onemind", "etc", "fabric.json")  # written by `onemind fabric join`
         self.hosts = j("etc", "hosts")                                   # a bind mount from /data on the image
+        self.units = j("usr", "lib", "systemd", "system")                # the image's unit files (clock wait)
         self.state = j("data", "onemind", "firstboot", "state.json")
         self.kiosk_dir = j("data", "onemind", "kiosk")                   # the gateway owns it (onemind-gateway.service)
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
@@ -547,6 +552,18 @@ def only_lan_addr(ip_addr_out: str) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def wait_for_lan(seconds: int, sleep=None) -> str | None:
+    """lan_addr(), asked once a second for up to `seconds` until the box has a LAN IPv4 address. Bounded, never
+    fatal: None when the network stays down (the box is then reached by name)."""
+    nap = time.sleep if sleep is None else sleep
+    for i in range(seconds + 1):
+        lan = lan_addr()
+        if lan or i == seconds:
+            return lan
+        nap(1)
+    return None
+
+
 def known_lan(p: Paths) -> str | None:
     v = (_read(p.lan_file) or "").strip()
     try:
@@ -565,18 +582,23 @@ def box_ca(p: Paths, box: str):
     return BoxCA(Path(p.tls), box)
 
 
-CLOCK_WAIT = "/usr/lib/onemind/clock-wait"
-CLOCK_WAIT_SECONDS = 60
+# The leg's own wait unit, which time-sync.target pulls in (rv7 OS-11, Debian-native audit row 3): Debian's
+# chrony-wait.service (with the debian-services drop-in) or, on the Ubuntu CI hedge, systemd-time-wait-sync.service.
+CLOCK_WAIT_UNITS = ("chrony-wait.service", "systemd-time-wait-sync.service")
+SYSTEMD_UNITS = "/usr/lib/systemd/system"
+CLOCK_WAIT_TIMEOUT = 150   # past the units' own TimeoutStartSec (120 s on Debian, 90 s on Ubuntu)
 
 
-def wait_for_clock(script: str = CLOCK_WAIT, seconds: int = CLOCK_WAIT_SECONDS, runner=subprocess.run) -> None:
-    """Before the box CA is made (rv7 OS-11): give the network clock up to `seconds` to synchronise, because the CA
-    and every certificate it signs carry the clock's date as their start. Never fatal and always bounded: a box
-    without network makes its CA with the clock as it is (and says so in the journal)."""
-    if not os.access(script, os.X_OK):
+def wait_for_clock(units_dir: str = SYSTEMD_UNITS, runner=subprocess.run) -> None:
+    """Before the box CA is made (rv7 OS-11): give the network clock up to a minute to synchronise, because the CA
+    and every certificate it signs carry the clock's date as their start. It re-runs the wait unit (restart, not
+    start: when the setup wizard calls this, the boot's wait may be long over and the cable plugged in since). Never
+    fatal and always bounded: a box without network makes its CA with the clock as it is (the unit's journal says)."""
+    unit = next((u for u in CLOCK_WAIT_UNITS if os.path.exists(os.path.join(units_dir, u))), None)
+    if unit is None:
         return
     try:
-        runner([script, str(seconds)], check=False, timeout=seconds + 20)
+        runner(["systemctl", "restart", unit], check=False, timeout=CLOCK_WAIT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"clock wait skipped: {exc.__class__.__name__}")
 
@@ -1385,14 +1407,19 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
     node_id = hashlib.sha256(secrets.token_bytes(32)).hexdigest()[:12]
     write(os.path.join(p.etc, "node-id"), node_id + "\n", 0o644)
     st = {"schema": SCHEMA, "role": role, "name": cfg["name"], "source": source, "node_id": node_id, "mesh": 1}
+    if cfg.get("secrets_serial") == "yes":
+        st["secrets_serial"] = "yes"       # the owner's opt-in, kept: the box code (presence_serials) follows it later
     owner = None
     if role == "hub":
         box = box_name(socket.gethostname())
-        lan = lan_addr()
+        # Before the CA is made: its LAN constraint is the subnet of this address, fixed for the CA's life.
+        lan = wait_for_lan(CA_LAN_WAIT_S)
         if lan:
             write(p.lan_file, lan + "\n", 0o644)
+        else:
+            log(f"no LAN IPv4 address in {CA_LAN_WAIT_S} s: the box CA permits no LAN subnet; the box is reached by name")
         st["box"] = box
-        wait_for_clock()
+        wait_for_clock(p.units)
         st["ca_sha256"] = make_ca(p, box)
         ensure_rescue_tls(p)                # CORE-UPDATE-9: needs the box CA above
         nats_service_keys(p)
@@ -1524,6 +1551,34 @@ def show_secret(p: Paths, msg: str, serial: bool = False) -> int:
     return n
 
 
+def presence_serials(p: Paths) -> list[str]:
+    """The serial ports among the kernel's system consoles that may show the box confirmation code (D-028: the
+    six-digit code that claims an unclaimed box or confirms an approval, #1724). The same rule as the owner token and
+    the setup code: only with the onemind.secrets-serial credential or the owner's own secrets_serial = yes (kept in
+    state.json), because a serial log is often stored where others read it. The screen's terminals are left out:
+    onemind-screen draws the code there itself."""
+    st = load_state(p) or {}
+    return [d for d in secret_terminals(p, st.get("secrets_serial") == "yes") if SERIAL_TTY.match(os.path.basename(d))]
+
+
+def write_terminals(devices: list[str], msg: str) -> int:
+    """One line to each terminal: never raises, never blocks (O_NONBLOCK), never creates a file, never the journal."""
+    n = 0
+    for dev in devices:
+        try:
+            fd = os.open(dev, os.O_WRONLY | os.O_APPEND | os.O_NOCTTY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            os.write(fd, (msg + "\r\n").encode("utf-8", "replace"))
+            n += 1
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    return n
+
+
 def log(msg: str) -> None:
     print(f"onemind-firstboot: {msg}", flush=True)
 
@@ -1635,6 +1690,9 @@ def ensure_pim_dav_root(p: Paths) -> None:
 
 def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(p.map_packs, mode=0o755, exist_ok=True)
+    # The parent too, on every boot: makedirs makes it under this unit's UMask=0077 (root 0700), and then the gateway
+    # cannot reach maps/packs at all (GET /v1/map/packs answered 500 on the alpha lab box). It holds only the packs.
+    os.chmod(os.path.dirname(p.map_packs), 0o755)
     os.chmod(p.map_packs, 0o755)
     if ids:
         os.chown(p.map_packs, *ids)
@@ -1646,6 +1704,15 @@ def ensure_map_storage(p: Paths, ids: tuple[int, int] | None) -> None:
         missing = [line for line in map_gateway_env(p).splitlines() if line.partition("=")[0] not in keys]
         if missing:
             write(path, env.rstrip("\n") + "\n" + "\n".join(missing) + "\n")
+
+
+def ensure_flags_readable(p: Paths) -> None:
+    """On every hub boot: let the gateway open the trial flag (ONEMIND_TRIAL_FILE) by name. The folder is made under
+    this unit's UMask=0077 (root 0700), and then GET /v1/os/about failed on the alpha lab box. 0711: it may enter,
+    not list; every file in it is 0644 or the gateway's to read anyway (state.json, trial.json, the markers)."""
+    folder = os.path.dirname(p.trial_flag)
+    if os.path.isdir(folder):
+        os.chmod(folder, 0o711)
 
 
 # What k3s writes under its --data-dir. /data/k3s itself and /data/k3s/storage are made on every box by
@@ -1689,6 +1756,7 @@ def start_units(p: Paths, st: dict) -> None:
         ensure_files_history(p, ids)
         ensure_builtin_app_storage(p, ids)
         ensure_map_storage(p, ids)
+        ensure_flags_readable(p)           # the gateway reads the trial flag (GET /v1/os/about)
         ensure_rescue_tls(p)               # boxes configured before CORE-UPDATE-9 get their pair now
         # uid of "onemind" is fixed in the image (961), but re-own after an update anyway.
         chown_tree(p.gateway, ids)

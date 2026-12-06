@@ -99,6 +99,19 @@
       "images": ["docker.io/library/golang"]
     },
     {
+      "id": "geonames-cities1000",
+      "upstream": "https://www.geonames.org/",
+      "spdx": "CC-BY-4.0",
+      "licence_url": "https://download.geonames.org/export/dump/readme.txt",
+      "pinned": {"source": "os/rootfs/fetch-basemap.sh", "selector": "CITIES_SHA=b147460ad1e6d31e2f887fa4472fce5c9fc933c22319b9627b2d7834a0b1ebfc"},
+      "note": "Data, not code: towns and cities of 1,000 people or more (2026-11-01 copy kept by the Internet Archive), built into a read-only SQLite index at image build. The setup and the Map credit GeoNames next to the results.",
+      "runs_as": "debian-package",
+      "modified": true,
+      "used_by": ["map", "onboarding"],
+      "adapter": "Offline place lookup, GET /v1/map/places (core geo/places.py)",
+      "swap_plan": "Any gazetteer with name, region, country, position and population can be loaded by os/rootfs/build-gazetteer.py into the same schema; a regional address pack would add street-level lookups behind the same route."
+    },
+    {
       "id": "go-pmtiles",
       "upstream": "https://github.com/protomaps/go-pmtiles",
       "spdx": "BSD-3-Clause",
@@ -256,6 +269,19 @@
       "adapter": "Gateway PostgreSQL stores and migrations",
       "swap_plan": "Export data through pg_dump and keep storage adapters and schema migrations separate from app APIs.",
       "images": ["docker.io/library/postgres"]
+    },
+    {
+      "id": "protomaps-basemap-world",
+      "upstream": "https://github.com/protomaps/basemaps",
+      "spdx": "ODbL-1.0",
+      "licence_url": "https://www.openstreetmap.org/copyright",
+      "pinned": {"source": "os/rootfs/fetch-basemap.sh", "selector": "WORLD_SHA=de38ee3e52e2c7785cc191e8b9e24a0833ac7b6ca9e3ae193f231345636162ee"},
+      "note": "Data, not code: zoom 0-6 of the Protomaps basemap build 20260811 (OpenStreetMap, ODbL; Natural Earth, public domain), cut with go-pmtiles at image build and checked by sha256. The built-in world-overview pack; the map shows the OpenStreetMap credit.",
+      "runs_as": "debian-package",
+      "modified": false,
+      "used_by": ["map", "onboarding"],
+      "adapter": "Built-in map pack, GET /v1/map/packs and /v1/map/packs/world-overview/archive",
+      "swap_plan": "Any PMTiles vector archive in the Protomaps or OpenMapTiles schema can replace it; owner packs on /data already win over it."
     },
     {
       "id": "radicale",

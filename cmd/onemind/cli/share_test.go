@@ -65,6 +65,10 @@ func TestShareSendHandsOverAReference(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.out, "photos") || !strings.Contains(r.out, "onemind://photos/file/x") {
 		t.Fatalf("send %+v", r)
 	}
+	// No app picks a share up by itself yet: the CLI says so instead of implying the file arrived.
+	if !strings.Contains(r.out, "not yet") {
+		t.Fatalf("send must say the app has not picked it up: %+v", r)
+	}
 	got := (*calls)[0]
 	if !strings.Contains(got, `"object":{"ref":"home:alex:/notes.txt","type":"file"}`) || !strings.Contains(got, `"verb":"add"`) || !strings.Contains(got, "idem=cli-share-") {
 		t.Fatalf("body %q", got)

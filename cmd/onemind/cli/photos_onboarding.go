@@ -201,7 +201,7 @@ func onboardingCommands(a *App) []*cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.printDone(v, "Saved the first-run choices for %s.", name)
+			return a.printDone(v, "Saved the first-run choices for %s. %s", name, zoneOutcome(obj(v)["time_zone_request"]))
 		},
 	}
 	save.Flags().StringVar(&name, "name", "", "the box's name: lower-case letters, digits and dashes")
@@ -214,3 +214,21 @@ func onboardingCommands(a *App) []*cobra.Command {
 }
 
 func init() { groups = append(groups, photosCommands, onboardingCommands) }
+
+// zoneOutcome says what saving did to the box clock. Saving the zone never changes it by itself: the gateway
+// files the owner-approved system.set_timezone action, or says the box already uses the zone or why it could not ask.
+func zoneOutcome(v any) string {
+	r := obj(v)
+	switch state := str(r["state"]); state {
+	case "":
+		return ""
+	case "in_use":
+		return "The box already runs in this time zone."
+	case "not_filed":
+		return "The box clock keeps its old time zone: " + sanitize(str(r["message"])) + "."
+	case "awaiting_approval":
+		return "The time zone change waits in Approvals (" + sanitize(str(r["action_id"])) + "); the clock changes once the owner approves it."
+	default:
+		return "Time zone change " + sanitize(str(r["action_id"])) + ": " + sanitize(state) + "."
+	}
+}

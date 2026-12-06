@@ -194,6 +194,11 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("map_packs_list", "Offline map packs", "Installed map packs, free disk bytes, and an optional signed region preview. "
           "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read",
           {"region": {"type": "string", "maxLength": 64, "description": "Region ID to preview"}}),
+    _area("map_places_search", "Find a place offline", "Find a town or city by name on this box (offline GeoNames index): "
+          "name, state or province, country and a city-centre position. No street addresses. Same data as GET /v1/map/places.",
+          "GET /v1/map/places", "nodes:read",
+          {"q": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Place name, e.g. 'Springfield, IL'"},
+           "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, required=["q"]),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),
     _area("work_task_get", "Work task", "Read one visible Work task.",
           "GET /v1/work/projects/{project_id}/tasks/{task_id}", "work:read",
@@ -242,6 +247,11 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
           "GET /v1/mesh", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
+    _area("get_app_releases", "App releases", "An installed app's kept releases (version, images, whether its data from "
+          "before the next update was kept) and which release app.rollback would return to. To roll back, file "
+          "request_action type app.rollback; the owner approves it. Same data as GET /v1/apps/{app_id}/releases.",
+          "GET /v1/apps/{app_id}/releases", "apps:read", {"app_id": {"type": "string", "minLength": 1, "maxLength": 59}},
+          ["app_id"]),
     _area("read_app_logs", "App logs", f"The last lines of an installed app's log for troubleshooting, at most "
           f"{LOG_LINES_MAX}; asking for more returns {LOG_LINES_MAX} with truncated true. Same lines as "
           "GET /v1/apps/{app_id}/logs, redacted.", "GET /v1/apps/{app_id}/logs", "logs:read",

@@ -33,6 +33,9 @@ TYPES: dict[str, TypeInfo] = {
     "app.update": TypeInfo("write", True),
     "app.rollback": TypeInfo("write", True),
     "app.restart": TypeInfo("write", True),
+    # Starting an installed app (lifecycle.py, write). Listed so a standing approval can cover it: the built-in AI's
+    # rule in Settings > AI (#34). Automations do not file it (not in §12.5's Au column).
+    "app.start": TypeInfo("write", False),
     "app.configure": TypeInfo("write", False),
     "app.reconcile": TypeInfo("write", True),
     "app.move": TypeInfo("sensitive", False),
@@ -114,6 +117,8 @@ def risk_of(action_type: str, params: dict | None = None) -> str:
         return "destructive"
     if action_type == "app.configure" and params.get("sealed"):
         return "sensitive"
+    if action_type == "app.rollback" and params.get("restore_data"):
+        return "sensitive"  # puts earlier data back in place (the current data is kept as a snapshot)
     return base
 
 

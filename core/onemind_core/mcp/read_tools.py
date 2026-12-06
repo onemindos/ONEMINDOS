@@ -163,6 +163,15 @@ class AreaReads:
         region = _opt(a, "region", 64, re.compile(PACK_ID_PATTERN))
         return self.svc("map_packs").list(region).model_dump(mode="json", exclude_unset=True)
 
+    def map_places_search(self, p: Principal, a: dict):
+        q = a.get("q")
+        if not isinstance(q, str) or not q.strip() or len(q) > 256:
+            raise ApiError(422, "validation_error", "q must be 1 to 256 characters")
+        limit = a.get("limit", 5)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 20:
+            raise ApiError(422, "validation_error", "limit must be an integer from 1 to 20")
+        return self.svc("map_places").search(q, limit).model_dump(mode="json")
+
     def get_calls_status(self, p: Principal, a: dict):
         return {"configured": self.svc("calls").configured()}
 
@@ -331,6 +340,7 @@ SHAPES: dict[str, Shape] = {
     "calculate": Shape(),
     "native_library_status": Shape(),
     "map_packs_list": Shape(("packs.*.region", "available_region.region")),
+    "map_places_search": Shape(("places.*.name", "places.*.admin1", "places.*.label")),
     "work_tasks_list": Shape(("tasks.*.title", "tasks.*.body", "tasks.*.labels.*")),
     "work_task_get": Shape(("title", "body", "labels.*")),
     "get_backup_status": Shape(("last_run.error", "last_run.message")),

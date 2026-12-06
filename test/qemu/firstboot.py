@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
+import argparse, base64, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -23,6 +23,9 @@ _spec.loader.exec_module(netcheck)       # NW1-NW4, CRITERIA-NETWORK.md
 _spec = importlib.util.spec_from_file_location("netset", os.path.join(HERE, "netset.py"))
 netset = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(netset)         # NS1-NS3, CRITERIA-NETWORK-SET.md
+_spec = importlib.util.spec_from_file_location("recoveryconsole", os.path.join(HERE, "recoveryconsole.py"))
+recoveryconsole = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -582,6 +585,519 @@ def f37(vm):
     denied = (re.findall(r"^DENIED=(\d+)\s*$", out, re.M) or ["?"])[-1]
     record("F37", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" denied_lines={denied} (information)")
 
+# F41 (section 38, alpha live bug): the gateway's own kubectl runs under the gateway's profile, and the kernel refused
+# the gateway nothing this boot. The alpha lab box refused it 433 times, so no app could ever install.
+# Standard input is /dev/null and standard output a pipe: with --pipe the unit inherits the caller's descriptors, and
+# the harness shell's stdin is the serial console (/dev/ttyS0). The profile rightly does not allow that terminal, so
+# inheriting it would itself be logged as a onemind-gateway denial (file_inherit) and fail (b) for the check's sake.
+F41_RUN = ("systemd-run --wait --pipe --quiet --collect -p User=onemind -p Group=onemind -p AppArmorProfile=onemind-gateway "
+           "-p EnvironmentFile=/data/onemind/etc/gateway.env -p Environment=HOME=/data/onemind/gateway "
+           "/bin/sh -c '[ -n \"$ONEMIND_KUBECTL\" ] || exit 64; exec \"$ONEMIND_KUBECTL\" get --raw /version' </dev/null")
+# Each kind of denial once (pid, time and audit id differ between repeats), at most 12, so the detail names them.
+F41_DENIALS = ("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' | grep 'profile=\"onemind-gateway\"' "
+               "| sed -E 's/^.*apparmor=/apparmor=/; s/ (pid|fsuid|ouid|tid)=[0-9]+//g' | sort | uniq -c | sort -rn | head -12 "
+               "| sed 's/^ */GWDENY /'")
+F41_FIELDS = ("operation", "class", "info", "name", "requested_mask", "denied_mask", "capname", "comm", "peer")
+
+
+def f41_judge(out):
+    """F41's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    try:
+        version = json.loads(g("VERSION") or "null")
+    except ValueError:
+        version = None
+    return {"kubectl_runs_confined": g("KRC") == "0" and isinstance(version, dict) and "k3s" in str(version.get("gitVersion", "")),
+            "no_gateway_denials": g("GWDENIED") == "0"}
+
+
+def f41_denials(out):
+    """The denials F41 saw, one short entry per kind: "<count>x operation=... name=... requested_mask=..."."""
+    seen = []
+    for count, rest in re.findall(r"^GWDENY (\d+) (.*?)\s*$", out, re.M):
+        fields = {k: q or v for k, q, v in re.findall(r'(\w+)=(?:"([^"]*)"|(\S+))', rest)}   # info="Failed name lookup - ..."
+        seen.append(f"{count}x " + " ".join(f"{k}={fields[k]}" for k in F41_FIELDS if fields.get(k)))
+    return seen
+
+
+def f41(vm):
+    """The gateway's kubectl, run with the gateway's identity and profile, reaches k3s; no onemind-gateway denials."""
+    cmd = [f"V=$({F41_RUN} 2>/dev/null); echo KRC=$?; echo \"VERSION=$(printf %s \"$V\" | tr -d '\\n')\"",
+           "echo GWDENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           "| grep -c 'profile=\"onemind-gateway\"')", F41_DENIALS]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f41_judge(out)
+    seen = f41_denials(out)
+    record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + (" denied: " + "; ".join(seen) if seen else ""))
+
+# F43 (section 40, alpha live review E3): the node agent and the host helper are refused nothing this boot. GET /v1/time
+# on the host socket is the call that ran chronyc; onemindd's heartbeat (and so the old login-shell lookup) runs at once.
+F43_PROFILES = ("onemindd", "onemind-host")
+
+
+def f43_judge(out):
+    """F43's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    up = g("UP")
+    return {"host_time_200": g("TIME") == "200",
+            "agent_up_60s": g("ACTIVE") == "active" and up.isdigit() and int(up) >= 60,
+            "no_denials": g("DENIED") == "0"}
+
+
+def f43(vm):
+    """GET /v1/time on the host helper answers, and no onemindd or onemind-host line says apparmor="DENIED"."""
+    profiles = "|".join(f'profile="{p}"' for p in F43_PROFILES)
+    cmd = ["for i in $(seq 1 120); do T=$(systemctl show -p ActiveEnterTimestampMonotonic --value onemindd.service); "
+           "N=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1); [ -n \"$T\" ] && [ \"$T\" -gt 0 ] && "
+           "[ $((N - T / 1000000)) -ge 60 ] && break; sleep 1; done",
+           "echo ACTIVE=$(systemctl is-active onemindd.service)",
+           "T=$(systemctl show -p ActiveEnterTimestampMonotonic --value onemindd.service); "
+           "N=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1); [ -n \"$T\" ] && [ \"$T\" -gt 0 ] && echo UP=$((N - T / 1000000))",
+           f"echo TIME=$({HOSTSOCK} -o /dev/null -w '%{{http_code}}' http://host/v1/time)",
+           "echo DENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           f"| grep -cE '{profiles}')"]
+    _, out = vm.run("; ".join(cmd), 240)
+    c = f43_judge(out)
+    lines = ""
+    if not c["no_denials"]:  # say which access was refused, so a red run names it
+        _, lines = vm.run("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+                          f"| grep -E '{profiles}' | sort | uniq -c | sort -rn | head -5", 60)
+    record("F43", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + (f" denials={lines.strip()[-600:]!r}" if lines else ""))
+
+
+# F42 (section 39): an app installs and is removed end to end. The app runs busybox httpd from k3s's own air-gap
+# archive (the VM has no internet) and is written by the harness as a channel catalog release. "@IMAGE@" becomes the
+# digest name of that image and "@SCANNED_AT@" the time of the test, in the guest.
+F42_APP_ID = "battery-hello"
+F42_MARKER = "onemind-battery-hello"
+F42_RELEASE = "battery-f42"
+F42_FILES = {
+    "onemind.app.yaml": f"""# SPDX-License-Identifier: Apache-2.0
+# The QEMU battery's test app (test/qemu/CRITERIA-FIRSTBOOT.md section 39, F42): busybox httpd, one page.
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: {F42_APP_ID}
+  name: "Battery hello"
+  version: "1.0.0"
+  description: "The QEMU battery's test app: busybox httpd serving one page, from the image k3s ships for air-gapped boxes."
+  category: developer
+  age_rating: 0
+  age_reason: "One fixed page of text written by the test."
+  icon: icon.svg
+  license: "GPL-2.0-only"
+  licenceClass: L2
+  source: https://busybox.net
+  links:
+    docs: "https://busybox.net/downloads/BusyBox.html"
+    github: "https://github.com/mirror/busybox"
+    website: "https://busybox.net"
+    support: "https://bugs.busybox.net"
+  upstream: {{release: "1.0.0", released_at: "2026-12-06T00:00:00Z", archived: false}}
+  tier: community
+spec:
+  archs: [amd64, arm64]
+  requires: {{gpu: false, minMemoryMb: 8}}
+  web: {{port: 8080}}
+  manifests: manifests/
+  updates: {{channel: stable, automerge: none}}
+""",
+    "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#4a7"/></svg>\n',
+    "manifests/kustomization.yaml": f"""apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+- pairs:
+    app.kubernetes.io/name: {F42_APP_ID}
+    app.kubernetes.io/part-of: onemind-apps
+  includeSelectors: false
+resources:
+- deployment.yaml
+- service.yaml
+""",
+    "manifests/deployment.yaml": f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {F42_APP_ID}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {F42_APP_ID}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {F42_APP_ID}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: httpd
+        image: "@IMAGE@"
+        imagePullPolicy: IfNotPresent
+        command: ["/bin/sh", "-c", "mkdir -p /tmp/www && echo {F42_MARKER} > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          periodSeconds: 2
+        resources:
+          requests:
+            cpu: 5m
+            memory: 8Mi
+          limits:
+            cpu: 100m
+            memory: 32Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 8Mi
+""",
+    "manifests/service.yaml": f"""apiVersion: v1
+kind: Service
+metadata:
+  name: {F42_APP_ID}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {F42_APP_ID}
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+    protocol: TCP
+""",
+    "scan.json": json.dumps({"scanned_at": "@SCANNED_AT@", "result": "pass",
+                             "images": [{"ref": "@IMAGE@", "archs": ["amd64", "arm64"],
+                                         "trivy": {"version": "none", "critical_fixable": 0, "critical": 0, "high": 0},
+                                         "clamav": {"signatures": "none", "infected": 0}, "secrets": 0, "cosign": "unsigned"}],
+                             "licence": {"spdx": "GPL-2.0-only", "class": "L2"}, "smoke": "pass"}, indent=2) + "\n",
+}
+
+# The release's index.json, as catalogue-build writes it for an app the gate listed (appstore/channelindex.py refuses a
+# channel app without one: the gateway checks it at request and at approval).
+F42_INDEX = json.dumps({"apps": {F42_APP_ID: {"state": "listed"}}}) + "\n"
+# Every file of the release, by its path inside releases/<F42_RELEASE>/.
+F42_RELEASE_FILES = {**{f"apps/{F42_APP_ID}/{name}": text for name, text in F42_FILES.items()}, "index.json": F42_INDEX}
+
+# Run in the guest as root with the gateway's Python: argv[1] the owner token, argv[2] F42_RELEASE_FILES as JSON.
+F42_PY = r"""
+import datetime, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
+GW = "http://127.0.0.1:8080"
+TOKEN, FILES = sys.argv[1], json.loads(open(sys.argv[2]).read())
+APP, MARKER, RELEASE = sys.argv[3], sys.argv[4], sys.argv[5]
+NS = "app-" + APP
+CAT = "/data/onemind/catalog"
+REPO = "docker.io/rancher/mirrored-library-busybox"
+def out(k, v): print("F42 %s=%s" % (k, v), flush=True)
+def sh(cmd, t=120):
+    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=t)
+    return p.returncode, (p.stdout or "").strip()
+def api(method, path, body=None, host=None, base=GW, raw=False, timeout=60):
+    h = {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN}
+    if host: h["Host"] = host
+    req = urllib.request.Request(base + path, method=method, headers=h, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            b = r.read()
+            return r.status, (b.decode("utf-8", "replace") if raw else json.loads(b or b"null"))
+    except urllib.error.HTTPError as e:
+        b = e.read()
+        try: return e.code, (b.decode("utf-8", "replace") if raw else json.loads(b or b"null"))
+        except Exception: return e.code, None
+    except Exception as e:
+        return 0, str(e)
+def denied():
+    rc, o = sh("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' | grep -c 'profile=\"onemind-gateway\"'")
+    return o if o.isdigit() else "?"
+def settle(aid, t):
+    end = time.time() + t
+    while time.time() < end:
+        c, d = api("GET", "/v1/actions/" + aid)
+        if c == 200 and d.get("state") in ("succeeded", "failed", "outcome_unknown"): return d["state"], d
+        time.sleep(2)
+    return "timeout", None
+def act(kind):
+    # The body f42_action_body describes (the test in core/tests/test_battery_install_app.py sends it to the real routes).
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"type": kind, "params": {"app_id": APP}, "idempotency_key": "f42-" + kind + "-" + str(int(time.time())), "expires_at": exp}
+    c, a = api("POST", "/v1/actions", body)
+    out(kind + "_code", c); out(kind + "_state0", (a or {}).get("state") if isinstance(a, dict) else None)
+    if c not in (200, 201) or not isinstance(a, dict):
+        out(kind + "_detail", json.dumps(a)[:300]); return "not_filed"
+    # The approval runs the action before it answers (the install waits for the pods), so it may take minutes.
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], {"plan_sha256": a.get("plan_sha256")}, timeout=420)
+    out(kind + "_approve", c)
+    if c != 200:
+        out(kind + "_detail", json.dumps(d)[:400]); return "approve_%s" % c
+    state, d = settle(a["id"], 300)
+    if state != "succeeded": out(kind + "_detail", json.dumps((d or {}).get("result"))[:400])
+    return state
+def pods():
+    # One bool per pod in the app's namespace: its Ready condition is True. None when kubectl gave no list.
+    rc, o = sh("k3s kubectl get pods -n %s -o json" % NS)
+    try: items = json.loads(o).get("items", [])
+    except Exception: return None
+    return [any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))
+            for p in items]
+def row():
+    c, rows = api("GET", "/v1/apps")
+    return next((r for r in rows if r.get("id") == APP), None) if c == 200 and isinstance(rows, list) else None
+def wait(cond, t):
+    end = time.time() + t
+    while time.time() < end:
+        if cond(): return True
+        time.sleep(2)
+    return cond()
+
+created = {"catalog": False, "tag": None, "mode": None}
+try:
+    # Preconditions: no channel catalog of the box's own, and the busybox image from k3s's air-gap archive.
+    out("pre_no_channel", not os.path.lexists(CAT + "/current"))
+    rc, o = sh("k3s ctr -n k8s.io images ls")
+    tagged = [l.split() for l in o.splitlines() if l.startswith(REPO + ":")]
+    image = None
+    if tagged and re.match(r"^sha256:[0-9a-f]{64}$", tagged[0][2]):
+        image = REPO + "@" + tagged[0][2]
+        if not any(l.startswith(image + " ") for l in o.splitlines()):
+            rc, _ = sh("k3s ctr -n k8s.io images tag %s %s" % (tagged[0][0], image))
+            if rc == 0: created["tag"] = image
+            else: image = None
+    out("pre_image", image)
+    if not os.path.lexists(CAT + "/current") and image:
+        if not os.path.isdir(CAT):
+            os.makedirs(CAT, mode=0o755); created["catalog"] = True
+        else:
+            created["mode"] = os.stat(CAT).st_mode & 0o7777
+        rel = os.path.join(CAT, "releases", RELEASE)
+        now = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for name, text in FILES.items():
+            p = os.path.join(rel, name)
+            os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
+            with open(p, "w") as f: f.write(text.replace("@IMAGE@", image).replace("@SCANNED_AT@", now))
+        sh("chmod -R a+rX %s/releases" % CAT); os.chmod(CAT, 0o755)
+        os.symlink("releases/" + RELEASE, CAT + "/current")
+        out("listed", wait(lambda: row() is not None, 30))
+        before = denied(); out("gw_denied_before", before)
+        out("install", act("app.install"))
+        out("pods_ready", wait(lambda: bool(pods()) and all(pods()), 180))
+        r = row() or {}; out("status_installed", r.get("status"))
+        c, d = api("GET", "/v1/apps/" + APP)
+        out("health", ((d or {}).get("health") or {}).get("state") if isinstance(d, dict) else c)
+        lan = sh("cat /data/onemind/etc/lan-addr 2>/dev/null")[1] or sh("ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1")[1]
+        out("lan", lan)
+        got = {}
+        def proxied():
+            got["c"], got["b"] = api("GET", "/", host=APP + ".onemind.local", base="http://%s:8080" % lan, raw=True)
+            return got["c"] == 200 and MARKER in (got["b"] or "")
+        out("proxy_ok", bool(lan) and wait(proxied, 60))
+        out("proxy_code", got.get("c")); out("proxy_body", json.dumps((got.get("b") or "")[:120]))
+        out("remove", act("app.remove"))
+        def gone():
+            p = pods()
+            rc, o = sh("k3s kubectl get deployments -n %s -o name" % NS)
+            return p == [] and rc == 0 and o == ""
+        out("gone", wait(gone, 120))
+        r = row() or {}; out("status_after", r.get("status"))
+        out("gw_denied_after", denied())
+finally:
+    # Leave the box as it was: the namespace (app.remove keeps it by design), the channel release, the digest name.
+    sh("k3s kubectl delete namespace %s --ignore-not-found=true --wait=false" % NS)
+    if os.path.islink(CAT + "/current") and os.readlink(CAT + "/current") == "releases/" + RELEASE:
+        os.remove(CAT + "/current")
+    shutil.rmtree(os.path.join(CAT, "releases", RELEASE), ignore_errors=True)
+    if created["catalog"]: shutil.rmtree(CAT, ignore_errors=True)
+    elif created["mode"] is not None: os.chmod(CAT, created["mode"])
+    if created["tag"]: sh("k3s ctr -n k8s.io images rm %s" % created["tag"])
+    out("cleaned", True)
+"""
+
+
+def f42_action_body(kind, app_id, now):
+    """The body F42_PY posts to /v1/actions (the guest script inlines the same rule): a lifecycle action needs an
+    idempotency key and an expiry."""
+    import datetime as dt
+    return {"type": kind, "params": {"app_id": app_id}, "idempotency_key": f"f42-{kind}-{int(now.timestamp())}",
+            "expires_at": (now + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def f42_judge(out):
+    """F42's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(r"^F42 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
+    before, after = g("gw_denied_before"), g("gw_denied_after")
+    return {"precondition": g("pre_no_channel") == "True" and g("pre_image").startswith("docker.io/rancher/mirrored-library-busybox@sha256:"),
+            "listed": g("listed") == "True",
+            "install_requested": g("app.install_code") == "201" and g("app.install_state0") == "awaiting_approval",
+            "install_approved": g("app.install_approve") == "200" and g("install") == "succeeded",
+            "pods_ready": g("pods_ready") == "True",
+            "status_installed": g("status_installed") == "installed",
+            "proxy_answers": g("proxy_ok") == "True",
+            "remove_approved": g("app.remove_code") == "201" and g("app.remove_approve") == "200" and g("remove") == "succeeded",
+            "gone": g("gone") == "True" and g("status_after") == "not_installed",
+            "no_gateway_denials": before.isdigit() and after.isdigit() and before == after}
+
+
+def f42(vm, token):
+    """An owner-approved install of the battery's test app reaches a running pod that answers through the gateway's
+    proxy, and an approved removal takes it away; the gateway is refused nothing meanwhile (section 39)."""
+    send_file(vm, "/run/f42.py", F42_PY)
+    send_file(vm, "/run/f42-files.json", json.dumps(F42_RELEASE_FILES))
+    _, o = vm.run(f"{PY} -I /run/f42.py '{token}' /run/f42-files.json {F42_APP_ID} {F42_MARKER} {F42_RELEASE} 2>&1 | tail -60; "
+                  "rm -f /run/f42.py /run/f42-files.json", 2400)
+    c = f42_judge(o)
+    seen = lambda k: (re.findall(r"^F42 " + re.escape(k) + r"=(.*?)\s*$", o, re.M) or ["-"])[-1][:200]
+    info = " ".join(f"{k}={seen(k)}" for k in ("health", "pre_image", "lan", "proxy_code", "app.install_detail", "app.remove_detail"))
+    record("F42", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info + " (health is information)")
+
+# F47 (section 44, alpha item 9): a starter app installs offline from the images the OS image ships.
+F47_APP = "memos"
+F47_PY = r"""
+import datetime, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
+GW = "http://127.0.0.1:8080"
+TOKEN, APP = sys.argv[1], sys.argv[2]
+NS = "app-" + APP
+DIR = "/usr/lib/onemind/starter-images"
+IMAGES = "/data/k3s/agent/images"
+def out(k, v): print("F47 %s=%s" % (k, v), flush=True)
+def sh(cmd, t=120):
+    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=t)
+    return p.returncode, (p.stdout or "").strip()
+def api(method, path, body=None, timeout=60):
+    h = {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN}
+    req = urllib.request.Request(GW + path, method=method, headers=h, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"null")
+        except Exception: return e.code, None
+    except Exception as e:
+        return 0, str(e)
+def wait(cond, t):
+    end = time.time() + t
+    while time.time() < end:
+        if cond(): return True
+        time.sleep(3)
+    return cond()
+def settle(aid, t):
+    end = time.time() + t
+    while time.time() < end:
+        c, d = api("GET", "/v1/actions/" + aid)
+        if c == 200 and d.get("state") in ("succeeded", "failed", "outcome_unknown"): return d["state"], d
+        time.sleep(2)
+    return "timeout", None
+def act(kind):
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"type": kind, "params": {"app_id": APP}, "idempotency_key": "f47-" + kind + "-" + str(int(time.time())), "expires_at": exp}
+    c, a = api("POST", "/v1/actions", body)
+    out(kind + "_code", c); out(kind + "_state0", (a or {}).get("state") if isinstance(a, dict) else None)
+    if c not in (200, 201) or not isinstance(a, dict):
+        out(kind + "_detail", json.dumps(a)[:300]); return "not_filed"
+    approval = {"plan_sha256": a.get("plan_sha256")}
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], approval, timeout=420)
+    if c == 409 and isinstance(d, dict) and d.get("reason") == "scan_unconfirmed":
+        out(kind + "_scan_confirm", "asked")
+        c, d = api("POST", "/v1/actions/%s/approve" % a["id"], dict(approval, accept_scan=APP), timeout=420)
+    out(kind + "_approve", c)
+    if c != 200:
+        out(kind + "_detail", json.dumps(d)[:400]); return "approve_%s" % c
+    state, d = settle(a["id"], 300)
+    if state != "succeeded": out(kind + "_detail", json.dumps((d or {}).get("result"))[:400])
+    return state
+def pods():
+    rc, o = sh("k3s kubectl get pods -n %s -o json" % NS)
+    try: items = json.loads(o).get("items", [])
+    except Exception: return None
+    return [any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))
+            for p in items]
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""): h.update(b)
+    return h.hexdigest()
+
+try:
+    idx = json.load(open(DIR + "/index.json"))
+except Exception as e:
+    idx = {}; out("index_error", e.__class__.__name__)
+arch = sh("dpkg --print-architecture")[1]
+images = [i for i in idx.get("images") or [] if isinstance(i, dict)]
+out("index_ok", idx.get("version") == 1 and idx.get("arch") == arch and bool(images))
+out("lists_app", any(isinstance(x, dict) and x.get("id") == APP for x in idx.get("apps") or []))
+files_ok = bool(images)
+for i in images:
+    p = os.path.join(DIR, str(i.get("file")))
+    files_ok = files_ok and os.path.isfile(p) and os.path.getsize(p) == i.get("bytes") and sha(p) == i.get("sha256")
+out("files_ok", files_ok)
+api_up = wait(lambda: sh("k3s kubectl get --raw /readyz")[1] == "ok", 300)
+def loaded():
+    links = all(os.path.realpath(os.path.join(IMAGES, "onemind-starter-" + str(i.get("file")))) == os.path.join(DIR, str(i.get("file")))
+                for i in images)
+    names = set(sh("k3s ctr -n k8s.io images ls -q", 60)[1].split())
+    return links and all(i.get("name") in names for i in images)
+out("imported", bool(images) and api_up and wait(loaded, 300))
+c, plan = api("GET", "/v1/apps/%s/plan?type=app.install" % APP)
+p = (plan or {}).get("plan") or {} if isinstance(plan, dict) else {}
+out("plan_code", c)
+out("plan_offline", c == 200 and (p.get("offline") or {}).get("installs_offline") is True
+    and any(isinstance(w, str) and w.startswith("Installs offline") for w in p.get("warnings") or []))
+out("install", act("app.install"))
+out("pods_ready", wait(lambda: bool(pods()) and all(pods()), 180))
+rc, ev = sh("k3s kubectl get events -n %s -o json" % NS)
+try: reasons = [e.get("reason") for e in json.loads(ev).get("items", [])]
+except Exception: reasons = None
+out("events_read", reasons is not None)
+out("pulled_nothing", reasons is not None and "Pulling" not in reasons)
+out("remove", act("app.remove"))
+out("gone", wait(lambda: pods() == [], 120))
+"""
+
+
+def f47_judge(out):
+    """F47's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(r"^F47 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
+    return {"precondition": g("lists_app") == "True",
+            "index_and_files": g("index_ok") == "True" and g("files_ok") == "True",
+            "imported": g("imported") == "True",
+            "plan_offline": g("plan_offline") == "True",
+            "install_requested": g("app.install_code") == "201" and g("app.install_state0") == "awaiting_approval",
+            "install_approved": g("app.install_approve") == "200" and g("install") == "succeeded",
+            "pods_ready": g("pods_ready") == "True",
+            "pulled_nothing": g("events_read") == "True" and g("pulled_nothing") == "True",
+            "remove_approved": g("app.remove_code") == "201" and g("app.remove_approve") == "200" and g("remove") == "succeeded",
+            "gone": g("gone") == "True"}
+
+
+def f47(vm, token):
+    """A starter app (memos) installs from the images in the OS image with nothing pulled, and an approved removal
+    takes it away (section 44)."""
+    send_file(vm, "/run/f47.py", F47_PY)
+    _, o = vm.run(f"{PY} -I /run/f47.py '{token}' {F47_APP} 2>&1 | tail -60; rm -f /run/f47.py", 2400)
+    c = f47_judge(o)
+    seen = lambda k: (re.findall(r"^F47 " + re.escape(k) + r"=(.*?)\s*$", o, re.M) or ["-"])[-1][:200]
+    info = " ".join(f"{k}={seen(k)}" for k in ("index_error", "plan_code", "app.install_scan_confirm",
+                                               "app.install_detail", "app.remove_detail"))
+    record("F47", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info)
+
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
 F40_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -619,6 +1135,38 @@ def f40(vm):
     host = (re.findall(r"^HOST=(.*?)\s*$", out, re.M) or ["?"])[-1]
     record("F40", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" host={host!r}")
 
+# F45 (section 42, Debian-native audit rank 10): the health gate is the unit boot-complete.target requires.
+F45_CYCLE = re.compile(r"ordering cycle", re.I)
+
+
+def f45_judge(out):
+    """F45's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    cycles = [l for l in re.findall(r"^CYCLE=(.*)$", out, re.M)
+              if F45_CYCLE.search(l) and ("boot-complete.target" in l or "onemind-health-gate.service" in l)]
+    return {"required_by": "boot-complete.target" in g("REQBY").split(),
+            "ordered_after_gate": "onemind-health-gate.service" in g("AFTER").split(),
+            "gate_active": g("GATE") == "active",
+            "target_reached": g("START") == "0" and g("TARGET") == "active",
+            "no_cycle": g("JOURNAL") == "ok" and not cycles}
+
+
+def f45(vm):
+    """boot-complete.target requires the gate and is ordered after it; once the gate has decided, it starts."""
+    cmd = ["echo REQBY=$(systemctl show -p RequiredBy --value onemind-health-gate.service)",
+           "echo AFTER=$(systemctl show -p After --value boot-complete.target)",
+           "echo GATE=$(systemctl is-active onemind-health-gate.service)",
+           "timeout 60 systemctl start boot-complete.target; echo START=$?",
+           "echo TARGET=$(systemctl is-active boot-complete.target)",
+           # JOURNAL=ok only when journalctl itself worked, so an unreadable journal is never a pass; written o''k so
+           # the echoed command line cannot match.
+           "j=$(journalctl -b -o cat --no-pager 2>/dev/null) && echo JOURNAL=o''k",
+           # 'cyc[l]e': the echoed command line itself never contains the words it looks for.
+           "printf '%s\\n' \"$j\" | grep -i 'ordering cyc[l]e' | sed 's/^/CYCLE=/' | head -n 20"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f45_judge(out)
+    record("F45", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
 F15_PY = r"""
@@ -640,7 +1188,11 @@ def login(password, shell):
                 try:
                     d = os.read(fd, 4096)
                 except OSError:
-                    return any(m in buf for m in marks)
+                    # login(1) calls vhangup() on its terminal when it starts, so the master reads EIO for a moment.
+                    # Giving up there sent the password before the prompt (echoed, then lost, and login timed out
+                    # after 60 s): F15's intermittent tty2_login or wrong-password failures. Keep waiting instead.
+                    time.sleep(0.2)
+                    continue
                 if not d:
                     return any(m in buf for m in marks)
                 buf += d
@@ -1738,12 +2290,12 @@ def f36(vm, work):
     vm.expect(CONFIGURED, 900)
     vm.shell_ready()
     command = ("s=$SECONDS; until pgrep -u onemind-kiosk -f "
-               "'[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/'; do "
+               "'[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/'; do "
                "[ $((SECONDS - s)) -lt 90 ] || break; sleep 1; done; "
                "echo GREETD=$(systemctl is-active greetd.service); "
                "echo LABWC=$(pgrep -u onemind-kiosk -x labwc | wc -l); "
                "echo CHROMIUM=$(pgrep -u onemind-kiosk -f "
-               "'[/]usr/lib/chromium/chromium.*--app=http://127.0.0.1:8080/' | wc -l); "
+               "'[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | wc -l); "
                "echo CHOICES=$(grep -E '^Name=OneMind (Desktop|Kiosk)$' "
                "/usr/share/wayland-sessions/onemind-{desktop,kiosk}.desktop | wc -l)")
     _, out = vm.run(command, 115)
@@ -1764,12 +2316,54 @@ def f36(vm, work):
     record("F36", ok, f"session={checks} screenshot={screenshot}")
 
 
+# F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
+# scoped to the dashboard's units. Runs right after F36 on the same boot; reads only.
+F44_PROBE = r"""
+ok() { echo "$1=$2"; }
+for b in /usr/bin/thunar /usr/bin/foot /usr/libexec/xdg-desktop-portal-gtk; do [ -x "$b" ] || miss="$miss $b"; done
+ok A "${miss:-ok}"
+c=/etc/xdg/xdg-desktop-portal/labwc-portals.conf
+grep -qx 'org.freedesktop.impl.portal.FileChooser=gtk' $c && grep -qx 'default=none' $c && ok B ok || ok B bad
+grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list && ok C ok || ok C bad
+h=/home/onemind-kiosk
+ok D "$([ -d $h ] && [ ! -L $h ] && stat -c '%U:%a' $h)"
+ok DSRC "$(findmnt -n -o SOURCE --target $h | head -n1 | tr -d ' ')"
+ok DPART "$(readlink -f /dev/disk/by-partlabel/onemind-data 2>/dev/null)"
+p=$(pgrep -u onemind-kiosk -x labwc | head -n1)
+ok E "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -x 'HOME=.*' | head -n1)"
+s=$SECONDS; until [ -f $h/.config/gtk-3.0/bookmarks ] || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
+grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/bookmarks 2>/dev/null && ok F ok || ok F bad
+d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | head -n1)
+grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
+grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
+ok G "$in/$out"
+"""
+
+
+def f44(vm):
+    vm.mark("F44 PC desktop: file manager, terminal, file chooser, lasting home, scoped kiosk lockdown")
+    # One line on the serial console: the probe goes over base64, so no line of it is echoed as a result.
+    script = base64.b64encode(F44_PROBE.strip().encode()).decode()
+    _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
+    got = dict(re.findall(r"^(A|B|C|D|DSRC|DPART|E|F|G)=(.*?)\s*$", out, re.M))
+    src, part = got.get("DSRC", ""), got.get("DPART", "")
+    on_data = bool(src) and (src.startswith("/data") or "/state/home" in src or (bool(part) and src.startswith(part)))
+    checks = {"a": got.get("A") == "ok", "b": got.get("B") == "ok", "c": got.get("C") == "ok",
+              "d": got.get("D") == "onemind-kiosk:700" and on_data, "e": got.get("E") == "HOME=/home/onemind-kiosk",
+              "f": got.get("F") == "ok", "g": got.get("G") == "locked/open"}
+    record("F44", all(checks.values()), f"checks={checks} facts={got}")
+
+
 def desktop_firstboot(vm, args, env):
     try:
         f36(vm, args.work)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
+    try:
+        f44(vm)
+        vm.poweroff()
+    except (TimeoutError, RuntimeError) as exc:
+        record("F44", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -1825,6 +2419,133 @@ else:
 
 
 
+# F58 (CRITERIA-FIRSTBOOT.md section 45): the box's own screen: security keys and the box code while the kiosk is on.
+# A probe run as root in the hub's shell; requests "as the screen account" go through setpriv, as F16 does for its user.
+F58_PROBE = r"""
+import json, os, re, subprocess, time
+GW = "http://127.0.0.1:8080"
+AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
+def fact(k, v):
+    print(f"F58 {k}={json.dumps(v)}", flush=True)
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+def curl(method, path, as_screen):
+    cmd = (AS_SCREEN if as_screen else []) + ["curl", "-s", "-D", "-", "-X", method, "-H", "Content-Type: application/json",
+           *(["--data", "{}"] if method == "POST" else []), GW + path]
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    head, _, body = out.partition("\r\n\r\n")
+    m = re.match(r"HTTP/\S+ (\d+)", head)
+    return (int(m.group(1)) if m else 0), head.lower(), body
+fido = read("/usr/lib/udev/rules.d/60-fido-id.rules") or ""
+pkg = subprocess.run(["dpkg", "-S", "/usr/lib/udev/rules.d/60-fido-id.rules"], capture_output=True, text=True).stdout
+fact("a", {"rules": bool(fido), "pkg_udev": pkg.split(":", 1)[0].strip() == "udev",
+           "imports_fido_id": 'IMPORT{program}="fido_id"' in fido, "token_env": "ID_SECURITY_TOKEN" in fido,
+           "helper": os.access("/usr/lib/udev/fido_id", os.X_OK)})
+uacc = read("/usr/lib/udev/rules.d/70-uaccess.rules") or ""
+rule = any("ID_SECURITY_TOKEN" in l and 'TAG+="uaccess"' in l for l in uacc.splitlines() if not l.lstrip().startswith("#"))
+seat = None
+if os.path.exists("/data/onemind/kiosk/enabled"):
+    seat = False
+    for _ in range(30):
+        out = subprocess.run(["loginctl", "list-sessions", "--no-legend"], capture_output=True, text=True).stdout
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) >= 3 and f[2] == "onemind-kiosk":
+                show = subprocess.run(["loginctl", "show-session", f[0], "-p", "Seat", "-p", "Active"],
+                                      capture_output=True, text=True).stdout.split()
+                if "Seat=seat0" in show and "Active=yes" in show:
+                    seat = True
+        if seat:
+            break
+        time.sleep(2)
+fact("b", {"uaccess_rule": rule, "kiosk_flag": seat is not None, "seat_session_active": seat})
+pol = None
+try:
+    pol = json.loads(read("/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json") or "")
+except ValueError:
+    pass
+url = subprocess.run(["/usr/lib/onemind/gateway/venv/bin/python3", "-I", "-c",
+                      "import sys; sys.path.insert(0, '/usr/lib/onemind'); import onemind_kiosk as k; print(k.KIOSK_URL)"],
+                     capture_output=True, text=True).stdout.strip()
+fact("c", {"allow_localhost": isinstance(pol, dict) and "http://localhost:8080/*" in pol.get("URLAllowlist", []),
+           "kiosk_url": url})
+st, _, body = curl("GET", "/v1/auth/setup/status", False)
+try:
+    state = json.loads(body).get("state")
+except ValueError:
+    state = None
+fact("d", {"status": st, "state": state})
+st_opts, _, body = curl("POST", "/v1/auth/setup/options", False)
+try:
+    reason = json.loads(body).get("reason")
+except ValueError:
+    reason = None
+st_scr, _, _ = curl("GET", "/v1/instance/kiosk/screen", False)
+fact("e", {"root_options": st_opts, "root_reason": reason, "root_screen": st_scr})
+st_opts, _, body = curl("POST", "/v1/auth/setup/options", True)
+try:
+    challenge = bool(json.loads(body).get("challenge_id"))
+except ValueError:
+    challenge = False
+st_scr, head, body = curl("GET", "/v1/instance/kiosk/screen", True)
+try:
+    shown = (json.loads(body).get("box_code") or {}).get("code")
+except ValueError:
+    shown = None
+try:
+    on_file = json.loads(read("/data/onemind/gateway/box-code.json") or "{}").get("code")
+except ValueError:
+    on_file = None
+fact("f", {"screen_options": st_opts, "challenge": challenge, "screen_status": st_scr,
+           "no_store": "cache-control: no-store" in head, "six_digits": bool(shown and re.fullmatch(r"\d{6}", shown)),
+           "matches_file": bool(shown) and shown == on_file})
+st_scr, _, body = curl("GET", "/v1/instance/kiosk/screen", False)
+fact("g", {"root_screen": st_scr, "no_digits": re.search(r"(?<!\d)\d{6}(?!\d)", body) is None})
+print("F58_DONE", flush=True)
+"""
+
+
+def f58_judge(facts):
+    """(checks, precondition_ok) from the probe's F58 facts (a pure function: test/unit tests it)."""
+    a, b, c, d = facts.get("a", {}), facts.get("b", {}), facts.get("c", {}), facts.get("d", {})
+    e, f, g = facts.get("e", {}), facts.get("f", {}), facts.get("g", {})
+    checks = {
+        "a_fido_rules": all(a.get(k) is True for k in ("rules", "pkg_udev", "imports_fido_id", "token_env", "helper")),
+        "b_uaccess": b.get("uaccess_rule") is True and (b.get("seat_session_active") is True or b.get("kiosk_flag") is False),
+        "c_localhost": c.get("allow_localhost") is True and str(c.get("kiosk_url", "")).startswith("http://localhost:8080/"),
+        "e_root_outside": e.get("root_options") == 403 and e.get("root_reason") == "home_network_required"
+                          and e.get("root_screen") == 404,
+        "f_screen_sees_code": f.get("screen_options") == 200 and f.get("challenge") is True and f.get("screen_status") == 200
+                              and f.get("no_store") is True and f.get("six_digits") is True and f.get("matches_file") is True,
+        "g_root_still_404": g.get("root_screen") == 404 and g.get("no_digits") is True,
+    }
+    return checks, d.get("status") == 200 and d.get("state") == "unclaimed"
+
+
+def f58(vm):
+    vm.mark("F58 the box's own screen: security keys and the box code while the kiosk is on")
+    path = "/run/f58-probe.py"
+    try:
+        send_file(vm, path, F58_PROBE.strip() + "\n")
+        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 180)
+        facts = {}
+        for k, v in re.findall(r"^F58 (\w)=(.*?)\s*$", out, re.M):
+            try:
+                facts[k] = json.loads(v)
+            except ValueError:
+                facts[k] = {}
+        checks, pre = f58_judge(facts)
+        detail = f"checks={checks} precondition_unclaimed={pre} facts={facts}"
+        record("F58", pre and all(checks.values()) and "F58_DONE" in out,
+               detail if pre else "harness precondition not met (setup is not unclaimed): " + detail)
+    except Exception as exc:  # noqa: BLE001 - a harness failure is a FAIL with its reason, never a crash
+        record("F58", False, str(exc))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=sorted(ARCH))
@@ -1833,7 +2554,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot check (F36)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
@@ -1877,6 +2598,7 @@ def main():
         fil = (re.findall(r"^FILE=(\w+)", out, re.M) or [""])[-1]
         record("F2", body[1] == "200" and body[0] == fil and len(fil) == 64,
                f"code={body[1]} body_sha={body[0][:16]} index_sha={fil[:16]}")
+        f58(vm)   # right after F2, before any check that could create an account (section 45)
 
         vm.mark("FB1 recovery bundle crypto in the installed gateway venv"); fb1(vm)
         vm.mark("F5 PSA admission (H-01)"); f5(vm)
@@ -1889,12 +2611,18 @@ def main():
         vm.mark("F12 the gateway reaches the host helper, and says missing without it (#875)"); f12(vm, token)
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
+        vm.mark("F41 the gateway's kubectl runs under its own AppArmor profile (alpha)"); f41(vm)
+        vm.mark("F43 the node agent and the host helper are refused nothing (alpha E3)"); f43(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
+        vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
+        vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
+        vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)
         vm.mark("F34 the box's own monitor shows the desktop by default (kiosk on)"); f34(vm, a.board)
         vm.mark("F15 the owner shell: key-only SSH, tty2 login, no baked password"); f15(vm)
+        vm.mark("RC1 the owner recovery menu on tty3, the admin login on tty2 (design 25c)"); recoveryconsole.rc1(vm, record)
         vm.mark("F16 audio and Bluetooth on the screen boards (Step 3)"); btmark = f16(vm, a.board)
         vm.mark("F14 onemind completion and man pages (#882)"); f14(vm)
         # round-2 integration: the checks of the skipped OS PRs, in ID order (F20 reboots the box, so it is last)

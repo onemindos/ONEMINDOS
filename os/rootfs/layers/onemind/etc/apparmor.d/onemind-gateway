@@ -3,10 +3,14 @@
 # Attached by name only: the unit sets AppArmorProfile=onemind-gateway, so no other Python on the box is confined by it.
 # Derived from the unit (ReadWritePaths, sockets, capability), gateway.env (onemind_firstboot.gateway_env) and the
 # programs core/onemind_core runs. Children run under this same profile (ix); nothing leaves it (no ux, Px or Cx).
+# attach_disconnected (naming only, no extra access): the unit has PrivateDevices=yes, so systemd opens its stdin
+# (/dev/null) on the host's /dev before the gateway enters its own mount namespace, where that /dev is not mounted.
+# The kernel then names the file "dev/null" (a disconnected path) and no rule can match it: train alpha-4 saw python3
+# refused getattr on it 6 times (info="Failed name lookup - disconnected path"). Attached, it is /dev/null again.
 abi <abi/4.0>,
 include <tunables/global>
 
-profile onemind-gateway {
+profile onemind-gateway flags=(attach_disconnected) {
   include <abstractions/base>
   include <abstractions/nameservice>
   include <abstractions/ssl_certs>
@@ -24,6 +28,7 @@ profile onemind-gateway {
 
   # The read-only slot: Python, the venv, the dashboard, apps, schemas.
   /usr/** mr,
+  /dev/null rw,
   /etc/** r,
   deny /etc/{shadow,gshadow}* r,
   deny /etc/ssh/ssh_host_*_key r,
@@ -33,8 +38,10 @@ profile onemind-gateway {
   /var/lib/dbus/machine-id r,
   /var/lib/clamav/{,**} r,
 
-  # Programs it runs (core/onemind_core): kubectl (the k3s wrapper, which k3s extracts under HOME), git for app
-  # sources, ClamAV for downloads, avahi-publish for the .local names, uname for Python's platform module.
+  # Programs it runs (core/onemind_core): kubectl (the k3s wrapper), git for app sources, ClamAV for downloads,
+  # avahi-publish for the .local names, uname for Python's platform module. `k3s kubectl` re-executes the k3s binary
+  # it extracted: under HOME, or under k3s's root data folder once that holds the same release (onemindd's root
+  # `k3s kubectl` puts it there). Only k3s itself (kubectl is its symlink) runs from there, never containerd or runc.
   /usr/lib/onemind/gateway/venv/bin/python3* ix,
   /usr/bin/python3* ix,
   /usr/bin/{,da}sh ix,
@@ -42,6 +49,12 @@ profile onemind-gateway {
   /usr/lib/onemind/bin/kubectl ix,
   /usr/local/bin/k3s ix,
   /data/onemind/gateway/.rancher/k3s/data/*/bin/* ix,
+  /var/lib/rancher/k3s/data/{,**} r,
+  /var/lib/rancher/k3s/data/*/bin/{k3s,kubectl} ix,
+  # `k3s kubectl` tried to run the host's iptables (/usr/sbin/iptables, an alternatives link to xtables-*-multi) and
+  # works without it (train alpha-4: 3 refused execs, comm=kubectl, kubectl still answered). The gateway never runs
+  # iptables: a quiet deny (deny rules are not logged unless they say audit) keeps it out and the kernel log clean.
+  deny /usr/sbin/xtables-{nft,legacy}-multi x,
   /usr/bin/git ix,
   /usr/lib/git-core/* ix,
   /usr/bin/{clamdscan,clamscan} ix,
@@ -72,7 +85,7 @@ profile onemind-gateway {
   /run/onemind/ r,
   /run/onemind/*.json r,
   /run/onemind/data-recovery-key rw,
-  /run/onemind/{host,storage}.sock rw,
+  /run/onemind/{host,storage,media}.sock rw,
   /run/onemind-dav/radicale.sock rw,
   /run/cups/cups.sock rw,
   /run/clamav/clamd.ctl rw,

@@ -14,10 +14,10 @@ from conftest import ADULT, AGENT, OWNER, action_body
 from onemind_core.mcp import PROTOCOL_VERSION
 
 # The area read tools (#632) a token with no `scopes:` holds; read_app_logs and stat_file need a scope by name.
-V0_AREA_TOOLS = ["map_packs_list", "get_backup_status", "get_app_backup", "list_backup_runs", "list_backup_snapshots", "get_box_status", "run_selftest",
+V0_AREA_TOOLS = ["map_packs_list", "map_places_search", "get_backup_status", "get_app_backup", "list_backup_runs", "list_backup_snapshots", "get_box_status", "run_selftest",
                  "get_os_updates",
                  "get_os_update_history", "list_machines", "get_machine", "get_storage", "list_alerts", "get_alert",
-                 "get_fabric_snapshot", "get_mesh", "get_update_settings"]
+                 "get_fabric_snapshot", "get_mesh", "get_update_settings", "get_app_releases"]
 # The built-in apps' read tools, each declared by that app's manifest `mcp_tools` (studio, calls, nearby, calculator,
 # library/news/media) and placed by read_tools.py before the area tools.
 BUILTIN_APP_TOOLS = ["list_studio_templates", "market_catalogue", "market_updates", "get_calls_status", "get_nearby_status", "calculate", "native_library_status"]

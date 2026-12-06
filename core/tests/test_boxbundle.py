@@ -363,7 +363,7 @@ def test_real_schema_cleartext_annotations_and_secret_sentinels(make_box, monkey
     doc, _ = box_config.collect(db)
     seeded = plant(doc, rules["$defs"]["boxConfig"])
     assert {id(rule) for rule in injected} == {id(rule) for rule in annotated}
-    monkeypatch.setattr(config_export, "collect", lambda _: (seeded, []))
+    monkeypatch.setattr(config_export, "collect", lambda _, **__: (seeded, []))
     assert sentinel in json.dumps(seeded)
     assert sentinel not in config_export.export_settings(db)
 

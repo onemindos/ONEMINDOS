@@ -11,6 +11,7 @@ import { TaskTools } from './work/Manage';
 
 type Task = operations['work.task_get']['responses'][200]['content']['application/json'];
 type QuickAdd = operations['work.quick_add']['requestBody']['content']['application/json'];
+type Parsed = operations['work.parse']['responses'][200]['content']['application/json'];
 
 const VIEWS = [
   { id: 'today', label: 'Today', empty: 'Nothing due today.' },
@@ -76,12 +77,28 @@ function RepeatZone({ client, task, onSaved }: { client: OneMind; task: Task; on
   );
 }
 
+function ReadAs({ reading }: { reading: { parsed?: Parsed; failed?: boolean } }) {
+  const p = reading.parsed;
+  if (reading.failed || !p) return <p role="status">The box could not read that line. You can still try Add.</p>;
+  return (
+    <p role="status" aria-label="How the line reads">
+      Will be saved as "{p.title}"
+      {p.project && <> in {p.project_found ? p.project : `${p.project} (no project has that name, so it will not be added there)`}</>}
+      {p.due_at && <> · due {p.due_all_day ? new Date(p.due_at).toLocaleDateString([], { dateStyle: 'medium' }) : when(p.due_at)}</>}
+      {p.repeat && <> · repeats every {p.repeat.interval && p.repeat.interval > 1 ? `${p.repeat.interval} ` : ''}{p.repeat.every}</>}
+      {p.priority != null && p.priority < 4 && <> · p{p.priority}</>}
+      {p.labels.length > 0 && <> · {p.labels.map((l) => `@${l}`).join(' ')}</>}
+    </p>
+  );
+}
+
 function WorkList({ client }: { client: OneMind }) {
   const [view, setView] = useState<View>('today');
   const [text, setText] = useState('');
   const [key, setKey] = useState<string | undefined>();
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState('');
+  const [reading, setReading] = useState<{ text: string; parsed?: Parsed; failed?: boolean }>();
   const tasks = usePoll(async () => {
     try {
       const rows = await client.call<Task[]>({ method: 'GET', path: `/v1/work/tasks?view=${view}&tz=${encodeURIComponent(zoneName)}` });
@@ -116,6 +133,18 @@ function WorkList({ client }: { client: OneMind }) {
     }
   }
 
+  /** Ask the box how it would read the line, without saving anything. */
+  async function check() {
+    const line = text.trim();
+    if (!line) return;
+    try {
+      const body: QuickAdd = { text: line, tz: zoneName };
+      setReading({ text: line, parsed: await client.call<Parsed>({ method: 'POST', path: '/v1/work/parse', body }) });
+    } catch {
+      setReading({ text: line, failed: true });
+    }
+  }
+
   async function finish(task: Task) {
     setProblem('');
     try {
@@ -139,8 +168,10 @@ function WorkList({ client }: { client: OneMind }) {
       <form className="dash-actions" onSubmit={(event) => void add(event)}>
         <label>Quick add <input value={text} maxLength={400} required disabled={saving} placeholder="Pay rent tomorrow at 5pm #Home @bills p1"
           onChange={(event) => { setText(event.target.value); setKey(undefined); }} /></label>
+        <Button type="button" disabled={saving || !text.trim()} onClick={() => void check()}>Check how it reads</Button>
         <Button type="submit" disabled={saving || !text.trim()}>Add</Button>
       </form>
+      {reading && reading.text === text.trim() && <ReadAs reading={reading} />}
       <div role="group" aria-label="Task view" className="dash-actions">
         {VIEWS.map((v) => (
           <Button key={v.id} type="button" aria-pressed={v.id === view} onClick={() => setView(v.id)}>{v.label}</Button>

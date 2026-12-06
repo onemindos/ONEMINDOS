@@ -92,7 +92,7 @@ _STORAGE_HELP = f"{_DOCS}/leap/core/STORAGE-ACTIONS.md"
 _SPECS = [
     # ---- approvals and actions (from the action ledger) ----------------------------------
     Spec("approval.requested", "open", "approvals", "info",
-         "Approval needed: {action_type} {app_id}", "Requested by {requested_by}. Expires {expires_at}.",
+         "Needs your approval: {action_label}", "{requested_by_label} asked. Expires {expires_at}.",
          dedupe="approval:{action_id}", link="/approvals/{action_id}",
          learn_more=f"{_DOCS}/learning/09-gateway-approvals-agents-mcp.md"),
     Spec("approval.closed", "resolve", "approvals", resolves=("approval:{action_id}",)),
@@ -100,21 +100,21 @@ _SPECS = [
     # action and never an approve one. `each` rules are pushed; `digest` rules go to the inbox and the
     # daily list; `silent` (read-only rules) is not notified at all.
     Spec("approval.auto", "notify", "approvals", "info",
-         "Approved by your rule: {action_type} {app_id}",
-         "{requested_by} asked; rule {policy_id} approved it ({uses} today). Revoke the rule if this is not what you meant.",
+         "Approved by your rule: {action_label}",
+         "{requested_by_label} asked; rule {policy_id} approved it ({uses} today). Revoke the rule if this is not what you meant.",
          link="/settings/permissions/rules/{policy_id}"),
     Spec("approval.auto.digest", "notify", "approvals", "info",
          "Approved by your rules today: {count}",
          "{count} requests went through on rules you made. Rules in force: {rules} ({forever} with no end date).",
          link="/settings/permissions/auto-approved"),
     Spec("action.succeeded", "notify", "apps", "info",
-         "Done: {action_type} {app_id}", "{message}", audience=OWNERS_AND_REQUESTER,
+         "Done: {action_label}", "{message}", audience=OWNERS_AND_REQUESTER,
          link="/activity/{action_id}", resolves=("approval:{action_id}",)),
     Spec("action.failed", "notify", "apps", "warning",
-         "Failed: {action_type} {app_id}", "{message}", audience=OWNERS_AND_REQUESTER,
+         "Failed: {action_label}", "{message}", audience=OWNERS_AND_REQUESTER,
          link="/activity/{action_id}", resolves=("approval:{action_id}",)),
     Spec("action.outcome_unknown", "open", "apps", "critical",
-         "Outcome unknown: {action_type} {app_id}",
+         "Outcome unknown: {action_label}",
          "OneMind cannot tell whether this change was applied. Check the app before retrying. {message}",
          dedupe="action:{action_id}", link="/activity/{action_id}", auto_resolve=False,
          learn_more=f"{_DOCS}/learning/09-gateway-approvals-agents-mcp.md"),
@@ -202,11 +202,38 @@ _SPECS = [
     Spec("app.owner_override", "notify", "security", "critical", "Owner override for {app_id}",
          "An owner approved the install despite a failed scan. Review the audit entry in Activity.",
          link="/activity"),
+    # Design 25c: owner access recovered with the printed kit at the box's console. Every owner is told.
+    Spec("auth.recovery.kit.unlocked", "notify", "security", "critical", "Owner access recovered at the box",
+         "Someone typed this box's emergency kit key on its own console. If it was not you, change your password, "
+         "remove passkeys you do not recognise and keep the kit somewhere safer.", link="/activity"),
+    Spec("auth.recovery.kit.failed", "notify", "security", "warning", "Wrong emergency kit key at the box",
+         "Someone typed a wrong kit key on the box's own console. After five wrong keys the box waits before the "
+         "next try; nothing is deleted.", link="/activity"),
+    # What the kit session then changed: each step is its own notice, so an owner who did not do it sees exactly what.
+    Spec("auth.recovery.kit.password_set", "notify", "security", "critical", "Owner password changed at the box",
+         "An owner's password was set from the box's console with the emergency kit, and every device signed in with "
+         "it was signed out. If it was not you, recover access with your kit and change it again.", link="/activity"),
+    Spec("auth.recovery.kit.passkey_removed", "notify", "security", "critical", "Passkey removed at the box",
+         "A passkey was removed from the box's console with the emergency kit. It no longer signs in or approves "
+         "anything.", link="/activity"),
+    Spec("auth.recovery.kit.authenticator_cleared", "notify", "security", "critical",
+         "Authenticator code turned off at the box",
+         "An owner's authenticator code was turned off from the box's console with the emergency kit. Set it up "
+         "again after you sign in.", link="/activity"),
+    Spec("auth.recovery.kit.code_issued", "notify", "security", "warning", "Passkey sign-in code made at the box",
+         "A one-time code to add a passkey was made on the box's console with the emergency kit. It works once, "
+         "for 15 minutes.", link="/activity"),
     # ---- apps ----------------------------------------------------------------------------
     Spec("app.unhealthy", "open", "apps", "warning", "{app_id} is not working",
          "{reason}", dedupe="app:{app_id}:health", audience=OWNERS_AND_ADULTS,
          link="/apps/{app_id}", fix=_fix("app.restart", "app_id"), notify_resolve=True),
-    Spec("app.healthy", "resolve", "apps", resolves=("app:{app_id}:health",)),
+    Spec("app.healthy", "resolve", "apps", resolves=("app:{app_id}:health", "app:{app_id}:rollback")),
+    # App rollback (appstore/releases.py): an app updated in the last day has not been healthy for the owner's minutes.
+    # The fix files app.rollback without data: the owner approves it, and chooses on the app page to restore data.
+    Spec("app.rollback_suggested", "open", "apps", "warning", "{app_id} is not healthy since its update",
+         "Not healthy for {minutes} minutes since the update to {from_version}. You can roll it back to "
+         "{to_version}; its data stays as it is unless you choose to restore it.",
+         dedupe="app:{app_id}:rollback", link="/apps/{app_id}", fix=_fix("app.rollback", "app_id")),
     Spec("app.crashlooping", "open", "apps", "warning", "{app_id} keeps restarting",
          "{restarts} restarts in {window_min} minutes. Last exit: {last_exit_reason}.",
          dedupe="app:{app_id}:crashloop", link="/apps/{app_id}", fix=_fix("app.restart", "app_id")),
@@ -408,6 +435,8 @@ def from_audit(record: dict, get_action: Callable[[str], object | None]) -> tupl
         "action_id": action_id,
         "action_type": getattr(a, "type", None),
         "app_id": params.get("app_id"),
+        "action_label": describe_action(getattr(a, "type", None), params, getattr(a, "plan", None)),
+        "requested_by_label": requester_label(getattr(a, "requested_by", None)),
         "requested_by": (getattr(a, "requested_by", {}) or {}).get("id"),
         "requested_by_kind": (getattr(a, "requested_by", {}) or {}).get("kind"),
         "expires_at": data.get("expires_at") or _iso(getattr(a, "expires_at", None)),
@@ -424,6 +453,51 @@ def from_audit(record: dict, get_action: Callable[[str], object | None]) -> tupl
         "action.outcome_unknown": "action.outcome_unknown",
     }.get(event)
     return (mapped, facts) if mapped else None
+
+
+_APP_VERBS = {"app.install": "install", "app.remove": "remove", "app.update": "update", "app.start": "start",
+              "app.stop": "stop", "app.restart": "restart", "app.configure": "change the settings of",
+              "app.delete_data": "delete the data of"}
+_PLAIN = {
+    "system.restart": "restart the box", "system.shutdown": "shut the box down",
+    "system.factory_reset": "erase this box and start over", "os.rollback": "go back to the previous system version",
+    "os.update.install": "install the system update", "instance.rename": "rename the box",
+    "storage.eject": "eject a storage disk", "service.restart": "restart a service",
+    "node.join": "add a machine to this box", "backup.run": "run a backup", "backup.kit.issue": "make a recovery kit",
+    "system.set_keymap": "change the keyboard layout", "mesh.reach.set": "change how the box is reached from away",
+}
+
+
+def _sentence(label: str) -> str:
+    """Start in lower case ("Needs your approval: install Grafana") unless the first word is an acronym."""
+    return label[:1].lower() + label[1:] if label[1:2].islower() else label
+
+
+def describe_action(action_type: str | None, params: dict | None, plan: dict | None = None) -> str:
+    """What an action does, in words for the owner. The plan's own summary wins; never None or an internal id."""
+    summary = plan.get("summary") if isinstance(plan, dict) else None
+    if isinstance(summary, str) and summary.strip():
+        return _sentence(summary.strip()[:200].rstrip(". "))
+    params = params if isinstance(params, dict) else {}
+    kind = action_type or ""
+    if kind in _APP_VERBS:
+        app = params.get("app_id")
+        return f"{_APP_VERBS[kind]} {app}" if isinstance(app, str) and app else f"{_APP_VERBS[kind]} an app"
+    if kind == "system.set_timezone":
+        zone = next((params[k] for k in ("zone", "time_zone", "timezone") if isinstance(params.get(k), str) and params[k]), None)
+        return f"set the box time zone to {zone}" if zone else "set the box time zone"
+    if kind in _PLAIN:
+        return _PLAIN[kind]
+    return " ".join(kind.replace("_", " ").replace(".", " ").split()) or "a change"
+
+
+def requester_label(requested_by: dict | None) -> str:
+    """Who asked, for a notification. A person's account id is internal, so a person is not named."""
+    who = requested_by if isinstance(requested_by, dict) else {}
+    ident = who.get("id")
+    if who.get("kind", "person") == "person" or not isinstance(ident, str) or not ident:
+        return "A household member"
+    return ident
 
 
 def topic_for(spec: Spec, data: dict) -> str:

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-// The setup pane's real map: MapLibre GL over the offline pack this box serves (GET /v1/map/packs, the
-// world overview when one is installed). The place the owner names flies the map there; the box, the first
-// Space and a paired phone are pins on it. With no pack, or a pack that cannot be read, the drawn map
-// passed in as the fallback stays, and the setup says it is a stand-in. Pins are plain DOM markers.
+// The setup pane's real map: MapLibre GL over the offline pack this box serves (GET /v1/map/packs: the
+// owner's world overview, else the built-in zoom 0-6 world the image ships). The place the owner names flies
+// the map there; the box, the first Space and a paired phone are pins on it (the phone at the position it
+// shared, else at the box with a label saying so). A pack that cannot be read reports 'stand-in', and the
+// setup shows an "Add map data" card instead. Pins are plain DOM markers.
 import { useEffect, useRef, useState } from 'react';
 import { Map, Marker } from 'maplibre-gl';
 import { PMTiles, TileType } from 'pmtiles';
@@ -12,11 +13,12 @@ import { nextArchiveKey, packSource, protocol, streetStyle } from './StreetMap';
 import { localStyle } from './mapAssets';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
-export interface PackRef { id: string; region: string; sha256: string }
+export interface PackRef { id: string; region: string; sha256: string; source?: string }
 
-/** The pack to draw: a world overview when one is installed, otherwise the first installed pack. */
+/** The pack to draw: the owner's world overview, else the built-in world, else the first installed pack. */
 export function pickPack<T extends PackRef>(packs: T[] | undefined): T | undefined {
-  return packs?.find((p) => /world|overview/i.test(`${p.id} ${p.region}`)) ?? packs?.[0];
+  const world = (p: T) => /world|overview/i.test(`${p.id} ${p.region}`);
+  return packs?.find((p) => world(p) && p.source !== 'builtin') ?? packs?.find((p) => p.source === 'builtin') ?? packs?.find(world) ?? packs?.[0];
 }
 
 const OFFSETS: Record<string, [number, number]> = { box: [0, 0], space: [0, 0], phone: [26, -22] };
@@ -60,15 +62,25 @@ export default function OverviewMap({ sdk, pack, location, pins, reduced, fallba
     if (reduced) map.jumpTo(view); else map.flyTo({ ...view, duration: 1400, essential: false });
   }, [map, lat, lon, reduced]);
 
-  const wanted = location ? pins.map((p) => p.kind + ':' + p.label).join('|') : '';
+  const wanted = pins.map((p) => `${p.kind}:${p.label}:${p.at ? `${p.at.lat},${p.at.lon}` : ''}`).join('|');
   useEffect(() => {
-    if (!map || lat === undefined || lon === undefined) return;
-    const markers = pins.map((p) => {
+    if (!map) return;
+    const markers = pins.flatMap((p) => {
+      const at: [number, number] | undefined = p.at ? [p.at.lon, p.at.lat] : lat !== undefined && lon !== undefined ? [lon, lat] : undefined;
+      if (!at) return [];
       const el = document.createElement('span');
       el.className = `oms-setup-pin oms-setup-pin-${p.kind}`;
       el.title = p.label;
+      el.dataset.pin = p.kind;
       el.setAttribute('aria-hidden', 'true');
-      return new Marker({ element: el, offset: OFFSETS[p.kind] ?? [0, 0] }).setLngLat([lon, lat]).addTo(map);
+      // The phone says in words where it is drawn: at its shared position, or at the box because it shared none.
+      if (p.kind === 'phone') {
+        const label = document.createElement('span');
+        label.className = 'oms-setup-pin-label';
+        label.textContent = p.label;
+        el.append(label);
+      }
+      return [new Marker({ element: el, offset: p.at ? [0, 0] : OFFSETS[p.kind] ?? [0, 0] }).setLngLat(at).addTo(map)];
     });
     return () => markers.forEach((m) => m.remove());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- pins are summarised by `wanted`

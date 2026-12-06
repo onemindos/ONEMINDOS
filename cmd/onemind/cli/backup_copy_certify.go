@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -50,9 +51,14 @@ func copyCertify(a *App) *cobra.Command {
 				return err
 			}
 			sig := ed25519.Sign(root, append([]byte("onemind.io/sovereign-copy/v1/delegate/"), body...))
-			// The certificate travels to the box. The root private key stays on this machine.
+			bundleCert, err := bundleCertificate(root, export, box)
+			if err != nil {
+				return err
+			}
+			// The certificates travel to the box. The root private key stays on this machine.
 			cert, err := json.Marshal(map[string]any{"root": []byte(rootPub),
-				"certificate": map[string]any{"body": delegation, "signature": sig}})
+				"certificate":        map[string]any{"body": delegation, "signature": sig},
+				"bundle_certificate": bundleCert})
 			if err != nil {
 				return err
 			}
@@ -63,6 +69,28 @@ func copyCertify(a *App) *cobra.Command {
 			return err
 		},
 	}
+}
+
+// bundleCertificate certifies the same export key for downloadable .omb recovery bundles
+// (core/onemind_core/boxbundle/envelope.py certify_export_key). The signed bytes are the
+// canonical JSON of the unsigned fields: sorted keys, no spaces; json.Marshal of a string
+// map gives exactly that for these ASCII values.
+func bundleCertificate(root ed25519.PrivateKey, export ed25519.PublicKey, box string) (map[string]string, error) {
+	kid := sha256.Sum256(export)
+	unsigned := map[string]string{
+		"kid":                hex.EncodeToString(kid[:]),
+		"public_key":         hex.EncodeToString(export),
+		"purpose":            "export",
+		"root":               hex.EncodeToString(root.Public().(ed25519.PublicKey)),
+		"source_instance_id": box,
+	}
+	body, err := json.Marshal(unsigned)
+	if err != nil {
+		return nil, err
+	}
+	sig := ed25519.Sign(root, append([]byte("onemind.io/box-bundle/v1/certificate\x00"), body...))
+	unsigned["signature"] = hex.EncodeToString(sig)
+	return unsigned, nil
 }
 
 func copyPEM(name, kind string) ([]byte, error) {

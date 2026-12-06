@@ -26,6 +26,10 @@ else
   echo "::notice::Android signing secrets are not set: building a debug-signed '-dev-unsigned' APK and no AAB"
 fi
 
+# Never ship the dev variant (scripts/dev-on-phone.sh, app.config.js): ignore the switch and drop an android/ folder
+# that a dev run generated for com.onemindos.mobile.dev, so prebuild makes it again for the real app id.
+unset ONEMIND_APP_VARIANT
+if grep -Eqs "applicationId ['\"]com\.onemindos\.mobile\.dev['\"]" android/app/build.gradle; then rm -rf android; fi
 npx expo prebuild --platform android --no-install
 ( cd android
   if [ "$signed" = 1 ]; then

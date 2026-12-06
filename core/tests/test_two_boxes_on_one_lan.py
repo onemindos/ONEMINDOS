@@ -28,8 +28,10 @@ BOXES = (("onemind-7k2m9q", "192.168.1.20"), ("onemind-3vx8hd", "192.168.1.21"))
 
 @pytest.fixture(autouse=True)
 def no_kernel_route(monkeypatch):
-    """The boxes' LAN addresses come from their settings here, not from this test machine's own routes."""
+    """The boxes' LAN addresses come from their settings here, not from this test machine's own routes or
+    interfaces (each box's subnet is then the /24 around its address)."""
     monkeypatch.setattr(netconf, "route_lan_addr", lambda: None)
+    monkeypatch.setattr(ca_mod, "interface_prefixes", lambda: {})
 
 
 def box_settings(settings, tmp_path, name: str, ip: str):
@@ -115,6 +117,29 @@ def test_an_address_the_certificate_does_not_name_is_never_put_in_the_qr(setting
     s, _, _ = start_box(settings, clock, tmp_path, name, ip)
     moved = replace(s.sections["net"], lan_addr="192.168.1.99")
     s = replace(s, sections={**s.sections, "net": moved})
+    with make_client(s, clock) as c:
+        out = c.post("/v1/fabric/join-tickets", json={"role": "phone"}, headers=OWNER).json()
+    qr = parse_join_qr(out["qr_payload_v2"])
+    assert qr.hub == f"https://{name}.local" and qr.mdns == f"{name}.local"
+
+
+def test_a_box_that_moved_to_another_network_pairs_by_name(settings, clock, tmp_path):
+    """Founder 2026-12-06: the box CA permits only the subnet the box was on when the CA was made. The box restarts
+    on another network (10.0.0.5): the CA is not widened, its certificate leaves the new address out, and the join
+    QR offers the box's name; the certificate still verifies for that name."""
+    name, ip = BOXES[0]
+    s, net, _ = start_box(settings, clock, tmp_path, name, ip)
+    ca_pem = (net.tls_dir / "ca.crt").read_bytes()
+    nc = x509.load_pem_x509_certificate(ca_pem).extensions.get_extension_for_class(x509.NameConstraints).value
+    assert sorted(str(t.value) for t in nc.permitted_subtrees if isinstance(t, x509.IPAddress)) == [
+        "100.64.0.0/10", "192.168.1.0/24", "fd7a:115c:a1e0::/48"]
+    moved = replace(net, lan_addr="10.0.0.5")
+    s = replace(s, sections={**s.sections, "net": moved})
+    cert, _ = https_cert(s, moved)  # the gateway restarts on the new network
+    assert sans(Path(cert))[1] == set()
+    assert (moved.tls_dir / "ca.crt").read_bytes() == ca_pem  # same CA, never widened
+    when = datetime.now(UTC) + timedelta(days=1)
+    assert verifies_for(Path(cert), ca_pem, verification.DNSName(f"{name}.local"), when)
     with make_client(s, clock) as c:
         out = c.post("/v1/fabric/join-tickets", json={"role": "phone"}, headers=OWNER).json()
     qr = parse_join_qr(out["qr_payload_v2"])

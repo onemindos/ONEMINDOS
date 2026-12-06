@@ -23,6 +23,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..permissions.floor import GRANTS_ACCESS
+
 LEVELS = ("L0", "L1", "L2", "L3")
 LevelName = str
 
@@ -86,6 +88,7 @@ TYPE_ROWS = {
     "tls.acme.set": "security.settings",
     "os.update.settings": "security.settings",
     "backup.kit.issue": "admin.high_risk",
+    "backup.kit.attach": "admin.high_risk",  # design 25a: the kit's key opens one more destination
     "users.invite": "admin.high_risk",
     "users.reinvite": "admin.high_risk",
     "legacy.contact.add": "admin.high_risk",  # D-028: adding a contact is L2, as for a recovery contact
@@ -94,6 +97,9 @@ TYPE_ROWS = {
     "agent.team.hire": "security.settings",  # MH-17: a new hire widens what an agent team may do
     "plugin.key.enroll": "security.settings",
     "plugin.key.revoke": "security.settings",
+    # Endpoint audit 2026-12-06: a host grant makes the app's namespace privileged (a device node, a GPU, the host
+    # network or SYS_NICE), so it is a security setting like a plugin key change, not its sensitive tier's L1.
+    "host.grant": "security.settings",
 }
 
 # Owner routes that add power, by operation id: the row their step-up meets (body-bound for L2+).
@@ -112,6 +118,8 @@ STEP_UP_ROWS = {
     "approvals.policies.update": "security.settings",
     "approvals.denies.delete": "security.settings",
     "permissions.modes.set": "security.settings",  # both mode routes (the household default's target is "*")
+    # Settings > AI (#34): the built-in AI may start apps without asking (a rule that accepts the injection risk).
+    "ai.rules.set": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",
@@ -138,7 +146,25 @@ PROVEN_KEY_VOUCH = 2
 # Changing your own sign-in (#1281, D-028): once the household has passkeys, these ask for a fresh L1 proof (a
 # passkey, or a password and authenticator code) or a grant made for that change (IdentityService.credential_step_up).
 CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable"})
-FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove"}) | CREDENTIAL_OPS
+# Revealing a plaintext secret (endpoint audit 2026-12-06): an app's generated login asks for the same fresh L1 proof,
+# or a grant made for that app.
+CREDENTIALS_OP = "apps.credentials"
+FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", CREDENTIALS_OP}) | CREDENTIAL_OPS
+
+# D-045 (founder, 2026-12-06): "Password only for approvals for now" (authenticator follow-up #1735). A person
+# with neither a passkey nor an authenticator may approve by typing their password again, once per approval, at
+# home, but only when every row that judges the action is one of these: the tiers an L1 passkey approves by
+# default. Destructive (T3), physical, every TYPE_ROWS type (security settings, high-risk administration) and
+# anything raised to L2 or more stay refused, whatever the owner's table says.
+PASSWORD_APPROVAL_ROWS = frozenset({"data.access", "tier.T0", "tier.T1", "tier.T2", "tier.T4"})
+# Types the password alone never approves even though their tier is L1: a factory reset, and everything that widens
+# who or what can reach the box or its data (the hard floor's "grants access" list, permissions/floor.py, plus SSH
+# keys and access, mesh devices, reach and settings, exposing an app, opening a port, changing the network). These keep
+# needing a passkey or a password with an authenticator code (L1 as D-034 defines it), or more.
+PASSWORD_NEVER_TYPES = frozenset({
+    "system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.reach.set", "mesh.settings.set",
+    "exposure.public", "exposure.mesh", "firewall.allow", "network.configure",
+}) | GRANTS_ACCESS
 
 TYPE_KEY_PREFIX = "type:"
 

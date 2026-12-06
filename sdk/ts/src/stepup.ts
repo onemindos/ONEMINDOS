@@ -22,6 +22,8 @@ export interface StepUpRequest {
   required_level: string;
   /** "required": L1 plus the code on the box's screen; "alt": that, instead of the proven key, on request. */
   box?: "required" | "alt" | null;
+  /** D-046 password_bootstrap: this owner may confirm the change with the account password alone. */
+  password_available?: boolean;
 }
 
 /** Asks the person for the code the box's own screen shows now; `what` says what it confirms. */
@@ -30,6 +32,7 @@ export type BoxCodeAsker = (what: string) => Promise<string>;
 export type StepUpVerification = (request: StepUpRequest) => Promise<
   | { method: "passkey"; atBox?: boolean }
   | { method: "password+totp"; password: string; totp: string; atBox?: boolean }
+  | { method: "password"; password: string; atBox?: boolean }  // atBox is ignored: never with the box code
 >;
 
 export interface StepUpOptions {
@@ -61,15 +64,16 @@ export interface StepUpTransport {
 /** options -> (the box's code) -> the authenticator -> verify: returns the grant to send once as OneMind-Step-Up. */
 export async function completeStepUp(client: StepUpTransport, s: StepUpRequest, sign?: PasskeySigner, o: StepUpOptions = {}): Promise<string> {
   const verify = await o.verification?.(s);
-  const atBox = s.box === "alt" && (verify?.atBox ?? o.atBox ?? false);
   const method = verify?.method ?? "passkey";
+  // D-046: the password alone (password_bootstrap) never goes with the box's code; the hub drops the box for it.
+  const atBox = method !== "password" && s.box === "alt" && (verify?.atBox ?? o.atBox ?? false);
   // Fail before the hub shows a code nobody can type here (a CLI, an app without the prompt).
-  if ((s.box === "required" || atBox) && !o.boxCode) throw boxCodeUnavailable();
+  if (method !== "password" && (s.box === "required" || atBox) && !o.boxCode) throw boxCodeUnavailable();
   const opts = await client.call<{ publicKey: Record<string, unknown>; challenge: string; box_code_required?: boolean }>({
     method: "POST", path: "/v1/auth/step-up/options", body: {
       op: s.op, target: s.target, body: s.body,
       ...(atBox ? { at_box: true } : {}),
-      ...(method === "password+totp" ? { method } : {}),
+      ...(method === "password+totp" || method === "password" ? { method } : {}),
     }, retry: false,
   });
   let box_code: string | undefined;
@@ -77,11 +81,13 @@ export async function completeStepUp(client: StepUpTransport, s: StepUpRequest, 
     if (!o.boxCode) throw boxCodeUnavailable();
     box_code = (await o.boxCode(s.op)).replace(/\s+/g, "");
   }
-  if (verify?.method !== "password+totp" && !sign)
+  if (verify?.method !== "password+totp" && verify?.method !== "password" && !sign)
     throw new OneMindError(409, "conflict", "A passkey is required for this change.");
   const proof = verify?.method === "password+totp"
     ? { password_totp: { challenge: opts.challenge, password: verify.password, totp: verify.totp } }
-    : { credential: await sign!(opts.publicKey) };
+    : verify?.method === "password"
+      ? { password: { challenge: opts.challenge, password: verify.password } }
+      : { credential: await sign!(opts.publicKey) };
   // A consumed proof must never be resent automatically: retry stays off.
   const g = await client.call<{ step_up: string }>({ method: "POST", path: "/v1/auth/step-up", body: { ...proof, ...(box_code ? { box_code } : {}) }, retry: false });
   if (!g || typeof g.step_up !== "string" || !g.step_up) throw new OneMindError(200, "unexpected_response", "the hub answered the step-up without a grant");

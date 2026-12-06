@@ -10,7 +10,9 @@ app that
 3. holds the grant for the type's data class (`spec.data.owns` or `spec.data.reads`, types.py).
 
 A hand-off is the event `share.sent`: one audit line (the record) and `onemind.event.share.sent`
-on NATS, which the receiving app listens to. Its payload carries ids only (app, verb, type, ref),
+on NATS for the receiving app. No app on a box subscribes to it yet (alpha truth batch), so a send
+records and announces the hand-off but does not add or open anything in the app; the dashboard and
+the CLI say so instead of reporting the file as added. Its payload carries ids only (app, verb, type, ref),
 never a title or content, because audit lines are kept for a year. Only a person sends: an agent
 may list where an object could go, but handing it over is the person's tap (AI never actuates).
 

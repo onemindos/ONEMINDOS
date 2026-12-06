@@ -11,6 +11,10 @@ F-6 standing approval (patch updates of verified apps inside a window, policies.
 - **Back-off** `backoff_after_failures`: after this many failed (or reverted, or unknown) updates
   of one app in a row, auto-update of that app pauses until the owner resumes it.
 - **Dry run** `GET /v1/update-policy/dry-run`: what would update in the next window, and why not.
+- **After an update** `after_update_unhealthy`, `unhealthy_minutes` (app rollback, appstore/releases.py): what
+  the box does when an app updated in the last 24 hours has not been healthy for that many minutes: `off`,
+  `notify` (default: an alert with a Roll back button) or `rollback` (it also files the rollback request; that
+  runs at once only if the owner's own rules approve it in advance). It never restores data by itself.
 - **AI schedule** `ai_schedule`: hours in which the box's AI apps (category `ai`) should be off
   to save power. This step stores and evaluates the schedule and lists the apps it covers; the
   stop and start requests at its edges are a follow-up, and they will wait for the owner like any
@@ -25,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta, tzinfo
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, DateTime, String
@@ -75,6 +80,10 @@ class UpdatePolicyBody(JsonBody):
     same_major_only: bool = True
     backoff_after_failures: int = Field(default=3, ge=1, le=10)
     ai_schedule: AiSchedule = Field(default_factory=AiSchedule)
+    # App rollback (appstore/releases.py): an updated app not healthy for unhealthy_minutes -> off, notify (an
+    # alert with a Roll back button) or rollback (also files the code-only rollback request for the owner's rules).
+    after_update_unhealthy: Literal["off", "notify", "rollback"] = "notify"
+    unhealthy_minutes: int = Field(default=10, ge=3, le=240)
 
 
 class ResumeBody(BaseModel):

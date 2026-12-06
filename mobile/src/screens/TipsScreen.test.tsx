@@ -79,3 +79,11 @@ it('opens Tips from the avatar screen, then opens a saved tip from a cold deep l
   expect(await screen.findByText(/No Tips pack is saved for this connection/)).toBeTruthy();
   expect(screen.queryByText(tip.body)).toBeNull();
 });
+
+it('says Tips is not available on a box with no signed pack instead of "no tips for this account" (alpha truth batch)', async () => {
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://tips');
+  const empty: components['schemas']['TipList'] = { pack: null, tips: [] };
+  await mount(async () => new Response(JSON.stringify(empty), { status: 200, headers: { 'content-type': 'application/json' } }), 'third-fixture-token');
+  expect(await screen.findByText(/Tips are not available on this box yet, because/)).toBeTruthy();
+  expect(screen.queryByText('No tips are available for this account.')).toBeNull();
+});

@@ -515,6 +515,32 @@ describe('approveWithStepUp', () => {
     expect(sign).not.toHaveBeenCalled();
   });
 
+  it('asks for the password when the gateway offers password-only approval (D-045)', async () => {
+    const availability = { required_level: 'L1', box_available: false, password_totp_available: false, password_available: true };
+    const approveOptions = vi.fn()
+      .mockResolvedValueOnce(opts)
+      .mockResolvedValueOnce({ ...opts, challenge: 'pw-challenge', publicKey: {} });
+    const approve = vi.fn()
+      .mockRejectedValueOnce(new ApiError(401, 'unauthenticated', 'confirm with your password', 'step_up_required', [{ approval_verification: availability }]))
+      .mockResolvedValueOnce({ id: 'x' });
+    const sign = vi.fn();
+    const password = vi.fn(async () => 'a test passphrase');
+    await approveWithStepUp({ approveOptions, approve }, act, { sign, password });
+    expect(password).toHaveBeenCalledWith(expect.objectContaining({ required_level: 'L1' }));
+    expect(approveOptions).toHaveBeenNthCalledWith(2, 'x', { method: 'password' });
+    expect(approve).toHaveBeenLastCalledWith('x', { plan_sha256: SHA, password: { challenge: 'pw-challenge', password: 'a test passphrase' } });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('never asks for the password when the gateway does not offer it', async () => {
+    const approveOptions = vi.fn(async () => { throw new ApiError(409, 'conflict', 'this needs your proven key (L2)', 'verification_level_unmet', [{ approval_verification: { required_level: 'L2', box_available: false, password_totp_available: false, password_available: false } }]); });
+    const approve = vi.fn();
+    const password = vi.fn(async () => 'a test passphrase');
+    await expect(approveWithStepUp({ approveOptions, approve }, act, { sign: vi.fn(), password })).rejects.toMatchObject({ reason: 'verification_level_unmet' });
+    expect(password).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('sends a measured hold with the passkey and reviewed fingerprint', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     const sign = vi.fn(async () => ({ id: 'sig' }));
@@ -672,6 +698,35 @@ describe('toActionPlan', () => {
     await user.click(accept);
     await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_licence: 'esphome', plan_sha256: SHA }), T);
     // Approvals are bound to the plan the owner read (#1615), so even the first, refused try names it.
+    expect(calls[0]).toEqual({ plan_sha256: SHA });
+  });
+
+  it('asks the owner to confirm the shipped scan date of a preloaded app, then approves with accept_scan (alpha item 9)', async () => {
+    const calls: Array<ApproveBody | undefined> = [];
+    const api = new MockApi('owner-demo');
+    const action: Action = { id: 'act-scan', type: 'app.install', params: { app_id: 'memos' }, idempotency_key: 'k', expires_at: future(), state: 'awaiting_approval', plan: PLAN, plan_sha256: SHA, requested_by: { id: 'owner', kind: 'person', role: 'owner' }, created_at: new Date().toISOString() };
+    Object.assign(api, {
+      actions: async () => [action], action: async () => action,
+      me: async () => ({ principal: { id: 'owner', kind: 'person', role: 'owner' }, token: null, session: null, passkeys: 0, scopes: [], capabilities: [], step_up: { passkeys_active: false, require_passkey_approval: false } }),
+      approveOptions: undefined,
+      appSecrets: async () => ({ app_id: 'memos', key_id: 'k1', missing_required: [], secrets: [] }),
+      approve: async (_id: string, body?: ApproveBody) => {
+        calls.push(body);
+        if (body?.accept_scan !== 'memos') throw new ApiError(409, 'stale_precondition', "app 'memos' installs offline with the scan the release shipped from 2026-11-21", 'scan_unconfirmed');
+        return { ...action, state: 'accepted' as const };
+      },
+    });
+    window.sessionStorage.setItem('onemind.token', 'owner-demo');
+    render(<MemoryRouter initialEntries={['/approvals']}><SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}><App mock={false} /></SessionProvider></MemoryRouter>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^approve/i }, T));
+    const dialog = await screen.findByRole('alertdialog', { name: /with its shipped scan/ }, T);
+    expect(within(dialog).getByText(/2026-11-21/)).toBeInTheDocument();
+    const accept = within(dialog).getByRole('button', { name: /install with this scan/i });
+    expect(accept).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('App id'), 'memos');
+    await user.click(accept);
+    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ accept_scan: 'memos', plan_sha256: SHA }), T);
     expect(calls[0]).toEqual({ plan_sha256: SHA });
   });
 });

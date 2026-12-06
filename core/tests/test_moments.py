@@ -149,3 +149,12 @@ def test_people_hide_a_card_mute_a_kind_or_an_app_for_themselves_only(client, cl
     app_muted = client.post(f"{RAIL}/{other}/dismiss", headers=ADULT, json={"scope": "app"}).json()
     assert app_muted["muted"] == ["agents"] and rail(client, ADULT)["moments"] == []
     assert client.get(RAIL, headers=AGENT).status_code == 403
+
+
+def test_a_box_where_nothing_offers_moments_says_the_rail_is_not_available(client):
+    # Nothing in the gateway offers moments yet (alpha truth batch): the rail says so instead of reading as finished.
+    empty = rail(client)
+    assert empty["available"] is False and "no app on this box offers moments yet" in empty["reason"]
+    client.app.state.moments.register_producer("calendar")
+    ready = rail(client)
+    assert ready["available"] is True and ready["reason"] is None

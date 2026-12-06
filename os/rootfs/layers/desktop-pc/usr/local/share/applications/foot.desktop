@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind's entry for foot (same id as the package's, which it hides): OneMind's terminal settings and shell.
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=A shell with the onemind command-line tool
+Exec=/usr/lib/onemind/onemind-desktop terminal
+Icon=foot
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;cli;onemind;

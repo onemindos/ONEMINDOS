@@ -33,6 +33,10 @@ export interface SetupMapProps {
   ready?: boolean;
   /** A phone has paired (the box saw its one-time code used): its pin joins the map. */
   phone?: boolean;
+  /** Where the paired phone said it is (shared with permission). Without it the phone pin sits at the box, labelled so. */
+  phoneAt?: { lat: number; lon: number };
+  /** Where "Add map data" goes when the box's map tiles cannot be read. */
+  mapDataHref?: string;
   /** Reach from anywhere as the box reports it, once the owner has seen that step. */
   reach?: ReachStatus;
   /** The host's real map (MapLibre over the box's PMTiles). Without it, or without tiles, the drawn map shows. */
@@ -43,12 +47,16 @@ const SOURCE: Record<PlaceLocation['source'], string> = {
   typed: 'from coordinates you typed',
   link: 'from a map link you pasted',
   device: 'from this device’s location',
+  place: 'the town centre, found on this box',
 };
+
+/** Said on the map when the phone has not shared a position: it is drawn at the box, not where it is. */
+export const PHONE_AT_BOX = 'Your phone (shown at the box: it has not shared its position)';
 
 const EASE_DRAW = 'cubic-bezier(.45,0,.2,1)';
 const EASE_ENTER = 'cubic-bezier(.2,0,0,1)';
 
-export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, space, approvals = false, waiting = 0, backup = false, ready = false, phone = false, reach, basemap }: SetupMapProps) {
+export function SetupMap({ boxName, timeZone, placeName = '', address = '', location, drawn = true, play = 0, space, approvals = false, waiting = 0, backup = false, ready = false, phone = false, phoneAt, mapDataHref = '/map?data=1', reach, basemap }: SetupMapProps) {
   const [base, setBase] = useState<'real' | 'stand-in'>();
   const onStatus = useCallback((s: 'real' | 'stand-in') => setBase(s), []);
   const [replays, setReplays] = useState(0);
@@ -121,11 +129,12 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
   }, [phone, reduced]);
 
   const tiles = Math.min(waiting, 6);
-  const pins: BasemapPin[] = location ? [
-    ...(drawn ? [{ id: 'box', kind: 'box' as const, label: boxName || 'This box' }] : []),
-    ...(space ? [{ id: 'space', kind: 'space' as const, label: space }] : []),
-    ...(phone ? [{ id: 'phone', kind: 'phone' as const, label: 'Your phone' }] : []),
-  ] : [];
+  const pins: BasemapPin[] = [
+    ...(location && drawn ? [{ id: 'box', kind: 'box' as const, label: boxName || 'This box' }] : []),
+    ...(location && space ? [{ id: 'space', kind: 'space' as const, label: space }] : []),
+    ...(phone && phoneAt ? [{ id: 'phone', kind: 'phone' as const, label: 'Your phone, where it said it is', at: phoneAt }]
+      : phone && location ? [{ id: 'phone', kind: 'phone' as const, label: PHONE_AT_BOX }] : []),
+  ];
   const reachFact = reachSentence(reach);
   const facts = [
     drawn && `${boxName || 'Your box'}, this box`,
@@ -134,7 +143,7 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
     approvals && 'A ring around the box: AI can ask, only you approve',
     waiting > 0 && `${waiting} install ${waiting === 1 ? 'request' : 'requests'} waiting for you`,
     backup && 'Backups: a destination chosen, not set up yet',
-    phone && 'Your phone paired with this box',
+    phone && (phoneAt ? `Your phone paired with this box, at ${formatLocation(phoneAt)} (the position it shared)` : 'Your phone paired with this box. It has not shared its position, so it is shown at the box'),
     reachFact,
   ].filter((x): x is string => !!x);
 
@@ -170,12 +179,21 @@ export function SetupMap({ boxName, timeZone, placeName = '', address = '', loca
           )}
         </g>
       </svg>
-      ); return basemap ? <div className="oms-setup-map-base">{basemap({ location, pins, reduced, fallback: drawing, onStatus })}</div> : drawing; })()}
+      );
+      // The tiles could not be read: an intentional card with the way to fix it, never a faint drawing posing as a map.
+      const unavailable = (
+        <div className="oms-setup-map-unavailable" role="status">
+          <strong>The map could not load</strong>
+          <span>This box could not read its map tiles. Your answers are kept; the map shows them once it has map data.</span>
+          <a className="om-btn om-btn-secondary" href={mapDataHref}>Add map data</a>
+        </div>
+      );
+      return basemap ? <div className="oms-setup-map-base">{basemap({ location, pins, reduced, fallback: base === 'stand-in' ? unavailable : drawing, onStatus })}</div> : drawing; })()}
       <figcaption>
-        <span>{base === 'real' ? 'Your map, from the offline tiles on this box' : base === 'stand-in' ? 'Drawn stand-in: this box has no map tiles installed yet' : 'Asset map preview, planned'}</span>
+        <span>{base === 'real' ? 'Your map, from the offline tiles on this box' : base === 'stand-in' ? 'No map: this box could not read its map tiles' : 'Asset map preview, planned'}</span>
         <strong>{placeName.trim() || boxName || 'Your map starts empty'}</strong>
         {address.trim() && <span>{address.trim()}</span>}
-        {location ? <span>{formatLocation(location)} · {SOURCE[location.source]}</span> : <span>{timeZone.replaceAll('_', ' ')}</span>}
+        {location ? <span>{location.source === 'place' && location.label ? `${location.label} · ` : ''}{formatLocation(location)} · {SOURCE[location.source]}</span> : <span>{timeZone.replaceAll('_', ' ')}</span>}
       </figcaption>
       {facts.length > 0 && (
         <ul className="om-visually-hidden" aria-label="On your map">

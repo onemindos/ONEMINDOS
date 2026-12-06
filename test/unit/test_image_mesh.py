@@ -82,11 +82,13 @@ class Pins(unittest.TestCase):
 
 class Users(unittest.TestCase):
     def test_static_users_with_fixed_ids(self):
+        # Declared in sysusers.d (audit row 26) and applied at build time; the build checks uid = gid = the fixed id.
+        conf = rd("os/rootfs/layers/onemind/usr/lib/sysusers.d/onemind.conf")
         c = rd("os/rootfs/Containerfile")
+        self.assertIn("systemd-sysusers /usr/lib/sysusers.d/onemind.conf ", c)
         for name, uid in (("onemind-nats", 962), ("onemind-headscale", 963)):
-            self.assertIn("groupadd --system --gid %d %s" % (uid, name), c)
-            self.assertRegex(c, r"useradd --system --uid %d --gid %s --no-create-home" % (uid, name))
-            self.assertRegex(c, r"useradd --system --uid %d [^;]*?/usr/sbin/nologin %s" % (uid, name), name)
+            self.assertRegex(conf, r"(?m)^u %s +%d - /nonexistent +/usr/sbin/nologin$" % (name, uid), name)
+            self.assertRegex(c, r"for a in [^;]*\b%s:%d\b" % (name, uid), name)
 
 
 class State(unittest.TestCase):

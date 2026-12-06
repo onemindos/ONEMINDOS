@@ -101,6 +101,18 @@ func (p *AgentProbe) Found(ctx context.Context) []heartbeat.AgentFound {
 	return out
 }
 
+// personShell is the login shell the probe may ask: $SHELL for a person's own agent, none for root. A login shell is
+// where a person's PATH lives; root on a box is no person, and its login shell (bash -l) reads root's start files and
+// touched /dev/tty, which the onemindd AppArmor profile refuses: the alpha lab box logged that denial at every
+// 30-minute lookup (alpha live review E3, CRITERIA-FIRSTBOOT.md section 40, F43). Programs on root's PATH are still
+// found by the LookPath sweep.
+func personShell(euid int, shell string) string {
+	if euid == 0 {
+		return ""
+	}
+	return shell
+}
+
 // loginShellLookup is the real ShellLookup: `<shell> -l -c 'command -v -- a; command -v -- b ...'`. The
 // names are our own fixed list, never input, so nothing is injected into the script.
 func loginShellLookup(ctx context.Context, shell string, names []string) ([]byte, error) {

@@ -1,0 +1,333 @@
+#!/usr/bin/env -S python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Daily app refresh (docs/learning/app-pipeline.md; run by .github/workflows/app-refresh.yml).
+
+  plan     for every Market app, the newest upstream tag its version policy allows (spec.updates.track), pinned by
+           digest with every declared arch; writes plan.json and prints the apps with a newer pin (a JSON list)
+  apply    rewrite one app's files to its planned pins (manifests, metadata.version, metadata.upstream)
+  pack     tar the files the refresh may change for one app (after the gate wrote scan.json and README.md)
+  collect  read every app's gate result: copy only the allowed files of the apps that passed into the checkout,
+           write the status file, the pull request text and the per-app results for `issues`
+  issues   open, update or close the one `app-broken` issue per app (sources: refresh, nightly)
+
+The gate (sdk/tools/app-gate) is unchanged and decides pass or fail; nothing here judges an image.
+Exit codes: 0 done, 1 a check failed (bad artifact, rewrite error), 2 usage or environment error.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+import tarfile
+from pathlib import Path, PurePosixPath
+
+TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+from refreshlib import status as st  # noqa: E402  (no PyYAML needed: `issues` runs on a bare runner)
+
+REPO = TOOLS.parents[1]
+STATUS_FILE = REPO / "apps" / "_status" / "refresh.json"
+MAX_MEMBER, MAX_TOTAL = 4 << 20, 32 << 20
+FIXED_FILES = ("onemind.app.yaml", "scan.json", "README.md")
+
+
+def _inventory(apps_dir: Path, wanted: list[str]) -> list[str]:
+    from applib import selection
+    keys = [k for k in selection.inventory(apps_dir) if not k.startswith(selection.SYSTEM_PREFIX)]
+    if wanted:
+        unknown = sorted(set(wanted) - set(keys))
+        if unknown:
+            raise SystemExit(f"error: unknown app(s): {', '.join(unknown)}")
+        keys = [k for k in keys if k in wanted]
+    return keys
+
+
+def cmd_plan(args) -> int:
+    from applib import common
+    from refreshlib import pins
+    reg = pins.RefreshRegistry()
+    doc = {"apps": {}, "errors": {}}
+    for app in _inventory(args.apps_dir, args.app_ids):
+        try:
+            plan = pins.plan_app(args.apps_dir / app, reg)
+        except (common.ToolError, OSError, ValueError, KeyError) as exc:
+            doc["errors"][app] = str(exc)[-500:]
+            print(f"{app}: could not plan: {exc}", file=sys.stderr)
+            continue
+        doc["apps"][app] = plan.to_json()
+        for c in plan.changes:
+            print(f"{app}: {c.from_tag} -> {c.to_tag} ({c.kind}) {c.image}", file=sys.stderr)
+        if plan.rescan:
+            print(f"{app}: rescan ({plan.rescan})", file=sys.stderr)
+    args.out.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    matrix = [a for a, p in doc["apps"].items() if p["changes"] or p.get("rescan")]
+    print(json.dumps(matrix))
+    return 0
+
+
+def _load_plan(path: Path) -> dict:
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(doc.get("apps"), dict)
+        return doc
+    except (OSError, ValueError, AssertionError) as exc:
+        raise SystemExit(f"error: {path}: not a refresh plan ({exc})")
+
+
+def cmd_apply(args) -> int:
+    from applib import common
+    from refreshlib import pins
+    plan = _load_plan(args.plan)["apps"].get(args.app)
+    if plan and not plan["changes"] and plan.get("rescan"):
+        print(f"{args.app}: no pin change; the gate rescans today's pins ({plan['rescan']})")
+        return 0
+    if not plan or not plan["changes"]:
+        print(f"{args.app}: nothing to apply", file=sys.stderr)
+        return 1
+    app_dir = args.apps_dir / args.app
+    primary = next((c for c in plan["changes"] if c["image"] == plan.get("primary") and c["kind"] == "version"), None)
+    release = None
+    if primary:
+        manifest = common.load_manifest(app_dir)
+        release = pins.find_release(common.GitHub(), common.owner_repo(manifest), primary["to_tag"])
+    try:
+        changed = pins.apply_plan(app_dir, plan, release)
+    except pins.RewriteError as exc:
+        print(f"error: {args.app}: {exc}", file=sys.stderr)
+        return 1
+    print(f"{args.app}: rewrote {', '.join(changed)}")
+    return 0
+
+
+def allowed_paths(apps_dir: Path, app: str) -> set[str]:
+    """Repo-relative paths the refresh may write for one app: the three fixed files and the manifests that exist."""
+    from applib import common
+    app_dir = apps_dir / app
+    rel = common.load_manifest(app_dir)["spec"]["manifests"]
+    out = {f"apps/{app}/{name}" for name in FIXED_FILES}
+    for path in sorted((app_dir / rel).rglob("*.y*ml")):
+        if path.is_file() and not path.is_symlink():
+            out.add(f"apps/{app}/{path.relative_to(app_dir).as_posix()}")
+    return out
+
+
+def cmd_pack(args) -> int:
+    paths = sorted(allowed_paths(args.apps_dir, args.app))
+    with tarfile.open(args.out, "w") as tar:
+        for rel in paths:
+            src = args.apps_dir.parent / rel
+            if src.is_file() and not src.is_symlink():
+                tar.add(src, arcname=rel, recursive=False)
+    return 0
+
+
+def extract_allowed(archive: Path, allowed: set[str], repo: Path) -> list[str]:
+    """Write the archive's members into repo; every member must be an allowed regular file. Returns changed paths."""
+    with tarfile.open(archive, "r:") as tar:
+        members = tar.getmembers()
+        names = [m.name for m in members]
+        if len(names) != len(set(names)):
+            raise ValueError("duplicate member")
+        total = 0
+        for m in members:
+            if m.name not in allowed or PurePosixPath(m.name).is_absolute() or ".." in PurePosixPath(m.name).parts:
+                raise ValueError(f"file not allowed for this app: {m.name}")
+            if not m.isfile() or m.size > MAX_MEMBER:
+                raise ValueError(f"not a small regular file: {m.name}")
+            total += m.size
+        if total > MAX_TOTAL:
+            raise ValueError("archive too large")
+        data = {m.name: tar.extractfile(m).read() for m in members}
+    changed = []
+    for name, body in data.items():
+        dest = repo / name
+        if dest.is_symlink() or dest.resolve() != (repo.resolve() / name):
+            raise ValueError(f"refusing linked destination: {name}")
+        if not dest.exists() or dest.read_bytes() != body:
+            dest.write_bytes(body)
+            changed.append(name)
+    return changed
+
+
+def _read_result(d: Path) -> tuple[int, list | None]:
+    try:
+        code = int((d / "status").read_text().strip())
+    except (OSError, ValueError):
+        return 2, None
+    try:
+        report = json.loads((d / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        report = None
+    return code, report
+
+
+def cmd_collect(args) -> int:
+    plan = _load_plan(args.plan)
+    repo = args.apps_dir.parent
+    entries: dict[str, dict] = {}
+    results: dict[str, str | None] = {}
+    updated, broken = [], []
+    for app, p in sorted(plan["apps"].items()):
+        held = "; ".join(p.get("held") or []) or None
+        if p["changes"] or p.get("rescan"):
+            d = args.results / f"refresh-{app}"
+            code, report = _read_result(d)
+            pins_text = [f"{c['from_tag']} -> {c['to_tag']} ({c['image']})" for c in p["changes"]] or \
+                [f"rescan of today's pins: {p['rescan']}"]
+            reason = None
+            if code == 0:
+                try:
+                    scan = json.loads(_member(d / "files.tar", f"apps/{app}/scan.json"))
+                    if scan.get("result") != "pass":
+                        raise ValueError("scan.json in the result does not say pass")
+                    changed = extract_allowed(d / "files.tar", allowed_paths(args.apps_dir, app), repo)
+                    missing = [c["to_ref"] for c in p["changes"] if not _mentions(repo, app, c["to_ref"])]
+                    if missing:
+                        raise ValueError(f"the result does not pin {', '.join(missing)}")
+                except (OSError, ValueError, KeyError, tarfile.TarError) as exc:
+                    reason = f"the gate passed but its result was refused: {exc}"
+                else:
+                    entries[app] = {"state": "update-ready", "pins": pins_text, "held": held}
+                    results[app] = None
+                    updated.append((app, p, changed, report))
+                    continue
+            reason = reason or st.reason_from_report(report, code)
+            entries[app] = {"state": "broken", "reason": reason, "pins": pins_text, "held": held}
+            results[app] = "Tried " + ", ".join(pins_text) + ":\n\n```\n" + reason + "\n```"
+            broken.append((app, reason))
+        elif p.get("manual"):
+            entries[app] = {"state": "manual", "reason": "; ".join(p["manual"]), "held": held}
+        else:
+            entries[app] = {"state": "current", "held": held}
+            results[app] = None
+    for app, err in sorted(plan.get("errors", {}).items()):
+        entries[app] = {"state": "error", "reason": f"could not read the registry: {err}"}
+    doc = st.merge_status(st.load(args.status_file), entries, args.today)
+    args.status_file.parent.mkdir(parents=True, exist_ok=True)
+    args.status_file.write_text(st.dump(doc), encoding="utf-8")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    (args.out_dir / "results.json").write_text(json.dumps(results, indent=1) + "\n", encoding="utf-8")
+    (args.out_dir / "pr.md").write_text(pr_body(updated, broken, doc, args.run_url), encoding="utf-8")
+    print(f"update-ready: {len(updated)}, broken: {len(broken)}, status entries: {len(entries)}")
+    return 0
+
+
+def _member(archive: Path, name: str) -> bytes:
+    with tarfile.open(archive, "r:") as tar:
+        m = tar.getmember(name)
+        if not m.isfile() or m.size > MAX_MEMBER:
+            raise ValueError(f"{name}: not a small regular file")
+        return tar.extractfile(m).read()
+
+
+def _mentions(repo: Path, app: str, ref: str) -> bool:
+    return any(ref in p.read_text(encoding="utf-8") for p in (repo / "apps" / app).rglob("*.y*ml"))
+
+
+def pr_body(updated, broken, doc, run_url) -> str:
+    lines = ["## What", "", "The daily app refresh (`.github/workflows/app-refresh.yml`, docs/learning/app-pipeline.md) "
+             "found newer upstream versions that pass the full app gate (licence, pins with every arch, Trivy, ClamAV, "
+             "cosign, the k3s install test). Each app below carries its new pin, its fresh `scan.json` and README.", ""]
+    if updated:
+        lines += ["| App | Change | Tier the gate computes |", "|---|---|---|"]
+        for app, p, _, report in updated:
+            change = "<br>".join(f"`{c['image']}` {c['from_tag']} → {c['to_tag']}"
+                                 + (" (rebuilt, same tag)" if c["kind"] == "digest" else "") for c in p["changes"]) \
+                or f"fresh scan of today's pins ({p.get('rescan')})"
+            tier = (report or [{}])[0].get("computed_tier", "?") if isinstance(report, list) else "?"
+            lines.append(f"| {app} | {change} | {tier} |")
+        lines += ["", "A `metadata.tier: blocked` is never lifted by the gate; if an app above still says blocked "
+                  "and the gate computes higher, a reviewer lifts it by hand.", ""]
+    else:
+        lines += ["No app moved today; this pull request only updates the status file.", ""]
+    if broken:
+        lines += ["## Kept on the old pin (gate failed)", ""]
+        lines += [f"- **{app}**: {reason.splitlines()[0]} (issue labelled `app-broken`)" for app, reason in broken]
+        lines.append("")
+    counts: dict[str, int] = {}
+    for e in doc["apps"].values():
+        counts[e["state"]] = counts.get(e["state"], 0) + 1
+    lines += ["## Status", "", ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+              + " (full list in `apps/_status/refresh.json`)", "", f"Run: {run_url}", "",
+              "This pull request replaces any earlier open refresh pull request. Merging it triggers the "
+              "signed catalogue build (`catalogue-publish.yml`). Review it like any app change; it never merges itself.",
+              "", "🤖 Opened by the app-refresh workflow", ""]
+    return "\n".join(lines)
+
+
+def cmd_issues(args) -> int:
+    if args.source == "refresh":
+        results = json.loads(args.results.read_text(encoding="utf-8"))
+    else:
+        results = {}
+        for d in sorted(args.results.glob("catalogue-scan-*")):
+            app = d.name.removeprefix("catalogue-scan-")
+            if app.startswith("system."):
+                continue
+            try:
+                code = int((d / "status").read_text().strip())
+            except (OSError, ValueError):
+                code = 2
+            if code >= 2:
+                continue   # a tool error says nothing about the app (the catalogue run fails on it instead)
+            try:
+                scan = json.loads((d / "scan.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                scan = None
+            results[app] = None if code == 0 else st.reason_from_scan(scan, code)
+            if results[app]:
+                results[app] = "```\n" + results[app] + "\n```"
+    gh = None if args.dry_run else st.Gh(args.repo)
+    ops = st.issue_actions(args.source, results, args.open_issues_json and json.loads(args.open_issues_json.read_text())
+                           or (gh.open_issues() if gh else []), args.run_url)
+    if gh and any(o["op"] == "create" for o in ops):
+        gh.ensure_label()
+    failed = 0
+    for op in ops:
+        print(f"{op['op']}: {op['app']}" + (f" (#{op['number']})" if "number" in op else ""))
+        if gh:
+            try:
+                gh.apply(op)
+            except RuntimeError as exc:
+                failed += 1
+                print(f"  failed: {exc}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def main(argv: list[str]) -> int:
+    p = argparse.ArgumentParser(prog="app-refresh", description=__doc__.split("\n")[0])
+    p.add_argument("--apps-dir", type=Path, default=REPO / "apps")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pl = sub.add_parser("plan")
+    pl.add_argument("app_ids", nargs="*")
+    pl.add_argument("--out", type=Path, required=True)
+    ap = sub.add_parser("apply")
+    ap.add_argument("app")
+    ap.add_argument("--plan", type=Path, required=True)
+    pk = sub.add_parser("pack")
+    pk.add_argument("app")
+    pk.add_argument("--out", type=Path, required=True)
+    co = sub.add_parser("collect")
+    co.add_argument("--plan", type=Path, required=True)
+    co.add_argument("--results", type=Path, required=True, help="folder with one refresh-<app>/ per gated app")
+    co.add_argument("--status-file", type=Path, default=STATUS_FILE)
+    co.add_argument("--today", required=True, help="YYYY-MM-DD (UTC)")
+    co.add_argument("--out-dir", type=Path, required=True, help="where results.json and pr.md go")
+    co.add_argument("--run-url", default="(local run)")
+    iss = sub.add_parser("issues")
+    iss.add_argument("--source", choices=st.SOURCES, required=True)
+    iss.add_argument("--results", type=Path, required=True,
+                     help="refresh: collect's results.json; nightly: the folder of catalogue-scan-<app>/ results")
+    iss.add_argument("--run-url", default="(local run)")
+    iss.add_argument("--repo", help="owner/name (default: gh's current repository)")
+    iss.add_argument("--dry-run", action="store_true", help="print what would change; call nothing")
+    iss.add_argument("--open-issues-json", type=Path, help=argparse.SUPPRESS)   # tests and dry runs
+    args = p.parse_args(argv)
+    return {"plan": cmd_plan, "apply": cmd_apply, "pack": cmd_pack, "collect": cmd_collect,
+            "issues": cmd_issues}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

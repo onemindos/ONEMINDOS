@@ -275,6 +275,63 @@ def update_and_reboot(vm, bundle):
     return rc, seg
 
 
+# T4d (CRITERIA.md section 6): the data comes back with T4's automatic rollback (internal/datasnap).
+T4D_REQ = "/data/onemind/update/local-snapshot-request.json"
+T4D_RES = "/data/onemind/update/local-snapshot-result.json"
+
+
+def t4d_marker(vm, path, name):
+    """Write 32 random bytes to path and return their sha256."""
+    _, o = vm.run(f"head -c32 /dev/urandom > {path} && sync {path}; echo \"{name}=$(sha256sum {path} | cut -c1-64)\"")
+    return tag(o, name)
+
+
+def t4d_before(vm, frm, to):
+    """Ask for the local snapshot the way the update engine does before its install; write M1. -> dict."""
+    m1 = t4d_marker(vm, "/data/onemind/t4d-old", "M1")
+    rc, o = vm.run(f"mkdir -p /data/onemind/update && printf '{{\"from\":\"{frm}\",\"to\":\"{to}\",\"keep\":2}}\\n' > {T4D_REQ}; "
+                   f"systemctl start onemind-data-snapshot.service; echo \"SNAPRC=$?\"; "
+                   f"echo \"SNAP=$(sed -n 's/.*\"snapshot\": *\"\\([^\"]*\\)\".*/\\1/p' {T4D_RES})\"; "
+                   f"echo \"SKIP=$(sed -n 's/.*\"skipped\": *\"\\([^\"]*\\)\".*/\\1/p' {T4D_RES} | tr ' ' '_')\"", 300)
+    return {"m1": m1, "rc": tag(o, "SNAPRC"), "snap": tag(o, "SNAP") or "", "skip": (tag(o, "SKIP") or "").replace("_", " ")}
+
+
+def t4d_trial(vm, ver, d):
+    """On the trial boot of ver (before the gate's verdict): write M2 to t4d-new and M3 over t4d-old."""
+    vm.expect(rf"HEALTH-GATE: \S+ start slot=A version={re.escape(ver)} mode=trial", 1500)
+    vm.shell_ready()
+    d["m2"] = t4d_marker(vm, "/data/onemind/t4d-new", "M2")
+    d["m3"] = t4d_marker(vm, "/data/onemind/t4d-old", "M3")
+
+
+def t4d_after(vm, back, frm, to, d):
+    """After the rollback, on B: judge T4d. back = the console from the mark-bad line on."""
+    i_restore = back.find("ONEMIND-DATA-ROLLBACK: restored")
+    i_commit = back.find(f"RESULT committed-boot slot=B version={frm}")
+    _, o = vm.run("echo \"OLD=$(sha256sum /data/onemind/t4d-old | cut -c1-64)\"; "
+                  "echo \"NEWGONE=$(test -e /data/onemind/t4d-new && echo no || echo yes)\"; "
+                  f"echo \"BAD=$(grep -c 'version={to} verdict=image-bad' /data/onemind/bad-releases)\"; "
+                  "echo \"DEF=$(btrfs subvolume get-default /data | awk '{print $NF}')\"; "
+                  "mkdir -p /run/t4d && mount -t btrfs -o subvolid=5 /dev/disk/by-partlabel/onemind-data /run/t4d; "
+                  f"P=$(ls -d /run/t4d/onemind-update-snapshots/*_post-update_{frm}_to_{to} 2>/dev/null); "
+                  "echo \"NPOST=$(printf '%s' \"$P\" | grep -c .)\"; "
+                  "echo \"RO=$(btrfs property get -ts \"$P\" ro 2>/dev/null | sed 's/^ro=//')\"; "
+                  "echo \"PNEW=$(sha256sum \"$P/onemind/t4d-new\" 2>/dev/null | cut -c1-64)\"; "
+                  "echo \"POLD=$(sha256sum \"$P/onemind/t4d-old\" 2>/dev/null | cut -c1-64)\"; "
+                  "umount /run/t4d")
+    if d["rc"] == "0" and not d["snap"] and d["skip"]:
+        record("T4d", "BLOCKED", f"no local snapshot on this fixture: {d['skip']}")
+        return
+    old, newgone, bad, default = tag(o, "OLD"), tag(o, "NEWGONE"), tag(o, "BAD"), tag(o, "DEF")
+    npost, ro, pnew, pold = tag(o, "NPOST"), tag(o, "RO"), tag(o, "PNEW"), tag(o, "POLD")
+    ok = (d["rc"] == "0" and bool(d["snap"]) and 0 <= i_restore < i_commit and old == d["m1"] and newgone == "yes"
+          and (bad or "0") != "0" and default == "@" and npost == "1" and ro == "true"
+          and pnew == d.get("m2") and pold == d.get("m3"))
+    record("T4d", ok, f"snapshot_rc={d['rc']} snapshot={d['snap']} restore_line_before_commit={0 <= i_restore < i_commit} "
+                      f"old_is_M1={old == d['m1']} new_gone={newgone} verdict_kept={bad} default={default} "
+                      f"post_snapshots={npost} post_ro={ro} post_has_M2={pnew == d.get('m2')} post_has_M3={pold == d.get('m3')}")
+
+
 def data_partition(fx, name):
     out = subprocess.run(["sgdisk", "-p", f"{fx}/disk.img"], capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
@@ -545,12 +602,18 @@ def main():
             if not want(tid):
                 continue
             vm.mark(f"{tid} {bundle} -> A")
+            t4d = t4d_before(vm, "2", ver) if tid == "T4" else None   # CRITERIA.md section 6
             rc, seg = update_and_reboot(vm, bundle)
             ts = time.time()
+            if t4d is not None:
+                t4d_trial(vm, ver, t4d)
             g1 = vm.wait_gate(); line1 = vm.last_gate; dt = time.time() - ts
+            after_bad = vm.here()
             s = vm.since(seg); last = re.findall(r"CHECK fail at \d+s: ([^\n]*)", s)
             g2 = vm.wait_gate(); f = wait_fresh(vm)
             vm.shell_ready(); env = state(vm, f"{tid}-end")
+            if t4d is not None:
+                t4d_after(vm, vm.since(after_bad), "2", ver, t4d)
             record(tid, rc == 0 and g1 == ("mark-bad", "A", ver) and g2 == ("committed-boot", "B", "2")
                    and "A_OK=0" in env and f.startswith("K3S-FRESH ok"),
                    f"rc={rc} trial={g1} decided_after~{dt:.0f}s(since reboot) last_fail='{last[-1] if last else ''}' then={g2} {f[:40]}")

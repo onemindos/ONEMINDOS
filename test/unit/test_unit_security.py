@@ -52,6 +52,10 @@ CEILINGS = {
     "onemind-data-layout.service": 9.6,
     "onemind-data-grow.service": 9.6,
     "onemind-data-extend.service": 9.6,
+    # Debian native audit item 6 (2026-12-06): runs systemd-repart on the system disk before /data is opened. It needs raw
+    # block access and CAP_SYS_ADMIN (BLKPG) as root, like Debian's own systemd-repart.service, which has no sandbox at
+    # all; it carries the light sandbox it can (no network, no home, no new privileges). Not measured on a Mac.
+    "onemind-data-repart.service": 9.6,
     "onemind-data-check.service": 9.6,
     "onemind-cloud-home.service": 9.6,
     # rv7 OS-07: bind-mounts the box's machine id over /etc/machine-id and restarts journald before sysinit.target;
@@ -73,6 +77,13 @@ CEILINGS = {
     # k3s, kills what is left in its cgroup, unmounts /data, closes the encrypted disk and powers the box off. It
     # runs only when upsmon starts it on a low battery (onemind-ups.service and -monitor are under the default).
     "onemind-ups-shutdown.service": 9.7,
+    # 5. The local data snapshot before an update and its restore after a rollback (internal/datasnap, 2026-12-06).
+    #    Both must mount the btrfs top level and create, rename and delete subvolumes, which needs CAP_SYS_ADMIN and
+    #    the @mount system calls; every other sandbox line is on (no network, private mounts, read-only system).
+    #    Not measured when written (no systemd-analyze on the build Mac): lower both to the score plus 0.3 that the
+    #    first CI run prints.
+    "onemind-data-snapshot.service": 9.6,
+    "onemind-data-rollback.service": 9.6,
 }
 
 

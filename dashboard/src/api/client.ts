@@ -28,8 +28,8 @@ import {
   ApiError,
   type Action,
   type ActionRequest,
-  type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings,
-  type AppDependencies, type AppHostPorts, type CommunitySource, type ComposeResult, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
+  type ActionType, type AppParams, type ApproveBody, type PlanPreview, type AppSettings, type AppReleases,
+  type AppDependencies, type AppHostPorts, type CommunitySource, type CustomApp, type CustomPlan, type CustomRollbackPlan, type DeployPlan, type Kit,
   type ApiErrorBody,
   type CatalogApp,
   type Instance,
@@ -52,6 +52,16 @@ export type NotificationSummary = components["schemas"]["NotificationSummary"];
 
 /** `GET /v1/plugins`: installed plugins and the five defined places each one uses. */
 export type PluginInfo = components["schemas"]["PluginSummary"];
+
+export type AgentView = components['schemas']['AgentView'];
+export type AgentCancelled = components['schemas']['AgentCancelled'];
+export type AgentNatsKey = components['schemas']['AgentNatsKey'];
+export type PluginSettingsView = components['schemas']['SettingsView'];
+export type PluginSettingsBody = components['schemas']['SettingsRequest'];
+export type BridgeStatus = components['schemas']['BridgeStatus'];
+export type AppCredentials = components['schemas']['AppCredentials'];
+export type PushRegistration = components['schemas']['PushRegistration'];
+export type JoinTicketRow = { ticket_id: string; role: string; expires_at: string; used_at: string | null; revoked: boolean };
 
 export interface OneMindApi extends WiringApi {
   /** Installed plugins. Absent on the mock gateway and test doubles. */
@@ -105,6 +115,8 @@ export interface OneMindApi extends WiringApi {
   voiceCommand?(clip: Blob, labels: string[]): Promise<string>;
   appSettings?(id: string): Promise<AppSettings>;
   appLogs?(id: string): Promise<string>;
+  /** The app's kept releases and what rolling it back would return (GET /v1/apps/{id}/releases). */
+  appReleases?(id: string): Promise<AppReleases>;
   /** Which secret keys an app declares and whether each is set. Never a value. */
   appSecrets?(id: string): Promise<AppSecrets>;
   /** The box key the browser seals secret values to. */
@@ -115,6 +127,31 @@ export interface OneMindApi extends WiringApi {
   appHostPorts?(id: string): Promise<AppHostPorts>;
   /** Sets the sign-in cookie app hosts accept (POST /v1/auth/app-session). Absent on the mock gateway. */
   openAppSession?(): Promise<void>;
+  /** Owner screens (agents, plugins, bridges, sources, custom apps, alerts, app logins, push devices, join codes). Absent on the mock gateway. */
+  agent?(name: string): Promise<AgentView>;
+  setAgentBudget?(name: string, budgetPerDay: number): Promise<AgentView>;
+  cancelAgent?(name: string): Promise<AgentCancelled>;
+  resumeAgent?(name: string): Promise<AgentView>;
+  agentNatsKey?(name: string): Promise<AgentNatsKey>;
+  setAgentNatsKey?(name: string, nkey: string): Promise<AgentNatsKey>;
+  removeAgentNatsKey?(name: string): Promise<AgentNatsKey>;
+  plugin?(id: string): Promise<PluginInfo>;
+  pluginSettings?(id: string): Promise<PluginSettingsView>;
+  requestPluginSettings?(id: string, body: PluginSettingsBody): Promise<Action>;
+  pluginTools?(id: string): Promise<Array<Record<string, unknown>>>;
+  bridge?(id: string): Promise<BridgeStatus>;
+  resumeBridge?(id: string): Promise<BridgeStatus>;
+  source?(id: string): Promise<CommunitySource>;
+  customApp?(id: string): Promise<CustomApp>;
+  appCredentials?(id: string): Promise<AppCredentials>;
+  appOwnerOverride?(id: string): Promise<Record<string, unknown>>;
+  alertById?(id: string): Promise<W.AlertInfo>;
+  /** Signs this browser out of the app hosts (DELETE /v1/auth/app-session). */
+  clearAppSession?(): Promise<void>;
+  pushRegistrations?(): Promise<PushRegistration[]>;
+  removePushRegistration?(deviceId: string): Promise<void>;
+  joinTickets?(): Promise<JoinTicketRow[]>;
+  revokeJoinTicket?(ticketId: string): Promise<void>;
   /** #692: start the signed-in person's own browser pod (their profile is made the first time). Absent on the mock gateway. */
   openBrowser?(appId: string): Promise<BrowserSession>;
   /** #692: stop the person's browser pod; the profile stays. */
@@ -124,7 +161,6 @@ export interface OneMindApi extends WiringApi {
   sources?(): Promise<CommunitySource[]>;
   /** Files a `source.add` request; it waits in Approvals until the owner approves it. */
   requestSourceAdd?(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }): Promise<Action>;
-  convertCompose?(body: { app_id: string; name?: string; compose: string }): Promise<ComposeResult>;
   /** Market 2.0 task 7 (owner only): pins images, checks and scans a Compose file; installs nothing. */
   planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
   /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
@@ -165,7 +201,7 @@ export interface TlsInfo { ca_sha256: string; names: string[]; not_after: string
 /** POST /v1/actions/{id}/approve-options: sign `publicKey` with a passkey, then approve with the result. */
 type ApprovalChallenge = components['schemas']['ApprovalChallenge'];
 export type ApproveOptions = Pick<ApprovalChallenge, 'challenge' | 'action_sha256' | 'plan_sha256' | 'expires_at' | 'publicKey'>
-  & Partial<Pick<ApprovalChallenge, 'required_level' | 'box_code_required' | 'box_available' | 'password_totp_available'>>;
+  & Partial<Pick<ApprovalChallenge, 'required_level' | 'box_code_required' | 'box_available' | 'password_totp_available' | 'password_available'>>;
 export type FirstRunSettingsBody = components['schemas']['OnboardingSettingsBody'];
 export type FirstRunSettings = components['schemas']['OnboardingSettingsView'];
 export interface SecretsChangeBody { sealed?: SealedInput; generate: string[]; clear: string[]; reason?: string }
@@ -470,6 +506,7 @@ export class HttpApi implements OneMindApi {
   machineSnapshots(name: string) { return this.req<MachineSnapshot[]>('GET', `/v1/machines/${encodeURIComponent(name)}/snapshots`, undefined, 'array'); }
   appPlan(id: string) { return this.sdkCall<PlanPreview>('GET', `/v1/apps/${encodeURIComponent(id)}/plan`); }
   previewAction(type: ActionType, params: AppParams) { return this.sdkCall<PlanPreview>('POST', '/v1/plans', { type, params }); }
+  appReleases(id: string) { return this.sdkCall<AppReleases>('GET', `/v1/apps/${encodeURIComponent(id)}/releases`); }
   async voiceCommand(clip: Blob, labels: string[]) {
     const bytes = new Uint8Array(await new Promise<ArrayBuffer>((resolve, reject) => {
       const read = new FileReader();
@@ -502,6 +539,29 @@ export class HttpApi implements OneMindApi {
   async openBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session`), appId); }
   async closeBrowser(appId: string) { return checkBrowser(await this.sdkCall<BrowserSession>('POST', `/v1/browsers/${encodeURIComponent(appId)}/session/close`), appId); }
   resetBrowserProfile(appId: string) { return this.sdkCall<Action>('POST', `/v1/browsers/${encodeURIComponent(appId)}/profile/reset`); }
+  agent(name: string) { return this.req<AgentView>('GET', `/v1/agents/${encodeURIComponent(name)}`); }
+  setAgentBudget(name: string, budgetPerDay: number) { return this.req<AgentView>('PUT', `/v1/agents/${encodeURIComponent(name)}/budget`, { budget_per_day: budgetPerDay }); }
+  cancelAgent(name: string) { return this.req<AgentCancelled>('POST', `/v1/agents/${encodeURIComponent(name)}/cancel`, {}); }
+  resumeAgent(name: string) { return this.req<AgentView>('POST', `/v1/agents/${encodeURIComponent(name)}/resume`, {}); }
+  agentNatsKey(name: string) { return this.req<AgentNatsKey>('GET', `/v1/agents/${encodeURIComponent(name)}/nats-key`); }
+  setAgentNatsKey(name: string, nkey: string) { return this.req<AgentNatsKey>('PUT', `/v1/agents/${encodeURIComponent(name)}/nats-key`, { nkey }); }
+  removeAgentNatsKey(name: string) { return this.req<AgentNatsKey>('DELETE', `/v1/agents/${encodeURIComponent(name)}/nats-key`); }
+  plugin(id: string) { return this.req<PluginInfo>('GET', `/v1/plugins/${encodeURIComponent(id)}`); }
+  pluginSettings(id: string) { return this.req<PluginSettingsView>('GET', `/v1/plugins/${encodeURIComponent(id)}/settings`); }
+  requestPluginSettings(id: string, body: PluginSettingsBody) { return this.req<Action>('POST', `/v1/plugins/${encodeURIComponent(id)}/settings`, body); }
+  pluginTools(id: string) { return this.req<Array<Record<string, unknown>>>('GET', `/v1/plugins/${encodeURIComponent(id)}/tools`, undefined, 'array'); }
+  bridge(id: string) { return this.req<BridgeStatus>('GET', `/v1/bridges/${encodeURIComponent(id)}`); }
+  resumeBridge(id: string) { return this.req<BridgeStatus>('POST', `/v1/bridges/${encodeURIComponent(id)}/resume`, {}); }
+  source(id: string) { return this.req<CommunitySource>('GET', `/v1/sources/${encodeURIComponent(id)}`); }
+  customApp(id: string) { return this.req<CustomApp>('GET', `/v1/custom-apps/${encodeURIComponent(id)}`); }
+  appCredentials(id: string) { return this.req<AppCredentials>('GET', `/v1/apps/${encodeURIComponent(id)}/credentials`); }
+  appOwnerOverride(id: string) { return this.req<Record<string, unknown>>('GET', `/v1/apps/${encodeURIComponent(id)}/owner-override`); }
+  alertById(id: string) { return this.req<W.AlertInfo>('GET', `/v1/alerts/${encodeURIComponent(id)}`); }
+  async clearAppSession() { await this.req<void>('DELETE', '/v1/auth/app-session'); }
+  pushRegistrations() { return this.req<PushRegistration[]>('GET', '/v1/push/registrations', undefined, 'array'); }
+  async removePushRegistration(deviceId: string) { await this.req<void>('DELETE', `/v1/push/registrations/${encodeURIComponent(deviceId)}`); }
+  joinTickets() { return this.req<JoinTicketRow[]>('GET', '/v1/fabric/join-tickets', undefined, 'array'); }
+  async revokeJoinTicket(ticketId: string) { await this.req<void>('DELETE', `/v1/fabric/join-tickets/${encodeURIComponent(ticketId)}`); }
   async openAppSession() {
     await this.req<void>('POST', '/v1/auth/app-session');
   }
@@ -561,11 +621,6 @@ export class HttpApi implements OneMindApi {
   async kits() {
     const raw = await this.sdkCall<Kit[]>('GET', '/v1/kits', undefined, true);
     if (!Array.isArray(raw) || raw.some((k) => !k || typeof k.id !== 'string' || typeof k.name !== 'string' || !Array.isArray(k.apps) || k.apps.some((m) => !m || typeof m.id !== 'string' || typeof m.status !== 'string'))) throw new ApiError(200, 'unknown', 'Invalid gateway kits');
-    return raw;
-  }
-  async convertCompose(body: { app_id: string; name?: string; compose: string }) {
-    const raw = await this.sdkCall<ComposeResult>('POST', '/v1/deploy/compose', body);
-    if (typeof raw.ok !== 'boolean' || !raw.files || typeof raw.files !== 'object' || !Array.isArray(raw.refusals) || !Array.isArray(raw.warnings) || Object.values(raw.files).some((v) => typeof v !== 'string')) throw new ApiError(200, 'unknown', 'Invalid gateway Compose result');
     return raw;
   }
   // ---- app secrets (§12.1 sealed input, §12.18). The SDK types these bodies as unknown, so each is checked here.
@@ -638,6 +693,7 @@ export class HttpApi implements OneMindApi {
   setupStatus = () => this.sdkCall<components['schemas']['SetupStatus']>('GET', '/v1/auth/setup/status');
   setupOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/setup/options', {});
   setupAtBox = (body: Omit<components['schemas']['SetupBody'], 'client'>) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...body, client: 'app' });
+  kioskScreen = () => this.sdkCall<components['schemas']['KioskScreen']>('GET', '/v1/instance/kiosk/screen');
   setupKit = () => this.sdkCall<components['schemas']['SetupKit']>('POST', '/v1/auth/setup/kit', {});
   finishSetup = (body: components['schemas']['SetupFinishBody']) => this.sdkCall<void>('POST', '/v1/auth/setup/finish', body, 'empty');
   recoveryOptions = (body: components['schemas']['RecoveryOptionsBody']) => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/recovery/options', body);

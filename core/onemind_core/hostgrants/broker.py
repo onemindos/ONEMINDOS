@@ -6,19 +6,30 @@ Flow (contract §12.5 feature action, #186 E2):
    in awaiting_approval; nothing is granted yet, and the approval card shows the app, the kind,
    the device node and the reason.
 2. Only a person with role owner approves it (actions.py refuses everyone else, and a standing
-   approval never covers an unregistered-in-automation type). `activate` checks again that the
+   approval never covers an unregistered-in-automation type), at the security-settings level (L2,
+   identity/levels.py TYPE_ROWS, as for a plugin key change; D-028). It is on the hard floor's
+   grants-access list (permissions/floor.py), so the password alone never approves it (D-045). `activate` checks again that the
    approval came from an owner before it writes the grant.
 3. The executor asks `allowance(app_id)` at every render; the sandbox (policy.py) then allows
    exactly the granted node, host network or capability for that app, nothing wider.
-4. `revoke` turns the grant off at once; the next install or update of the app is refused again.
+4. `revoke` turns the grant off at once, and then takes it away from the app that runs with it
+   (endpoint audit 2026-12-06): a running app is rendered again under the reduced allowance and
+   re-applied through the executor's normal update step; if that render is refused (the app's
+   manifests still ask for the device) or fails, the app is stopped (scaled to zero, data kept). A
+   stopped app is left stopped, and start or restart is refused until it is rendered again (update,
+   or remove and install), because both reuse the old render. Each outcome is audited as
+   `hostgrant.enforced`.
 """
 
 from __future__ import annotations
 
+import inspect
+import logging
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .. import lifecycle as lc
 from ..actions import ActionRequest, FeatureAction
 from ..catalog import APP_ID_RE
 from ..errors import ApiError
@@ -29,6 +40,11 @@ from .kinds import HostAllowance
 from .models import HostGrantRepository, HostGrantRow, grant_id
 
 ACTION_TYPE = "host.grant"
+log = logging.getLogger("onemind.hostgrants")
+# Lifecycle steps that reuse the app's current render instead of rendering it again.
+REUSES_RENDER = frozenset({"app.start", "app.restart", "app.configure"})
+# Steps after which the app no longer runs a render older than a revocation that came before the request.
+RENDERS_AGAIN = frozenset({"app.install", "app.update", "app.remove", "app.delete_data"})
 
 
 class GrantParams(BaseModel):
@@ -56,7 +72,7 @@ def grant_json(row: HostGrantRow) -> dict:
         "id": row.id, "app_id": row.app_id, "kind": row.kind, "device_class": row.device_class, "path": row.path,
         "reason": row.reason, "active": row.active, "granted_at": utc(row.granted_at), "approved_by": row.approved_by,
         "action_id": row.action_id, "revoked_at": utc(row.revoked_at) if row.revoked_at else None,
-        "revoked_by": row.revoked_by,
+        "revoked_by": row.revoked_by, "enforced_at": utc(row.enforced_at) if row.enforced_at else None,
     }
 
 
@@ -73,6 +89,8 @@ class HostGrantBroker:
             gw.executor.host_grants = self.allowance
         except AttributeError:
             pass
+        gw.actions.app_checks.append(self.check_lifecycle)
+        gw.actions.after_dispatch.append(self.after_dispatch)
 
     # ---- reads ---------------------------------------------------------------------------------
     def owner(self, principal, what: str) -> None:
@@ -158,4 +176,82 @@ class HostGrantBroker:
             raise ApiError(404, "not_found", "no active host grant with this id")
         self.gw.audit.append("hostgrant.revoked", principal.as_dict(), row.action_id,
                              {"id": gid, "app_id": row.app_id, "kind": row.kind, "path": row.path})
-        return grant_json(self.repo.get(gid))
+        how = self.enforce(row.app_id, gid)
+        return {**grant_json(self.repo.get(gid)), "enforcement": how}
+
+    # ---- taking a revoked grant away from the app ------------------------------------------------
+    def _run(self, action_type: str, entry, ctx: lc.ExecContext):
+        run = self.gw.executor.run
+        try:
+            if "ctx" in inspect.signature(run).parameters:
+                return run(action_type, entry, agent=None, ctx=ctx)
+            return run(action_type, entry, agent=None)
+        except Exception as exc:  # unknown effect: report it, never claim the grant is gone
+            log.exception("host grant enforcement: %s %s crashed", action_type, entry.id)
+            return ExecResult("outcome_unknown", f"executor error: {exc.__class__.__name__}")
+
+    def enforce(self, app_id: str, gid: str | None = None) -> str:
+        """Make the app stop running with its revoked grants. Returns redeployed | stopped | not_running |
+        due (a stopped or busy app: start and restart wait for a new render) | failed."""
+        acts, now = self.gw.actions, self.gw.clock
+        state = acts.repo.get_app_state(app_id)
+        status = state.status if state else None
+        entry = self.gw.catalog.get(app_id)
+        message = ""
+        if status in (None, "removed") or entry is None:
+            how = "not_running"
+        elif status != "installed":
+            # stopped (old render at zero replicas), failed, unknown or an action in flight: nothing is
+            # started just to re-render it; check_lifecycle holds start/restart and after_dispatch retries.
+            return "due"
+        else:
+            runtime = acts.repo.get_runtime(app_id)
+            acts.repo.set_app_state(app_id, "updating", now(), state.action_id)  # holds other lifecycle actions
+            result = None
+            if runtime is None or runtime.bundle_sha256 in (None, lc.bundle_sha256(entry)):
+                # The same bundle that runs now, rendered again without the grant (never a version jump).
+                params = {"app_id": app_id}
+                ctx = lc.ExecContext(params=params, settings=dict(runtime.settings) if runtime else {},
+                                     placement=acts._schedule(entry, "app.update", params))
+                result = self._run("app.update", entry, ctx)
+            if result is not None and result.outcome == "succeeded":
+                acts.repo.set_app_state(app_id, "installed", now(), state.action_id)
+                how, message = "redeployed", result.message
+            else:
+                stopped = self._run("app.stop", entry, lc.ExecContext(params={"app_id": app_id}))
+                if stopped.outcome == "succeeded":
+                    acts.repo.set_app_state(app_id, "stopped", now(), state.action_id)
+                    how = "stopped"
+                    message = result.message if result is not None else "a newer version is in the catalog; update the app"
+                else:
+                    acts.repo.set_app_state(app_id, "unknown" if stopped.outcome == "outcome_unknown" else "failed",
+                                            now(), state.action_id)
+                    how, message = "failed", stopped.message
+        if how == "failed":
+            self.gw.audit.append("hostgrant.enforce_failed", None, None, {"id": gid, "app_id": app_id, "message": message[:300]})
+            return how
+        # Stopped: nothing runs with the grant, but its old render remains at zero replicas, so the grant stays
+        # due (enforced_at None) and start or restart waits for a new render.
+        enforced = [r.id for r in self.repo.due(app_id)] if how == "stopped" else self.repo.mark_enforced(app_id, now())
+        for each in enforced:
+            self.gw.audit.append("hostgrant.enforced", None, None,
+                                 {"id": each, "app_id": app_id, "how": how, "message": message[:300]})
+        return how
+
+    def check_lifecycle(self, action_type: str, params: dict, app, phase: str) -> None:
+        if action_type in REUSES_RENDER and self.repo.due(app.id):
+            raise ApiError(409, "stale_precondition",
+                           f"a host grant of {app.id} was revoked and its current render still uses it: update it "
+                           "(or remove and install it, data kept) so it runs without the grant", reason="host_grant_revoked")
+
+    def after_dispatch(self, a, outcome: str) -> None:
+        app_id = (a.params or {}).get("app_id") if a.type.startswith("app.") else None
+        if not app_id or not self.repo.due(app_id):
+            return
+        if outcome == "succeeded" and a.type in RENDERS_AGAIN and all(
+                utc(a.created_at) > utc(r.revoked_at) for r in self.repo.due(app_id)):
+            for gid in self.repo.mark_enforced(app_id, self.gw.clock()):
+                self.gw.audit.append("hostgrant.enforced", None, a.id,
+                                     {"id": gid, "app_id": app_id, "how": a.type.split(".", 1)[1], "message": ""})
+            return
+        self.enforce(app_id)  # an action that was already running when the grant was revoked has settled

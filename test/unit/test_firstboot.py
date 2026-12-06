@@ -29,6 +29,16 @@ CA_SHA = "ab" * 32
 JOIN = f"onemind-join:v1?code=7KQ4-M2XP-9D3F&ca={CA_SHA}&role=worker&hub=https%3A%2F%2Fhome-box.local"
 LEAF_JOIN = JOIN.replace("role=worker", "role=leaf")
 LAN = "192.0.2.10"            # TEST-NET-1 (RFC 5737)
+
+
+def recorded_qrencode(argv, **kw):
+    """What Debian's qrencode 4.1.1 printed for the setup address (test/unit/fixtures, test_screen.py checks the real
+    tool), in place of running it: the setup page's QR comes from onemind_screen.qr_matrix."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "qrencode-4.1.1.json")) as f:
+        codes = {(c["text"], c["level"]): c["rows"] for c in json.load(f)["codes"]}
+    rows = codes[(kw["input"].decode(), argv[argv.index("-l") + 1])]
+    out = "".join("".join("##" if b == "1" else "  " for b in row) + "\n" for row in rows)
+    return subprocess.CompletedProcess(argv, 0, out.encode(), b"")
 MESH_IP = "100.64.0.1"
 PREAUTH = "hskey-auth-" + "5" * 40
 APIKEY = "hskey-api-" + "7" * 40
@@ -197,6 +207,52 @@ class Files(unittest.TestCase):
             with open(env, encoding="utf-8") as file:
                 actual = file.read().splitlines()
             self.assertEqual(actual, ["ONEMIND_MAP_PACKS_DIR=/example/explicit", *fb.map_gateway_env(p).splitlines()[1:]])
+
+    def test_the_gateway_can_reach_the_map_packs_on_a_new_and_an_old_box(self):
+        # Alpha lab box: firstboot runs with UMask=0077, so os.makedirs made the parent /data/onemind/maps root 0700
+        # and GET /v1/map/packs answered 500 (PermissionError on maps/packs). Every boot puts it right, so a box set
+        # up before the fix is repaired by its next boot.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                maps = os.path.dirname(p.map_packs)
+                fb.ensure_map_storage(p, None)                       # a new box
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                self.assertEqual(stat.S_IMODE(os.stat(p.map_packs).st_mode), 0o755)
+                os.chmod(maps, 0o700)                                # what the alpha lab box has
+                fb.ensure_map_storage(p, None)
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+                fb.ensure_map_storage(p, None)                       # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(maps).st_mode), 0o755)
+        finally:
+            os.umask(old)
+
+    def test_the_gateway_can_open_the_trial_flag_on_a_new_and_an_old_box(self):
+        # Alpha lab box: /data/onemind/firstboot was root 0700, so the gateway's look for trial.json raised
+        # PermissionError and GET /v1/os/about answered 500 (91 times). Every hub boot lets it in (0711: it opens the
+        # flag by name, it cannot list the folder); a box with no folder yet gets none made.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                folder = os.path.dirname(p.trial_flag)
+                fb.ensure_flags_readable(p)
+                self.assertFalse(os.path.exists(folder))
+                os.makedirs(folder)                                  # what the alpha lab box has: root 0700
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
+                fb.ensure_flags_readable(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                fb.ensure_flags_readable(p)                          # idempotent
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+        finally:
+            os.umask(old)
+
+    def test_every_hub_boot_repairs_both_folders_before_the_gateway_starts(self):
+        src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
+        hub = src[src.index("def start_units("):src.index("units = ROLE_UNITS")]
+        self.assertIn("ensure_map_storage(p, ids)", hub)
+        self.assertIn("ensure_flags_readable(p)", hub)
 
     def test_hosts_block_like_install_sh(self):
         with tempfile.TemporaryDirectory() as d:
@@ -483,6 +539,32 @@ class Hub(Box):
         san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
         self.assertIn("home-box.local", san.get_values_for_type(x509.DNSName))
         self.assertEqual([str(i) for i in san.get_values_for_type(x509.IPAddress)], ["192.168.1.21"])
+
+    def test_a_late_lease_still_gives_the_ca_its_lan_subnet(self):
+        """F40: first boot runs before network-online, so the DHCPv4 lease can come a few seconds after it starts.
+        The box CA permits only the subnet the box is on when it is made, so first boot waits (bounded) for the
+        address before making it: the CA permits 192.168.1.0/24 and the HTTPS certificate names the address."""
+        from cryptography import x509
+        answers = [None, None, None, "192.168.1.21"]
+        with mock.patch.object(fb, "lan_addr", lambda: answers.pop(0) if answers else "192.168.1.21"), \
+                mock.patch("onemind_core.ca.interface_prefixes", lambda: {}):
+            self.first_boot()
+        self.assertEqual(self.read(self.p.lan_file), "192.168.1.21\n")
+        ca = x509.load_pem_x509_certificate(open(os.path.join(self.p.tls, "ca.crt"), "rb").read())
+        nc = ca.extensions.get_extension_for_class(x509.NameConstraints).value
+        self.assertIn("192.168.1.0/24", [str(t.value) for t in nc.permitted_subtrees if isinstance(t, x509.IPAddress)])
+        leaf = x509.load_pem_x509_certificate(open(os.path.join(self.p.tls, "https.crt"), "rb").read())
+        san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertEqual([str(i) for i in san.get_values_for_type(x509.IPAddress)], ["192.168.1.21"])
+
+    def test_the_lan_wait_before_the_ca_is_bounded(self):
+        naps = []
+        with mock.patch.object(fb, "lan_addr", lambda: None):
+            self.assertIsNone(fb.wait_for_lan(fb.CA_LAN_WAIT_S, sleep=naps.append))
+        self.assertEqual(len(naps), fb.CA_LAN_WAIT_S)
+        with mock.patch.object(fb, "lan_addr", lambda: "192.168.1.21"):
+            self.assertEqual(fb.wait_for_lan(fb.CA_LAN_WAIT_S, sleep=naps.append), "192.168.1.21")
+        self.assertEqual(len(naps), fb.CA_LAN_WAIT_S)       # an address at once: no wait
 
     def test_nats_keys_and_conf(self):
         self.first_boot()
@@ -1272,6 +1354,30 @@ class HeadlessOwner(Box):
         self.assertNotIn("OWNER TOKEN", self.serial() + self.console())
         self.assertIn("ONEMIND OWNER TOKEN", self.screen())
 
+    def test_the_box_code_reaches_a_serial_console_only_with_the_same_opt_in(self):
+        """#1724: a VM whose console is serial-only must still see the six-digit box code, under the same rule as
+        the owner token: the owner's secrets_serial = yes (kept in state.json for later boots) or the credential."""
+        ttys0 = os.path.join(self.p.dev, "ttyS0")
+        self.assertEqual(fb.presence_serials(self.p), [])                  # not set up: nothing
+        self.put("boot/efi/onemind.conf", "role = hub\nsecrets_serial = yes\n")
+        fb.apply(self.p)
+        self.assertEqual(fb.load_state(self.p)["secrets_serial"], "yes")
+        self.assertEqual(fb.presence_serials(self.p), [ttys0])            # never the screen's tty0: it draws its own
+        self.put("sys/class/tty/console/active", "tty0\n")                # no serial system console: nothing
+        self.assertEqual(fb.presence_serials(self.p), [])
+
+    def test_without_the_opt_in_the_box_code_stays_off_serial(self):
+        self.put("boot/efi/onemind.conf", "role = hub\n")
+        fb.apply(self.p)
+        self.assertNotIn("secrets_serial", fb.load_state(self.p))
+        self.assertEqual(fb.presence_serials(self.p), [])
+        self.put("run/credentials/@system/onemind.secrets-serial", "yes\n")   # whoever runs the machine opts in
+        self.assertEqual(fb.presence_serials(self.p), [os.path.join(self.p.dev, "ttyS0")])
+        self.assertEqual(fb.write_terminals(fb.presence_serials(self.p), "ONEMIND BOX CODE: 123 456"), 1)
+        self.assertEqual(self.serial(), "ONEMIND BOX CODE: 123 456\n")      # text mode reads its \r\n as \n
+        self.assertNotIn("123 456", self.screen() + self.console())
+        self.assertNotIn("123 456", self.out.getvalue())                  # never the journal
+
 
 class Wizard(Box):
     def serve(self):
@@ -1863,6 +1969,7 @@ class WizardOnTheBoxScreen(Box):
             patcher.start()
             self.addCleanup(patcher.stop)
         for pt in (mock.patch.object(setup, "lan_address", lambda: LAN),
+                   mock.patch.object(setup.screen, "_run", recorded_qrencode),
                    mock.patch.object(setup.fb, "KIOSK_COMPOSITOR", self.put("usr/bin/cage", ""))):
             pt.start()
             self.addCleanup(pt.stop)
@@ -1898,10 +2005,20 @@ class WizardOnTheBoxScreen(Box):
         self.assertNotIn('name="kiosk"', page)
 
     def test_qr_code_is_the_setup_address(self):
-        svg = setup.qr_svg(f"http://{LAN}:8080/")
-        n = len(setup.screen.qr_matrix(f"http://{LAN}:8080/"))
-        self.assertIn(f'viewBox="0 0 {n + 4} {n + 4}"', svg)
-        self.assertEqual(svg.count("<rect ") - 1, sum(map(sum, setup.screen.qr_matrix(f"http://{LAN}:8080/"))))
+        with mock.patch.object(setup.screen, "_run", recorded_qrencode):
+            svg = setup.qr_svg(f"http://{LAN}:8080/")
+            n = len(setup.screen.qr_matrix(f"http://{LAN}:8080/"))
+            self.assertIn(f'viewBox="0 0 {n + 4} {n + 4}"', svg)
+            self.assertEqual(svg.count("<rect ") - 1, sum(map(sum, setup.screen.qr_matrix(f"http://{LAN}:8080/"))))
+
+    def test_no_qrencode_means_no_qr_and_the_address_as_text(self):
+        def missing(argv, **kw):
+            raise FileNotFoundError(argv[0])
+        with mock.patch.object(setup.screen, "_run", missing):
+            self.assertEqual(setup.qr_svg(f"http://{LAN}:8080/"), "")
+            panel = setup.phone_panel("", LAN, "box")
+        self.assertNotIn("<svg", panel)
+        self.assertIn(f"<code>http://{LAN}:8080/</code>", panel)
 
     @needs_core
     def test_the_box_screen_continues_to_the_desktop_and_keeps_the_token_on_screen(self):

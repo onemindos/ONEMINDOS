@@ -3,10 +3,10 @@ id: terminal
 name: Terminal
 icon: Terminal
 color: '#384452'
-route: /apps/terminal
+route: /terminal
 panels: [terminal]
 cli_group: terminal
-state: unavailable
+state: existing
 kinds: []
-roles: [owner, adult]
-description: Open a machine and select its console to use Terminal.
+roles: [owner]
+description: A shell on the box for the owner, after a fresh sign-in check. The screen says why when this box cannot open one.

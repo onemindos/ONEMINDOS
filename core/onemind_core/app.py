@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI
 
 from . import __version__, ledger
 from .actions import ActionService
-from .audit import AuditLog
+from .audit import AuditLog, load_key as load_audit_key
 from .auth import TokenStore
 from .bus import NatsBus
 from .catalog import Catalog
@@ -63,6 +63,8 @@ def create_app(
     audit = AuditLog(
         settings.audit_path, clock, publish=bus.publish_event_copy,
         max_bytes=settings.audit_max_bytes or None, keep_segments=settings.audit_keep_segments,
+        # Keyed chain and signed checkpoints (audit.py): the box's own key, beside the log, made once.
+        key=load_audit_key(settings.audit_path.with_name("audit.key")),
     )
     catalog = Catalog(settings.apps_dir, settings.app_schema_path, settings.catalog_dir)
     owns_repo = repo is None
@@ -94,6 +96,9 @@ def create_app(
         repo, catalog, executor, audit, clock, gateway_url=gateway_url, require_scan=not skip_scan,
         credentials=CredentialStore(db, settings.audit_path.parent / "credentials.key"),
     )
+    from .appstore.preloaded import Preloaded
+
+    actions.preloaded = Preloaded(settings.preloaded_index)  # alpha item 9: starter apps install offline
     gw = Gateway(
         settings=settings, clock=clock, tokens=tokens, registry=registry, bus=bus, audit=audit,
         events=EventHub(audit, clock, publish=bus.publish_event_copy, instance_id=settings.node_id),

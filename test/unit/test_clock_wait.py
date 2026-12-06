@@ -1,19 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """rv7 OS-11: units that check certificate dates wait for a good clock, with a bounded wait so an offline box boots.
 
-usr/lib/onemind/clock-wait waits for chrony (or systemd-timesyncd) at most N seconds and always exits 0;
-onemind-clock-wait.service runs it before time-sync.target; the update, catalog and fabric-join units order after
-time-sync.target; first boot waits before it makes the box CA. These tests run the script with a fake chronyc. That
-a booted box reaches time-sync.target, and that chronyc reaches chronyd through the unit's sandbox, is proven only on a
-booted box (UNVERIFIED here: `systemctl status onemind-clock-wait`, `journalctl -u onemind-clock-wait`)."""
-import configparser, os, subprocess, sys, tempfile, time, unittest
+Debian native first (founder rule 2026-12-06, Debian-native audit row 3): the wait is Debian's own unit,
+chrony-wait.service (shipped by the chrony package), pulled in by time-sync.target, with a OneMind drop-in that asks
+chronyd on its Unix socket (OneMind's chrony has no UDP command port: cmdport 0), waits at most 60 s and never fails.
+The Ubuntu CI hedge (systemd-timesyncd) uses systemd's systemd-time-wait-sync.service the same way. The update,
+catalog and fabric-join units order after time-sync.target; first boot re-runs the wait unit before it makes the box
+CA. That a booted box reaches time-sync.target, and that chronyc reaches chronyd through the sandbox, is proven only
+on a booted box (UNVERIFIED here: `systemctl status chrony-wait`, `journalctl -u chrony-wait`)."""
+import os, re, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ONE = os.path.join(ROOT, "os", "rootfs", "layers", "onemind")
+DEB = os.path.join(ROOT, "os", "rootfs", "layers", "debian-services")
 LIB = os.path.join(ONE, "usr", "lib", "onemind")
 UNITS = os.path.join(ONE, "usr", "lib", "systemd", "system")
-SCRIPT = os.path.join(LIB, "clock-wait")
+CHRONY_WAIT = os.path.join(DEB, "usr", "lib", "systemd", "system", "chrony-wait.service.d", "10-onemind.conf")
+TIME_WAIT_SYNC = os.path.join(UNITS, "systemd-time-wait-sync.service.d", "10-onemind.conf")
 sys.path.insert(0, LIB)
 sys.path.insert(1, os.path.join(ROOT, "core"))
 import onemind_firstboot as fb  # noqa: E402
@@ -24,95 +28,104 @@ def text(*p):
         return f.read()
 
 
+def directives(path):
+    """{section: [(key, value), ...]} in file order, so a reset line (`ExecStart=`) stays visible."""
+    out, section = {}, None
+    for line in text(path).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            section = line.strip("[]")
+            out.setdefault(section, [])
+            continue
+        k, _, v = line.partition("=")
+        out[section].append((k, v))
+    return out
+
+
+def values(d, section, key):
+    return [v for k, v in d.get(section, []) if k == key]
+
+
 def unit(name):
+    import configparser
     c = configparser.ConfigParser(strict=False, interpolation=None)
     c.optionxform = str
     c.read(os.path.join(UNITS, name))
     return c
 
 
-class Script(unittest.TestCase):
+class DebianChronyWait(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.d = self.tmp.name
-        self.count = os.path.join(self.d, "count")
-        self.env = {"PATH": os.environ["PATH"], "COUNT": self.count,
-                    "ONEMIND_CHRONYC": os.path.join(self.d, "none"), "ONEMIND_TIMESYNCD": os.path.join(self.d, "none"),
-                    "ONEMIND_TIMESYNC_FLAG": os.path.join(self.d, "synchronized")}
+        self.d = directives(CHRONY_WAIT)
 
-    def chronyc(self, synced_after):
-        """A fake chronyc: `waitsync` fails until it has been asked `synced_after` times."""
-        p = os.path.join(self.d, "chronyc")
-        with open(p, "w") as f:
-            f.write('#!/bin/sh\necho "$*" >> "$COUNT"\n'
-                    f'[ "$(wc -l < "$COUNT")" -ge {synced_after} ]\n')
-        os.chmod(p, 0o755)
-        self.env["ONEMIND_CHRONYC"] = p
+    def test_the_custom_script_and_unit_are_gone(self):
+        self.assertFalse(os.path.exists(os.path.join(LIB, "clock-wait")))
+        self.assertFalse(os.path.exists(os.path.join(UNITS, "onemind-clock-wait.service")))
+        self.assertFalse(os.path.lexists(os.path.join(UNITS, "time-sync.target.wants", "onemind-clock-wait.service")))
 
-    def run_it(self, *args):
-        t = time.monotonic()
-        r = subprocess.run(["sh", SCRIPT, *args], env=self.env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)         # never fails: the boot goes on either way
-        return r, time.monotonic() - t
+    def test_it_asks_chronyd_on_its_unix_socket_with_a_bound_and_cannot_fail(self):
+        exec_start = values(self.d, "Service", "ExecStart")
+        self.assertEqual(exec_start[0], "")                  # reset Debian's line (UDP on 127.0.0.1, 180 s)
+        self.assertEqual(len(exec_start), 2)
+        argv = exec_start[1].split()
+        self.assertEqual(argv[:3], ["-/usr/bin/timeout", "80", "/usr/bin/chronyc"])   # '-': never fails the unit
+        self.assertEqual(argv[3:6], ["-n", "-h", "/run/chrony/chronyd.sock"])        # no DNS, socket only
+        self.assertEqual(argv[6], "waitsync")
+        tries, max_correction, max_skew, interval = argv[7:11]
+        self.assertEqual((max_correction, max_skew), ("1.0", "0"))  # synchronised, less than 1 s left to correct
+        self.assertLessEqual(int(tries) * float(interval), 60)      # an offline box waits at most a minute
+        self.assertLess(int(tries) * float(interval), int(argv[1]))
+        timeout = int(values(self.d, "Service", "TimeoutStartSec")[-1].rstrip("s"))
+        pre = values(self.d, "Service", "ExecStartPre")
+        self.assertEqual(len(pre), 1)
+        self.assertTrue(pre[0].startswith("-/usr/bin/timeout "), pre)              # bounded, never fatal
+        self.assertIn("-S /run/chrony/chronyd.sock", pre[0])                       # chronyc needs the socket at start
+        pre_bound = int(pre[0].split()[1])
+        self.assertLess(pre_bound + int(argv[1]), timeout)   # systemd's own timeout would fail the unit
 
-    def test_returns_as_soon_as_chrony_is_synchronised(self):
-        self.chronyc(synced_after=2)
-        r, took = self.run_it("20")
-        self.assertIn("synchronised", r.stdout)
-        self.assertLess(took, 10)
-        asks = text(self.count).splitlines()
-        self.assertEqual(len(asks), 2)
-        self.assertEqual(asks[0], "-n waitsync 1 1.0 0 1")   # one check per call, no DNS, < 1 s left to correct
+    def test_the_sandbox_lets_root_reach_the_socket_and_nothing_else(self):
+        s = dict(self.d["Service"])
+        self.assertEqual(s["DynamicUser"], "no")             # Debian's unit runs as a dynamic user over UDP
+        self.assertEqual(s["PrivateUsers"], "no")
+        # List settings merge with Debian's lines (AF_INET AF_INET6), so each is reset before OneMind's value.
+        self.assertEqual(values(self.d, "Service", "CapabilityBoundingSet"), ["", "CAP_DAC_OVERRIDE"])  # /run/chrony: 0700
+        self.assertEqual(values(self.d, "Service", "RestrictAddressFamilies"), ["", "AF_UNIX"])
+        self.assertEqual(s["ReadWritePaths"], "-/run/chrony")             # chronyc makes its own socket there
+        self.assertEqual(s["PrivateNetwork"], "yes")
+        self.assertEqual(s["NoNewPrivileges"], "yes")
+        self.assertEqual(values(self.d, "Service", "IPAddressAllow"), [""])  # drop Debian's localhost allowance
 
-    def test_an_offline_box_goes_on_after_the_bound(self):
-        self.chronyc(synced_after=10**6)
-        r, took = self.run_it("2")
-        self.assertIn("not synchronised after 2s", r.stderr)
-        self.assertLess(took, 15)
+    def test_chrony_answers_only_on_its_unix_socket(self):
+        """Why the drop-in changes Debian's ExecStart: the stock line asks over UDP, which cmdport 0 closes."""
+        conf = text(DEB, "etc", "chrony", "conf.d", "20-onemind-lan.conf")
+        self.assertIn("cmdport 0", conf.splitlines())
 
-    def test_timesyncd_is_read_from_its_flag_file(self):
-        ts = os.path.join(self.d, "timesyncd")
-        with open(ts, "w") as f:
-            f.write("#!/bin/sh\n")
-        os.chmod(ts, 0o755)
-        self.env["ONEMIND_TIMESYNCD"] = ts
-        r, _ = self.run_it("1")
-        self.assertIn("not synchronised", r.stderr)
-        open(self.env["ONEMIND_TIMESYNC_FLAG"], "w").close()
-        r, _ = self.run_it("5")
-        self.assertIn("synchronised", r.stdout)
+    def test_time_sync_target_pulls_in_the_wait_unit_of_each_leg(self):
+        c = text(ROOT, "os", "rootfs", "Containerfile")
+        debian = c[c.index("      cp -a /tmp/onemind/debian-services/. /; \\"):]
+        debian, other = debian.split("    else ", 1)
+        self.assertIn("systemctl add-wants time-sync.target chrony-wait.service >/dev/null;", debian)
+        other = other.split("fi;", 1)[0]
+        self.assertIn("systemctl enable systemd-timesyncd.service", other)
+        self.assertIn("systemctl add-wants time-sync.target systemd-time-wait-sync.service >/dev/null;", other)
 
-    def test_no_time_service_does_not_wait_and_a_bad_argument_falls_back_to_60(self):
-        r, took = self.run_it("abc")
-        self.assertIn("no time service", r.stdout)
-        self.assertLess(took, 5)
+
+class UbuntuTimeWaitSync(unittest.TestCase):
+    def test_bounded_and_never_fails(self):
+        d = directives(TIME_WAIT_SYNC)
+        self.assertIn("systemd-timesyncd.service", values(d, "Unit", "After"))
+        exec_start = values(d, "Service", "ExecStart")
+        self.assertEqual(exec_start[0], "")
+        argv = exec_start[1].split()
+        self.assertEqual(argv[0], "-/usr/bin/timeout")
+        self.assertLessEqual(int(argv[1]), 60)
+        self.assertEqual(argv[2], "/usr/lib/systemd/systemd-time-wait-sync")
+        self.assertLess(int(argv[1]), int(values(d, "Service", "TimeoutStartSec")[-1].rstrip("s")))
 
 
 class Units(unittest.TestCase):
-    def test_the_wait_unit_orders_time_sync_target_and_cannot_fail(self):
-        u = unit("onemind-clock-wait.service")
-        self.assertEqual(u["Unit"]["Before"], "time-sync.target")
-        self.assertEqual(u["Unit"]["Wants"], "time-sync.target")
-        self.assertIn("chrony.service", u["Unit"]["After"].split())
-        s = u["Service"]
-        self.assertEqual(s["Type"], "oneshot")
-        argv = s["ExecStart"].split()
-        self.assertEqual(argv[0], "-/usr/bin/timeout")       # '-': a timeout or an error never fails the unit
-        hard, bound = int(argv[1]), int(argv[3])
-        self.assertEqual(argv[2], "/usr/lib/onemind/clock-wait")
-        self.assertLessEqual(bound, 60)                      # an offline box waits at most a minute
-        self.assertLess(bound, hard)
-        self.assertLess(hard, int(s["TimeoutStartSec"].rstrip("s")))   # systemd's own timeout would fail the unit
-        self.assertEqual(s["ReadWritePaths"], "-/run/chrony")          # chronyc's socket; '-': none on timesyncd
-        link = os.path.join(UNITS, "time-sync.target.wants", "onemind-clock-wait.service")
-        self.assertEqual(os.readlink(link), "../onemind-clock-wait.service")
-
-    def test_chrony_answers_only_on_its_unix_socket(self):
-        """Why Debian's chrony-wait.service is not used: it asks over UDP on 127.0.0.1, which cmdport 0 closes."""
-        conf = text(ROOT, "os", "rootfs", "layers", "debian-services", "etc", "chrony", "conf.d", "20-onemind-lan.conf")
-        self.assertIn("cmdport 0", conf.splitlines())
-
     def test_units_that_check_certificate_dates_wait_for_the_clock(self):
         for name in ("onemind-update.service", "onemind-catalog.service", "onemind-fabric-join.service"):
             u = unit(name)["Unit"]
@@ -128,28 +141,38 @@ class FirstBoot(unittest.TestCase):
     def test_the_box_ca_is_made_after_the_clock_wait(self):
         src = text(LIB, "onemind_firstboot.py")
         body = src[src.index("def configure("):]
-        self.assertLess(body.index("wait_for_clock()"), body.index("make_ca(p, box)"))
+        self.assertLess(body.index("wait_for_clock(p.units)"), body.index("make_ca(p, box)"))
+        # Under a test root (fb.Paths(tmp)) there are no unit files, so tests never restart a unit on the runner.
+        self.assertEqual(fb.Paths("/x").units, "/x/usr/lib/systemd/system")
 
-    def test_wait_for_clock_runs_the_script_with_a_bound_and_is_never_fatal(self):
-        with tempfile.TemporaryDirectory() as d:
-            script = os.path.join(d, "clock-wait")
-            with open(script, "w") as f:
-                f.write("#!/bin/sh\n")
-            os.chmod(script, 0o755)
+    def wait_units(self, *names):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = tmp.name
+        for n in names:
+            open(os.path.join(d, n), "w").close()
+        return d
+
+    def test_wait_for_clock_reruns_the_legs_wait_unit_with_a_bound_and_is_never_fatal(self):
+        for present, expected in ((("chrony-wait.service", "systemd-time-wait-sync.service"), "chrony-wait.service"),
+                                  (("systemd-time-wait-sync.service",), "systemd-time-wait-sync.service")):
             run = mock.Mock()
-            fb.wait_for_clock(script, 7, runner=run)
-            argv = run.call_args.args[0]
-            self.assertEqual(argv, [script, "7"])
-            self.assertGreater(run.call_args.kwargs["timeout"], 7)
+            fb.wait_for_clock(self.wait_units(*present), runner=run)
+            # restart, not start: by the time the wizard runs, an offline boot's wait may be long over.
+            self.assertEqual(run.call_args.args[0], ["systemctl", "restart", expected])
+            self.assertGreater(run.call_args.kwargs["timeout"], 120)    # past the unit's own TimeoutStartSec
             self.assertFalse(run.call_args.kwargs["check"])
-            boom = mock.Mock(side_effect=subprocess.TimeoutExpired(script, 27))
-            with mock.patch.object(fb, "log") as log:
-                fb.wait_for_clock(script, 7, runner=boom)          # no exception
-            self.assertIn("clock wait skipped", log.call_args.args[0])
+        boom = mock.Mock(side_effect=subprocess.TimeoutExpired("systemctl", 130))
+        with mock.patch.object(fb, "log") as log:
+            fb.wait_for_clock(self.wait_units("chrony-wait.service"), runner=boom)   # no exception
+        self.assertIn("clock wait skipped", log.call_args.args[0])
 
-    def test_no_script_means_no_wait(self):
+    def test_no_wait_unit_means_no_wait(self):
         run = mock.Mock()
-        fb.wait_for_clock("/nonexistent/clock-wait", 60, runner=run)
+        fb.wait_for_clock(self.wait_units(), runner=run)
         run.assert_not_called()
-        self.assertEqual(fb.CLOCK_WAIT, "/usr/lib/onemind/clock-wait")
-        self.assertTrue(os.access(SCRIPT, os.X_OK))
+        self.assertEqual(fb.CLOCK_WAIT_UNITS, ("chrony-wait.service", "systemd-time-wait-sync.service"))
+
+
+if __name__ == "__main__":
+    unittest.main()

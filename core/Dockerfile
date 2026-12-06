@@ -3,7 +3,7 @@
 #   docker buildx build --platform linux/amd64,linux/arm64 -f core/Dockerfile -t onemind-core:dev .
 # Base images are pinned by multi-arch index digest (tag kept for humans).
 
-ARG PYTHON_IMAGE=python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+ARG PYTHON_IMAGE=python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490
 
 FROM ${UV_IMAGE} AS uv

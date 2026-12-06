@@ -6,11 +6,27 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, Dialog } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
-import { useGateway, viaSdk } from '../lib/gateway';
+import { gatewayFetch, useGateway, viaSdk } from '../lib/gateway';
+import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Load, useRun } from './parts';
 
 const mb = (n: number) => `${(n / 1_000_000).toFixed(n >= 100_000_000 ? 0 : 1)} MB`;
 const gb = (n: number) => `${(n / 1_000_000_000).toFixed(1)} GB`;
+
+/** GET /v1/map/packs/{id}/tak: the pack as a TAK data package (MBTiles) for ATAK or iTAK, saved as a file. */
+async function saveForTak(token: string, id: string, region: string) {
+  const res = await gatewayFetch(`${window.location.origin}/v1/map/packs/${encodeURIComponent(id)}/tak`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) } });
+  if (!res.ok) throw new Error(res.status === 503 ? 'This box cannot make a TAK map from that pack right now.' : `The box said no (${res.status}).`);
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${region.replace(/[^A-Za-z0-9._-]+/g, '-')}-tak.mbtiles`;
+    a.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export function OfflineMaps({ token }: { token: string }) {
   const client = useGateway(token);
@@ -54,6 +70,9 @@ export function OfflineMaps({ token }: { token: string }) {
                     <strong>{x.region}</strong> · {mb(x.bytes)} · installed {new Date(x.installed_at).toLocaleDateString()}{' '}
                     <Button size="sm" variant="ghost" aria-label={`Ask to take away the ${x.region} pack`} onClick={() => setAsking({ id: x.id, region: x.region })}>
                       Ask to take away
+                    </Button>{' '}
+                    <Button size="sm" variant="ghost" aria-label={`Download the ${x.region} pack for TAK`} onClick={() => void run(() => saveForTak(token, x.id, x.region), `Could not download the ${x.region} pack for TAK`)}>
+                      Download for TAK
                     </Button>
                   </li>
                 ))}

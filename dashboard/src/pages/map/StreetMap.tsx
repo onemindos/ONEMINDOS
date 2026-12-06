@@ -103,7 +103,7 @@ export function streetStyle(key: string, schema: TileSchema = 'protomaps'): Styl
   };
 }
 
-export default function StreetMap({ sdk, packId, sha256, center, points, trails = [], fallback, scrollZoom }: {
+export default function StreetMap({ sdk, packId, sha256, center, points, trails = [], fallback, unavailable, scrollZoom }: {
   sdk: OneMind;
   packId: string;
   sha256: string;
@@ -112,6 +112,8 @@ export default function StreetMap({ sdk, packId, sha256, center, points, trails 
   /** Where a device has been, oldest first, each a line on the map. */
   trails?: { id: string; line: Coordinate[] }[];
   fallback: ReactNode;
+  /** Shown instead of the map when its tiles cannot be read: an intentional card with the way to fix it. */
+  unavailable?: ReactNode;
   scrollZoom: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -170,10 +172,10 @@ export default function StreetMap({ sdk, packId, sha256, center, points, trails 
 
   return (
     <>
-      {failed && <p className="om-note" role="status">Offline street map unavailable. Showing the site plan.</p>}
+      {failed && (unavailable ?? <p className="om-note" role="status">Offline street map unavailable. Showing the site plan.</p>)}
       <div className="dash-map-streets" role="region" aria-label="Offline street map" ref={container} hidden={failed} />
       {!map && !failed && <p className="om-note" role="status">Reading the offline map…</p>}
-      {(!map || failed) && fallback}
+      {((!map && !failed) || (failed && !unavailable)) && fallback}
       {map && !failed && points.map((point) => <MapPoint key={point.id} map={map} point={point} />)}
     </>
   );

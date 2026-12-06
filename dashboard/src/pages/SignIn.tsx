@@ -11,9 +11,10 @@ import { t } from '../i18n';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { useSession } from '../session';
 import { PasswordRecovery } from './PasswordRecovery';
+import { RecoverLockedOut, hasOpenRecovery } from './RecoverLockedOut';
 import { TrustThisBox } from './TrustThisBox';
 
-type View = 'signin' | 'setup' | 'enrol' | 'recovery';
+type View = 'signin' | 'setup' | 'enrol' | 'recovery' | 'recover';
 
 function Field(props: { label: string; name: string; type?: string; value: string; onChange: (v: string) => void; autoComplete?: string; inputMode?: 'numeric'; maxLength?: number; describedBy?: string; invalid?: boolean }) {
   return (
@@ -67,7 +68,7 @@ function ownerUsername(name: string): string {
 }
 
 function initialView(): View {
-  return hashCode() ? 'enrol' : 'signin';
+  return hashCode() ? 'enrol' : hasOpenRecovery() ? 'recover' : 'signin';
 }
 function hashCode(): string {
   return new URLSearchParams(window.location.hash.slice(1)).get('enrol') ?? '';
@@ -264,6 +265,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
                 {t('signin.haveCode')}
               </button>
               {recoveryAvailable && <button type="button" className="om-link" onClick={() => go('recovery')}>{t('recovery.forgot')}</button>}
+              <button type="button" className="om-link" onClick={() => go('recover')}>{t('recovery.locked')}</button>
             </p>}
           </>
         )}
@@ -314,6 +316,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
           </>
         )}
         {view === 'recovery' && <PasswordRecovery api={anon} onBack={() => go('signin')} />}
+        {view === 'recover' && <RecoverLockedOut onBack={() => go('signin')} onSession={signIn} />}
     </SignInCard>
   );
 }

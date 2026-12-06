@@ -222,6 +222,8 @@ export interface WiringApi {
   setupStatus?(): Promise<components['schemas']['SetupStatus']>;
   setupOptions?(): Promise<components['schemas']['BoxChallenge']>;
   setupAtBox?(body: Omit<components['schemas']['SetupBody'], 'client'>): Promise<LoginResult>;
+  /** The box's own screen only (kiosk): the box code while setup is open, the phone pairing QR while an owner opened it. 404 elsewhere. */
+  kioskScreen?(): Promise<components['schemas']['KioskScreen']>;
   setupKit?(): Promise<components['schemas']['SetupKit']>;
   finishSetup?(body: components['schemas']['SetupFinishBody']): Promise<void>;
   recoveryOptions?(body: components['schemas']['RecoveryOptionsBody']): Promise<components['schemas']['BoxChallenge']>;

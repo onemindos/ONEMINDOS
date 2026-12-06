@@ -65,9 +65,10 @@ RUN build-rauc.sh /opt/rauc-dest
 # docs/leap/core/IMAGES.md §2. Toolchains are pinned downloads (os/rootfs/fetch-onemind.sh,
 # os/versions.lock.yaml onemind_layer). Go and the dashboard build on the build machine's arch
 # (Go cross-compiles statically; the dashboard is arch-independent). The gateway venv has native
-# wheels: uv runs on the build machine only (fetch the target's Python, export core/uv.lock with
-# hashes, build the project wheel), then the target's own Python and pip make the venv with
-# --require-hashes (uv itself crashes under qemu-user emulation; docs/leap/core/IMAGES.md §2).
+# wheels: uv runs on the build machine only (export core/uv.lock with hashes, build the project
+# wheel), then the target's own Python and pip make the venv with --require-hashes (uv itself
+# crashes under qemu-user emulation; docs/leap/core/IMAGES.md §2). On the Debian leg that Python is
+# Debian's own python3 (3.13, "Debian native first", DEBIAN-NATIVE-AUDIT row 83).
 FROM --platform=$BUILDPLATFORM base-${LEG}-build AS onemind-buildbase
 ARG LEG=debian
 ARG SNAPSHOT=20261111T000000Z
@@ -107,6 +108,29 @@ FROM tailscale-${TAILSCALE_SOURCE} AS tailscale-bin
 FROM onemind-buildbase AS machines-fetch
 COPY --chmod=755 os/rootfs/fetch-machines.sh /usr/local/sbin/fetch-machines
 RUN fetch-machines /opt/machines
+
+# Built-in world map (zoom 0-6) and offline place index (os/rootfs/fetch-basemap.sh, versions.lock.yaml builtin_map):
+# the map is never blank and the onboarding finds a town with no network. Same bytes for every arch; sha256-checked.
+FROM onemind-buildbase AS basemap-fetch
+ARG BUILDARCH
+RUN apt-get update && apt-get install -y python3 unzip && rm -rf /var/lib/apt/lists/*
+RUN fetch-onemind go "$BUILDARCH" /opt/go
+COPY --chmod=755 os/rootfs/fetch-basemap.sh os/rootfs/build-gazetteer.py /usr/local/lib/onemind-basemap/
+RUN GO=/opt/go/bin/go GOTOOLCHAIN=local GOCACHE=/tmp/go-build GOPATH=/tmp/gopath \
+    /usr/local/lib/onemind-basemap/fetch-basemap.sh /opt/maps \
+ && test -s /opt/maps/world-overview/archive.pmtiles && test -s /opt/maps/places/cities.sqlite
+
+# Starter apps' container images (alpha worklist item 9, docs/learning/offline-starter-apps.md): the images of the
+# apps in os/rootfs/starter-apps.txt, for this CPU only, every byte checked against the digest the app pins, as OCI
+# archives that k3s imports at start (the k3s air-gap pattern). Debian's python3, standard library only.
+FROM onemind-buildbase AS starter-images
+ARG TARGETARCH
+ARG MAN_DATE_EPOCH=0
+RUN apt-get update && apt-get install -y python3 && rm -rf /var/lib/apt/lists/*
+COPY apps/ /tmp/apps/
+COPY os/rootfs/starter-apps.txt os/rootfs/fetch-starter-images.py /tmp/starter/
+RUN python3 -I /tmp/starter/fetch-starter-images.py "$TARGETARCH" /tmp/apps /tmp/starter/starter-apps.txt /out \
+      --released-at "$MAN_DATE_EPOCH"
 
 FROM onemind-buildbase AS onemind-go
 ARG BUILDARCH
@@ -173,18 +197,24 @@ RUN npm run build && test -f dist/index.html && test -f "dist/map-assets/fonts/N
 FROM onemind-buildbase AS onemind-pyprep
 ARG BUILDARCH
 ARG TARGETARCH
+ARG LEG=debian
 RUN fetch-onemind uv "$BUILDARCH" /opt/uv
 WORKDIR /src/core
 COPY core/pyproject.toml core/uv.lock core/README.md ./
 COPY core/onemind_core/ onemind_core/
-# Python 3.12.16 for the TARGET arch (uv pins and hash-checks the python-build-standalone download),
-# installed at its final path; the locked dependency set with hashes; the project as a wheel.
-RUN set -eu; case "$TARGETARCH" in amd64) T=x86_64 ;; arm64) T=aarch64 ;; esac; \
-    UV_PYTHON_INSTALL_DIR=/usr/lib/onemind/gateway/python UV_PYTHON_BIN_DIR=/tmp/uv-bin UV_CACHE_DIR=/tmp/uv-cache \
-      /opt/uv/uv python install "cpython-3.12.16-linux-$T-gnu"; \
-    mkdir -p /out; \
+# The locked dependency set with hashes and the project as a wheel (pure Python; the build-machine Python uv fetches
+# for this never ships). The gateway runs on the distribution's python3 (Debian 13: 3.13), so no interpreter is
+# downloaded for the target. The Ubuntu 26.04 CI hedge (D-007, never published) ships Python 3.14, outside
+# core/pyproject.toml's requires-python, so that leg alone keeps a uv-managed CPython 3.13 (python-build-standalone,
+# pinned and hash-checked by uv) under /usr/lib/onemind/gateway/python; the Debian leg leaves that folder empty.
+RUN set -eu; mkdir -p /out /usr/lib/onemind/gateway/python; \
+    if [ "$LEG" = ubuntu ]; then \
+      case "$TARGETARCH" in amd64) T=x86_64 ;; arm64) T=aarch64 ;; esac; \
+      UV_PYTHON_INSTALL_DIR=/usr/lib/onemind/gateway/python UV_PYTHON_BIN_DIR=/tmp/uv-bin UV_CACHE_DIR=/tmp/uv-cache \
+        /opt/uv/uv python install "cpython-3.13.18-linux-$T-gnu"; \
+    fi; \
     UV_CACHE_DIR=/tmp/uv-cache /opt/uv/uv export --frozen --no-dev --no-emit-project --format requirements.txt -o /out/requirements.txt; \
-    UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/uv-python /opt/uv/uv build --wheel --python 3.12 -o /out/dist; \
+    UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/tmp/uv-python /opt/uv/uv build --wheel --python 3.13 -o /out/dist; \
     rm -rf /tmp/uv-cache /tmp/uv-python /tmp/uv-bin; ls /out/dist
 
 FROM base AS onemind-gateway
@@ -192,8 +222,18 @@ FROM base AS onemind-gateway
 ARG SOURCE_DATE_EPOCH
 COPY --from=onemind-pyprep /usr/lib/onemind/gateway/python/ /usr/lib/onemind/gateway/python/
 COPY --from=onemind-pyprep /out/ /tmp/py/
+# Debian leg: python3 is the interpreter the image ships (os/rootfs/packages/debian-common.txt, same pinned snapshot),
+# python3-venv only gives this stage ensurepip (pip inside the venv); only /usr/lib/onemind/gateway leaves this stage.
+# The venv's bin/python3 is a symlink to /usr/bin/python3, so the unit, wrapper and AppArmor paths stay the same.
 RUN set -eu; \
-    py=$(ls -d /usr/lib/onemind/gateway/python/cpython-3.12.16-linux-*/bin/python3.12); \
+    if [ -z "$(ls -A /usr/lib/onemind/gateway/python)" ]; then \
+      rmdir /usr/lib/onemind/gateway/python; \
+      apt-get update; apt-get install -y python3 python3-venv; rm -rf /var/lib/apt/lists/*; \
+      py=/usr/bin/python3; \
+    else \
+      py=$(ls -d /usr/lib/onemind/gateway/python/cpython-3.13.18-linux-*/bin/python3.13); \
+    fi; \
+    "$py" -I -c 'import sys; assert sys.version_info[:2] == (3, 13), sys.version'; \
     "$py" -m venv /usr/lib/onemind/gateway/venv; \
     V=/usr/lib/onemind/gateway/venv/bin/python3; \
     "$V" -m pip install --no-cache-dir --disable-pip-version-check --require-hashes --no-deps --only-binary :all: \
@@ -205,10 +245,13 @@ RUN set -eu; \
     # Python stamps each .pyc with its source file's mtime, which is the build time here, so two builds differ in \
     # thousands of .pyc files. Rebuild them all keyed to a hash of the source instead (PEP 552 checked-hash): same \
     # bytes every build, and still rejected if a source file changes. Test and demo folders stay uncompiled. \
+    # Debian's own standard library (/usr/lib/python3.13) is not compiled here: its packages' postinst (py3compile) \
+    # does that in the rootfs stage, as it already did for radicale and gunicorn, which ran on this python3 before. \
     find /usr/lib/onemind/gateway -name __pycache__ -type d -prune -exec rm -rf {} +; \
+    if [ -d /usr/lib/onemind/gateway/python ]; then std="$(dirname "$(dirname "$py")")/lib"; else std=; fi; \
     "$py" -m compileall -q -f --invalidation-mode checked-hash \
       -x '/(test|tests|idlelib|lib2to3|turtledemo|site-packages/pip/_vendor/.*/tests)/' \
-      "$(dirname "$(dirname "$py")")/lib" /usr/lib/onemind/gateway/venv/lib
+      $std /usr/lib/onemind/gateway/venv/lib
 
 # ---------------------------------------------------------------- the OS tree
 FROM base AS rootfs
@@ -304,9 +347,12 @@ COPY --from=onemind-dashboard /src/dashboard/dist/ /usr/lib/onemind/dashboard/
 COPY sdk/schema/ /usr/lib/onemind/sdk/schema/
 COPY sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml
 COPY apps/ /usr/lib/onemind/apps/
+# The starter apps' images and their index (the starter-images stage); k3s.service links them for import.
+COPY --from=starter-images /out/ /usr/lib/onemind/starter-images/
 COPY os/rootfs/layers/onemind/ /
 COPY os/rootfs/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
+COPY --from=basemap-fetch /opt/maps/ /usr/lib/onemind/maps/
 COPY os/boards/${BOARD}/rootfs/ /
 COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
 COPY os/recovery/onemind-data-check-order /tmp/onemind/
@@ -329,25 +375,22 @@ RUN set -eu; \
 # with update-alternatives instead (#226).
 RUN set -eu; \
     rm -f /.keep /usr/lib/onemind/apps/README.md; \
-    groupadd --system --gid 961 onemind; \
-    useradd --system --uid 961 --gid onemind --home-dir /data/onemind/gateway --no-create-home \
-      --shell /usr/sbin/nologin onemind; \
-    groupadd --system --gid 962 onemind-nats; \
-    useradd --system --uid 962 --gid onemind-nats --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin onemind-nats; \
-    groupadd --system --gid 963 onemind-headscale; \
-    useradd --system --uid 963 --gid onemind-headscale --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin onemind-headscale; \
-    groupadd --system --gid 964 onemind-radio; \
+    # System accounts from sysusers.d (Debian native, audit row 26). Their fixed ids 961-965 keep the owners of the \
+    # files on /data from one image to the next, so the build stops if any account got another id. \
+    systemd-sysusers /usr/lib/sysusers.d/onemind.conf /usr/lib/sysusers.d/onemind-kiosk.conf; \
+    for a in onemind:961 onemind-nats:962 onemind-headscale:963 onemind-kiosk:965; do \
+      test "$(getent passwd "${a%%:*}" | cut -d: -f3,4)" = "${a#*:}:${a#*:}" || { echo "account ${a%%:*}: wrong id"; exit 1; }; done; \
+    test "$(getent group onemind-radio | cut -d: -f3)" = 964; \
     if grep -Eq '^network:[[:space:]]*networkmanager([[:space:]]|$)' /tmp/onemind/board/board.yaml; then \
       cp -a /tmp/onemind/networkmanager/. /; \
       cat /usr/lib/onemind/fstab.networkmanager >> /etc/fstab; \
       mkdir -p /etc/NetworkManager/system-connections /var/lib/NetworkManager; \
       echo networkmanager > /usr/lib/onemind/network-stack; \
     else echo networkd > /usr/lib/onemind/network-stack; fi; \
-    groupadd --system --gid 965 onemind-kiosk; \
-    useradd --system --uid 965 --gid onemind-kiosk --no-create-home --home-dir /nonexistent \
-      --shell /usr/sbin/nologin --comment "OneMind kiosk" onemind-kiosk; \
+    # The screen session's home is /home/onemind-kiosk (/home is bound from /data; sysusers.d sets it): the PC desktop \
+    # keeps its bookmarks, browser profile and terminal history across sign-outs, reboots and A/B updates. The PC \
+    # layer's tmpfiles line makes it. \
+    test "$(getent passwd onemind-kiosk | cut -d: -f6)" = /home/onemind-kiosk; \
     systemctl enable onemind-firstboot.service onemind-firewall.service avahi-daemon.service onemind-mdns-aliases.service >/dev/null; \
     # The OneMind AppArmor profiles (I28) must compile here, not first at boot: their units refuse to start without them. \
     for f in /etc/apparmor.d/onemind*; do apparmor_parser --skip-kernel-load --skip-cache --skip-read-cache "$f"; done; \
@@ -391,10 +434,16 @@ RUN set -eu; \
     /usr/lib/onemind/onemind-firstboot headscale-configtest; \
     /usr/lib/onemind/restic version | grep -q 'restic 0.19.1'; command -v sqlite3 >/dev/null; \
     command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }; \
-    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
+    for t in smartctl sgdisk btrfs jq htop rsync nano less ethtool dmidecode lspci lsusb ping qrencode; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     for t in loadkeys dumpkeys ckbcomp setupcon; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     test -f /usr/share/X11/xkb/symbols/de; test -f /usr/share/X11/xkb/rules/base.lst; \
     /usr/lib/onemind/gateway/venv/bin/python3 -I -c "import onemind_core" ; \
+    # Debian leg: the gateway runs on Debian's python3 (DEBIAN-NATIVE-AUDIT row 83), never a downloaded interpreter. \
+    if [ "${LEG}" = debian ]; then \
+      case "$(readlink -f /usr/lib/onemind/gateway/venv/bin/python3)" in /usr/bin/python3.13) ;; \
+        *) echo "ERROR: the gateway venv is not on Debian's python3.13" >&2; exit 1 ;; esac; \
+      test ! -e /usr/lib/onemind/gateway/python; \
+    fi; \
     if [ -x /tmp/onemind/board/post-install.sh ]; then /tmp/onemind/board/post-install.sh; fi; \
     if [ "$(cat /usr/lib/onemind/network-stack)" = networkmanager ]; then \
       systemctl enable NetworkManager.service NetworkManager-wait-online.service systemd-resolved.service >/dev/null; \
@@ -416,13 +465,16 @@ RUN set -eu; \
       chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
       systemctl mask unbound-resolvconf.service >/dev/null; \
       systemctl enable chrony.service unbound.service >/dev/null; \
-    else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+      systemctl add-wants time-sync.target chrony-wait.service >/dev/null; \
+    else systemctl enable systemd-timesyncd.service >/dev/null; \
+      systemctl add-wants time-sync.target systemd-time-wait-sync.service >/dev/null; fi; \
     # /etc/fstab is final here: order the data check after every bind from /data in it (rv7 OS-01). \
     mkdir -p /usr/lib/systemd/system/onemind-data-check.service.d; \
     sh /tmp/onemind/onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf; \
     systemctl enable onemind-data-layout.service onemind-update-jobs.service \
       k3s.service onemind-offline-maps-rebind.timer onemind-local-api.service onemind-health-gate.service onemind-data-check.service onemind-leaf-local.service \
-      onemind-factory-reset.service systemd-sysext.service systemd-confext.service >/dev/null; \
+      onemind-factory-reset.service onemind-data-rollback.service systemd-sysext.service systemd-confext.service >/dev/null; \
+    systemctl enable onemind-recovery-console.service >/dev/null; \
     systemctl mask systemd-firstboot.service >/dev/null 2>&1 || true; \
     mandb -q; \
     systemctl mask man-db.timer man-db.service >/dev/null; \

@@ -34,6 +34,9 @@ type TargetMeta struct {
 	BuiltFromSnapshot json.RawMessage `json:"built_from_snapshot,omitempty"`
 	SBOM              json.RawMessage `json:"sbom,omitempty"`
 	CVEReport         json.RawMessage `json:"cve_report,omitempty"`
+	// Rollout is the staged-rollout object (rollout.go). Kept raw so a malformed value holds this one
+	// release (ParseRollout) instead of failing the whole channel.
+	Rollout json.RawMessage `json:"rollout,omitempty"`
 }
 
 // Target is one TUF-verified release bundle.
@@ -208,11 +211,19 @@ func (b Box) TrialPending() bool { return b.MarkerPresent && b.MarkerVersion == 
 type Skip struct{ Path, Why string }
 
 // Select returns the newest target this box may install, or nil.
+// The staged rollout is not applied here (the engine applies it after, so it can report a held release).
 func Select(c *Config, idx *Index, box Box, bad BadReleases) (*Target, []Skip) {
 	return selectTarget(c, idx, box, bad, "")
 }
 
+// selectTarget returns the newest applicable target; version, when set, names the only one allowed.
 func selectTarget(c *Config, idx *Index, box Box, bad BadReleases, version string) (*Target, []Skip) {
+	return selectWhere(c, idx, box, bad, version, nil)
+}
+
+// selectWhere is selectTarget where keep, when set, must also accept the target (the engine passes
+// the staged-rollout check to find an older release this box may take while the newest is held).
+func selectWhere(c *Config, idx *Index, box Box, bad BadReleases, version string, keep func(*Target) bool) (*Target, []Skip) {
 	var best *Target
 	var skips []Skip
 	for i := range idx.Targets {
@@ -222,6 +233,9 @@ func selectTarget(c *Config, idx *Index, box Box, bad BadReleases, version strin
 		}
 		if why := applicable(c, t, box, bad); why != "" {
 			skips = append(skips, Skip{t.Path, why})
+			continue
+		}
+		if keep != nil && !keep(t) {
 			continue
 		}
 		if best == nil {

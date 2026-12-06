@@ -126,6 +126,17 @@ function LiveUpdatePolicy({ token }: { token: string }) {
           <label htmlFor="up-backoff">Pause auto-update after this many failures in a row</label>
           <input id="up-backoff" type="number" min={1} max={10} disabled={!owner} value={draft.backoff_after_failures}
             onChange={(e) => setDraft({ ...draft, backoff_after_failures: Number(e.target.value) })} />
+          <label htmlFor="up-after">When an updated app stays unhealthy</label>
+          <select id="up-after" disabled={!owner} value={draft.after_update_unhealthy ?? 'notify'}
+            onChange={(e) => setDraft({ ...draft, after_update_unhealthy: e.target.value as UpdatePolicyBody['after_update_unhealthy'] })}>
+            <option value="off">Do nothing</option>
+            <option value="notify">Alert me with a Roll back button</option>
+            <option value="rollback">Ask to roll it back (waits for me unless my rules allow it)</option>
+          </select>
+          <label htmlFor="up-after-min">Unhealthy for this many minutes</label>
+          <input id="up-after-min" type="number" min={3} max={240} disabled={!owner} value={draft.unhealthy_minutes ?? 10}
+            onChange={(e) => setDraft({ ...draft, unhealthy_minutes: Number(e.target.value) })} />
+          <p className="om-hint">Only for apps updated in the last 24 hours. A rollback returns the app's code and settings; its data comes back only when you choose that on the app's page.</p>
           <fieldset>
             <legend>AI off to save power</legend>
             <label htmlFor="up-ai">
@@ -166,5 +177,6 @@ function LiveUpdatePolicy({ token }: { token: string }) {
 }
 
 function pick(p: UpdatePolicyView): UpdatePolicyBody {
-  return { window_id: p.window_id, cool_off_hours: p.cool_off_hours, same_major_only: p.same_major_only, backoff_after_failures: p.backoff_after_failures, ai_schedule: p.ai_schedule };
+  return { window_id: p.window_id, cool_off_hours: p.cool_off_hours, same_major_only: p.same_major_only, backoff_after_failures: p.backoff_after_failures, ai_schedule: p.ai_schedule,
+    after_update_unhealthy: p.after_update_unhealthy ?? 'notify', unhealthy_minutes: p.unhealthy_minutes ?? 10 };
 }

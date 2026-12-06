@@ -134,6 +134,8 @@ class MomentList(BaseModel):
     moments: list[Moment] = Field(max_length=MAX_SHOWN)
     held: int = Field(description="Moments the mode holds back for now")
     more: int = Field(description="Moments beyond the five shown")
+    available: bool = Field(description="Something on this box offers moments; false means the rail stays empty")
+    reason: str | None = Field(default=None, description="Why the rail is not available (available false)")
 
 
 class MomentSettings(JsonBody):
@@ -163,6 +165,19 @@ class Moments(SqlRepository):
     def __init__(self, app, gw):
         super().__init__(gw.db)
         self.app, self.gw = app, gw
+        # The apps whose code really offers moments (register_producer). A declared kind in a manifest is not
+        # enough: until an app's code calls offer, nothing ever reaches the rail. Empty today (alpha truth batch).
+        self.producers: set[str] = set()
+
+    def register_producer(self, app_id: str) -> None:
+        """Called by an app's code that offers moments, so the rail can say it is available."""
+        self.producers.add(app_id)
+
+    def availability(self) -> tuple[bool, str | None]:
+        if self.producers:
+            return True, None
+        return False, ("Moments are not available on this box yet, because no app on this box offers moments yet; "
+                       "the rail stays empty until one does.")
 
     # ---- offering (apps) --------------------------------------------------------------------
     def declared(self, app_id: str, kind: str):
@@ -276,8 +291,9 @@ class Moments(SqlRepository):
         mode = mode or self.box_mode()
         found = self._visible(p, request)
         allowed = [m for m in found if m.class_ in MODE_CLASSES[mode]]
+        available, reason = self.availability()
         return MomentList(mode=mode, moments=allowed[:MAX_SHOWN], held=len(found) - len(allowed),
-                          more=max(0, len(allowed) - MAX_SHOWN))
+                          more=max(0, len(allowed) - MAX_SHOWN), available=available, reason=reason)
 
     # ---- the person's own choices -----------------------------------------------------------
     def settings_row(self, person_id: str) -> MomentPrefsRow:

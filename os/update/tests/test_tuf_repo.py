@@ -170,7 +170,9 @@ class Channel(unittest.TestCase):
         self.assertEqual(len(checked), 3)
         t = json.load(open(os.path.join(self.d, "repo", "targets.json")))["signed"]
         c = t["targets"]["vm/0.1.20261112025704/onemind-vm-0.1.20261112025704.raucb"]["custom"]
-        self.assertEqual(sorted(c), sorted(tr.BUNDLE_FIELDS))
+        # every required field, plus the staged rollout (CHANNEL.md §5.1), which defaults to every box at once
+        self.assertEqual(sorted(c), sorted(tr.BUNDLE_FIELDS + ("rollout",)))
+        self.assertEqual((c["rollout"]["percent"], c["rollout"]["paused"]), (100, False))
         self.assertEqual(c["compatible"], "onemind-vm")
         self.assertIs(c["security"], True)
         # expiry per CHANNEL.md: timestamp 1 d, snapshot 7 d, targets 30 d

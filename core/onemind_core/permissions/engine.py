@@ -50,6 +50,8 @@ class PermissionEngine:
         # (action_type, params, requested_by) -> "policy:<id>@<rev>" of a live rule that would cover it.
         self.rule_for: Callable[[str, dict, dict], str | None] = lambda _t, _p, _r: None
         self.licence_green: Callable[[str, dict], bool] = lambda _t, _p: True
+        # (action_type, params, requested_by) -> does a live rule with accept_injection_risk cover it (D-028)?
+        self.risk_accepted: Callable[[str, dict, dict], bool] = lambda _t, _p, _r: False
         self.taint: Any = None  # the ActionService's TaintLedger
         self.modes: Any = None  # permissions.modes.ModeStore (PR 10)
 
@@ -81,6 +83,13 @@ class PermissionEngine:
             except Exception:
                 log.exception("rule lookup failed")
                 rule = None
+        tainted = t is not None or note is not None
+        accepted = False
+        if tainted:
+            try:
+                accepted = bool(self.risk_accepted(action_type, params, requested_by))
+            except Exception:
+                log.exception("accepted-risk lookup failed")
         try:
             clock_ok = self.clock_guard.check() is None
         except Exception:
@@ -89,7 +98,7 @@ class PermissionEngine:
         return Facts(
             principal=name, kind=kind, action_type=action_type, risk=risk,
             mode=mode, physical=physical,
-            tainted=t is not None or note is not None, exposed=t is not None and t.permanent,
+            tainted=tainted, exposed=t is not None and t.permanent, accepted=accepted,
             network_paths=bool((plan or {}).get("network_paths")),
             sealed=action_type == "app.configure" and bool(params.get("sealed")),
             licence_green=self._safe(lambda: self.licence_green(action_type, params), False),

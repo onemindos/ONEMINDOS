@@ -84,5 +84,9 @@ internal/leaf/testdata/hub-accounts-agents-bound.golden.conf:generic-api-key:22
 # Phone SSH (G9, train/apps-2): the OpenSSH PEM BEGIN/END header literals in the key writer and its test, no key material; restructured in a later commit (history only).
 88d7188462784b3880b0f45892944ab5c297aa65:mobile/src/ssh/openssh.ts:private-key:92
 88d7188462784b3880b0f45892944ab5c297aa65:mobile/src/ssh/ssh.test.ts:private-key:26
-# same public Raspberry Pi archive fingerprint, dir-scan form (line moved again by the sprint train merges)
-os/versions.lock.yaml:generic-api-key:180
+# same public Raspberry Pi archive fingerprint, dir-scan form (line moved again by the sprint train merges, then by
+# restic.not_debian, alpha/deb-quick-wins)
+os/versions.lock.yaml:generic-api-key:188
+# same public Raspberry Pi archive fingerprint, dir-scan form (line moved by train alpha-4: basemap-image's
+# builtin_map and deb-quick-wins' lines together)
+os/versions.lock.yaml:generic-api-key:190

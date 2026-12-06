@@ -53,7 +53,7 @@ export function SettingsAbout() {
         <p className="om-hint">
           Read from <code>GET /v1/instance</code>, <code>GET /v1/nodes</code> and <code>GET /v1/os/about</code>.
         </p>
-        <AboutBox />
+        <AboutBox boxName={i?.name} />
       </details>
       <SettingsEngine />
       <SettingsBusEvents />

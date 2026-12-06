@@ -42,6 +42,7 @@ PUBLIC = {
     ("GET", "/openapi.json"),                  # the contract; reveals the version only
     ("POST", "/v1/auth/setup"),                # first owner; screen code or headless install token
     ("GET", "/v1/auth/setup/status"),          # no account fields, just whether the box is ready
+    ("GET", "/v1/instance/kiosk/screen"),      # 404 unless the kernel says the box screen's own account called over loopback
     ("POST", "/v1/auth/setup/options"),        # code stays on the screen
     ("POST", "/v1/auth/recovery/options"),     # no user data, screen is on the home network
     ("POST", "/v1/auth/recovery/reset"),       # requires both the screen code and the private kit code
@@ -63,6 +64,15 @@ PUBLIC = {
     ("POST", "/v1/legacy/invites/{invite_id}/accept"),  # 25f: a legacy contact's phone; the box-signed single-use invite and a proof by the new key are the credential
     ("POST", "/v1/auth/recovery"),             # 25e: a locked-out owner starts a recovery; a contact must confirm, or password + code start a 72-hour wait; rate limited
     ("POST", "/v1/recovery/invites/{invite_id}/accept"),  # 25d: a contact's phone; the box-signed single-use invite and a proof by the new key are the credential; rate limited
+    # Design 25c: owner recovery with the kit at the box. The console key (a 0600 file, loopback only) is the credential;
+    # everyone else gets 403 (test_recovery_kit_console.py). The redeem route takes a one-time code made at the console.
+    ("POST", "/v1/auth/recovery/kit"),
+    ("GET", "/v1/auth/recovery/kit/owners"),
+    ("POST", "/v1/auth/recovery/kit/password"),
+    ("POST", "/v1/auth/recovery/kit/authenticator/clear"),
+    ("POST", "/v1/auth/recovery/kit/passkeys/remove"),
+    ("POST", "/v1/auth/recovery/kit/sign-in-code"),
+    ("POST", "/v1/auth/recovery/kit/redeem"),  # rate limited per source; single use, 15 minutes
 }
 
 
@@ -129,14 +139,15 @@ def test_owner_only_routes_refuse_everyone_else(client, clock, who):
         ("GET", "/v1/files/quotas", None),
         ("PUT", "/v1/files/quotas/owner", {"limit_bytes": 1}),
         ("POST", "/v1/backups/kit/confirm", {}),
+        ("POST", "/v1/backups/kit/attach", {"groups": ["AAAA"] * 13, "check": "AAAA"}),
         ("GET", "/v1/backups/snapshots/abcdef0123456789/tree", None),
         ("GET", "/v1/backups/snapshots/abcdef0123456789/file?path=/a", None),
         # app lifecycle: the generated login is owner only (never an agent), and deleting data is
         # owner only to plan or request (contract 12.40)
         ("GET", "/v1/apps/whoami/credentials", None),
         ("POST", "/v1/plans", {"type": "app.delete_data", "params": {"app_id": "whoami", "confirm": "whoami"}}),
-        # app store depth (contract 12.22): importing a Compose file is owner only
-        ("POST", "/v1/deploy/compose", {"app_id": "imp", "compose": "services: {a: {image: x}}"}),
+        # app store depth (contract 12.22): planning a Compose file is owner only
+        ("POST", "/v1/deploy/compose/plan", {"app_id": "imp", "compose": "services: {a: {image: x}}"}),
         # app secrets: only an owner changes or rotates them; the F-7 override card is owner only
         ("POST", "/v1/apps/whoami/secrets", {}),
         ("GET", "/v1/apps/whoami/owner-override", None),

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import StringConstraints
+from pydantic import Field, StringConstraints
 
 from ..auth import Principal
 from ..builtin_apps.records import CreateRecordRequest, RecordInput, atomic_write
@@ -67,6 +67,11 @@ class DictationModel(JsonBody):
     active: bool
 
 
+class ModelChoice(JsonBody):
+    available: bool
+    reason: str | None = None
+
+
 class DictationStatus(JsonBody):
     state: Literal["ready", "not_set_up", "no_model"]
     message: str
@@ -74,6 +79,14 @@ class DictationStatus(JsonBody):
     active_model: str | None
     kit: str
     models: list[DictationModel]
+    model_choice: ModelChoice = Field(description="Whether choosing a model here changes what transcribes (not yet)")
+
+
+# The speech worker transcribes with the model its own setting names (ONEMIND_WHISPER_MODEL_NAME) and nothing reads
+# the choice below, and no speech kit with selectable models ships yet: the chooser is not offered (alpha truth batch).
+MODEL_CHOICE = ModelChoice(available=False, reason=(
+    "Choosing a speech model is not available on this box yet, because the speech engine uses the one model it was "
+    "set up with and OneMind does not ship a kit of models to choose from yet."))
 
 
 class ChooseModel(JsonBody):
@@ -139,13 +152,12 @@ def register(app: FastAPI, gw: Gateway):
                 for i, label, engine, size, file in CATALOG]
         configured = transcriber.origin is not None
         if not configured:
-            state, message = "not_set_up", "Dictation is not set up: this box has no speech engine. Install the Speech kit from Market."
-        elif not any(row.active for row in rows):
-            state, message = "no_model", "The speech engine is running but no model is chosen. Pick an installed model."
-        else:
+            state, message = "not_set_up", "Dictation is not available on this box yet, because it has no speech engine running."
+        else:  # the engine transcribes with its own model; the choice file does not gate it (MODEL_CHOICE)
             state, message = "ready", "Dictation is ready."
         return DictationStatus(state=state, message=message, engine_configured=configured,
-                               active_model=next((r.id for r in rows if r.active), None), kit=KIT, models=rows)
+                               active_model=next((r.id for r in rows if r.active), None), kit=KIT, models=rows,
+                               model_choice=MODEL_CHOICE)
 
     @app.put(PATH + "/model", operation_id="dictation.choose_model", tags=["dictation"],
              openapi_extra={"security": [{"bearer": [WRITE]}]}, response_model=DictationStatus, responses=errors)
