@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 * { font-family: "DejaVu Sans"; font-size: 12px; }
 window#waybar { background: #132229; color: #eaf5f3; }
-#custom-onemind { color: #7be5cc; font-weight: bold; }
-#place, #tools { border-left: 1px solid #2d464f; padding: 0 6px; }
-#network, #battery, #custom-local, #custom-apps, #custom-files, #custom-terminal, #custom-browser, #wireplumber,
-#clock, #custom-onemind, #custom-session { padding: 0 8px; }
-#taskbar button { padding: 0 5px; border-radius: 6px; }
-/* Touch: the app buttons get at least a 48 px wide hit area. */
-#custom-apps, #custom-files, #custom-terminal, #custom-browser { min-width: 48px; }
+#network, #clock { padding: 0 8px; }
+#taskbar button { padding: 0 6px; margin: 2px 1px; border-radius: 8px; }
+#taskbar button.active { background: #27434c; }
+#taskbar button:hover { background: #1d333b; }
+/* The launchers and the bar's buttons are icons; touch gets at least a 48 px wide hit area. */
+#image.dashboard, #image.apps, #image.files, #image.terminal, #image.browser, #image.alerts, #image.session {
+  min-width: 48px; border-radius: 8px;
+}
+#image.dashboard:hover, #image.apps:hover, #image.files:hover, #image.terminal:hover, #image.browser:hover,
+#image.alerts:hover, #image.session:hover { background: #1d333b; }
+#launchers { border-left: 1px solid #2d464f; border-right: 1px solid #2d464f; padding: 0 6px; }

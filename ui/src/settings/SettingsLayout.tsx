@@ -8,6 +8,7 @@ import { StatusPill } from '../components/StatusPill';
 import type { Tone } from '../tokens/tokens';
 import { matchSection } from './logic';
 import { SetIcon, type SetIconName } from './primitives';
+import { IdentityIcon } from '../icons/IdentityIcon';
 
 export type SettingsSectionId = 'default-apps' | 'desktop' | 'appearance' | 'region' | 'account' | 'users' | 'devices' | 'network' | 'backups' | 'updates' | 'notifications' | 'automation' | 'agents' | 'ai' | 'storage' | 'apps' | 'care' | 'about' | 'time' | 'recovery' | 'security' | 'sign-in-keys' | 'verification' | 'standing-approvals' | 'permissions' | 'activity-monitor' | 'accessibility';
 
@@ -100,7 +101,7 @@ export function SettingsLayout({ current, explicit, hrefFor, indexHref, hints = 
                     <li key={s.id}>
                       <a className="om-set-nav-link" href={hrefFor(s.id)} aria-current={s.id === current && explicit ? 'page' : s.id === current ? 'true' : undefined}>
                         <span className="om-set-nav-icon" aria-hidden="true">
-                          <SetIcon name={s.icon} size={18} />
+                          <IdentityIcon id={s.id} kind="settings" size={18} />
                         </span>
                         <span className="om-set-nav-label">{s.label}</span>
                         {hints[s.id] && <StatusPill tone={hints[s.id]!.tone} label={hints[s.id]!.label} className="om-set-nav-hint" />}

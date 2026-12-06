@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Screen tiles and the count badge, shared by the dock and the launcher.
-import { Icon, type NavItem } from '@onemind/ui';
+import { Icon, IdentityIcon, screenGlyph, type NavItem } from '@onemind/ui';
 
 /**
  * Atlas's muted tiles (founder pick 2026-11-21: icons and tiles follow Atlas; illustrated system tiles come later as
@@ -10,7 +10,7 @@ import { Icon, type NavItem } from '@onemind/ui';
 export function ScreenTile({ id, icon, size = 44 }: { id: string; icon: NavItem['icon']; size?: number }) {
   return (
     <span className="dsk-tile" data-screen={id} style={{ width: size, height: size }} aria-hidden="true">
-      <Icon name={icon} size={Math.round(size * 0.48)} />
+      {screenGlyph(id) ? <IdentityIcon id={id} size={Math.round(size * 0.52)} /> : <Icon name={icon} size={Math.round(size * 0.48)} />}
     </span>
   );
 }
