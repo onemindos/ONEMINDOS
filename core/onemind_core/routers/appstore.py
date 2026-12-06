@@ -259,8 +259,9 @@ register_route_scope("GET,HEAD", r"/v1/system-apps", ("apps:read",))
 register_route_scope("GET,HEAD", r"/v1/custom-apps(/.*)?", ("actions:approve",))  # repository URLs: the owner's
 register_route_scope("POST", r"/v1/custom-apps/plan", ("actions:approve",))
 register_route_scope("POST", r"/v1/custom-apps/[^/]+/rollback", ("actions:approve",))
-# Market 2.0 task 7: a Compose or Helm plan pins images and renders a chart on the box, then records a revision.
-register_route_scope("POST", r"/v1/deploy/(compose|helm)/plan", ("actions:approve",))
+# Market 2.0 task 7: a Compose or Helm plan pins images and renders a chart on the box, then records a revision;
+# the one-step image install (#1782) pins one image the same way.
+register_route_scope("POST", r"/v1/deploy/(compose|helm|image)/plan", ("actions:approve",))
 
 _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gateway token or a signed-in session (contract §3)")
 CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
