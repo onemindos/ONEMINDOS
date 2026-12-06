@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OneMind
+GenericName=Dashboard
+Comment=Your box: Spaces, Files, approvals and settings
+Exec=/usr/lib/onemind/onemind-desktop dashboard
+Icon=/usr/share/onemind/icons/dashboard.svg
+Categories=System;
+StartupWMClass=onemind-dashboard

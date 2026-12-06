@@ -218,6 +218,49 @@ class EverydayApps(unittest.TestCase):
         self.assertEqual(gtk["Settings"]["gtk-theme-name"], "OneMind")
         self.assertTrue((LAYER / "usr/share/themes/OneMind/gtk-3.0/gtk.css").is_file())
 
+    def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
+        """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
+        import json
+        text = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        bar = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
+        shown = []
+        for key in ("modules-left", "modules-center", "modules-right"):
+            for module in bar[key]:
+                shown += bar[module]["modules"] if module.startswith("group/") else [module]
+        # Only what matters: launchers, running windows, network, alerts, time, sign out. No battery, sound, "Local".
+        self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
+                                 "image#browser", "network", "image#alerts", "clock", "image#session"])
+        for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
+            self.assertNotIn(gone, shown)
+            self.assertNotIn(f'"{gone}"', text)
+        self.assertLessEqual(len(shown), 10)
+        commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
+        self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
+        self.assertEqual(commands["image#apps"], "/usr/bin/fuzzel")
+        self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
+        # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
+        packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()
+        for exe in ("fuzzel", "makoctl"):
+            self.assertTrue(exe in packages or "mako-notifier" in packages)
+        # Every icon the bar names is a vendored SVG on the image, none is fetched, and none sits unused.
+        icons = LAYER / "usr/share/onemind/icons"
+        paths = {name: bar[name]["path"] for name in shown if name.startswith("image#")}
+        for path in paths.values():
+            self.assertTrue(path.startswith("/usr/share/onemind/icons/") and path.endswith(".svg"), path)
+            svg = (icons / Path(path).name).read_text()
+            self.assertTrue(svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"'))
+            self.assertNotRegex(svg, r"(?i)https?://(?!www\.w3\.org/2000/svg)|<script|<image|xlink:href")
+        self.assertEqual({p.name for p in icons.glob("*.svg")}, {Path(p).name for p in paths.values()})
+        self.assertIn("MIT License", (icons / "LICENSE").read_text())
+        self.assertIn("Phosphor", (icons / "LICENSE").read_text())
+        # The same style sheet sizes the buttons for touch.
+        self.assertIn("min-width: 48px", (LAYER / "etc/xdg/waybar/onemind.css").read_text())
+        # The dashboard is also an entry in the launcher (fuzzel), with the same icon.
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(LAYER / "usr/local/share/applications/onemind-dashboard.desktop")
+        self.assertEqual(entry["Desktop Entry"]["Exec"], "/usr/lib/onemind/onemind-desktop dashboard")
+        self.assertTrue((icons / Path(entry["Desktop Entry"]["Icon"]).name).is_file())
+
     def test_the_terminal_shell_shows_the_cli_sign_in_until_signed_in(self):
         shell = LAYER / "usr/lib/onemind/onemind-shell"
         self.assertTrue(os.access(shell, os.X_OK))

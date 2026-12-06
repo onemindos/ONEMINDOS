@@ -416,6 +416,12 @@ function DesktopShellContent(props: DesktopShellProps) {
           const app = apps.find(entry => entry.href === item.href);
           return { ...item, label: app?.name ?? item.label, open: true, app };
         })}
+        more={more.map(item => {
+          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
+          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
+        })}
+        apps={apps}
+        personId={person?.id}
       /> : <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">
           <span className="dsk-tile dsk-tile-mark" aria-hidden="true">
