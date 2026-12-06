@@ -29,6 +29,16 @@ CA_SHA = "ab" * 32
 JOIN = f"onemind-join:v1?code=7KQ4-M2XP-9D3F&ca={CA_SHA}&role=worker&hub=https%3A%2F%2Fhome-box.local"
 LEAF_JOIN = JOIN.replace("role=worker", "role=leaf")
 LAN = "192.0.2.10"            # TEST-NET-1 (RFC 5737)
+
+
+def recorded_qrencode(argv, **kw):
+    """What Debian's qrencode 4.1.1 printed for the setup address (test/unit/fixtures, test_screen.py checks the real
+    tool), in place of running it: the setup page's QR comes from onemind_screen.qr_matrix."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "qrencode-4.1.1.json")) as f:
+        codes = {(c["text"], c["level"]): c["rows"] for c in json.load(f)["codes"]}
+    rows = codes[(kw["input"].decode(), argv[argv.index("-l") + 1])]
+    out = "".join("".join("##" if b == "1" else "  " for b in row) + "\n" for row in rows)
+    return subprocess.CompletedProcess(argv, 0, out.encode(), b"")
 MESH_IP = "100.64.0.1"
 PREAUTH = "hskey-auth-" + "5" * 40
 APIKEY = "hskey-api-" + "7" * 40
@@ -1959,6 +1969,7 @@ class WizardOnTheBoxScreen(Box):
             patcher.start()
             self.addCleanup(patcher.stop)
         for pt in (mock.patch.object(setup, "lan_address", lambda: LAN),
+                   mock.patch.object(setup.screen, "_run", recorded_qrencode),
                    mock.patch.object(setup.fb, "KIOSK_COMPOSITOR", self.put("usr/bin/cage", ""))):
             pt.start()
             self.addCleanup(pt.stop)
@@ -1994,10 +2005,20 @@ class WizardOnTheBoxScreen(Box):
         self.assertNotIn('name="kiosk"', page)
 
     def test_qr_code_is_the_setup_address(self):
-        svg = setup.qr_svg(f"http://{LAN}:8080/")
-        n = len(setup.screen.qr_matrix(f"http://{LAN}:8080/"))
-        self.assertIn(f'viewBox="0 0 {n + 4} {n + 4}"', svg)
-        self.assertEqual(svg.count("<rect ") - 1, sum(map(sum, setup.screen.qr_matrix(f"http://{LAN}:8080/"))))
+        with mock.patch.object(setup.screen, "_run", recorded_qrencode):
+            svg = setup.qr_svg(f"http://{LAN}:8080/")
+            n = len(setup.screen.qr_matrix(f"http://{LAN}:8080/"))
+            self.assertIn(f'viewBox="0 0 {n + 4} {n + 4}"', svg)
+            self.assertEqual(svg.count("<rect ") - 1, sum(map(sum, setup.screen.qr_matrix(f"http://{LAN}:8080/"))))
+
+    def test_no_qrencode_means_no_qr_and_the_address_as_text(self):
+        def missing(argv, **kw):
+            raise FileNotFoundError(argv[0])
+        with mock.patch.object(setup.screen, "_run", missing):
+            self.assertEqual(setup.qr_svg(f"http://{LAN}:8080/"), "")
+            panel = setup.phone_panel("", LAN, "box")
+        self.assertNotIn("<svg", panel)
+        self.assertIn(f"<code>http://{LAN}:8080/</code>", panel)
 
     @needs_core
     def test_the_box_screen_continues_to_the_desktop_and_keeps_the_token_on_screen(self):
