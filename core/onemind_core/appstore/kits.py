@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Market 3.0 task 13: a kit is a catalogue entry that names several apps (apps/_bundles/<id>/bundle.json).
 
-A kit installs nothing. It lists each member app with what this box knows (in the catalogue, installed, its
-tier and risk level), and each member is installed by its own ordinary app.install that waits for an owner.
-Members the catalogue does not hold are shown as missing; a kit file that is not valid is skipped and named.
+Reading a kit installs nothing. It lists each member app with what this box knows (in the catalogue, installed,
+its tier and risk level). Members are installed either one by one (each its own app.install that waits for an
+owner) or together under one approval with kit.install (kitinstall.py). Members the catalogue does not hold are
+shown as missing; a kit file that is not valid is skipped and named.
 """
 
 from __future__ import annotations
