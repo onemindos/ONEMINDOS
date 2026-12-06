@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""F48 and F49 (test/qemu/CRITERIA-FIRSTBOOT.md section 45), proven without a VM: pre-registration, the wiring into
+"""F48 and F49 (test/qemu/CRITERIA-FIRSTBOOT.md sections 46 and 47), proven without a VM: pre-registration, the wiring into
 the first-boot run, and each verdict from canned guest output (every sub-check must be able to fail on its own).
 
-F48: the dashboard Terminal's socket is up at first boot and, through it, the gateway's user and AppArmor profile get a
-PAM login shell for admin that runs `id` (PR #1756's open risk). F49: first boot turns the box's voice on when the
+F48 (section 47): the rescue console's owner terminal is off by default, the owner turns it on and off at the box, and
+the owner token alone never opens a shell (SEC-TERM-01; the gateway terminal section 46 judged left the train). F49: first boot turns the box's voice on when the
 image ships Debian's espeak-ng (the first-boot side is in test_firstboot.py)."""
 import hashlib
 import importlib.util
@@ -28,42 +28,50 @@ class Preregistered(unittest.TestCase):
         self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md",
                       (ROOT / "test/qemu/PREREGISTRATION.sha256").read_text())
         src = (ROOT / "test/qemu/firstboot.py").read_text()
-        i47, i48, i49 = src.index("f47(vm, token)\n"), src.index("f48(vm)\n"), src.index("f49(vm, token)\n")
+        i47, i48, i49 = src.index("f47(vm, token)\n"), src.index("f48(vm, token)\n"), src.index("f49(vm, token)\n")
         self.assertLess(i47, i48)
         self.assertLess(i48, i49)
 
 
 class F48(unittest.TestCase):
+    """Section 47: F48 judges the rescue console's owner terminal (SEC-TERM-01); section 46's socket check is withdrawn."""
+
     def setUp(self):
         self.fb = load(ROOT / "test/qemu/firstboot.py", "firstboot_f48")
 
-    GOOD = "\n".join(["ACTIVE=active", "STAT=socket onemind onemind 600"] + ["F48 " + l for l in [
-        "connect=ok", "first_output=True", "marker=True", "uid=1000", "user=admin", "ended=True",
-        "tail=admin@onemind-abc123:~$ exit logout"]] + ["PAM=1", "LAST=admin pts/0 ..."])
+    GOOD = "\n".join(["UP=401", "STATUS0=off", "OFF_TOKEN=404", "ENABLE_OUT=terminal enabled", "ENABLE_RC=0",
+                      "SWITCH=regular file root 600", "STATUS1=on (the console still refuses every shell until passkey sign-in exists)",
+                      "ON_NOTOKEN=401", "ON_TOKEN=200", "START=401", "AUDIT_SWITCH=1", "AUDIT_START=0", "AUDIT_FILE=yes",
+                      "DISABLE_RC=0", "SWITCH_GONE=yes", "OFF_AGAIN=404", "ACTIVE=active"])
 
-    def test_an_admin_shell_through_the_socket_passes(self):
+    def test_the_owners_switch_and_no_shell_on_the_token_passes(self):
         self.assertTrue(all(self.fb.f48_judge(self.GOOD).values()), self.fb.f48_judge(self.GOOD))
+        self.assertTrue(all(self.fb.f48_judge(self.GOOD.replace("START=401", "START=503")).values()))
 
     def test_any_miss_fails(self):
-        for k, bad in [("ACTIVE=active", "ACTIVE=inactive"), ("STAT=socket onemind onemind 600", "STAT=socket root root 666"),
-                       ("F48 connect=ok", "F48 connect=PermissionError"), ("F48 user=admin", "F48 user=root"),
-                       ("F48 uid=1000", "F48 uid=0"), ("F48 uid=1000", "F48 uid="), ("F48 marker=True", "F48 marker=False"),
-                       ("F48 ended=True", "F48 ended=False"), ("PAM=1", "PAM=0"), ("PAM=1", "PAM=")]:
+        for k, bad in [("STATUS0=off", "STATUS0=on"), ("OFF_TOKEN=404", "OFF_TOKEN=200"), ("ENABLE_RC=0", "ENABLE_RC=1"),
+                       ("ENABLE_OUT=terminal enabled", "ENABLE_OUT=read-only file system"),
+                       ("SWITCH=regular file root 600", "SWITCH=regular file root 644"), ("SWITCH=regular file root 600", "SWITCH="),
+                       ("STATUS1=on", "STATUS1=off"), ("ON_NOTOKEN=401", "ON_NOTOKEN=200"), ("ON_TOKEN=200", "ON_TOKEN=404"),
+                       ("START=401", "START=200"), ("START=401", "START=201"), ("AUDIT_SWITCH=1", "AUDIT_SWITCH=0"),
+                       ("AUDIT_START=0", "AUDIT_START=1"), ("AUDIT_FILE=yes", "AUDIT_FILE=no"), ("DISABLE_RC=0", "DISABLE_RC=1"),
+                       ("SWITCH_GONE=yes", "SWITCH_GONE=no"), ("OFF_AGAIN=404", "OFF_AGAIN=200"), ("ACTIVE=active", "ACTIVE=failed")]:
             self.assertFalse(all(self.fb.f48_judge(self.GOOD.replace(k, bad)).values()), bad)
         self.assertFalse(all(self.fb.f48_judge("").values()))
 
-    def test_wtmp_is_information_only(self):
-        self.assertTrue(all(self.fb.f48_judge(self.GOOD.replace("LAST=admin pts/0 ...", "LAST=")).values()))
+    def test_it_asks_the_rescue_console_with_the_box_ca_and_the_paths_on_data(self):
+        script = self.fb.f48_script("om_owner_probe")
+        for want in ("--cacert /data/onemind/identity/ca.pem", "onemind.local:7443", "onemindd rescue terminal enable",
+                     "onemindd rescue terminal disable", "/terminal/sessions", "/data/onemind/rescue/terminal.on",
+                     "/data/onemind/rescue/audit.jsonl"):
+            self.assertIn(want, script)
+        self.assertNotIn("terminal.sock", (ROOT / "test/qemu/firstboot.py").read_text())  # the withdrawn check is gone
 
-    def test_the_client_runs_as_the_gateway_and_never_as_root(self):
-        run = self.fb.F48_RUN
-        for want in ("User=onemind", "Group=onemind", "AppArmorProfile=onemind-gateway", self.fb.F48_CLIENT):
-            self.assertIn(want, run)
-        # The profile may read the client only under the gateway's own folder.
-        self.assertTrue(self.fb.F48_CLIENT.startswith("/data/onemind/gateway/"))
-        # The marker can only come from the shell's arithmetic, never from the echoed input.
-        self.assertIn("F48-END-$((6*7))", self.fb.F48_PY)
-        self.assertIn('b"F48-END-42" in buf', self.fb.F48_PY)
+    def test_section_46s_f48_is_withdrawn_by_section_47(self):
+        crit = (ROOT / "test/qemu/CRITERIA-FIRSTBOOT.md").read_text()
+        i46, i47 = crit.index("## 46. Amendment"), crit.index("## 47. Amendment")
+        self.assertLess(i46, i47)
+        self.assertIn("section 46's F48 is withdrawn", crit[i47:])
 
 
 class F49(unittest.TestCase):

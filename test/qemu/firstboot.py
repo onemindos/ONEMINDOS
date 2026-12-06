@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, base64, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
+import argparse, base64, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -1098,88 +1098,57 @@ def f47(vm, token):
                                                "app.install_detail", "app.remove_detail"))
     record("F47", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info)
 
-# F48 (section 45, alpha fix-safety): the dashboard Terminal's socket is up at first boot, and through it the gateway's
-# identity gets a PAM login shell for admin (PR #1756's open risk: `login -f admin` under PAM on the image).
-F48_CLIENT = "/data/onemind/gateway/.f48-client.py"
-F48_PY = r"""
-import re, socket, struct, sys, time
-def out(k, v): print("F48 %s=%s" % (k, v), flush=True)
-def fr(kind, payload): return struct.pack(">BH", kind, len(payload)) + payload
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1.0)
-try:
-    s.connect("/run/onemind/terminal.sock")
-except Exception as e:
-    out("connect", e.__class__.__name__); sys.exit(0)
-out("connect", "ok")
-s.sendall(fr(1, struct.pack(">HH", 120, 40)))
-buf, closed = b"", False
-def pump(until, t):
-    global buf, closed
-    end = time.time() + t
-    while time.time() < end and not closed and not until():
-        try:
-            d = s.recv(65536)
-        except socket.timeout:
-            continue
-        except OSError:
-            closed = True; break
-        if not d:
-            closed = True; break
-        buf += d
-    return until()
-out("first_output", pump(lambda: len(buf) > 0, 15))
-if not closed:
-    s.sendall(fr(0, b"id; echo F48-END-$((6*7))\n"))
-out("marker", pump(lambda: b"F48-END-42" in buf, 60))
-text = buf.decode("utf-8", "replace")
-m = re.search(r"uid=(\d+)\(([a-z_][a-z0-9_-]*)\)", text)
-out("uid", m.group(1) if m else "")
-out("user", m.group(2) if m else "")
-if not closed:
-    try:
-        s.sendall(fr(0, b"exit\n"))
-    except OSError:
-        closed = True
-out("ended", pump(lambda: closed, 20))
-tail = re.sub(r"[^ -~]", " ", text[-160:])
-out("tail", " ".join(tail.split()))
-"""
-F48_RUN = ("systemd-run --wait --pipe --quiet --collect -p User=onemind -p Group=onemind -p AppArmorProfile=onemind-gateway "
-           f"-p Environment=HOME=/data/onemind/gateway {PY} -I {F48_CLIENT} </dev/null")
+# F48 (section 47, replaces section 46's F48): the rescue console's owner terminal (SEC-TERM-01) is off by default, the
+# owner turns it on and off at the box, and the owner token alone never opens a shell.
+F48_SWITCH = "/data/onemind/rescue/terminal.on"
+F48_AUDIT = "/data/onemind/rescue/audit.jsonl"
+
+
+def f48_script(token):
+    curl = ("curl -s -o /dev/null -w '%{http_code}' --cacert /data/onemind/identity/ca.pem "
+            "--resolve onemind.local:7443:127.0.0.1")
+    url, auth = "https://onemind.local:7443", f"-H 'Authorization: Bearer {token}'"
+    return "; ".join([
+        f"for i in $(seq 1 30); do c=$({curl} {url}/); [ \"$c\" = 401 ] && break; sleep 2; done; echo UP=$c",
+        "echo \"STATUS0=$(onemindd rescue terminal status 2>&1 | head -n 1)\"",
+        f"echo OFF_TOKEN=$({curl} {auth} {url}/terminal)",
+        "echo \"ENABLE_OUT=$(onemindd rescue terminal enable 2>&1 | tail -n 1)\"; echo ENABLE_RC=${PIPESTATUS[0]}",
+        f"echo \"SWITCH=$(stat -c '%F %U %a' {F48_SWITCH} 2>/dev/null)\"",
+        "echo \"STATUS1=$(onemindd rescue terminal status 2>&1 | head -n 1)\"",
+        f"sleep 1; echo ON_NOTOKEN=$({curl} {url}/terminal)",
+        f"echo ON_TOKEN=$({curl} {auth} {url}/terminal)",
+        f"echo START=$({curl} {auth} -X POST -H 'Content-Type: application/json' -d '{{}}' {url}/terminal/sessions)",
+        f"echo AUDIT_SWITCH=$(grep -c 'terminal.switch.*enabled' {F48_AUDIT} 2>/dev/null)",
+        f"echo AUDIT_START=$(grep -c 'terminal.start' {F48_AUDIT} 2>/dev/null)",
+        f"echo AUDIT_FILE=$(test -f {F48_AUDIT} && echo yes || echo no)",
+        "onemindd rescue terminal disable >/dev/null 2>&1; echo DISABLE_RC=$?",
+        f"echo SWITCH_GONE=$(test -e {F48_SWITCH} && echo no || echo yes)",
+        f"echo OFF_AGAIN=$({curl} {auth} {url}/terminal)",
+        "echo ACTIVE=$(systemctl is-active onemind-rescue)",
+    ])
 
 
 def f48_judge(out):
     """F48's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
-    g = lambda k: (re.findall(r"^F48 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
-    s = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
-    pam = s("PAM")
-    return {"socket_active": s("ACTIVE") == "active",
-            "socket_owner_mode": s("STAT") == "socket onemind onemind 600",
-            "connects_as_gateway": g("connect") == "ok",
-            "id_is_admin": g("user") == "admin" and g("uid").isdigit() and g("uid") != "0",
-            "shell_ran": g("marker") == "True",
-            "session_ends": g("ended") == "True",
-            "pam_session": pam.isdigit() and int(pam) >= 1}
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    n = lambda k: int(g(k)) if g(k).isdigit() else -1
+    return {"off_by_default": g("STATUS0") == "off" and g("OFF_TOKEN") == "404",
+            "enables": g("ENABLE_RC") == "0" and g("ENABLE_OUT") == "terminal enabled"
+                       and g("SWITCH") == "regular file root 600" and g("STATUS1").startswith("on"),
+            "owner_only": g("ON_NOTOKEN") == "401" and g("ON_TOKEN") == "200",
+            "no_shell_on_token": g("START") in ("401", "503"),
+            "audited": g("AUDIT_FILE") == "yes" and n("AUDIT_SWITCH") >= 1 and n("AUDIT_START") == 0,
+            "disables": g("DISABLE_RC") == "0" and g("SWITCH_GONE") == "yes" and g("OFF_AGAIN") == "404",
+            "console_active": g("ACTIVE") == "active"}
 
 
-def f48(vm):
-    """Through the terminal socket, with the gateway's user and AppArmor profile, a login shell for admin runs `id`
-    and ends on `exit`; pam_unix logs the admin session (section 45)."""
-    _, pre = vm.run("echo ACTIVE=$(systemctl is-active onemind-terminal.socket); "
-                    "echo \"STAT=$(stat -c '%F %U %G %a' /run/onemind/terminal.sock 2>/dev/null)\"", 60)
-    send_file(vm, F48_CLIENT, F48_PY)
-    _, o = vm.run(f"chmod 0644 {F48_CLIENT}; T0=$(date +%s); {F48_RUN} 2>&1 | tail -20; rm -f {F48_CLIENT}; sleep 2; "
-                  "echo PAM=$(journalctl -b --since @$T0 --no-pager -o cat 2>/dev/null | grep -c 'session opened for user admin'); "
-                  "echo \"LAST=$(last -n 3 admin 2>/dev/null | head -n 1 | tr -s ' ')\"", 180)
-    out = pre + "\n" + o
+def f48(vm, token):
+    """The rescue terminal: off by default, the owner's switch at the box, never a shell on the token alone (section 47)."""
+    _, out = vm.run("bash -c " + shlex.quote(f48_script(token)), 240)
     c = f48_judge(out)
-    seen = lambda k: (re.findall(r"^F48 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or ["-"])[-1][:160]
-    last = (re.findall(r"^LAST=(.*?)\s*$", out, re.M) or ["-"])[-1][:120]
-    record("F48", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
-           + f" tail={seen('tail')!r} last={last!r} (last is information)")
+    record("F48", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" out={out.strip()[-300:]!r}")
 
-# F49 (section 45, alpha fix-safety): first boot turns the box's voice on when the image ships espeak-ng.
+# F49 (section 46, alpha fix-safety): first boot turns the box's voice on when the image ships espeak-ng.
 F49_ENV = "/data/onemind/etc/gateway.env"
 
 
@@ -2743,7 +2712,7 @@ def main():
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
-        vm.mark("F48 the dashboard Terminal's socket opens a PAM login shell for admin (alpha fix-safety)"); f48(vm)
+        vm.mark("F48 the rescue console's owner terminal: off by default, the owner's switch, never a shell on the token (section 47)"); f48(vm, token)
         vm.mark("F49 first boot turns the box's voice on when espeak-ng ships (alpha fix-safety)"); f49(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
