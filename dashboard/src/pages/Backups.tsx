@@ -15,6 +15,8 @@ import { OtherBoxRestore } from './backups/OtherBox';
 import { DestinationForm, DestinationItem } from './backups/Destinations';
 import { RunDetail } from './backups/Detail';
 import { FindCopy } from './backups/Copies';
+import { KitAttach } from './backups/KitAttach';
+import { BoxBundle } from './backups/BoxBundle';
 import { ContentSection, VerificationsSection } from './backups/Content';
 import { GithubIssuesBackup } from './backups/GithubIssuesBackup';
 import { useGateway } from '../lib/gateway';
@@ -129,6 +131,8 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
     </Card>
     <RestoreSection sdk={sdk} />
     {owner && <EmergencyKit />}
+    {owner && targets.data && <KitAttach sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
+    {owner && <BoxBundle sdk={sdk} />}
     {owner && <GithubIssuesBackup client={sdk} />}
     {targets.data && <OtherBoxRestore sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
     {owner && targets.data && <Card title="Find a whole-box copy (fresh box only)"><FindCopy sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} /></Card>}

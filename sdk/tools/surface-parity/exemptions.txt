@@ -55,8 +55,6 @@ cli notifications.send s3-notifications
 group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains check and remove commands exist.
 dashboard storage.recovery_key.take s4-storage-domains
 cli storage.recovery_key.take s4-storage-domains
-group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); the backup destination, content, kit confirm and removal commands exist.
-dashboard backups.kit.attach s5-backups
 
 # ---- later (report section 4) ------------------------------------------------------------------------
 group later-agent-browser issue=#1232 Not built yet, so no screen: starting a session and opening a page are the AI agent's own calls (the agent browser's sites, sessions list and End now already have a screen), and the box cannot run them at all until the locked-down browser image is part of OneMind (GET /v1/agent-browser says so: available false, and a start answers 409 agent_browser_off). A button for them would only fail. Revisit when the image ships. No `onemind` command either, for the same reason.
@@ -166,12 +164,6 @@ indirect cli users.create users.go createUserInvite sends c.Do(http.MethodPost, 
 indirect cli users.reinvite users.go reinvite sends POST through requestFamilyInvite(path, body) (c.Do(http.MethodPost, path))
 group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from the `onemind config apply --dir` command because the files are on the operator's machine; the dashboard shows the plan (config.diff) and the owner approves it in Approvals, but never posts the bundle itself.
 dashboard config.apply cli-starts-config-apply
-group box-bundle-card issue=#1287 The Box bundle card (Settings > Backups and recovery: Export now, download, Restore a OneMind box with the per-layer preview) belongs to the backups/restore/recovery screen lane building those screens in parallel; `onemind box export|download|inspect|import` covers every operation meanwhile and the owner approves the filed actions in Approvals.
-dashboard box.bundle.preview box-bundle-card
-dashboard box.exports.request box-bundle-card
-dashboard box.exports.file box-bundle-card
-dashboard box.imports.inspect box-bundle-card
-dashboard box.imports.request box-bundle-card
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
 group mobile-files-browse-only issue=#1232 Mobile scope: the phone browses, downloads, uploads, renames, trashes and shares files and handles requests, trash, held downloads, access and app passwords (Files > Manage). Owner quotas, the file-details dump, the office editor (WOPI, a protocol for the editor's own client) and polling or cancelling an unfinished upload (the phone's tus client resumes by HEAD) stay on the dashboard.
