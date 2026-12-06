@@ -740,6 +740,8 @@ POLICY |= {
                                              f"{_BACKUPS}: only the owner files a kit request"),
     ("POST", "/v1/backups/kit/{action_id}/claim"): Row(OWNER_ONLY_404, w.p_static("/v1/backups/kit/act_missing/claim"),
                                                        f"{_BACKUPS}: only the approving owner session claims the key"),
+    ("POST", "/v1/backups/kit/attach"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/backups/kit/attach", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                            f"{_BACKUPS}: the emergency kit is owner only (25a: attach it to newer destinations)"),
     ("POST", "/v1/backups/kit/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/backups/kit/confirm", json={"answers": {}}),
                                              f"{_BACKUPS}: the emergency kit is owner only"),
     # ---- first-run settings (contract 12.41) ----------------------------------------------------------------

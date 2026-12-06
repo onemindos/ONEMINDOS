@@ -88,6 +88,7 @@ TYPE_ROWS = {
     "tls.acme.set": "security.settings",
     "os.update.settings": "security.settings",
     "backup.kit.issue": "admin.high_risk",
+    "backup.kit.attach": "admin.high_risk",  # design 25a: the kit's key opens one more destination
     "users.invite": "admin.high_risk",
     "users.reinvite": "admin.high_risk",
     "legacy.contact.add": "admin.high_risk",  # D-028: adding a contact is L2, as for a recovery contact

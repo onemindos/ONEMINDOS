@@ -140,7 +140,9 @@ def kit_text(*, box_name: str, instance_id: str, key: OwnerKey, destinations: li
         ]
     lines += ["Owner access at the box: if you lose every passkey, open the box's rescue console on the box itself",
               "and type the owner recovery key above. Nothing is deleted and the disk stays encrypted.", ""]
-    lines.append("Where your backups are:" if destinations else "Where your backups are: none yet (add a backup destination, then issue a new kit to cover it).")
+    lines.append("Where your backups are:" if destinations else "Where your backups are: none yet. When you add one, attach this key to it")
+    if not destinations:
+        lines.append("  (type it back in Backups, or run `onemind recovery kit attach`); no new kit is needed.")
     for d in destinations:
         cfg = d.get("config") or {}
         where = cfg.get("usb_uuid") or cfg.get("url") or "/".join(x for x in (cfg.get("endpoint"), cfg.get("bucket"), cfg.get("prefix")) if x)

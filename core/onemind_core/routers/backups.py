@@ -44,6 +44,7 @@ register_route_scope("GET,HEAD", r"/v1/backups/apps/[^/]+", ("backups:read",))  
 register_route_scope("POST", r"/v1/backups/content", ("backups:admin",))
 register_route_scope("POST", r"/v1/backups/kit/(request|[^/]+/claim)", ("backups:admin",))
 register_route_scope("POST", r"/v1/backups/copies", ("*",))
+register_route_scope("POST", r"/v1/backups/kit/attach", ("*",))  # the printed owner key: owner credentials only
 
 
 def error_responses(*statuses: int) -> dict[int, dict]:
@@ -176,6 +177,14 @@ class KitConfirmBody(BaseModel):
     fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{16}$")
 
 
+class KitAttachBody(BaseModel):
+    """The printed owner key, typed back: 13 groups of 4 letters and the check group. Held in memory only."""
+    model_config = ConfigDict(extra="forbid")
+    groups: list[Annotated[str, Field(min_length=4, max_length=4, pattern=r"^[A-Za-z2-7]{4}$")]] = Field(
+        min_length=13, max_length=13, json_schema_extra={"writeOnly": True})
+    check: str = Field(min_length=4, max_length=4, pattern=r"^[A-Za-z2-7]{4}$", json_schema_extra={"writeOnly": True})
+
+
 class DiskKeyKit(BaseModel):
     fingerprint: str
     issued_at: str
@@ -190,6 +199,11 @@ class KitState(BaseModel):
     disk_key_included: bool
     uncovered_destinations: list[str]
     disk_key_kit: DiskKeyKit | None
+
+
+class KitAttached(BaseModel):
+    action: Action | None
+    kit: KitState
 
 
 class OneTimeKit(BaseModel):
@@ -612,6 +626,30 @@ def register(app: FastAPI, gw: Gateway) -> None:
                            "session can claim it; request a new kit and approve it from this session",
                            reason="approved_without_session")
         return deliver_kit(action, ctx.session.id, 200)
+
+    @app.post("/v1/backups/kit/attach", operation_id="backups.kit.attach", tags=tags, response_model=KitAttached,
+              responses=error_responses(401, 403, 404, 409, 422),
+              openapi_extra={"security": [{"bearer": ["*"]}]})  # owner credentials only, as its route scope says
+    def attach_kit(body: KitAttachBody, request: Request, p: Principal = Depends(owner), idem: IdemHeader = None):
+        """Add the owner key from the printed kit to the destinations added after it was issued
+        (`uncovered_destinations` in GET /v1/backups/kit), so a new destination does not need a new kit (design 25a).
+
+        The key must be this box's current kit; it is held in memory for the approval only, never stored or logged.
+        Files backup.kit.attach and approves it as the owner in the same call when this session meets the level;
+        otherwise (401 step_up_required) the request waits in Approvals with the key held until it ends."""
+        if not svc.enabled:
+            raise Unavailable("backups are not switched on (ONEMIND_BACKUPS_ENABLED=1)", "backups_disabled")
+        password = svc.check_kit_key(body.groups, body.check)
+        if not svc.kit_state()["uncovered_destinations"]:
+            return {"action": None, "kit": svc.kit_state()}
+        action, created = gw.actions.request_feature(p, "backup.kit.attach", {}, idempotency_key=key(idem),
+                                                     expires_at=gw.clock() + timedelta(minutes=10))
+        if action["type"] != "backup.kit.attach" or action["requested_by"]["id"] != p.id:
+            raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
+        if created:
+            svc.hold_attach_key(action["id"], password)
+            action = approve_as_owner(p, action["id"], request)
+        return {"action": action, "kit": svc.kit_state()}
 
     @app.post("/v1/backups/kit/confirm", operation_id="backups.kit.confirm", tags=tags, response_model=KitState,
               responses=error_responses(401, 403, 404, 409, 422))

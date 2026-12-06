@@ -5,9 +5,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -81,7 +83,7 @@ func recoveryKitCommand(a *App) *cobra.Command {
 				fmt.Fprintf(a.Stdout, "the disk key is on the kit issued %s (fingerprint %s): keep that page\n", k.DiskKeyKit.IssuedAt, k.DiskKeyKit.Fingerprint)
 			}
 			if len(k.UncoveredDestination) > 0 {
-				fmt.Fprintf(a.Stdout, "not covered by this kit (issue a new kit): %s\n", strings.Join(k.UncoveredDestination, ", "))
+				fmt.Fprintf(a.Stdout, "not covered by this kit (type the printed key into onemind recovery kit attach): %s\n", strings.Join(k.UncoveredDestination, ", "))
 			}
 			return nil
 		},
@@ -205,6 +207,47 @@ func recoveryKitCommand(a *App) *cobra.Command {
 		},
 	}
 	collect.Flags().StringVar(&out, "out", "", "write the kit page to this new file (mode 0600) instead of the terminal")
-	kit.AddCommand(issue, collect)
+	kit.AddCommand(issue, collect, recoveryKitAttachCommand(a))
 	return kit
+}
+
+// kitGroup is one 4-letter group of the printed key (base32: A-Z and 2-7).
+var kitGroup = regexp.MustCompile(`\b[A-Z2-7]{4}\b`)
+
+// recoveryKitAttachCommand is `onemind recovery kit attach` (design 25a): the printed owner key, read from stdin,
+// is added to the backup destinations added after the kit was issued (POST /v1/backups/kit/attach), so a new
+// destination needs no new kit. The key is sent once over the gateway connection and never printed or saved.
+func recoveryKitAttachCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "attach",
+		Short: "Add the printed owner key (stdin: 13 groups, then the check group) to destinations added after the kit",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.G.TokenStdin {
+				return usageErr(cmd, "the key is read from stdin: set ONEMIND_TOKEN instead of --token-stdin")
+			}
+			raw, err := io.ReadAll(io.LimitReader(a.Stdin, 4096))
+			if err != nil {
+				return err
+			}
+			groups := kitGroup.FindAllString(strings.ToUpper(string(raw)), -1)
+			if len(groups) != 14 {
+				return usageErr(cmd, fmt.Sprintf("expected the 13 key groups and the check group on stdin, found %d groups", len(groups)))
+			}
+			v, err := a.gwDoKeyed(http.MethodPost, "/v1/backups/kit/attach", freshKey(),
+				map[string]any{"groups": groups[:13], "check": groups[13]})
+			if err != nil {
+				return err
+			}
+			return a.withJSONOrText(v, func(w io.Writer, v any) error {
+				act := obj(obj(v)["action"])
+				if act["id"] == nil {
+					_, err := fmt.Fprintln(w, "every destination already holds the owner key")
+					return err
+				}
+				_, err := fmt.Fprintf(w, "%s: %s\n", sanitize(str(act["id"])), sanitize(str(act["state"])))
+				return err
+			})
+		},
+	}
 }
