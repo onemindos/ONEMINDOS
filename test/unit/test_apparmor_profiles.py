@@ -169,6 +169,51 @@ class MatchesTheUnit(unittest.TestCase):
                 self.assertTrue(inside or connect, f"{name}: {r['path']} is writable but not in {unit}")
 
 
+# k3s's own data folder for a root caller (k3s pkg/datadir: DefaultDataDir). `k3s kubectl` re-executes its extracted
+# binary from <data dir>/data/<hash>/bin/; a caller that is not root uses $HOME/.rancher/k3s, unless the root folder
+# already holds that release (the alpha lab box: onemindd's `k3s kubectl` runs as root and extracts it there first).
+K3S_ROOT_DATA_DIR = "/var/lib/rancher/k3s"
+FIRSTBOOT = os.path.join(LAYER, "usr", "lib", "onemind", "onemind_firstboot.py")
+
+
+def execs(name, path):
+    """True when the profile lets `name` run `path` (an allow rule with x, and no deny rule for it)."""
+    rules = file_rules(name)
+    deny = any(r["deny"] and to_regex(r["path"]).match(path) for r in rules)
+    return not deny and any(not r["deny"] and "x" in r["perms"] and to_regex(r["path"]).match(path) for r in rules)
+
+
+class GatewayKubectl(unittest.TestCase):
+    """Every program the gateway's kubectl runs is allowed by onemind-gateway (alpha live bug: 433 denials of
+    /var/lib/rancher/k3s/data/<hash>/bin/k3s, so no app could ever install). F41 in CRITERIA-FIRSTBOOT.md section 38
+    is the booted proof."""
+
+    def chain(self):
+        kubectl = re.search(r"ONEMIND_KUBECTL=(/\S+?)\\n", rd(FIRSTBOOT)).group(1)        # what gateway.env names
+        wrapper = rd(LAYER + kubectl)
+        k3s = re.search(r"^exec (/\S+) kubectl \"\$@\"$", wrapper, re.M).group(1)          # what the wrapper runs
+        home = re.search(r"^Environment=HOME=(\S+)", rd(UNITS, "onemind-gateway.service"), re.M).group(1)
+        out = [kubectl, k3s]
+        for data_dir in (home + "/.rancher/k3s", K3S_ROOT_DATA_DIR):
+            out += [f"{data_dir}/data/{'a' * 64}/bin/k3s", f"{data_dir}/data/{'a' * 64}/bin/kubectl"]
+        return out
+
+    def test_the_profile_lets_the_gateway_run_each_program_of_its_kubectl(self):
+        chain = self.chain()
+        self.assertEqual(chain[:2], ["/usr/lib/onemind/bin/kubectl", "/usr/local/bin/k3s"])
+        for path in chain:
+            self.assertTrue(execs("onemind-gateway", path), path)
+
+    def test_the_wrapper_runs_the_k3s_the_image_installs(self):
+        self.assertIn('install -D -m 755 "$T/$BIN" "$R%s"' % self.chain()[1], rd(ROOT, "os", "rootfs", "fetch-k3s.sh"))
+
+    def test_only_k3s_itself_runs_from_the_root_data_folder(self):
+        # containerd, runc and the CNI plugins sit next to it; the gateway never runs them.
+        for other in ("containerd", "runc", "cni", "containerd-shim-runc-v2"):
+            self.assertFalse(execs("onemind-gateway", f"{K3S_ROOT_DATA_DIR}/data/{'a' * 64}/bin/{other}"), other)
+        self.assertFalse(execs("onemind-gateway", f"{K3S_ROOT_DATA_DIR}/server/x"))
+
+
 def load_firstboot():
     spec = importlib.util.spec_from_file_location("firstboot", os.path.join(ROOT, "test", "qemu", "firstboot.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -209,6 +254,43 @@ class F37(unittest.TestCase):
     def test_denials_are_information_not_a_verdict(self):
         self.assertTrue(all(self.fb.f37_judge(GOOD.replace("DENIED=0", "DENIED=7")).values()))
 
+
+
+F41_GOOD = 'KRC=0\nVERSION={ "major": "1", "gitVersion": "v1.37.2+k3s1", "platform": "linux/amd64" }\nGWDENIED=0\n'
+
+
+class F41(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_preregistered_and_wired(self):
+        crit = rd(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")
+        self.assertIn("| F41 |", crit)
+        self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md", rd(ROOT, "test", "qemu", "PREREGISTRATION.sha256"))
+        self.assertIn("f41(vm)", rd(ROOT, "test", "qemu", "firstboot.py"))
+
+    def test_the_check_runs_the_gateway_kubectl_with_the_gateway_identity_and_profile(self):
+        unit = rd(UNITS, "onemind-gateway.service")
+        run = self.fb.F41_RUN
+        for setting in ("User", "Group", "AppArmorProfile", "EnvironmentFile"):
+            value = re.search(rf"^{setting}=(\S+)$", unit, re.M).group(1)
+            self.assertIn(f"-p {setting}={value} ", run)
+        self.assertIn("-p Environment=HOME=%s " % re.search(r"^Environment=HOME=(\S+)", unit, re.M).group(1), run)
+        self.assertIn('"$ONEMIND_KUBECTL" get --raw /version', run)
+
+    def test_a_confined_kubectl_and_no_denials_passes(self):
+        c = self.fb.f41_judge(F41_GOOD)
+        self.assertTrue(all(c.values()), c)
+
+    def test_each_missing_fact_fails(self):
+        for bad in (F41_GOOD.replace("GWDENIED=0", "GWDENIED=433"),      # the alpha lab box
+                    F41_GOOD.replace("GWDENIED=0", "GWDENIED="),
+                    F41_GOOD.replace("KRC=0", "KRC=1"),
+                    F41_GOOD.replace("KRC=0", "KRC=64"),                  # ONEMIND_KUBECTL unset
+                    F41_GOOD.replace("v1.37.2+k3s1", "v1.37.2"),
+                    F41_GOOD.replace('{ "major"', '"major"'),
+                    "KRC=0\nVERSION=\nGWDENIED=0\n"):
+            self.assertFalse(all(self.fb.f41_judge(bad).values()), bad)
 
 if __name__ == "__main__":
     unittest.main()
