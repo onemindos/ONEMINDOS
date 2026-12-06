@@ -126,6 +126,7 @@ var groups = []func(a *App) []*cobra.Command{
 	tipsCommands,
 	agentBrowserCommands,
 	boxRestoreCommands,
+	boxBundleCommands,
 	shareCommands,
 	mapCommands,
 	subjectsCommands,

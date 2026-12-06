@@ -450,6 +450,11 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/config/export": OVERSIGHT,  # owner-only export for private Git
     "POST /v1/config/diff": OVERSIGHT,
     "POST /v1/config/apply": OVERSIGHT,
+    "GET /v1/box/bundle/preview": OVERSIGHT,  # recovery bundles are the owner's alone (BOX-EXPORT-IMPORT §8.3)
+    "POST /v1/box/exports": OVERSIGHT,
+    "GET /v1/box/exports/{export_id}/file": OVERSIGHT,
+    "POST /v1/box/imports/inspect": OVERSIGHT,
+    "POST /v1/box/imports": OVERSIGHT,
     "GET /v1/metrics": BYTES,
     "POST /v1/migrate/repo/{plan_id}": BYTES,
     "POST /v1/migrate/repo/{plan_id}/": BYTES,

@@ -749,6 +749,17 @@ POLICY |= {
         "files": {"settings.yaml": "schema: unsupported"}}), "config-as-code: owner-only dry run validates the version"),
     ("POST", "/v1/config/apply"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/config/apply", json={
         "files": {"settings.yaml": "schema: unsupported"}, "revision": "a" * 64}), "config-as-code: owner-only filing"),
+    # ---- recovery bundles (BOX-EXPORT-IMPORT §8, §9): the owner's alone, never an agent's ------------------
+    ("GET", "/v1/box/bundle/preview"): Row(ONLY_OWNER, w.p_static("/v1/box/bundle/preview"),
+                                           "box bundle: owner-only export preview"),
+    ("POST", "/v1/box/exports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/exports", json={
+        "recovery_key": "not a key"}), "box bundle: owner-only export request; the owner approves"),
+    ("GET", "/v1/box/exports/{export_id}/file"): Row(grid(404, 403, 403, 403, 403), w.p_static("/v1/box/exports/missing/file"),
+                                                     "box bundle: only an owner downloads a sealed export"),
+    ("POST", "/v1/box/imports/inspect"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports/inspect", json={
+        "bundle": "not base64!"}), "box bundle: owner-only inspection, writes nothing"),
+    ("POST", "/v1/box/imports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports", json={
+        "bundle": "not base64!"}), "box bundle: owner-only import request; the owner approves"),
     ("GET", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_static("/v1/onboarding/settings"), "contract 12.41: owner only, audited"),
     ("PUT", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_missing("/v1/onboarding/settings", json={
         "box_name": "home-hub", "time_zone": "UTC", "backup_choice": "later"}), "contract 12.41: owner only, audited"),
