@@ -65,7 +65,7 @@ Hetzner Cloud takes no image uploads. The script creates a temporary x86 server,
 
 ### 3.5 Proxmox VE (`os/cloud/proxmox-template.sh <.qcow2> <vmid> [storage] [bridge]`, on the host)
 
-Creates a q35 + OVMF VM without pre-enrolled Secure Boot keys, imports the disk (`import-from`, Proxmox VE 8+), adds a cloud-init drive (NoCloud), a serial console, and turns it into a template. The role goes in a `cicustom` user snippet; that snippet **replaces** Proxmox's generated user-data, so it must also carry your SSH key (`os/cloud/user-data.hub.yaml` shows where). Then `qm clone`, `qm set --cicustom user=local:snippets/onemind-hub.yaml --ipconfig0 ip=dhcp`, `qm resize … +24G`, `qm start`.
+Creates a q35 + OVMF VM without pre-enrolled Secure Boot keys, imports the disk (`import-from`, Proxmox VE 8+), adds a cloud-init drive (NoCloud), a standard display (the noVNC console shows the box's own screen) with a serial port as a second console, and turns it into a template. The role goes in a `cicustom` user snippet; that snippet **replaces** Proxmox's generated user-data, so it must also carry your SSH key (`os/cloud/user-data.hub.yaml` shows where). Then `qm clone`, `qm set --cicustom user=local:snippets/onemind-hub.yaml --ipconfig0 ip=dhcp`, `qm resize … +24G`, `qm start`.
 
 ## 4. First boot on a cloud
 

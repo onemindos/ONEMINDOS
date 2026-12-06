@@ -582,6 +582,33 @@ def f37(vm):
     denied = (re.findall(r"^DENIED=(\d+)\s*$", out, re.M) or ["?"])[-1]
     record("F37", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" denied_lines={denied} (information)")
 
+# F41 (section 38, alpha live bug): the gateway's own kubectl runs under the gateway's profile, and the kernel refused
+# the gateway nothing this boot. The alpha lab box refused it 433 times, so no app could ever install.
+F41_RUN = ("systemd-run --wait --pipe --quiet --collect -p User=onemind -p Group=onemind -p AppArmorProfile=onemind-gateway "
+           "-p EnvironmentFile=/data/onemind/etc/gateway.env -p Environment=HOME=/data/onemind/gateway "
+           "/bin/sh -c '[ -n \"$ONEMIND_KUBECTL\" ] || exit 64; exec \"$ONEMIND_KUBECTL\" get --raw /version'")
+
+
+def f41_judge(out):
+    """F41's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    try:
+        version = json.loads(g("VERSION") or "null")
+    except ValueError:
+        version = None
+    return {"kubectl_runs_confined": g("KRC") == "0" and isinstance(version, dict) and "k3s" in str(version.get("gitVersion", "")),
+            "no_gateway_denials": g("GWDENIED") == "0"}
+
+
+def f41(vm):
+    """The gateway's kubectl, run with the gateway's identity and profile, reaches k3s; no onemind-gateway denials."""
+    cmd = [f"V=$({F41_RUN} 2>/dev/null); echo KRC=$?; echo \"VERSION=$(printf %s \"$V\" | tr -d '\\n')\"",
+           "echo GWDENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           "| grep -c 'profile=\"onemind-gateway\"')"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f41_judge(out)
+    record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
 F40_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
@@ -1889,6 +1916,7 @@ def main():
         vm.mark("F12 the gateway reaches the host helper, and says missing without it (#875)"); f12(vm, token)
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
+        vm.mark("F41 the gateway's kubectl runs under its own AppArmor profile (alpha)"); f41(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)

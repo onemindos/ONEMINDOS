@@ -175,6 +175,63 @@ class BoxCode(unittest.TestCase):
         self.assertIn("ONEMIND_IDENTITY_BOX_CODE_FILE=/" + "/".join(sc.BOX_CODE), unit)
 
 
+class SerialConsole(unittest.TestCase):
+    """#1724: a VM whose console is serial-only (Proxmox `vga: serial0`) never shows tty1, so the box code also goes
+    to the serial system console, where first boot's opt-in allows it, and never to the journal."""
+
+    def test_one_line_when_a_code_appears_and_one_when_it_is_gone(self):
+        live = {"box_code": {"code": "482913", "what": "claim this box"}}
+        line, shown = sc.serial_notice(None, live)
+        self.assertEqual(shown, "482913")
+        self.assertIn("ONEMIND BOX CODE: 482 913 for: claim this box", line)
+        self.assertIn("works once, for 2 minutes", line)
+        self.assertEqual(sc.serial_notice(shown, live), (None, "482913"))          # each 5 s loop: nothing new
+        line, shown = sc.serial_notice(shown, {"box_code": {"code": "105322", "what": ""}})
+        self.assertTrue(line.startswith("ONEMIND BOX CODE: 105 322 (type it"), line)
+        line, shown = sc.serial_notice(shown, {"box_code": None})
+        self.assertEqual((line, shown), ("ONEMIND BOX CODE: used or expired, nothing to type now", None))
+        self.assertEqual(sc.serial_notice(None, {"box_code": None}), (None, None))  # never a code: never a line
+
+    def test_a_request_cannot_send_terminal_escapes(self):
+        line, _ = sc.serial_notice(None, {"box_code": {"code": "123456", "what": "x\x1b[2Jy\r\nz"}})
+        self.assertNotIn("\x1b", line)
+        self.assertNotIn("\n", line)
+        self.assertIn("for: x[2Jyz", line)
+
+    def put(self, d, rel, text):
+        path = os.path.join(d, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def test_the_serial_console_gets_it_only_with_the_owners_opt_in(self):
+        import contextlib, io, json, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for t in ("tty0", "tty1", "ttyS0"):
+                self.put(d, "dev/" + t, "")
+            self.put(d, "sys/class/tty/console/active", "tty0 ttyS0\n")
+            state = {"schema": 1, "role": "hub", "name": "x", "node_id": "n"}
+            self.put(d, "data/onemind/firstboot/state.json", json.dumps(state))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(sc.to_serials("ONEMIND BOX CODE: 482 913", d), 0)    # no opt-in: nothing
+                self.put(d, "data/onemind/firstboot/state.json", json.dumps({**state, "secrets_serial": "yes"}))
+                self.assertEqual(sc.to_serials("ONEMIND BOX CODE: 482 913", d), 1)
+            with open(os.path.join(d, "dev", "ttyS0"), newline="") as f:
+                self.assertEqual(f.read(), "ONEMIND BOX CODE: 482 913\r\n")
+            for t in ("tty0", "tty1"):                                           # the screen draws its own
+                with open(os.path.join(d, "dev", t)) as f:
+                    self.assertEqual(f.read(), "")
+            self.assertEqual(out.getvalue(), "")                                 # standard output is the journal
+
+    def test_main_shows_the_code_on_the_serial_console_and_the_screen(self):
+        src = read("os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind_screen.py")
+        loop = src[src.index("def main():"):]
+        self.assertIn("line, shown = serial_notice(shown, info)", loop)
+        self.assertIn("to_serials(line)", loop)
+        self.assertNotIn("print(", loop)
+
+
 class Wiring(unittest.TestCase):
     def test_unit_takes_tty1_from_the_login_prompt_and_is_enabled_by_symlink(self):
         unit = read("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", "onemind-screen.service")

@@ -3,18 +3,24 @@
 
 Setup address and a QR code of it, the role, and whether OneMind is ready. An owner can temporarily
 show a one-use phone pairing QR from the console. The phone still signs into its own account after pairing.
-The owner token is shown once on the setup page (onemind_setup.py), never here. Read-only: it only reads
-files and asks the local gateway or the setup wizard for /healthz. Run by onemind-screen.service on tty1.
+The owner token is shown once on the setup page (onemind_setup.py), never here. It changes no file: it reads
+files, asks the local gateway or the setup wizard for /healthz and writes only to terminals. Run by onemind-screen.service on tty1.
 
 It also shows the box confirmation code (D-028, N-1 b): a 6-digit code the gateway writes to
 /data/onemind/gateway/box-code.json when an L2 approval needs a person standing at the box. It is good
-once, for 2 minutes, and no network API ever returns it; reading it here is the proof of presence.
+once, for 2 minutes, and no network API ever returns it; reading it here is the proof of presence. A box whose
+console is a serial port (a VM with no display, #1724) also gets the code there, one line when it appears and one
+when it is gone, but only where first boot allows it (onemind_firstboot.presence_serials: the owner's opt-in, as
+for the owner token). Never on standard output, which is the journal.
 
 The QR encoder is here too (byte mode, error level L or M, versions 1–7: up to 154 bytes), so the image
 needs no QR package. It follows ISO/IEC 18004; test/unit/test_screen.py pins its output and the PR notes
 how it was checked with a real decoder.
 """
 import json, os, socket, subprocess, sys, time, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
 
 PORT = 8080
 PHONE_PAIR = ("run", "onemind-phone-pair", "display.json")
@@ -348,6 +354,25 @@ def render(info, width=80, height=None):
     return "\n".join(out) + "\n"
 
 
+def serial_notice(shown, info):
+    """(line or None, code now shown) for the serial consoles: a line when a new box code appears, one when the code
+    on show is used or expired, nothing otherwise. A pure function: the tests call it."""
+    box = info.get("box_code")
+    code = box["code"] if box else None
+    if code == shown:
+        return None, shown
+    if code:
+        what = "".join(ch for ch in box.get("what") or "" if ch.isprintable())   # no terminal escapes from a request
+        return (f"ONEMIND BOX CODE: {code[:3]} {code[3:]}" + (f" for: {what}" if what else "")
+                + " (type it where OneMind asks; it works once, for 2 minutes)"), code
+    return "ONEMIND BOX CODE: used or expired, nothing to type now", None
+
+
+def to_serials(line, root="/"):
+    """Show one line on the serial consoles first boot allows; the screen's own terminal is drawn by main()."""
+    return fb.write_terminals(fb.presence_serials(fb.Paths(root)), line)
+
+
 def console():
     """Where to draw. Inside the kiosk (onemind-kiosk.service, unprivileged) the console is already this
     process's standard output, opened by systemd before it dropped privileges; reopening /dev/tty1 by name
@@ -360,7 +385,7 @@ def console():
 
 
 def main():
-    last = None
+    last, shown = None, None
     with console() as tty:
         while True:
             try:
@@ -368,7 +393,11 @@ def main():
                 height = size.lines or None
             except OSError:
                 height = None
-            text = render(gather(), height=height)
+            info = gather()
+            line, shown = serial_notice(shown, info)
+            if line:
+                to_serials(line)
+            text = render(info, height=height)
             if text != last:
                 tty.write(text)
                 tty.flush()

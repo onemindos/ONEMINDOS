@@ -86,6 +86,11 @@ export function MapData({ sdk, packs }: { sdk: OneMind; packs: Polled<Packs | un
             <li key={p.id}><strong>{p.region}</strong> · {mb(p.bytes)}{p.source === 'import' ? ' · your own file' : ''}</li>
           ))}
         </ul>
+      ) : packs.error && !packs.data ? (
+        <div className="om-note om-tone-bad" role="alert">
+          <p>Could not read the map packs on this box: {packs.error.message} You can still add a region or import a map file below.</p>
+          <button type="button" className="om-btn" onClick={() => { void packs.reload(); }}>Try again</button>
+        </div>
       ) : <p className="om-note">{packs.data ? 'No map pack is installed yet.' : 'Reading the installed packs…'}</p>}
       {packs.data?.free_bytes != null && <p className="om-note">{mb(packs.data.free_bytes)} free for map packs.</p>}
 

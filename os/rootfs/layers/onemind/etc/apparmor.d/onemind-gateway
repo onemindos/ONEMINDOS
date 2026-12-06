@@ -33,8 +33,10 @@ profile onemind-gateway {
   /var/lib/dbus/machine-id r,
   /var/lib/clamav/{,**} r,
 
-  # Programs it runs (core/onemind_core): kubectl (the k3s wrapper, which k3s extracts under HOME), git for app
-  # sources, ClamAV for downloads, avahi-publish for the .local names, uname for Python's platform module.
+  # Programs it runs (core/onemind_core): kubectl (the k3s wrapper), git for app sources, ClamAV for downloads,
+  # avahi-publish for the .local names, uname for Python's platform module. `k3s kubectl` re-executes the k3s binary
+  # it extracted: under HOME, or under k3s's root data folder once that holds the same release (onemindd's root
+  # `k3s kubectl` puts it there). Only k3s itself (kubectl is its symlink) runs from there, never containerd or runc.
   /usr/lib/onemind/gateway/venv/bin/python3* ix,
   /usr/bin/python3* ix,
   /usr/bin/{,da}sh ix,
@@ -42,6 +44,8 @@ profile onemind-gateway {
   /usr/lib/onemind/bin/kubectl ix,
   /usr/local/bin/k3s ix,
   /data/onemind/gateway/.rancher/k3s/data/*/bin/* ix,
+  /var/lib/rancher/k3s/data/{,**} r,
+  /var/lib/rancher/k3s/data/*/bin/{k3s,kubectl} ix,
   /usr/bin/git ix,
   /usr/lib/git-core/* ix,
   /usr/bin/{clamdscan,clamscan} ix,
