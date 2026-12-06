@@ -292,7 +292,7 @@ export class FilesApi {
     if (!made.ok) throw await failure(made);
     const location = new URL(made.headers.get('Location') ?? '', window.location.origin);
     if (location.origin !== window.location.origin || !/^\/v1\/files\/uploads\/upl_[0-9A-Z]+$/.test(location.pathname)) throw new Error('The hub returned an invalid upload location.');
-    const id = location.pathname.slice('/v1/files/uploads/'.length);
+    const id = location.pathname.slice('/v1/files/uploads'.length + 1);
     const where = location.pathname;
     onStarted?.(id);
     let offset = uploadOffset(made.headers.get('Upload-Offset') ?? '0', 0, file.size);

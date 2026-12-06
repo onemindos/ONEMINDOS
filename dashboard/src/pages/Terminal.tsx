@@ -15,7 +15,9 @@ import { useShell } from '../shell/Shell';
 type Info = paths['/v1/terminal']['get']['responses'][200]['content']['application/json'];
 type Ticket = paths['/v1/terminal/sessions']['post']['responses'][201]['content']['application/json'];
 
-const WS = '/v1/terminal/ws';
+// The WebSocket is not an OpenAPI path; it lives under GET /v1/terminal and the ticket names it (TerminalTicket.path).
+const TERMINAL = '/v1/terminal';
+const WS = `${TERMINAL}/ws`;
 
 export function TerminalWindow() {
   const { role } = useShell();
