@@ -474,5 +474,122 @@ class YubiKeyFailClosed(unittest.TestCase):
             self.assertNotIn(word, text)
 
 
+class DressRehearsalFindings(unittest.TestCase):
+    """What the 2026-12-06 dress rehearsal (Debian 13 VM, the guide's REAL mode, SoftHSM in place of YubiKeys, LUKS and
+    exFAT loop-file sticks) found a non-technical person would get stuck on. No python-tuf, SoftHSM or YubiKey needed."""
+
+    def setUp(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS", "ONEMIND_GUIDE_TEST_ROUTE")}
+        p = unittest.mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.d, True)
+
+    def ceremony(self, answers=()):
+        return cg.YubiKeyCeremony(cg.Io(answers=list(answers), auto=not answers), os.path.join(self.d, "work"),
+                                  rehearsal=False)
+
+    def fake_tool(self, name, body):
+        b = os.path.join(self.d, "bin")
+        os.makedirs(b, exist_ok=True)
+        with open(os.path.join(b, name), "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(os.path.join(b, name), 0o755)
+        return unittest.mock.patch.dict(os.environ, {"PATH": b + os.pathsep + os.environ.get("PATH", "")})
+
+    def test_no_git_is_a_plain_stop_not_a_traceback(self):
+        # The Debian live image ships no git; the guide's first commit check must say what to install.
+        with unittest.mock.patch.object(cg.subprocess, "run", side_effect=FileNotFoundError("git")):
+            with self.assertRaises(cg.Stop) as c:
+                cg.git(ROOT, "rev-parse", "HEAD")
+        self.assertIn("apt-get install git", str(c.exception))
+
+    def test_ykman_warnings_are_not_read_as_serials(self):
+        # ykman 5.6.1 exits 0 and prints its PC/SC warning on stderr when pcscd refuses the session.
+        with self.fake_tool("ykman", 'echo "WARNING: PC/SC not available. Smart card (CCID) protocols will not function." >&2\n'
+                                     'echo "ERROR: Unable to list devices for connection" >&2\nexit 0'):
+            with self.assertRaises(cg.Stop) as c:
+                self.ceremony().plugged()
+        self.assertIn("pcscd", str(c.exception))
+        self.assertNotIn("seen 2", str(c.exception))
+        with self.fake_tool("ykman", 'echo 12345678\necho "WARNING: something harmless" >&2\nexit 0'):
+            self.assertEqual(self.ceremony().plugged(), ["12345678"])
+
+    def test_mounted_sticks_are_offered_by_kind(self):
+        out = ("/ / ext4\n/media/user/TRANSFER\\x20DRIVE /dev/sdb1 exfat\n/media/user/CA1 /dev/mapper/luks-1 ext4\n"
+               "/boot/efi /dev/sda1 vfat\n")
+
+        def probe(cmd):
+            if cmd[0] == "findmnt":
+                return True, out, ""
+            return True, ("crypt\n" if cmd[-1] == "/dev/mapper/luks-1" else "part\n"), ""
+        with unittest.mock.patch.object(cg, "_probe", probe):
+            self.assertEqual(cg.media_mounts("exfat"), ["/media/user/TRANSFER DRIVE"])
+            self.assertEqual(cg.media_mounts("crypt"), ["/media/user/CA1"])
+            g = self.ceremony(answers=[""])
+            self.assertEqual(g.ask_mount("CA stick 1", "crypt"), "/media/user/CA1")      # Enter takes the offer
+            g = self.ceremony(answers=["/elsewhere"])
+            self.assertEqual(g.ask_mount("CA stick 1", "crypt"), "/elsewhere")
+
+    def test_a_root_owned_stick_gets_a_plain_fix_not_read_only(self):
+        p = os.path.join(self.d, "stick")
+        os.makedirs(p)
+        g = self.ceremony(answers=["no"])
+        with unittest.mock.patch.object(cg.os, "access", lambda *_a: False):
+            with self.assertRaises(cg.Stop) as c:
+                g.ensure_writable(p, "CA stick 1")
+        self.assertIn("sudo chown", str(c.exception))
+        self.assertNotIn("read-only", str(c.exception))
+        ran = []
+        g = self.ceremony(answers=["FIX"])
+        state = {"ok": False}
+        with unittest.mock.patch.object(cg.os, "access", lambda *_a: state["ok"]), \
+                unittest.mock.patch.object(cg.subprocess, "run", lambda cmd, **_k: (ran.append(cmd), state.update(ok=True))):
+            g.ensure_writable(p, "CA stick 1")
+        self.assertEqual(ran[0][:2], ["sudo", "chown"])
+        self.assertEqual(ran[0][-1], p)
+
+    def test_the_public_ceremony_certificates_are_not_git_ignored(self):
+        # *.pem is ignored repo-wide; without the exceptions `git add` skips the attestation evidence silently.
+        paths = ["os/update/rauc-ca.pem", "os/update/rauc-signer.pem", "os/update/ceremony-records/2027-01-01/a-attest.pem",
+                 "os/update/ceremony-records/2027-01-01/rauc-ca.pem"]
+        r = subprocess.run(["git", "-C", ROOT, "check-ignore", "--no-index", *paths], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "", "ignored: " + r.stdout)
+        r = subprocess.run(["git", "-C", ROOT, "check-ignore", "--no-index", "os/update/x.key", "somewhere/else.pem"],
+                           capture_output=True, text=True)
+        self.assertEqual(len(r.stdout.split()), 2, "keys and other pem files must stay ignored")
+
+
+class LivePrepare(unittest.TestCase):
+    """scripts/ceremony-live-prepare.sh refuses before touching anything when the commit is missing or wrong, and never
+    runs in CI. (The full run needs a network and the Debian live USB; rehearsed in a Debian 13 VM, 2026-12-06.)"""
+    SH = os.path.join(ROOT, "scripts", "ceremony-live-prepare.sh")
+
+    def run_sh(self, *args, **env):
+        e = dict(os.environ, **env)
+        return subprocess.run(["sh", self.SH, *args], env=e, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_refuses_without_a_reviewed_commit(self):
+        for args in ((), ("not-hex!",), ("abc123",)):
+            r = self.run_sh(*args, CI="true")
+            self.assertEqual(r.returncode, 2, args)
+            self.assertIn("commit", r.stderr)
+
+    def test_never_runs_in_ci_or_off_linux(self):
+        r = self.run_sh("0123456789abcdef", CI="true")
+        self.assertEqual(r.returncode, 2)
+        self.assertTrue("never in CI" in r.stderr or "Debian live laptop" in r.stderr, r.stderr)
+
+    def test_it_installs_what_the_live_image_lacks_and_the_bundle_covers_new_firmware(self):
+        text = open(self.SH).read()
+        for pkg in ("git", "python3-venv", "yubikey-manager", "ykcs11", "pcscd", "age"):
+            self.assertRegex(text, r'PKGS="[^"]*\b' + pkg + r'\b')
+        for f in ("yubico-piv-ca-1.pem", "yubico-intermediate.pem", "yubico-ca-1.pem"):
+            self.assertIn(f, text)
+        self.assertIn("--require-hashes", text)
+        self.assertIn("--proto '=https'", text)
+
+
 if __name__ == "__main__":
     unittest.main()

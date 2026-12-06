@@ -189,7 +189,13 @@ def stick_identity(p):
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        # The Debian live image has no git (checked on debian-live-13.8.0-amd64-gnome.iso.packages, 2026-12-06).
+        raise Stop("git is not installed on this computer, so the guide cannot check the reviewed commit. Install it "
+                   "while still online (`sudo apt-get install git`, or run scripts/ceremony-live-prepare.sh), then "
+                   "run this again.")
     if r.returncode:
         raise Stop(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -845,6 +851,27 @@ def listing(t):
     return lines
 
 
+def media_mounts(kind):
+    """Folders under /media or /run/media where a stick is mounted now (Linux): kind "exfat" = an exFAT file system,
+    "crypt" = a file system on an unlocked LUKS device. Empty where findmnt is missing (macOS)."""
+    ok, out, _e = _probe(["findmnt", "-rn", "-o", "TARGET,SOURCE,FSTYPE"])
+    found = []
+    for line in out.splitlines() if ok else ():
+        parts = line.split(" ")
+        if len(parts) != 3:
+            continue
+        target, source, fstype = (x.replace("\\x20", " ") for x in parts)
+        if not target.startswith(("/media/", "/run/media/")):
+            continue
+        if kind == "exfat" and fstype == "exfat":
+            found.append(target)
+        elif kind == "crypt":
+            ok2, t, _e2 = _probe(["lsblk", "-n", "-o", "TYPE", source])
+            if ok2 and t.split()[:1] == ["crypt"]:
+                found.append(target)
+    return found
+
+
 def _findmnt(field, p):
     ok, out, _e = _probe(["findmnt", "-n", "-o", field, "-T", p])
     return out.strip() if ok else ""
@@ -1018,7 +1045,7 @@ class _Walk:
         md = json.load(open(root_path))
         signed = md["signed"]
         exp = datetime.datetime.strptime(signed["expires"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        days = (exp - datetime.datetime.now(datetime.timezone.utc)).days
+        days = round((exp - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400)
         return md, signed, days
 
     def ask_match(self, what, value, n, where="from your paper"):
@@ -1061,11 +1088,22 @@ class YubiKeyCeremony(_Walk):
         self.io.pause("  Press Enter when that is done")
 
     def plugged(self):
-        rc, out = self.capture(["ykman", "list", "--serials"])
-        if rc:
-            raise Stop(f"ykman could not list the YubiKeys: {out.strip()}. Check that pcscd is running "
+        # Serials come from stdout only: ykman prints its warnings on stderr and still exits 0 (Debian 13, ykman 5.6.1;
+        # the 2026-12-06 dress rehearsal read "WARNING: PC/SC not available" as two YubiKeys).
+        r = subprocess.run(["ykman", "list", "--serials"], env=self.env(), capture_output=True, text=True, timeout=120)
+        if re.search(r"PC/SC not available|Unable to list devices", r.stderr, re.I):
+            raise Stop("the smart-card service (pcscd) does not answer this terminal, so the YubiKeys' PIV part cannot be "
+                       "reached. Run the guide in a terminal on the laptop's own desktop (Debian's pcscd refuses remote "
+                       "and inactive sessions), and if that is already so: `sudo systemctl restart pcscd`, unplug and "
+                       f"replug the YubiKey, then run the guide again with the same --work. (ykman said: {r.stderr.strip()})")
+        if r.returncode:
+            raise Stop(f"ykman could not list the YubiKeys: {(r.stdout + r.stderr).strip()}. Check that pcscd is running "
                        "(sudo systemctl start pcscd), then run the guide again with the same --work.")
-        return [x.strip() for x in out.splitlines() if x.strip()]
+        serials = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+        odd = [x for x in serials if not x.isdigit()]
+        if odd:
+            raise Stop(f"ykman listed something that is not a YubiKey serial: {' '.join(odd)}. Stop and ask.")
+        return serials
 
     def one_plugged(self):
         seen = self.plugged()
@@ -1376,7 +1414,8 @@ class YubiKeyCeremony(_Walk):
         out = self.p("out")
         if os.path.isdir(out) and not os.path.exists(os.path.join(out, "root.json")):
             shutil.rmtree(out)
-        io.say("  You type A's PIN, then B's (the prompt names each), and touch each YubiKey when it blinks.")
+        io.say(f"  You type A's PIN, then B's: each prompt shows the YubiKey's serial (A is {s['A']}, B is {s['B']}). "
+               "Touch each YubiKey when it blinks.")
         rc, _t = self.script("create", out, self.channel, "2", self.ref("A"), self.ref("B"), self.p("pubs", "c.pub"), "--",
                              *[self.p("online", f"{r}.pub") for r in ROLES])
         if rc or not os.path.isfile(os.path.join(out, "root.json")):
@@ -1421,7 +1460,8 @@ class YubiKeyCeremony(_Walk):
         self.expect_plugged([s["B"], s["C"]])
         scratch = self.p("test-sign")
         shutil.rmtree(scratch, ignore_errors=True)
-        io.say("  You type B's PIN, then C's, and touch each when it blinks.")
+        io.say(f"  You type B's PIN, then C's: each prompt shows the serial (B is {s['B']}, C is {s['C']}). Touch each "
+               "when it blinks.")
         rc, t = self.script("test-sign", self.p("out", "root.json"), scratch, self.ref("B"), self.ref("C"))
         if rc or "TEST-SIGN PASSED" not in t or os.path.exists(scratch):
             raise Stop("test-sign did not print TEST-SIGN PASSED (message above). C is not usable as the third key: stop "
@@ -1480,11 +1520,38 @@ class YubiKeyCeremony(_Walk):
             raise Stop(f"that folder is on this computer's disk, not on the {what}.")
         if os.stat(p).st_dev == os.stat(self.work).st_dev:
             raise Stop(f"that folder is on the same device as the work folder, so it is not the {what}.")
-        if not os.access(p, os.W_OK):
-            raise Stop(f"the {what} is read-only. Mount it writable and try again.")
         if not sys.platform.startswith("linux"):
             raise Stop(f"the {what} is checked on the Debian live laptop (Linux) only.")
+        if os.statvfs(p).f_flag & os.ST_RDONLY:
+            raise Stop(f"the {what} is mounted read-only. Eject it in the Files window, plug it in again, and run the "
+                       "guide again with the same --work.")
+        self.ensure_writable(p, what)
         return p
+
+    def ensure_writable(self, p, what):
+        """The stick folder p must be writable by this user; offer to take ownership when it is not."""
+        if not os.access(p, os.W_OK):
+            # A stick freshly formatted on this laptop (GNOME Disks, LUKS + Ext4) is mounted owned by root, so the live
+            # user cannot write to it (found in the 2026-12-06 dress rehearsal). The fix is to take ownership.
+            cmd = ["sudo", "chown", f"{os.getuid()}:{os.getgid()}", p]
+            self.io.say(f"  The {what} is mounted, but this user may not write to it yet (a stick just formatted on this "
+                        f"laptop belongs to the administrator). The fix is: {' '.join(cmd)}")
+            if self.io.ask("  Type FIX and the guide runs that command for you (anything else stops):") == "FIX":
+                subprocess.run(cmd)
+            if not os.access(p, os.W_OK):
+                raise Stop(f"this user still may not write to the {what}. Run `{' '.join(cmd)}` yourself, then run the "
+                           "guide again with the same --work.")
+
+    def ask_mount(self, what, kind):
+        """Ask where a stick is mounted, offering the one mounted stick of that kind when there is exactly one."""
+        found = media_mounts(kind)
+        if len(found) == 1:
+            a = self.io.ask(f"  The {what} seems to be mounted at {found[0]}. Press Enter to use it, or type another "
+                            "folder:")
+            return a or found[0]
+        if found:
+            self.io.say(f"  Sticks of that kind mounted now: {', '.join(found)}")
+        return self.io.ask(f"  Type the folder where the {what} is mounted:")
 
     def ca_stick(self, i):
         io = self.io
@@ -1497,7 +1564,7 @@ class YubiKeyCeremony(_Walk):
         else:
             io.say(f"  Plug in CA stick {i} ONLY, unlock it (LUKS passphrase in the desktop's prompt or "
                    "`sudo cryptsetup open`), and mount it.")
-            p = self.stick_checks(io.ask(f"  Type the folder where CA stick {i} is mounted:"), f"CA stick {i}")
+            p = self.stick_checks(self.ask_mount(f"CA stick {i}", "crypt"), f"CA stick {i}")
             source = _findmnt("SOURCE", p)
             ok, out, _e = _probe(["lsblk", "-n", "-o", "TYPE", source]) if source else (False, "", "")
             if not ok or out.split()[:1] != ["crypt"]:
@@ -1524,8 +1591,9 @@ class YubiKeyCeremony(_Walk):
                 raise Stop(f"the copy of {f} on CA stick {i} differs from the original. Do not use that stick.")
         io.say(f"ok: CA stick {i} holds rauc-ca.key and rauc-ca.pem, compared.")
         if not self.rehearsal:
-            io.say(f"  Now unmount and lock it: `sudo umount {mp}` and `sudo cryptsetup close <its mapper name>` (or "
-                   "Eject in the file manager). Then unplug it and put it aside.")
+            io.say(f"  Now eject it: in the Files window click the eject arrow next to the stick (that also locks it). "
+                   f"From a terminal instead: `udisksctl unmount -b <device>` then `udisksctl lock -b <LUKS device>`, "
+                   f"or `sudo umount {mp}` then `sudo cryptsetup close <its mapper name>`. Then unplug it and put it aside.")
             io.pause("  Press Enter when it is unmounted")
             if os.path.ismount(mp) or os.path.exists(os.path.join(dest, "rauc-ca.key")):
                 raise Stop(f"CA stick {i} is still mounted at {mp}. Unmount it, then run the guide again with the same "
@@ -1542,7 +1610,7 @@ class YubiKeyCeremony(_Walk):
             io.say(f"  (rehearsal: the transfer drive is the folder {t})")
         else:
             io.say("  Plug in the exFAT transfer drive and mount it.")
-            t = self.stick_checks(io.ask("  Type the folder where the transfer drive is mounted:"), "transfer drive")
+            t = self.stick_checks(self.ask_mount("transfer drive", "exfat"), "transfer drive")
             fstype = _findmnt("FSTYPE", t)
             if fstype != "exfat":
                 raise Stop(f"the transfer drive is {fstype or 'unknown'}, not exFAT (CEREMONY.md \"Before the day\"). Use "
@@ -1590,7 +1658,8 @@ class YubiKeyCeremony(_Walk):
         self.state["drive_ok"] = True
         io.say(f"ok: no plain .key on the drive; the four private files are age files; root.json sha256 {sha} matches Y7.")
         if not self.rehearsal:
-            io.say(f"  Unmount the drive now: `sudo umount {_findmnt('TARGET', t) or t}` (or Eject), then unplug it.")
+            io.say(f"  Eject the drive now: the eject arrow next to it in the Files window (or "
+                   f"`sudo umount {_findmnt('TARGET', t) or t}`), then unplug it.")
             io.pause("  Press Enter when it is unmounted")
 
     def y9_shred(self):
@@ -1663,7 +1732,9 @@ class YubiKeyCeremony(_Walk):
         else:
             io.say("\nOFFLINE PART COMPLETE (Y0 to Y9). Now power this machine off (`systemctl poweroff`): the live system "
                    "forgets everything. Then, on the online computer, with the transfer drive:\n"
-                   "  PYTHON=<venv>/bin/python python3 scripts/ceremony-guide.py --yubikey --online <drive folder>")
+                   "  PYTHON=<venv>/bin/python <venv>/bin/python scripts/ceremony-guide.py --yubikey --online <drive folder>\n"
+                   "  (on a Mac make the venv with uv and Python 3.12: macOS's own python3 is too old for the pinned "
+                   "tools; CEREMONY.md online step 1)")
 
 
 class OnlineHandoff(_Walk):
