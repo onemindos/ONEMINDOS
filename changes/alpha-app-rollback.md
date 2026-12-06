@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1734
 branch: alpha/app-rollback
 ---
 Roll back one app: every install and update now keeps the release that ran (its manifest, images by digest, settings, scan and tier, the last three per app), and before an update the app is stopped for a moment while the backup agent takes a copy-on-write btrfs snapshot of its volumes (or the plan says plainly why not, for example no btrfs data disk). The new `app.rollback` request returns that one app to its previous release through the normal approval and the same executor path as an update; with `restore_data` it also puts back the pre-update data and keeps the current data as a snapshot, so nothing is lost. The OS and other apps are never touched. An updated app that stays unhealthy now gets an alert with a Roll back button by default (update policy `after_update_unhealthy`: off, notify or rollback, which files the request for the owner's own rules). Reachable from the dashboard app page, `onemind apps rollback` and `onemind apps releases`, the phone's app page, MCP `get_app_releases`, and `GET /v1/apps/{app_id}/releases`.
