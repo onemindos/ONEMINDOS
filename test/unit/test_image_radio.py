@@ -49,8 +49,11 @@ class RadioRules(unittest.TestCase):
 
     def test_the_group_exists_in_the_image_with_its_own_gid(self):
         cf = rd("os/rootfs/Containerfile")
-        self.assertIn("groupadd --system --gid 964 onemind-radio;", cf)
-        self.assertEqual(len(re.findall(r"--gid 964\b", cf)), 1)
+        conf = rd("os/rootfs/layers/onemind/usr/lib/sysusers.d/onemind.conf")   # sysusers.d, audit row 26
+        self.assertRegex(conf, r"(?m)^g onemind-radio +964$")
+        self.assertEqual(len(re.findall(r"(?m)^[ug] \S+ +964\b", conf)), 1)
+        self.assertNotRegex(cf, r"--gid 964\b")
+        self.assertIn('test "$(getent group onemind-radio | cut -d: -f3)" = 964;', cf)   # the build checks the gid
         self.assertEqual(self.table["group"], "onemind-radio")
 
     def test_the_helper_is_executable_and_knows_exactly_the_table_kinds(self):
