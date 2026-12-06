@@ -186,6 +186,7 @@ export const en = {
   'approvals.usePasskey': 'Use your passkey',
   'approvals.licence.accept': 'Accept licence and approve',
   'approvals.licence.appId': 'App id',
+  'approvals.scan.accept': 'Install with this scan',
   'users.invite.approval': 'Create a {role} account with a one-time invitation valid for 24 hours.',
   'users.invite.username': 'The sign-in username is {username}.',
   'users.invite.claimError': 'Could not show the invitation',

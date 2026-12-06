@@ -103,6 +103,7 @@ func (g *fakeGW) serve(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, []any{
 			map[string]any{"id": "ntfy", "name": "ntfy", "version": "2.14.0", "category": "tools", "installed": false, "status": "not_installed", "archs": []string{"amd64"}, "requires": map[string]any{}, "links": map[string]any{}, "license": "Apache-2.0", "scan": map[string]any{"result": "pass", "scanned_at": "2026-11-11T09:00:00Z"}},
 			map[string]any{"id": "esphome", "name": "ESPHome", "version": "1.0", "category": "tools", "installed": false, "status": "not_installed", "archs": []string{"amd64"}, "requires": map[string]any{}, "links": map[string]any{}, "license": "MIT", "licence_class": "unknown"},
+			map[string]any{"id": "memos", "name": "Memos", "version": "26.11.0", "category": "productivity", "installed": false, "status": "not_installed", "archs": []string{"amd64"}, "requires": map[string]any{}, "links": map[string]any{}, "license": "MIT", "licence_class": "L1"},
 			map[string]any{"id": "kuma", "name": "Uptime Kuma", "version": "1.0", "category": "monitoring", "installed": true, "status": "installed", "archs": []string{"amd64"}, "requires": map[string]any{}, "links": map[string]any{}},
 		})
 	case p == "/v1/actions" && r.Method == http.MethodPost:
@@ -140,6 +141,11 @@ func (g *fakeGW) serve(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewDecoder(r.Body).Decode(&body)
 				if params, _ := a["params"].(map[string]any); params["app_id"] == "esphome" && body["accept_licence"] != "esphome" {
 					jsonOut(w, 409, map[string]any{"error": "stale_precondition", "reason": "licence_unconfirmed", "message": "app 'esphome' has licence class unknown, which is not green: send accept_licence with the app id"})
+					return
+				}
+				// Alpha item 9: a preloaded app with an older shipped scan needs accept_scan = the app id.
+				if params, _ := a["params"].(map[string]any); params["app_id"] == "memos" && body["accept_scan"] != "memos" {
+					jsonOut(w, 409, map[string]any{"error": "stale_precondition", "reason": "scan_unconfirmed", "message": "app 'memos' installs offline with the scan the release shipped from 2026-11-21: send accept_scan with the app id"})
 					return
 				}
 			}
@@ -393,6 +399,25 @@ func TestInstallNeedsTypedLicenceAcceptance(t *testing.T) {
 		t.Fatalf("yes only %+v", r)
 	}
 	if r := run(t, "", false, "apps", "install", "esphome", "--yes", "--accept-licence", "esphome"); r.code != 0 {
+		t.Fatalf("flag %+v", r)
+	}
+}
+
+func TestInstallNeedsTypedScanConfirmationForAnOldShippedScan(t *testing.T) {
+	isolate(t)
+	g := newFakeGW(t)
+	t.Setenv("ONEMIND_HUB", g.srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	if r := run(t, "y\nmemos\n", true, "apps", "install", "memos"); r.code != 0 || !strings.Contains(r.errOut, "2026-11-21") || !strings.Contains(r.out, "succeeded") {
+		t.Fatalf("typed %+v", r)
+	}
+	if r := run(t, "y\nnope\n", true, "apps", "install", "memos"); r.code != ExitPending {
+		t.Fatalf("wrong id %+v", r)
+	}
+	if r := run(t, "", false, "apps", "install", "memos", "--yes"); r.code != ExitUsage || !strings.Contains(r.errOut, "--accept-scan memos") {
+		t.Fatalf("yes only %+v", r)
+	}
+	if r := run(t, "", false, "apps", "install", "memos", "--yes", "--accept-scan", "memos"); r.code != 0 {
 		t.Fatalf("flag %+v", r)
 	}
 }

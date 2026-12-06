@@ -94,6 +94,9 @@ def create_app(
         repo, catalog, executor, audit, clock, gateway_url=gateway_url, require_scan=not skip_scan,
         credentials=CredentialStore(db, settings.audit_path.parent / "credentials.key"),
     )
+    from .appstore.preloaded import Preloaded
+
+    actions.preloaded = Preloaded(settings.preloaded_index)  # alpha item 9: starter apps install offline
     gw = Gateway(
         settings=settings, clock=clock, tokens=tokens, registry=registry, bus=bus, audit=audit,
         events=EventHub(audit, clock, publish=bus.publish_event_copy, instance_id=settings.node_id),
