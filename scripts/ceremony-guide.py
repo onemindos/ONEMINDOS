@@ -1629,7 +1629,8 @@ class YubiKeyCeremony(_Walk):
                 raise Stop("the db backup is not passphrase-protected. Stop and ask.")
         mode = "rehearsal" if self.rehearsal else "release"
         rc, out = self.capture([self.python, "-I", os.path.join(self.repo, "os", "assemble", "sbrelease.py"), "check-cert",
-                                "--cert", os.path.join(d, "db.crt"), "--mode", mode])
+                                "--cert", os.path.join(d, "db.crt"), "--mode", mode,
+                                *(["--pin", os.path.join(d, "db.crt")] if mode == "release" else [])])   # it becomes the pin
         if rc:
             raise Stop(f"the release pipeline would refuse this db certificate: {out.strip()}. Stop and ask.")
         fps = {k: pem_fingerprint(os.path.join(d, f"{k}.crt")) for k in SB_KEYS}
@@ -1952,7 +1953,8 @@ class OnlineHandoff(_Walk):
             io.say(f"  Secure Boot db SHA-256 fingerprint: {dbfp}")
             self.ask_match("Secure Boot db fingerprint", dbfp.replace(":", ""), 8, "written at Y7c (colons do not matter)")
             rc, t = self.capture([self.python, "-I", os.path.join(self.repo, "os", "assemble", "sbrelease.py"), "check-cert",
-                                  "--cert", self.d("sb/db.crt"), "--mode", "rehearsal" if self.rehearsal else "release"])
+                                  "--cert", self.d("sb/db.crt"),
+                                  *(["--mode", "rehearsal"] if self.rehearsal else ["--mode", "release", "--pin", self.d("sb/db.crt")])])
             if rc:
                 raise Stop(f"the release pipeline would refuse this db certificate: {t.strip()}. Stop and ask.")
         self.state.update(root_sha256=sha, expires=signed["expires"])
