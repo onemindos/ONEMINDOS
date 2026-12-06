@@ -612,7 +612,7 @@ def f41_denials(out):
     """The denials F41 saw, one short entry per kind: "<count>x operation=... name=... requested_mask=..."."""
     seen = []
     for count, rest in re.findall(r"^GWDENY (\d+) (.*?)\s*$", out, re.M):
-        fields = dict(re.findall(r'(\w+)="?([^" ]*)"?', rest))
+        fields = {k: q or v for k, q, v in re.findall(r'(\w+)=(?:"([^"]*)"|(\S+))', rest)}   # info="Failed name lookup - ..."
         seen.append(f"{count}x " + " ".join(f"{k}={fields[k]}" for k in F41_FIELDS if fields.get(k)))
     return seen
 

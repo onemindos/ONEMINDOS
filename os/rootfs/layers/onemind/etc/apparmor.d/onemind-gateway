@@ -3,10 +3,14 @@
 # Attached by name only: the unit sets AppArmorProfile=onemind-gateway, so no other Python on the box is confined by it.
 # Derived from the unit (ReadWritePaths, sockets, capability), gateway.env (onemind_firstboot.gateway_env) and the
 # programs core/onemind_core runs. Children run under this same profile (ix); nothing leaves it (no ux, Px or Cx).
+# attach_disconnected (naming only, no extra access): the unit has PrivateDevices=yes, so systemd opens its stdin
+# (/dev/null) on the host's /dev before the gateway enters its own mount namespace, where that /dev is not mounted.
+# The kernel then names the file "dev/null" (a disconnected path) and no rule can match it: train alpha-4 saw python3
+# refused getattr on it 6 times (info="Failed name lookup - disconnected path"). Attached, it is /dev/null again.
 abi <abi/4.0>,
 include <tunables/global>
 
-profile onemind-gateway {
+profile onemind-gateway flags=(attach_disconnected) {
   include <abstractions/base>
   include <abstractions/nameservice>
   include <abstractions/ssl_certs>
@@ -24,6 +28,7 @@ profile onemind-gateway {
 
   # The read-only slot: Python, the venv, the dashboard, apps, schemas.
   /usr/** mr,
+  /dev/null rw,
   /etc/** r,
   deny /etc/{shadow,gshadow}* r,
   deny /etc/ssh/ssh_host_*_key r,
@@ -46,6 +51,10 @@ profile onemind-gateway {
   /data/onemind/gateway/.rancher/k3s/data/*/bin/* ix,
   /var/lib/rancher/k3s/data/{,**} r,
   /var/lib/rancher/k3s/data/*/bin/{k3s,kubectl} ix,
+  # `k3s kubectl` tried to run the host's iptables (/usr/sbin/iptables, an alternatives link to xtables-*-multi) and
+  # works without it (train alpha-4: 3 refused execs, comm=kubectl, kubectl still answered). The gateway never runs
+  # iptables: a quiet deny (deny rules are not logged unless they say audit) keeps it out and the kernel log clean.
+  deny /usr/sbin/xtables-{nft,legacy}-multi x,
   /usr/bin/git ix,
   /usr/lib/git-core/* ix,
   /usr/bin/{clamdscan,clamscan} ix,
