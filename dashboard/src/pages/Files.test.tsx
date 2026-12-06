@@ -202,7 +202,9 @@ it('sends a file to an app that accepts files: a pointer, keyed once, never the 
   expect(calls.find((c) => c.path === '/v1/share/targets')!.search.get('type')).toBe('file');
   const dialog = within(await screen.findByRole('dialog'));
   await u.click(dialog.getByRole('button', { name: 'Add to Photos' }));
-  expect(await dialog.findByText(/Sent to Photos\. notes\.txt was added to Photos/)).toBeInTheDocument();
+  // No app on a box picks up a share by itself yet (nothing consumes share.sent), so the screen must not claim it did.
+  expect(await dialog.findByText(/Photos does not pick up shared files by itself yet, so nothing was added to it/)).toBeInTheDocument();
+  expect(dialog.queryByText(/was added to Photos/)).not.toBeInTheDocument();
   const post = calls.find((c) => c.path === '/v1/share' && c.method === 'POST')!;
   expect(JSON.parse(post.body)).toEqual({ to: 'photos', verb: 'add', object: { type: 'file', ref: 'home:owner:/notes.txt' } });
   expect(post.headers.get('Idempotency-Key')).toBeTruthy();
@@ -228,7 +230,7 @@ it('shows a retry as the same share: the second press reuses the key', async () 
   await u.click(dialog.getByRole('button', { name: 'Open in Photos' }));
   expect(await dialog.findByText(/retries this one share/)).toBeInTheDocument();
   await u.click(dialog.getByRole('button', { name: 'Open in Photos' }));
-  expect(await dialog.findByText(/Photos can now open notes\.txt/)).toBeInTheDocument();
+  expect(await dialog.findByText(/Photos does not pick up shared files by itself yet, so it has not opened it/)).toBeInTheDocument();
   const keys = calls.filter((c) => c.path === '/v1/share' && c.method === 'POST').map((c) => c.headers.get('Idempotency-Key'));
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
