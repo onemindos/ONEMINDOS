@@ -209,7 +209,7 @@ def surface_tools_under(c, prefix: str) -> list[str]:
 def test_a_switched_off_built_in_answers_409_on_every_route_and_leaves_every_list(
     c, clock, app_id, prefix, min_ops, probe, has_backup,
 ):
-    before = c.get("/v1/builtins", headers=OWNER).json()
+    before = c.get("/v1/surfaces", headers=OWNER).json()
     assert app_id in {a["id"] for a in before["apps"]}
     assert any(u["app_id"] == app_id for u in before["backup_units"]) == has_backup
     tools_before = len(surface_tools_under(c, prefix))
@@ -224,24 +224,25 @@ def test_a_switched_off_built_in_answers_409_on_every_route_and_leaves_every_lis
         assert r.status_code == 409 and r.json()["reason"] == "app_disabled", (method, path, r.text)
     assert c.get(probe).status_code == 401  # no sign-in: not told it is off
 
-    after = c.get("/v1/builtins", headers=OWNER).json()
+    after = c.get("/v1/surfaces", headers=OWNER).json()
     assert app_id not in {a["id"] for a in after["apps"]}
     assert not any(u["app_id"] == app_id for u in after["backup_units"])
     assert not surface_tools_under(c, prefix)
 
     assert run(c, clock, "app.enable", {"app_id": app_id}).json()["state"] == "succeeded"
-    assert app_id in {a["id"] for a in c.get("/v1/builtins", headers=OWNER).json()["apps"]}
+    assert app_id in {a["id"] for a in c.get("/v1/surfaces", headers=OWNER).json()["apps"]}
     assert c.get(probe, headers=OWNER).status_code != 409
     assert len(surface_tools_under(c, prefix)) == tools_before
 
 
-def test_builtins_lists_settings_pages_backup_units_and_tools(c):
-    out = c.get("/v1/builtins", headers=OWNER).json()
+def test_surfaces_lists_settings_pages_backup_units_and_tools(c):
+    # GET /v1/builtins was removed (alpha truth batch); the surface registry carries the same three lists.
+    out = c.get("/v1/surfaces", headers=OWNER).json()
     assert {"app_id": "updates", "id": "update-policy", "title": "Automatic updates",
             "source": "GET /v1/update-policy"} in out["settings_pages"]
     assert {"app_id": "backups", "kind": "table", "name": "backups_runs"} in out["backup_units"]
-    assert {"name": "request_backup_run", "app_id": "backups", "action_type": "backup.run",
-            "title": "Back up now"} in out["tools"]
+    tool = {"name": "request_backup_run", "app_id": "backups", "action_type": "backup.run", "title": "Back up now"}
+    assert any(tool.items() <= t.items() for t in out["tools"]), out["tools"]
 
 
 @pytest.mark.parametrize("app_id", ["updates", "backups", "notifications"])
@@ -424,9 +425,9 @@ def test_a_websocket_without_the_denial_extension_is_closed(c):
     assert go(refuse) == [{"type": "websocket.close", "code": 4401, "reason": ""}]
 
 
-# ---- GET /v1/builtins is provisional: it folds into the surface registry -----------------------------------
+# ---- GET /v1/builtins was provisional and folded into the surface registry (alpha truth batch) -----------------
 
-def test_builtins_route_is_marked_provisional_in_the_public_openapi(c):
+def test_the_provisional_builtins_route_is_gone_and_surfaces_serves_its_lists(c):
     for spec in (OPENAPI, c.get("/openapi.json").json()):
-        op = spec["paths"]["/v1/builtins"]["get"]
-        assert "/v1/surfaces" in op["x-onemind-provisional"], op
+        assert "/v1/builtins" not in spec["paths"]
+        assert "/v1/surfaces" in spec["paths"]

@@ -37,7 +37,6 @@ owner / agent ──REST──▶ gateway ── kubectl exec (hooks, pg_dump, p
 | `GET /v1/backups/kit` | owner | `{state: missing\|issued\|confirmed, positions}` |
 | `POST /v1/backups/kit` | owner | issues the emergency kit; `201` with `one_time: {owner_key, groups, check, text, qr_payload}`, shown once |
 | `POST /v1/backups/kit/confirm` | owner | `{answers: {"<pos>": "<group>"}}`: two key groups typed back |
-| `GET /v1/databases` | owner, adult | apps' databases on the shared PostgreSQL (no passwords) |
 
 Each `destinations` entry in backup status carries its own `status` and `last_success_at`. The status reflects the latest completed agent backup, with a failed verification taking precedence. A failure in a repository check or scratch restore opens a Critical alert for that destination and check. A passing retry clears that alert.
 

@@ -817,7 +817,6 @@ POLICY |= {
         "/v1/find/devices/mdv_000000000000000000000000/ring", headers={"Idempotency-Key": "test-find-ring"}),
         "#889: owners can request a sound for their own device", ID),
     # ---- apps, plans, databases -----------------------------------------------------------------------------
-    ("GET", "/v1/databases"): Row(OWNER_ADULT, w.p_static("/v1/databases"), "owner and adult list databases; never a password"),
     ("GET", "/v1/apps/{app_id}/credentials"): Row(OWNER_ONLY_404, w.p_static(f"/v1/apps/{w.TARGET_APP}/credentials"),
                                                   "contract 12.40: the generated login is owner only"),
     # ---- app secrets and the F-7 override (docs/leap/core/SECRETS.md) ---------------------------------------
@@ -849,8 +848,6 @@ POLICY |= {
                                           "Photos visibility follows /v1/system-apps; only owners with approval scope see pending IDs"),
     ("PUT", "/v1/settings/photos"): Row(grid(202, 403, 403, 403, 403), w.p_missing("/v1/settings/photos", json={"enabled": False}),
                                           "only an owner may ask to switch Photos; it files app.disable/app.enable for approval"),
-    ("GET", "/v1/builtins"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/builtins"),
-                                 "#603 built-in descriptors: any reader; a child or agent sees only the apps shared with them"),
     # ---- share (Send to, #612; core/tests/test_share.py) -------------------------------------------------------
     ("GET", "/v1/share/types"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/share/types"), "#612 share type registry: any reader"),
     ("GET", "/v1/share/targets"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/share/targets?type=file"),
@@ -873,8 +870,6 @@ POLICY |= {
                                           "PLG-GIT-01: planning fetches a repository, so owner only; the probe's http URL is refused (422) before any fetch"),
     ("POST", "/v1/custom-apps/{app_id}/rollback"): Row(OWNER_ONLY_404, w.p_missing("/v1/custom-apps/no-such-app/rollback", json={}),
                                                        "PLG-GIT-01: owner only; a missing custom app is 404"),
-    ("POST", "/v1/deploy/compose"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose", json={"app_id": "imp", "compose": "x"}),
-                                        "12.22: Compose import is owner only; the probe's text is not Compose (422)"),
     ("POST", "/v1/deploy/compose/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose/plan", json={"app_id": "imp", "compose": "x"}),
                                              "Market 2.0 task 7: a Compose plan pins images on the box, so owner only like /v1/custom-apps/plan; the probe's text is not Compose (422)"),
     ("POST", "/v1/deploy/helm/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/helm/plan", json={"app_id": "imp", "chart": "x", "version": "1.2.3"}),
@@ -1600,7 +1595,13 @@ POLICY |= {
         f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
     ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
-        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+        f"{_IDEV}: only an owner (the adapter's token) reads pending commands"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/claim"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/claim"),
+        f"{_IDEV}: only an owner (the adapter's token) collects approved commands, each exactly once"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/{action_id}/ack"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/act_x/ack", json={"result": "done"}),
+        f"{_IDEV}: only an owner (the adapter's token) acknowledges a delivered command"),
     ("DELETE", "/v1/integration-devices/{device_id}"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
 }
@@ -1673,6 +1674,8 @@ POLICY |= {
                                              f"{_AB}: owner or agent files agentbrowser.site.allow (an app's agent may not ask for hermes); only an owner's approval adds it"),
     ("DELETE", "/v1/agent-browser/sites/{site_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/agent-browser/sites/abs_missing"),
                                                          f"{_AB}: only the owner takes a site away; the one probed does not exist"),
+    ("GET", "/v1/agent-browser"): Row(AB_USERS, w.p_static("/v1/agent-browser"),
+                                      "agent browser status: the same callers as the session list (owner, agent)"),
     ("GET", "/v1/agent-browser/sessions"): Row(AB_USERS, w.p_static("/v1/agent-browser/sessions"),
                                                f"{_AB}: owner sees all sessions, an agent its own"),
     ("POST", "/v1/agent-browser/sessions"): Row(grid(409, 403, 403, 403, 409), w.p_missing("/v1/agent-browser/sessions", json={}),

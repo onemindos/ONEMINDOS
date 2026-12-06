@@ -105,9 +105,10 @@ def test_an_approved_device_command_waits_in_the_outbox(client, clock):
     body["params"] = {"device_id": "drone-1", "command": "goto", "args": {"lat": 40.1, "lon": 170.1}}
     action = client.post("/v1/actions", json=body, headers=OWNER).json()
     out = client.app.state.actions.approve(OWNER_P, action["id"], action["plan_sha256"], extra=PASSKEY_HOLD)
-    assert out["state"] == "succeeded", out
-    assert client.get(f"{J3}/drone-1/commands", headers=OWNER).json() == [
-        {"action_id": action["id"], "command": "goto", "args": {"lat": 40.1, "lon": 170.1}}]
+    assert out["state"] == "dispatched", out  # queued, not done: only the adapter's ack finishes it
+    [entry] = client.get(f"{J3}/drone-1/commands", headers=OWNER).json()
+    assert {k: entry[k] for k in ("action_id", "command", "args", "state")} == {
+        "action_id": action["id"], "command": "goto", "args": {"lat": 40.1, "lon": 170.1}, "state": "queued"}
     assert _rows(client)["drone-1"]["outbox"] and "commands" not in _rows(client)["drone-1"]
 
 
@@ -131,7 +132,10 @@ def test_the_migration_brings_both_old_shapes_into_one_table_and_is_idempotent(c
     assert _rows(client) == after, "a second run changes nothing"
     assert [d["id"] for d in client.get(J1, headers=OWNER).json()] == ["drone-1", "yard-rover-1"]
     assert [d["id"] for d in client.get(J3, headers=OWNER).json()] == ["drone-1", "yard-rover-1"]
-    assert client.get(f"{J3}/drone-1/commands", headers=OWNER).json()[0]["action_id"] == "act_1"
+    # The migrated entry is kept in the row, but an entry from before the command lifecycle (no state, and its
+    # action already closed) is never handed to an adapter: a stale physical command must not move a device late.
+    assert _rows(client)["drone-1"]["outbox"][0]["action_id"] == "act_1"
+    assert client.get(f"{J3}/drone-1/commands", headers=OWNER).json() == []
 
 
 def test_the_migration_leaves_an_id_another_integration_holds(client, clock, joined):  # noqa: F811

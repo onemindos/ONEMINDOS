@@ -83,13 +83,16 @@ it('says so when the clock is not synchronised, and when the hub cannot report i
   render(<SettingsDateTime />);
   expect(await screen.findByText('the host service is not reachable')).toBeVisible();
   expect(screen.queryByLabelText('Time zone')).toBeNull(); // no form while the host cannot apply it
+  // The zone saved in setup is not the box's zone until the box reports it: never shown as if it were.
+  expect(await screen.findByText('Unknown (setup chose UTC; the box has not confirmed it)')).toBeVisible();
 });
 
 it('shows no warning at thirty seconds, and offers no time-zone write to a nonowner', async () => {
   state.role = 'adult';
   gateway(30_000, { time: 403 });
   render(<SettingsDateTime />);
-  expect(await screen.findByText('UTC')).toBeVisible();
+  // The box did not report its zone to this reader, so the setup choice is shown as a choice, not as the box's zone.
+  expect(await screen.findByText('Unknown (setup chose UTC; the box has not confirmed it)')).toBeVisible();
   expect(await screen.findByText('Owner only')).toBeVisible();
   expect(screen.queryByLabelText('Time zone')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();

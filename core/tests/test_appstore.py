@@ -344,11 +344,21 @@ volumes:
 """
 
 
+# The old convert-only POST /v1/deploy/compose is folded into POST /v1/deploy/compose/plan (alpha truth batch): both
+# ran the same converter (appstore/compose.py), which these tests now call directly; the plan route's checks, owner
+# gate and input limits are tested below and in test_bring_any_app.py.
+def _convert(text, app_id="imported", name=None):
+    from onemind_core.appstore.compose import convert
+    return convert(text, app_id, name).to_json()
+
+
+def _plan(client, body, headers=OWNER):
+    client.app.state.appstore.bring.tools = None  # no job runner: nothing is pinned, the checks still run
+    return client.post("/v1/deploy/compose/plan", json=body, headers=headers)
+
+
 def test_compose_converts_to_a_private_app(client, settings):
-    r = client.post("/v1/deploy/compose", json={"app_id": "notes", "name": "Notes", "compose": GOOD_COMPOSE},
-                    headers=OWNER)
-    assert r.status_code == 200, r.text
-    body = r.json()
+    body = _convert(GOOD_COMPOSE, "notes", "Notes")
     assert body["ok"] is True and body["refusals"] == []
     files = body["files"]
     manifest = yaml.safe_load(files["onemind.app.yaml"])
@@ -361,9 +371,7 @@ def test_compose_converts_to_a_private_app(client, settings):
     assert yaml.safe_load(files["manifests/db-service.yaml"])["spec"]["ports"][0]["port"] == 5432
     assert "manifests/notes-data-pvc.yaml" in files
     assert any("host port 8080 is not published" in w for w in body["warnings"])
-    assert not (settings.apps_dir / "notes").exists()  # no side effects
-    events = [e for e in audit_events(settings) if e["event"] == "deploy.compose.converted"]
-    assert events and events[0]["data"]["ok"] is True and "compose" not in events[0]["data"]
+    assert not (settings.apps_dir / "notes").exists()  # converting has no side effects
 
 
 @pytest.mark.parametrize("service,rule", [
@@ -392,9 +400,7 @@ def test_compose_converts_to_a_private_app(client, settings):
 def test_compose_refuses_what_the_sandbox_refuses(client, service, rule):
     svc = {"image": f"ghcr.io/example/app:1@{DIGEST}", "user": "1000", **service}
     text = yaml.safe_dump({"services": {"app": svc}})
-    r = client.post("/v1/deploy/compose", json={"app_id": "imported", "compose": text}, headers=OWNER)
-    assert r.status_code == 200, r.text
-    body = r.json()
+    body = _convert(text)
     assert body["ok"] is False and body["files"] == {}
     assert rule in {x["rule"] for x in body["refusals"]}, body["refusals"]
 
@@ -402,14 +408,13 @@ def test_compose_refuses_what_the_sandbox_refuses(client, service, rule):
 def test_compose_driver_opts_bind_is_refused(client):
     text = yaml.safe_dump({"services": {"app": {"image": f"x/y:1@{DIGEST}", "user": "1000", "volumes": ["v:/d"]}},
                            "volumes": {"v": {"driver": "local", "driver_opts": {"type": "none", "o": "bind", "device": "/"}}}})
-    body = client.post("/v1/deploy/compose", json={"app_id": "imported", "compose": text}, headers=OWNER).json()
+    body = _convert(text)
     assert body["ok"] is False and "F-04" in {x["rule"] for x in body["refusals"]}
 
 
 @pytest.mark.parametrize("headers", [ADULT, GUEST, AGENT])
 def test_compose_is_owner_only(client, headers):
-    r = client.post("/v1/deploy/compose", json={"app_id": "imported", "compose": GOOD_COMPOSE}, headers=headers)
-    assert r.status_code == 403
+    assert _plan(client, {"app_id": "imported", "compose": GOOD_COMPOSE}, headers).status_code == 403
 
 
 def test_compose_rejects_bad_input(client):
@@ -417,9 +422,9 @@ def test_compose_rejects_bad_input(client):
         f"{c}: &{c} [*{p}, *{p}, *{p}, *{p}, *{p}, *{p}, *{p}, *{p}, *{p}]\n" for p, c in zip("abcdefgh", "bcdefghi")
     ) + f"services: {{app: {{image: 'x/y:1@{DIGEST}', x-bomb: *i}}}}\n"
     for text in ("services: [", "just a string", "services: {}", bomb):
-        r = client.post("/v1/deploy/compose", json={"app_id": "imported", "compose": text}, headers=OWNER)
+        r = _plan(client, {"app_id": "imported", "compose": text})
         assert r.status_code == 422, text[:40]
-    r = client.post("/v1/deploy/compose", json={"app_id": "uptime-kuma", "compose": GOOD_COMPOSE}, headers=OWNER)
+    r = _plan(client, {"app_id": "uptime-kuma", "compose": GOOD_COMPOSE})
     assert r.status_code == 409  # the id is taken
 
 

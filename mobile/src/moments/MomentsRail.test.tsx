@@ -14,7 +14,7 @@ function moment(n: number, klass: Moment['class'] = 'attention'): Moment {
 }
 
 function client(lists: MomentList[]) {
-  const list = jest.fn(async () => lists.shift() ?? { mode: 'calm' as const, moments: [], held: 0, more: 0 });
+  const list = jest.fn(async () => lists.shift() ?? { mode: 'calm' as const, moments: [], held: 0, more: 0, available: true });
   const dismiss = jest.fn(async () => ({ push_limit: 3, muted: [], pushes_used: 0, push_window_resets_at: null }));
   return { fake: { me: { moments: { list, dismiss } } } as unknown as MomentsClient, list, dismiss };
 }
@@ -23,7 +23,7 @@ afterEach(() => jest.restoreAllMocks());
 
 it('shows at most five cards that only open things, and says what the mode holds back', async () => {
   const six = [1, 2, 3, 4, 5, 6].map((n) => moment(n));
-  const { fake } = client([{ mode: 'focus', moments: six, held: 2, more: 1 }]);
+  const { fake } = client([{ mode: 'focus', moments: six, held: 2, more: 1, available: true }]);
   const onOpen = jest.fn();
   await render(<MomentsRail client={fake} onOpen={onOpen} />);
   expect(await screen.findByText('Proposal 1')).toBeTruthy();
@@ -36,7 +36,7 @@ it('shows at most five cards that only open things, and says what the mode holds
 
 it('holding a card explains it and mutes it for this person; screen readers get the same actions', async () => {
   const first = moment(1);
-  const { fake, dismiss, list } = client([{ mode: 'calm', moments: [first], held: 0, more: 0 }]);
+  const { fake, dismiss, list } = client([{ mode: 'calm', moments: [first], held: 0, more: 0, available: true }]);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   await render(<MomentsRail client={fake} onOpen={jest.fn()} />);
   const card = await screen.findByTestId(`moment-${first.id}`);
@@ -55,4 +55,12 @@ it('says so plainly when the box cannot answer', async () => {
   const list = jest.fn(async () => { throw new Error('offline'); });
   await render(<MomentsRail client={{ me: { moments: { list } } } as unknown as MomentsClient} onOpen={jest.fn()} />);
   expect(await screen.findByText('Could not read moments from the box.')).toBeTruthy();
+});
+
+it('says the rail is not available when nothing on the box offers moments (alpha truth batch)', async () => {
+  const reason = 'Moments are not available on this box yet, because no app on this box offers moments yet; the rail stays empty until one does.';
+  const { fake } = client([{ mode: 'calm', moments: [], held: 0, more: 0, available: false, reason }]);
+  await render(<MomentsRail client={fake} onOpen={jest.fn()} />);
+  expect(await screen.findByText(reason)).toBeTruthy();
+  expect(screen.queryByText('Nothing from your apps right now.')).toBeNull();
 });

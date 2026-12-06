@@ -282,6 +282,9 @@ def test_app_unhealthy_after_three_minutes_and_recovers(mclient, clock):
     mon(mclient).tick()
     body = mclient.get("/v1/apps/uptime-kuma", headers=GUEST).json()
     assert body["health"]["state"] == "starting" and body["installed"] is True
+    # No field that is always null on every box (alpha truth batch): where it runs, its revision and its backup
+    # were never filled, so they are not in the answer at all.
+    assert not {"node_id", "current_revision", "backup"} & set(body)
     assert body["components"] == [{"name": "web", "ready": False, "restarts": 0, "last_restart_at": None,
                                    "last_exit_reason": None}]
     clock.advance(150)

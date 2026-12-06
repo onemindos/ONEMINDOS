@@ -18,7 +18,8 @@ const screen: ScreenDef = {
     { path: '/built-in', load: () => import('../../pages/BuiltIn').then((m) => ({ default: m.BuiltInTab })) },
     { path: '/sources', load: () => import('../../pages/AppSources').then((m) => ({ default: m.Sources })), owner: 'Community sources' },
     { path: '/custom', load: () => import('../../pages/AppCustom').then((m) => ({ default: m.CustomApps })), owner: 'Custom apps' },
-    { path: '/compose', load: () => import('../../pages/AppSources').then((m) => ({ default: m.ComposeImport })), owner: 'Import Compose' },
+    // The old convert-only Compose import is folded into the plan flow (POST /v1/deploy/compose/plan); the address stays.
+    { path: '/compose', load: () => import('../../pages/market/BringAnyApp').then((m) => ({ default: m.BringAnyApp })), owner: 'Bring any app' },
     { path: '/bring', load: () => import('../../pages/market/BringAnyApp').then((m) => ({ default: m.BringAnyApp })), owner: 'Bring any app' },
     { path: '/kits', load: () => import('../../pages/market/Kits').then((m) => ({ default: m.Kits })) },
     { path: '/kits/:kitId', load: () => import('../../pages/market/Kits').then((m) => ({ default: m.Kits })) },

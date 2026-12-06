@@ -126,8 +126,9 @@ export function CallsScreen() {
     <PageHeader title="Calls" />
     {notice && <p role="status">{notice}</p>}
     <Load res={status} what="Calls">{(view) => {
-      if (!view.configured) return <EmptyState icon="apps" title="Calls is not set up on this box">
-        A local media relay is required.
+      // configured is the box's real check (the relay secret and the app switched on); say why, never offer a dial.
+      if (!view.configured) return <EmptyState icon="apps" title="Calls is not available on this box yet">
+        Calls is not available on this box yet, because OneMind does not ship the local media relay (TURN) that calls go through yet.
       </EmptyState>;
       if (!supportsMedia) return <EmptyState icon="apps" title="Calls needs a secure browser connection">
         Open the dashboard over HTTPS in a browser with camera and microphone support.

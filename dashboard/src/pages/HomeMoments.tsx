@@ -46,11 +46,14 @@ function LiveMoments({ token }: { token: string }) {
     if (ok) await settings.reload();
   };
 
+  // The box says whether anything offers moments at all; when nothing does, an empty rail is not "calm", so say why
+  // and offer no settings for a feed that cannot fill (alpha truth batch). An older hub without the field reads as before.
+  const off = moments.data?.available === false;
   return (
     <Card title="Moments" level={2} subtitle="What matters now. Nothing here changes anything by itself."
-      aside={<Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide settings' : 'Moment settings'}</Button>}>
+      aside={off ? undefined : <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide settings' : 'Moment settings'}</Button>}>
       <Load res={moments} what="Loading your moments">
-        {(v) => (
+        {(v) => v.available === false ? <p className="om-hint">{v.reason ?? 'Moments are not available on this box yet.'}</p> : (
           <>
             {v.moments.length === 0
               ? <p className="om-hint">Nothing needs you right now ({v.mode} mode).</p>
@@ -74,7 +77,7 @@ function LiveMoments({ token }: { token: string }) {
           </>
         )}
       </Load>
-      {open && (
+      {open && !off && (
         <Load res={settings} what="Loading moment settings">
           {(s) => (
             <section aria-label="Moment settings">
