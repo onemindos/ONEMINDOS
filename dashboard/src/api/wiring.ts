@@ -30,7 +30,7 @@ export interface LoginResult {
   session: { id: string; expires_at: string };
 }
 
-export interface Me extends Partial<Pick<components['schemas']['Me'], 'totp' | 'email' | 'email_verified' | 'setup_pending'>> {
+export interface Me extends Partial<Pick<components['schemas']['Me'], 'totp' | 'totp_recovery_codes_left' | 'email' | 'email_verified' | 'setup_pending'>> {
   principal: PrincipalInfo;
   token: { id: string; scopes: string[]; expires_at: string | null; source: string } | null;
   session: { id: string; expires_at: string; auth_method: string; passkey_at: string | null } | null;
@@ -233,7 +233,8 @@ export interface WiringApi {
   emailOptions?(): Promise<components['schemas']['BoxChallenge']>;
   verifyIdentityEmail?(body: components['schemas']['EmailCodeBody']): Promise<void>;
   setupTotp?(body?: { password?: string }): Promise<components['schemas']['TotpSetup']>;
-  confirmTotp?(body: components['schemas']['onemind_core__routers__identity__CodeBody']): Promise<void>;
+  confirmTotp?(body: components['schemas']['TotpConfirmBody']): Promise<components['schemas']['TotpRecoveryCodes'] | void>;
+  newTotpRecoveryCodes?(body: components['schemas']['PasswordOnlyBody']): Promise<components['schemas']['TotpRecoveryCodes']>;
   disableTotp?(body: components['schemas']['PasswordOnlyBody']): Promise<void>;
   changePassword?(body: components['schemas']['PasswordBody']): Promise<void>;
   logout(): Promise<void>;

@@ -8,9 +8,13 @@ import { registerPasskey } from '../lib/registerPasskey';
 import { webauthnSupported } from '../lib/webauthn';
 import { TextField, useBusy } from './parts';
 
-export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, offerPasskey, askPassword, reload }: {
+export function IdentityFactors({ api, totp, recoveryLeft, email, emailVerified, offerEmail, offerPasskey, askPassword, explain, reload }: {
   api: WiringApi;
   totp?: boolean;
+  /** #1735: recovery codes left (GET /v1/me totp_recovery_codes_left). */
+  recoveryLeft?: number | null;
+  /** Say why an authenticator helps (Settings > Sign-in keys, where D-046's reminder links). */
+  explain?: boolean;
   email?: string | null;
   emailVerified?: boolean;
   offerEmail?: boolean;
@@ -33,6 +37,9 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
   const [turningOff, setTurningOff] = useState(false);
   const [password, setPassword] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
+  const [codes, setCodes] = useState<string[]>();
+  const [renewing, setRenewing] = useState(false);
+  const [renewPassword, setRenewPassword] = useState('');
   const attempt = (fn: () => Promise<unknown>) => void run(async () => {
     setError(undefined);
     setNotice(undefined);
@@ -43,7 +50,8 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
     e.preventDefault();
     if (!api.confirmTotp) return;
     attempt(async () => {
-      await api.confirmTotp?.({ code });
+      const answer = await api.confirmTotp?.({ code, recovery_codes: true });
+      if (answer && Array.isArray(answer.recovery_codes)) setCodes(answer.recovery_codes);
       setPending(undefined);
       setCode('');
       setTotpChanged(true);
@@ -100,6 +108,7 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
       </section>}
       {api.setupTotp && api.confirmTotp && <section>
         <h3>{t('factors.authenticator')}</h3>
+        {explain && !active && <p className="om-hint">{t('factors.authenticator.why')}</p>}
         {pending ? (
           <form className="dash-form" onSubmit={confirm}>
             <p>{t('factors.authenticator.scan')}</p>
@@ -115,11 +124,38 @@ export function IdentityFactors({ api, totp, email, emailVerified, offerEmail, o
         ) : active ? (
           <>
             <p className="om-hint">{t('factors.authenticator.enabled')}</p>
+            {codes ? (
+              <div role="region" aria-label={t('factors.recovery.title')} data-testid="recovery-codes">
+                <h4>{t('factors.recovery.title')}</h4>
+                <p className="om-note om-tone-warn">{t('factors.recovery.save')}</p>
+                <ul className="dash-recovery-codes">{codes.map((c) => <li key={c}><code>{c}</code></li>)}</ul>
+              </div>
+            ) : typeof recoveryLeft === 'number' && (
+              <p className="om-hint">{recoveryLeft > 0 ? t('factors.recovery.left', { count: String(recoveryLeft) }) : t('factors.recovery.none')}</p>
+            )}
+            {api.newTotpRecoveryCodes && (renewing ? <form className="dash-form" onSubmit={(e) => {
+              e.preventDefault();
+              attempt(async () => {
+                const answer = await api.newTotpRecoveryCodes?.({ password: renewPassword });
+                setRenewing(false);
+                setRenewPassword('');
+                if (answer) setCodes(answer.recovery_codes);
+                await reload?.();
+              });
+            }}>
+              <p className="om-hint">{t('factors.recovery.replaces')}</p>
+              <TextField id="renew-recovery-password" label={t('signin.password')} type="password" autoComplete="current-password" value={renewPassword} onChange={setRenewPassword} />
+              <div className="dash-identity-actions">
+                <Button type="submit" disabled={busy || !renewPassword}>{t('factors.recovery.new')}</Button>
+                <Button type="button" variant="ghost" onClick={() => { setRenewing(false); setRenewPassword(''); }}>{t('common.cancel')}</Button>
+              </div>
+            </form> : <Button variant="ghost" onClick={() => setRenewing(true)}>{t('factors.recovery.new')}</Button>)}
             {api.disableTotp && (turningOff ? <form className="dash-form" onSubmit={(e) => {
               e.preventDefault();
               attempt(async () => {
                 await api.disableTotp?.({ password });
                 setTotpChanged(false);
+                setCodes(undefined);
                 setTurningOff(false);
                 setPassword('');
                 await reload?.();

@@ -196,6 +196,7 @@ POLICY |= {
     ("POST", "/v1/auth/totp/setup"): Row(own_credentials(200), w.p_totp_setup, "§12.6 own credentials", ID, UNAUDITED),
     ("POST", "/v1/auth/totp/confirm"): Row(own_credentials(409), w.p_totp_confirm, "§12.6 own credentials (no setup started: 409)", ID, UNAUDITED),
     ("POST", "/v1/auth/totp/disable"): Row(own_credentials(204), w.p_totp_disable, "§12.6 own credentials", ID, UNAUDITED),
+    ("POST", "/v1/auth/totp/recovery-codes"): Row(own_credentials(409), w.p_totp_recovery_codes, "§12.6 own credentials (#1735; no authenticator yet: 409)", ID, UNAUDITED),
     ("GET", "/v1/me"): Row(SIGNED_IN, w.p_static("/v1/me"), "§12.6 any principal", ID),
     ("GET", "/v1/users"): Row(ACCOUNT_ADMIN, w.p_static("/v1/users"), "§12.6 users:read is owner only", ID),
     ("POST", "/v1/users"): Row(cells(403, **GONE, **PENDING_DENY), w.p_user_create,

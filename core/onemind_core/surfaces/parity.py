@@ -341,6 +341,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/setup/finish": CREDENTIAL,
     "POST /v1/auth/totp/confirm": CREDENTIAL,
     "POST /v1/auth/totp/disable": CREDENTIAL,
+    "POST /v1/auth/totp/recovery-codes": CREDENTIAL,  # #1735
     "POST /v1/auth/totp/setup": CREDENTIAL,
     "GET /v1/backups/kit": CREDENTIAL,
     "POST /v1/backups/kit": CREDENTIAL,

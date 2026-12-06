@@ -105,6 +105,10 @@ class Attested:
     model: str | None  # attested brand and model, only when the phone shares them
     root: str
     attestation_version: int
+    # #1706: every certificate's serial (hex, leaf first), kept so the key is checked against a newer
+    # revocation snapshot each time it is used. Serials are public numbers of Google's and the phone maker's
+    # certificates, not the person's.
+    serials: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -189,8 +193,9 @@ def load_roots(path: Path = SHIPPED_ROOTS) -> tuple[Root, ...]:
 
 def load_revoked(path: Path = SHIPPED_STATUS) -> frozenset[str]:
     """Revoked serial numbers, lowercase hex. A missing or broken file is an error, never an empty list."""
-    doc = json.loads(path.read_text())
-    return frozenset(str(s).strip().lower() for s in doc["revoked"])
+    from .approver_keys import load_revoked as _load  # one reader for enrolment and for each use (#1706)
+
+    return _load(path)
 
 
 def _serial_keys(cert: x509.Certificate) -> set[str]:
@@ -345,4 +350,5 @@ def verify_android(chain: list[bytes], *, challenge: bytes, public_key_der: byte
                     level="L3" if biometric_only else "L2",
                     level_reason="attested_biometric_only" if biometric_only else "attested",
                     model=" ".join(x for x in (brand, model) if x) or None, root=root_name,
-                    attestation_version=version)
+                    attestation_version=version,
+                    serials=(format(leaf.serial, "x"), *(format(c.serial_number, "x") for c in certs)))

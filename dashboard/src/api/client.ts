@@ -403,10 +403,13 @@ export class HttpApi implements OneMindApi {
       return !req.plan_sha256 || action.plan_sha256 === req.plan_sha256;
     });
   }
-  private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
+  private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' | 'empty-or-object' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
-      const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
+      const object = !!value && typeof value === 'object';
+      const valid = shape === 'empty' ? value === undefined
+        : shape === 'empty-or-object' ? value === undefined || (object && !Array.isArray(value))
+          : object && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
     }
@@ -650,7 +653,11 @@ export class HttpApi implements OneMindApi {
   verifyIdentityEmail = (body: components['schemas']['EmailCodeBody']) => this.sdkCall<void>('POST', '/v1/auth/email/verify', body, 'empty');
   /** #1281: send the current password; once the box has passkeys the SDK completes the named step-up in place. */
   setupTotp = (body: { password?: string } = {}) => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', body);
-  confirmTotp = (body: components['schemas']['onemind_core__routers__identity__CodeBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/confirm', body, 'empty');
+  /** #1735: with recovery_codes the hub answers once with ten single-use recovery codes; without, 204 as before. */
+  /** A hub from before #1735 answers 204 either way, so the codes are optional here. */
+  confirmTotp = (body: components['schemas']['TotpConfirmBody']) => this.sdkCall<components['schemas']['TotpRecoveryCodes'] | void>('POST', '/v1/auth/totp/confirm', body, body.recovery_codes ? 'empty-or-object' : 'empty');
+  /** #1735: a new set of recovery codes; the old set stops working. */
+  newTotpRecoveryCodes = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<components['schemas']['TotpRecoveryCodes']>('POST', '/v1/auth/totp/recovery-codes', body);
   disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
   changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');
   async logout() {

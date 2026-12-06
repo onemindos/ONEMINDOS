@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -327,6 +328,43 @@ type totpSetup struct {
 		Secret     string `json:"secret"`
 		OtpauthURI string `json:"otpauth_uri"`
 	} `json:"one_time"`
+}
+
+// totpRecoveryCodes is the answer of /v1/auth/totp/confirm (with recovery_codes) and /v1/auth/totp/recovery-codes (#1735).
+type totpRecoveryCodes struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+}
+
+func printRecoveryCodes(w io.Writer, codes []string) {
+	fmt.Fprintln(w, "Recovery codes (shown once). Keep them away from your phone; each works once in place of a code:")
+	for _, c := range codes {
+		fmt.Fprintf(w, "  %s\n", c)
+	}
+}
+
+// qrencodeTerminal draws text as a QR code for a terminal with Debian's qrencode (os/rootfs/packages); the
+// payload goes in on stdin, never on the command line. Tests swap it.
+var qrencodeTerminal = func(text string) (string, error) {
+	path, err := exec.LookPath("qrencode")
+	if err != nil {
+		return "", errors.New("qrencode is not installed")
+	}
+	cmd := exec.Command(path, "-t", "ANSIUTF8", "-m", "2")
+	cmd.Stdin = strings.NewReader(text)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("qrencode failed: %w", err)
+	}
+	return string(out), nil
+}
+
+// stdoutTerminal is true when output goes to a person's terminal (not --json, not a pipe).
+func (a *App) stdoutTerminal() bool {
+	if a.G.JSON {
+		return false
+	}
+	f, ok := a.Stdout.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 const totpFallbackNote = "Passkeys are recommended; a password alone, or with an authenticator code, also works (D-034).\n" +
