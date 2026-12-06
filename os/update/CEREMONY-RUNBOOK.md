@@ -7,8 +7,8 @@
 
 1. **Before (online).**
    - The rv8 fixes for F1, F3, F4 and F5 are merged; record the reviewed commit (Y-sheet header).
-   - Download the Debian live ISO and check it; get the tools and the pinned Python wheels; get Yubico's PIV attestation CA and write its sha256 down. *Pre-staging them on a stick from another machine, so the offline PC never connects (rv8 F18), is not in CEREMONY.md yet: today it installs them while online, then goes offline.*
-   - Make the exFAT transfer drive and the two LUKS CA sticks (offline only). Install `age` on the online computer (`brew install age` on the Mac).
+   - Download the Debian live ISO and check it. On the live laptop, while online, run `sh scripts/ceremony-live-prepare.sh <commit>` once: it installs the tools (the live image lacks git and python3-venv), fetches the reviewed commit, the pinned Python wheels and Yubico's PIV attestation CAs (old root + new root for firmware 5.7.4+), prints the CA file's sha256 to compare with the paper, and writes `~/onemind-ceremony.sh`. Then the network goes off for good. *Pre-staging all of it on a stick so the offline PC never connects (rv8 F18) is still open.*
+   - Make the exFAT transfer drive (the Mac can). Make the two LUKS CA sticks on the Debian laptop (Disks app; a Mac cannot make LUKS). Install `age` on the online computer (`brew install age` on the Mac) and a Python 3.12 venv with the pinned tools (`uv`; macOS's own python3 is 3.9).
    - Print CEREMONY-CHECKLIST part Y.
 2. **Boot the offline PC** from the live USB; network off. `umask 077`, unset the env secrets. Check `date -u` against a phone (Y3).
 3. **Rehearse** (Y0): `rehearse-tokens` and `scripts/rauc-ca.sh rehearse <new dir>` must print `REHEARSAL PASSED`.

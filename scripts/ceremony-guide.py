@@ -2138,7 +2138,7 @@ class OnlineHandoff(_Walk):
 
     def o_wipe(self):
         io = self.io
-        io.say("\nY13 THE WIPE, last (all six secrets are listed)")
+        io.say("\nY13 THE WIPE, last (every secret is listed)")
         private = PRIVATE_FILES + (SB_PRIVATE if self.sb else [])
         io.confirm_word(f"  This deletes the {len(private)} .age files from the transfer drive. After that the signer key "
                         "exists only in GitHub" + (" (and db in GitHub plus its locked backup on the CA sticks)" if self.sb
