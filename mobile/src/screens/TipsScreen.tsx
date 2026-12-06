@@ -39,7 +39,7 @@ function PackScreen({ client, scope, route, navigation }: Props & { client: OneM
       </>
       : pack.tips.length > 0
         ? pack.tips.map(entry => <Button key={entry.id} label={entry.title} variant="secondary" onPress={() => navigation.push('Tips', { id: entry.id })} />)
-        : <P>{pack.noPack ? NO_PACK : 'No tips are available for this account.'}</P>)}
+        : <P>{pack.noPack ? pack.reason ?? NO_PACK : 'No tips are available for this account.'}</P>)}
   </Screen>;
 }
 
