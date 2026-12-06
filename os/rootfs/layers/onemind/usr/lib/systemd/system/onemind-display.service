@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# I17: the box's own screen settings (blank, brightness, monitor layouts). Follows the compositor that onemind-kiosk.service
+# I17: the box's own screen settings (blank, lock, brightness, monitor layouts). Follows the compositor that onemind-kiosk.service
 # (cage) or the greetd desktop (labwc) starts, as the same user, and applies what the owner saved in Settings (the gateway
 # writes /data/onemind/display). Skipped on a box without a screen: it needs the kiosk flag and the screen programs.
 [Unit]
@@ -44,8 +44,11 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 # The backlight in sysfs is written through the rule's group access, so /sys stays as it is (read-write for the file).
-RestrictAddressFamilies=AF_UNIX
+# Worklist 60: the screen lock talks to the gateway on loopback only (POST /v1/auth/screen/lock when the idle timer fires,
+# and swaylock's PAM helper posting the typed password to /v1/auth/screen/unlock). Nothing else on any network.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
+IPAddressAllow=localhost
 
 [Install]
 WantedBy=multi-user.target

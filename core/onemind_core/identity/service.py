@@ -69,6 +69,7 @@ from .models import (
 )
 from .onboarding import SETUP_PATHS, AccountSetup
 from .presence import BoxPresence
+from .screenlock import ScreenLock
 from .settings import IdentitySettings
 from .verification import Verification
 
@@ -202,6 +203,7 @@ class IdentityService:
                                     lambda name, payload, sev: self.emit("auth", name, payload, severity=sev))
         self.onboarding = AccountSetup(self)
         self.classify_path = PathClassifier(parse_networks(gw.settings.section(NetSettings).trusted_proxies))
+        self.screen = ScreenLock(self)
 
     # ---- helpers ---------------------------------------------------------------------------------
     def now(self) -> datetime:
@@ -397,6 +399,8 @@ class IdentityService:
         user = self._live_user(s.user_id)
         if user is None or s.credential_revision != user.credential_revision:
             return None
+        if s.screen:
+            self.screen.refuse_if_locked(request, s, user, now)  # worklist 60: the box screen's lock
         # H-16: a cookie rides along with cross-site requests, so every unsafe method must also
         # carry the session's CSRF token in a header a cross-site form or image cannot set.
         if request.method not in SAFE_METHODS:
@@ -491,7 +495,8 @@ class IdentityService:
         common = dict(id=sid, user_id=user.id, client=self._client_label(request, client), auth_method=method,
                       passkey_at=now if passkey else None, totp_at=now if method == "password+totp" else None,
                       credential_revision=user.credential_revision, step_up_credential_id=cred_id, created_at=now,
-                      last_seen_at=now, install_id=install_id)
+                      last_seen_at=now, install_id=install_id,
+                      screen=not bearer and self._from_this_box(request))  # worklist 60: the box's own screen
         if bearer:
             access, refresh = new_secret("ses"), new_secret("ref")
             access_exp = now + timedelta(minutes=self.cfg.access_token_minutes)
@@ -527,7 +532,7 @@ class IdentityService:
 
     def session_json(self, s: SessionRow, current: SessionRow | None) -> dict:
         return {"id": s.id, "principal_id": s.user_id, "client": s.client, "transport": s.transport,
-                "auth_method": s.auth_method, "created_at": iso(s.created_at), "last_seen_at": iso(s.last_seen_at),
+                "screen": bool(s.screen), "locked": s.locked_at is not None, "auth_method": s.auth_method, "created_at": iso(s.created_at), "last_seen_at": iso(s.last_seen_at),
                 "expires_at": iso(s.expires_at), "current": current is not None and current.id == s.id}
 
     @staticmethod

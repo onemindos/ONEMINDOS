@@ -24,7 +24,8 @@
 // -> trial (the new version booted, early, before its services) -> committed
 // (it booted again with no trial marker: the gate committed it) or, on a boot
 // of the old version, restored (the gate turned the new version away) or kept
-// (the owner went back after a commit: the data stays; the gateway's own copy
+// (the owner went back after a commit: the data stays, unless the owner asked for
+// it back, RestoreRequestName, which restores as above; the gateway's own copy
 // of its database from before the upgrade, core/onemind_core/store.py C-02,
 // and the additive-only rule for database steps cover that case). A crash in
 // the middle of a restore leaves the phase "restoring", and the next boot
@@ -365,6 +366,11 @@ func (m *Manager) Boot(ctx context.Context, booted string) (BootResult, error) {
 			}
 			return BootResult{Action: ActionTrial, Detail: rec.To + " is on trial; the data from before it is in " + rec.Snapshot}, nil
 		}
+	case PhaseCommitted:
+		// The owner went back after the commit and asked for the data from before the update too (worklist 59).
+		if booted == rec.From && restoreRequested(m.data(), rec) {
+			return m.restore(ctx, rec, ownerRestoreReason(rec))
+		}
 	case PhaseTrial:
 		switch booted {
 		case rec.To:
@@ -396,6 +402,8 @@ func (m *Manager) Boot(ctx context.Context, booted string) (BootResult, error) {
 func (m *Manager) backOnOld(ctx context.Context, rec *Record) (BootResult, error) {
 	why := ""
 	switch {
+	case lastVerdict(m.data(), rec.To) == "owner-rollback" && restoreRequested(m.data(), rec):
+		why = ownerRestoreReason(rec)
 	case lastVerdict(m.data(), rec.To) == "owner-rollback":
 		rec.Phase, rec.Reason = PhaseKept, "the owner went back from "+rec.To+" after it was committed: the data stays"
 	case markerVersion(m.data()) == rec.To:
@@ -622,6 +630,31 @@ func lastVerdict(data, v string) string {
 		return ""
 	}
 	return l[len(l)-1]
+}
+
+// RestoreRequestName is the marker internal/host writes into the gate's folder when the owner going back asks
+// for the data from before the update too (host.DataRestoreRequested): "<time> from=<left> to=<back> snapshot=<name>".
+const RestoreRequestName = "data-restore-requested"
+
+// restoreRequested is true when the owner's go-back asked for this record's data: the marker names the version
+// left (rec.To), the version gone back to (rec.From) and this record's snapshot, and the owner's verdict is there.
+// It is not carried over, so the restored data never asks again.
+func restoreRequested(data string, rec *Record) bool {
+	b, err := os.ReadFile(filepath.Join(data, "onemind", RestoreRequestName))
+	if err != nil || lastVerdict(data, rec.To) != "owner-rollback" {
+		return false
+	}
+	f := map[string]string{}
+	for _, field := range strings.Fields(string(b)) {
+		if k, v, ok := strings.Cut(field, "="); ok {
+			f[k] = v
+		}
+	}
+	return f["from"] == rec.To && f["to"] == rec.From && f["snapshot"] == rec.Snapshot
+}
+
+func ownerRestoreReason(rec *Record) string {
+	return "the owner went back from " + rec.To + " to " + rec.From + " and asked for the data from before the update"
 }
 
 // markerVersion is the version the gate's trial marker names, or "".

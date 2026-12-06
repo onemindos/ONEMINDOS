@@ -124,6 +124,9 @@ class Image(unittest.TestCase):
                      "User=onemind-kiosk", "SupplementaryGroups=video", "RuntimeDirectory=onemind-display",
                      "ExecStart=/usr/lib/onemind/onemind-display", "IPAddressDeny=any", "NoNewPrivileges=yes"):
             self.assertIn(line, u)
+        # Worklist 60: the screen lock reaches the gateway on loopback, and nothing else.
+        allowed = re.findall(r"(?m)^IPAddressAllow=(.*)$", u)
+        self.assertEqual(allowed, ["localhost"])
         self.assertTrue(os.path.islink(os.path.join(ROOT, self.UNIT, "multi-user.target.wants", "onemind-display.service")))
         self.assertTrue(os.access(os.path.join(LIB, "onemind", "onemind-display"), os.X_OK))
 
@@ -142,3 +145,65 @@ class Image(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ScreenLock(unittest.TestCase):
+    """Worklist 60: swayidle's lock command, swaylock's PAM helper, and the owner's lock from anywhere."""
+
+    def test_lock_asks_the_gateway_first_and_locks_only_when_someone_can_unlock(self):
+        for answer, locks in (((200, {"lock_screen": True}), True), ((200, {"lock_screen": False}), False),
+                              ((0, {}), False), ((500, {}), False)):
+            ran, posted = [], []
+            post = lambda path, body, a=answer: posted.append(path) or a
+            disp.lock({"WAYLAND_DISPLAY": "wayland-0"}, post=post,
+                      run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0))
+            self.assertEqual(posted, ["/v1/auth/screen/lock"])
+            self.assertEqual(ran, [disp.SWAYLOCK] if locks else [], answer)
+        self.assertEqual(disp.SWAYLOCK[0], "/usr/bin/swaylock")
+
+    def test_the_pam_helper_sends_the_typed_password_and_succeeds_only_on_200(self):
+        import io
+        sent = []
+        ok = lambda path, body: sent.append((path, body)) or (200, {})
+        self.assertEqual(disp.unlock(io.BytesIO(b"correct horse\0"), post=ok), 0)
+        self.assertEqual(sent, [("/v1/auth/screen/unlock", {"password": "correct horse"})])
+        for status in (401, 403, 429, 0):
+            self.assertEqual(disp.unlock(io.BytesIO(b"pw\0"), post=lambda p, b, s=status: (s, {})), 1)
+        self.assertEqual(disp.unlock(io.BytesIO(b"\0"), post=ok), 1)          # nothing typed: never sent
+        self.assertEqual(disp.unlock(io.BytesIO(b"x" * 2000), post=ok), 1)    # longer than any password
+        self.assertEqual(len(sent), 1)
+
+    def test_an_owners_lock_from_anywhere_shows_the_lock_on_the_screen(self):
+        sock = ("/run/onemind-kiosk", "wayland-0")
+        spawned, marks = [], iter([None, None, (1, 1), (1, 1), (2, 1)])
+        orig = (disp.signature, disp.publish, disp.commands, disp.lock_requested)
+        disp.signature, disp.publish = (lambda conf: 1), (lambda env: True)
+        disp.commands = lambda conf: ([], [])
+        disp.lock_requested = lambda conf: next(marks)
+        try:
+            disp.serve("/c", sleep=lambda s: None, spawn=lambda argv, env: spawned.append(argv) or FakeProc(argv),
+                       run=lambda *a, **k: None, find=lambda: sock, rounds=4)
+        finally:
+            disp.signature, disp.publish, disp.commands, disp.lock_requested = orig
+        self.assertEqual(spawned, [disp.SWAYLOCK, disp.SWAYLOCK])  # each new request once; none at start
+
+    def test_the_image_ships_swaylock_with_a_pam_file_that_asks_the_gateway(self):
+        words = set(re.sub(r"#.*", "", rd("os/boards/x86_64-efi/packages-debian.txt")).split())
+        self.assertIn("swaylock", words)
+        self.assertIn("swaylock", rd("os/update/licence-watch.txt").split())
+        pam = [line.split() for line in rd("os/rootfs/layers/onemind/etc/pam.d/swaylock").splitlines()
+               if line.strip() and not line.startswith("#")]
+        self.assertEqual(pam, [["auth", "required", "pam_exec.so", "quiet", "expose_authtok", "/usr/lib/onemind/onemind-screen-unlock"],
+                               ["account", "required", "pam_permit.so"]])
+        helper = os.path.join(LIB, "onemind", "onemind-screen-unlock")
+        self.assertTrue(os.access(helper, os.X_OK))
+        self.assertIn("onemind_display.py unlock", rd("os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock"))
+
+    def test_screen_downloads_go_where_the_gateway_quarantines_them(self):
+        import json
+        policy = json.loads(rd("os/rootfs/layers/desktop-pc/etc/chromium/policies/managed/onemind-downloads.json"))
+        self.assertEqual(policy, {"DownloadDirectory": "/data/onemind/screen-downloads", "PromptForDownloadLocation": False})
+        self.assertIn("d /data/onemind/screen-downloads 2770 onemind-kiosk onemind -",
+                      rd("os/rootfs/layers/desktop-pc/usr/lib/tmpfiles.d/onemind-desktop.conf").splitlines())
+        self.assertIn("-/data/onemind/screen-downloads", rd(Image.UNIT + "onemind-gateway.service"))
+        self.assertIn("/data/onemind/screen-downloads/{,**} rw,", rd("os/rootfs/layers/onemind/etc/apparmor.d/onemind-gateway"))

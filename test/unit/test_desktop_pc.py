@@ -119,6 +119,7 @@ class EverydayApps(unittest.TestCase):
         execve.assert_not_called()
         argv = seen[0]
         self.assertEqual(argv[:3], ["/usr/bin/systemd-run", "--user", "--collect"])
+        self.assertIn("--property=UMask=0027", argv)  # worklist 60: the gateway can read what it saves for quarantine
         self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-0", argv)
         self.assertIn("--setenv=HOME=/home/onemind-kiosk", argv)
         self.assertFalse(any("ONEMIND_DESKTOP_PROFILE" in a for a in argv))    # the dashboard's private profile stays its own

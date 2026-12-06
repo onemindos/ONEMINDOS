@@ -76,6 +76,8 @@ profile onemind-gateway flags=(attach_disconnected) {
   /data/onemind/files/** rwlk,
   /data/onemind/kiosk/{,**} rw,
   /data/onemind/display/{,**} rw,
+  # Worklist 60: the box screen's downloads, taken into quarantine (read, then removed; never run).
+  /data/onemind/screen-downloads/{,**} rw,
   /data/onemind/maps/packs/{,**} rwk,
   /data/storage/ r,
   /data/storage/** r,

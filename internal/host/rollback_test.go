@@ -140,7 +140,7 @@ func TestPreviousSlotFallsBackToTheEnginesNote(t *testing.T) {
 	if err := st.Save(b.conf); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.r.Prepare(context.Background(), "1.1.0"); err != nil {
+	if err := b.r.Prepare(context.Background(), "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -150,7 +150,7 @@ func TestRollbackMarksTheOtherSlotAndRemembersTheVersionItLeaves(t *testing.T) {
 	if why := b.r.RollbackUnavailable(); why != "" {
 		t.Fatal(why)
 	}
-	if err := b.r.Prepare(context.Background(), "1.1.0"); err != nil {
+	if err := b.r.Prepare(context.Background(), "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 	if last := b.calls[len(b.calls)-1]; last != "status mark-active other" {
@@ -182,7 +182,7 @@ func TestRollbackOnTheUKIRouteTellsTheGateTheOwnerAsked(t *testing.T) {
 	ctx := context.Background()
 	b := newRollbackBox(t, "1.2.0")
 	marker := filepath.Join(b.conf.GateDir, RollbackRequested)
-	if err := b.r.Prepare(ctx, "1.1.0"); err != nil {
+	if err := b.r.Prepare(ctx, "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -193,7 +193,7 @@ func TestRollbackOnTheUKIRouteTellsTheGateTheOwnerAsked(t *testing.T) {
 	if err := os.WriteFile(b.r.UKIRoute, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.r.Prepare(ctx, "1.1.0"); err != nil {
+	if err := b.r.Prepare(ctx, "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(marker)
@@ -205,7 +205,7 @@ func TestRollbackOnTheUKIRouteTellsTheGateTheOwnerAsked(t *testing.T) {
 		t.Fatalf("cancel left the rollback request: %v", err)
 	}
 	b.fail = "mark-active other"
-	if err := b.r.Prepare(ctx, "1.1.0"); err == nil {
+	if err := b.r.Prepare(ctx, "1.1.0", false); err == nil {
 		t.Fatal("rauc failed but Prepare said ok")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -229,9 +229,9 @@ func TestRollbackOnTheUKIRouteTellsTheGateTheOwnerAsked(t *testing.T) {
 func TestRollbackRefusals(t *testing.T) {
 	ctx := context.Background()
 	b := newRollbackBox(t, "1.2.0")
-	refusal(t, b.r.Prepare(ctx, "1.0.0"), "version_changed") // the approved version is no longer the previous one
+	refusal(t, b.r.Prepare(ctx, "1.0.0", false), "version_changed") // the approved version is no longer the previous one
 	b.json = raucJSON(true, "bad", "1.1.0")
-	refusal(t, b.r.Prepare(ctx, "1.1.0"), "previous_not_good")
+	refusal(t, b.r.Prepare(ctx, "1.1.0", false), "previous_not_good")
 	if why := b.r.RollbackUnavailable(); !strings.Contains(why, "not marked good") {
 		t.Fatalf("%q", why)
 	}
@@ -245,7 +245,7 @@ func TestRollbackRefusals(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(b.conf.GateDir, "pending"), []byte("B 1.3.0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	refusal(t, b.r.Prepare(ctx, "1.1.0"), "update_pending")
+	refusal(t, b.r.Prepare(ctx, "1.1.0", false), "update_pending")
 	// An install in progress.
 	b = newRollbackBox(t, "1.2.0")
 	st := &update.Status{}
@@ -253,11 +253,11 @@ func TestRollbackRefusals(t *testing.T) {
 	if err := st.Save(b.conf); err != nil {
 		t.Fatal(err)
 	}
-	refusal(t, b.r.Prepare(ctx, "1.1.0"), "update_in_progress")
+	refusal(t, b.r.Prepare(ctx, "1.1.0", false), "update_in_progress")
 	// A failing rauc leaves nothing on the bad list.
 	b = newRollbackBox(t, "1.2.0")
 	b.fail = "mark-active other"
-	if err := b.r.Prepare(ctx, "1.1.0"); err == nil {
+	if err := b.r.Prepare(ctx, "1.1.0", false); err == nil {
 		t.Fatal("rauc failed but Prepare said ok")
 	}
 	if bad, _ := update.ReadBadReleases(b.conf); bad.Verdict("1.2.0") != "" {
@@ -265,7 +265,7 @@ func TestRollbackRefusals(t *testing.T) {
 	}
 	// Going back twice must not swap the slots and roll forward into the version just left.
 	b = newRollbackBox(t, "1.2.0")
-	if err := b.r.Prepare(ctx, "1.1.0"); err != nil {
+	if err := b.r.Prepare(ctx, "1.1.0", false); err != nil {
 		t.Fatal(err)
 	}
 	// After the reboot: slot B runs 1.1.0 and slot A still holds the 1.2.0 the box left.
@@ -273,7 +273,7 @@ func TestRollbackRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.json = raucJSONv("1.1.0", false, "good", "1.2.0")
-	refusal(t, b.r.Prepare(ctx, "1.2.0"), "previous_rolled_back")
+	refusal(t, b.r.Prepare(ctx, "1.2.0", false), "previous_rolled_back")
 	// Not an A/B image.
 	none := &SlotRollback{ConfigPath: filepath.Join(t.TempDir(), "update.conf")}
 	if why := none.RollbackUnavailable(); !strings.Contains(why, "not an A/B OneMind image") {
@@ -291,6 +291,7 @@ type fakeRoller struct {
 	released  int           // release calls
 	running   string        // RunningVersion
 	preparedC chan struct{} // signalled by Prepare, when set
+	restored  int           // Prepare calls that asked for the data from before the update
 }
 
 func (f *fakeRoller) Hold() (func(), error) {
@@ -303,8 +304,11 @@ func (f *fakeRoller) Hold() (func(), error) {
 func (f *fakeRoller) RunningVersion() string { return f.running }
 
 func (f *fakeRoller) RollbackUnavailable() string { return f.why }
-func (f *fakeRoller) Prepare(_ context.Context, v string) error {
+func (f *fakeRoller) Prepare(_ context.Context, v string, restoreData bool) error {
 	f.prepared = append(f.prepared, v)
+	if restoreData {
+		f.restored++
+	}
 	if f.preparedC != nil {
 		f.preparedC <- struct{}{}
 	}
@@ -496,5 +500,62 @@ func TestSlotRollbackHoldTakesTheEngineLock(t *testing.T) {
 	unlock()
 	if v := b.r.RunningVersion(); v != "1.2.0" {
 		t.Fatalf("running %q", v)
+	}
+}
+
+// Worklist 59: going back may ask for the data from before the update too. Only when the update engine recorded a
+// local snapshot for exactly this go-back; the marker names both versions and the snapshot, and Cancel removes it.
+func TestRollbackWithDataNeedsTheSnapshotAndLeavesAMarker(t *testing.T) {
+	ctx := context.Background()
+	b := newRollbackBox(t, "1.2.0")
+	marker := filepath.Join(b.conf.GateDir, DataRestoreRequested)
+	refusal(t, b.r.Prepare(ctx, "1.1.0", true), "no_data_snapshot") // no snapshot recorded: honest, nothing changed
+	if len(b.calls) == 0 || strings.Contains(strings.Join(b.calls, ";"), "mark-active") {
+		t.Fatalf("rauc calls %q", b.calls)
+	}
+	st := &update.Status{}
+	st.State, st.PreviousVersion, st.PreviousData = "committed", "1.1.0", "20261206T020000Z_pre-update_1.1.0_to_1.2.0"
+	if err := st.Save(b.conf); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.r.Prepare(ctx, "1.1.0", true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(marker)
+	if err != nil || !strings.Contains(string(got), "from=1.2.0 to=1.1.0 snapshot=20261206T020000Z_pre-update_1.1.0_to_1.2.0") {
+		t.Fatalf("marker %q %v", got, err)
+	}
+	b.r.Cancel(ctx)
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("Cancel left the data restore request")
+	}
+	// A plain go-back never leaves one, even after an earlier request.
+	if err := os.WriteFile(marker, got, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.r.Prepare(ctx, "1.1.0", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a plain go-back kept a stale data restore request")
+	}
+}
+
+func TestOSRollbackPassesTheDataChoiceAndRefusesItElsewhere(t *testing.T) {
+	s, _ := newService(t, t.TempDir(), "boot-1")
+	roll := &fakeRoller{}
+	s.Roll = roll
+	if _, _, err := s.Submit(context.Background(), Request{ActionID: "rb-1", Kind: KindOSRollback, Version: "1.1.0", RestoreData: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.Wait()
+	if roll.restored != 1 {
+		t.Fatalf("restore_data did not reach the roller: %+v", roll)
+	}
+	if _, _, err := s.Submit(context.Background(), Request{ActionID: "rb-1", Kind: KindOSRollback, Version: "1.1.0"}); err == nil {
+		t.Fatal("the same action id without restore_data must be a different request")
+	}
+	if err := (Request{ActionID: "x", Kind: KindRestart, RestoreData: true}).Validate(); err == nil {
+		t.Fatal("restore_data on a restart was accepted")
 	}
 }

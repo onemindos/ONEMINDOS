@@ -97,6 +97,9 @@ SELF_RECONCILED_TYPES = frozenset({
     "instance.rename",  # P-05: a host action; a gateway restarted meanwhile reads the verdict from the host's journal
     "storage.eject",  # P-10: the host's journal knows whether the drive was powered off
     "os.update.settings",  # REL-02: the host's journal has the verdict; hostlink reads it after a restart
+    # The device's outbox says whether the adapter collected the command: one never sent ends failed, not
+    # outcome_unknown (routers/integration_devices.py reconcile_after_restart).
+    "device.command",
 })
 
 

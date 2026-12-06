@@ -141,3 +141,5 @@ POST /v1/approval-policies/revoke-all  # a repeat finds no live rule left to rev
 POST /v1/approval-policies/{policy_id}/keep  # keeping twice sets the same review time again
 PUT /v1/permission-modes  # sets the household default to a value; the same value again changes nothing and is not audited twice
 PUT /v1/permission-modes/{principal}  # sets one principal's mode to a value; the same value again changes nothing and is not audited twice
+POST /v1/auth/screen/lock  # locking twice is the same as once
+POST /v1/auth/screen/unlock  # unlocking twice is the same as once; the password is never stored for a replay

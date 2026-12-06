@@ -21,12 +21,13 @@ const monitors = [
 // A gateway that remembers the PUT: the next GET returns what was saved, as the real one does.
 function mount(opts: { token?: string; known?: boolean; refuse?: boolean; mock?: boolean; saved?: unknown[] } = {}) {
   const token = opts.token ?? 'owner-demo';
-  let saved = { blank_after_minutes: 0, brightness_percent: null as number | null, outputs: (opts.saved ?? []) as unknown[] };
+  let saved = { blank_after_minutes: 0, lock_after_minutes: 10, brightness_percent: null as number | null, outputs: (opts.saved ?? []) as unknown[] };
   const calls: { method: string; path: string; body?: unknown }[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
     calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (path === '/v1/auth/screen/lock' && method === 'POST') return response({ locked_sessions: 1, lock_screen: true, locked_at: '2026-12-06T10:00:00Z' });
     if (path !== '/v1/system/display') return response({ error: 'not_found', message: 'no' }, 404);
     if (opts.refuse) return response({ error: 'permission_denied', message: 'only an owner may change the box screen' }, 403);
     if (method === 'PUT') saved = JSON.parse(String(init?.body));
@@ -56,7 +57,20 @@ it('saves blank time, brightness, and a monitor size and rotation with one PUT o
   await user.click(screen.getByRole('button', { name: 'Save display settings' }));
   await vi.waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
   expect(calls.filter((c) => c.method === 'PUT')[0]).toEqual({ method: 'PUT', path: '/v1/system/display', body: {
-    blank_after_minutes: 15, brightness_percent: 80, outputs: [{ output: DELL, mode: '1280x720@60Hz', rotation: '90' }] } });
+    blank_after_minutes: 15, lock_after_minutes: 10, brightness_percent: 80, outputs: [{ output: DELL, mode: '1280x720@60Hz', rotation: '90' }] } });
+});
+
+// Worklist 60: the screen lock time is part of the setting, and an owner can lock the box's screen from here.
+it('saves when the screen locks and locks it now on request', async () => {
+  const calls = mount();
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByLabelText(/Lock the screen after/), '0');
+  await user.click(screen.getByRole('button', { name: 'Save display settings' }));
+  await vi.waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1));
+  expect(calls.find((c) => c.method === 'PUT')?.body).toMatchObject({ lock_after_minutes: 0 });
+  await user.click(screen.getByRole('button', { name: "Lock the box's screen now" }));
+  expect(await screen.findByText(/The box's screen is locked \(1 signed-in session\)/)).toBeInTheDocument();
+  expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual(['/v1/auth/screen/lock']);
 });
 
 it('shows what was saved and leaves a monitor at its defaults out of the request', async () => {

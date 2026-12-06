@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Path, Response
+from sqlalchemy import select
 from ..actions import FeatureAction
 from ..auth import Principal
 from ..bridges import may_read
@@ -58,6 +59,7 @@ DeviceId = Annotated[str, Path(pattern=DEVICE_ID, max_length=64)]
 ActionId = Annotated[str, Path(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 DEVICE_COMMAND = "device.command"
 NOT_SENT = "nothing was sent to the device"
+RESTARTED = "The box restarted before this was sent; nothing was sent to the device. Send it again if it is still wanted."
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -147,6 +149,33 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if refused:
             finish(ExecResult("failed", refused))
         # Otherwise the action stays dispatched: queued, not done, until the adapter acknowledges or it expires.
+
+    def reconcile_after_restart() -> None:
+        """Startup: a device.command a previous gateway process left accepted or dispatched. One the adapter never
+        collected was never sent, so it ends failed with a plain reason (the person can send it again); one the
+        adapter collected but never confirmed has an unknown effect. Its outbox entry goes either way, so a command
+        that sat through a restart is never handed out later as if it were fresh."""
+        open_ = [a for a in gw.actions.repo.list(states={"accepted", "dispatched"}) if a.type == DEVICE_COMMAND]
+        if not open_:
+            return
+        delivered: set[str] = set()
+        ids = {a.id for a in open_}
+        with gw.db.session.begin() as s:
+            for row in s.execute(select(IntegrationDeviceRow).with_for_update()).scalars().all():
+                outbox = record_of(row).outbox
+                kept = [e for e in outbox if e.get("action_id") not in ids]
+                delivered |= {e["action_id"] for e in outbox if e.get("action_id") in ids and e.get("state") == "delivered"}
+                if kept != outbox:
+                    row.record = {**row.record, "outbox": kept}
+        for a in open_:
+            if a.id in delivered:
+                gw.actions.finish(a.id, "outcome_unknown", "The box restarted after the device's adapter collected the "
+                                  "command and before it confirmed it; check the device.",
+                                  from_states=frozenset({"accepted", "dispatched"}))
+            else:
+                gw.actions.finish(a.id, "failed", RESTARTED, from_states=frozenset({"accepted", "dispatched"}))
+
+    reconcile_after_restart()
 
     gw.actions.register_type(DEVICE_COMMAND, FeatureAction(
         "actuate", queue, frozenset({"person"}), params_model=DeviceCommand, check_request=exists, physical=True,
