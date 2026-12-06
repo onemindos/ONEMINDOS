@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Issue 716 on the Connect screen: scan or type the join QR, the box CA is checked and pinned, the same short
 // code is claimed, and the separate enrolment code finishes the join. The box and camera are test doubles.
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ConnectScreen } from '../screens/ConnectScreen';
 import { SessionProvider } from '../session';
 import type { Connection } from '../storage';
@@ -196,15 +196,17 @@ describe('Connect: the owner signs in after pairing (#1726)', () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it('never sends the password when the address was changed away from the paired box', async () => {
-    await renderConnect();
+  it('sends the password only to the paired box, even when another address is typed in the Hub field', async () => {
+    const save = await renderConnect();
     await pair('PWDS-0004-AAAA');
     await fireEvent.changeText(screen.getByTestId('hub-url'), 'https://elsewhere.example');
     await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
     await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
     await fireEvent.press(screen.getByTestId('password-sign-in'));
-    expect(await screen.findByText(/paired with the box at box1.local:8443.*sent only to that box/)).toBeTruthy();
-    expect(calls.filter((c) => c.includes('/v1/auth/login'))).toEqual([]);
+    await act(async () => undefined);
+    expect(calls.filter((c) => c.includes('elsewhere.example'))).toEqual([]);
+    expect(calls.filter((c) => c.includes('/v1/auth/login'))).toEqual([`POST ${HUB}/v1/auth/login`]);
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ hubUrl: HUB, token: 'owner-at' }));
   });
 
   it('never prefills the pairing code as an enrolment code, and refuses it if typed there', async () => {
@@ -228,11 +230,12 @@ describe('Connect: the owner signs in after pairing (#1726)', () => {
     calls.length = 0;
     const save = await renderConnect();
     expect(await screen.findByTestId('password-card')).toBeTruthy();
-    // The Hub address field starts at https://onemind.local: passkeys cannot work there, so say why instead.
+    // S24 live test of #1727: after a restart the Hub field must show the paired box, not https://onemind.local,
+    // and password sign-in must work without touching it.
+    await waitFor(() => expect(screen.getByTestId('hub-url').props.value).toBe(HUB));
+    // A .local box cannot hold a passkey, so the screen says why instead of a dead button.
     expect(screen.queryByTestId('passkey-sign-in')).toBeNull();
-    expect(screen.getByTestId('passkey-unavailable')).toHaveTextContent(/needs the box to have a real name/);
-    await fireEvent.changeText(screen.getByTestId('hub-url'), HUB);
-    expect(screen.getByTestId('passkey-unavailable')).toHaveTextContent(/box1.local:8443/);
+    expect(screen.getByTestId('passkey-unavailable')).toHaveTextContent(/needs the box to have a real name.*box1.local:8443/);
     await fireEvent.changeText(screen.getByTestId('signin-username'), 'zeus');
     await fireEvent.changeText(screen.getByTestId('signin-password'), 'owner password');
     await fireEvent.press(screen.getByTestId('password-sign-in'));

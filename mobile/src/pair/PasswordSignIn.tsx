@@ -14,14 +14,12 @@ import type { BoxPin } from './pair';
 const host = (url: string) => url.replace(/^https:\/\//, '');
 
 export function PasswordSignIn({
-  hubUrl,
   pin,
   busy,
   run,
   connect,
 }: {
-  /** The address in the Hub address field; it must still be the pinned box's. */
-  hubUrl: string;
+  /** The paired box. Sign-in always goes to its pinned address; the Hub address field plays no part. */
   pin: BoxPin;
   busy: boolean;
   run: (fn: () => Promise<void>) => Promise<void>;
@@ -37,7 +35,7 @@ export function PasswordSignIn({
     run(async () => {
       try {
         const phone = await loadThisPhone().catch(() => undefined);
-        const c = await passwordSignIn(hubUrl, pin, { username, password, ...(needTotp ? { totp } : {}) }, {
+        const c = await passwordSignIn(pin.hubUrl, pin, { username, password, ...(needTotp ? { totp } : {}) }, {
           ...(phone ? { deviceName: phone.name, installId: phone.installId } : {}),
         });
         setPassword('');

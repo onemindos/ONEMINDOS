@@ -57,7 +57,10 @@ export function ConnectScreen() {
     if (addingBox) return;
     let live = true;
     void loadPin().then((p) => {
-      if (live) setStoredPin(p);
+      if (!live) return;
+      setStoredPin(p);
+      // Show the paired box's address instead of the onemind.local default (S24 live test of #1727).
+      if (p) setHubUrl((v) => (v === DEFAULT_HUB ? p.hubUrl : v));
     });
     return () => {
       live = false;
@@ -151,7 +154,7 @@ export function ConnectScreen() {
               <Text style={{ color: t.muted, fontSize: font.sm }}>
                 Pairing code <Text testID="join-short-code">{paired.code}</Text> accepted. It was used once to pair this phone and is not needed again.
               </Text>
-              <PasswordSignIn hubUrl={hubUrl} pin={paired.pin} busy={busy} run={run} connect={connect} />
+              <PasswordSignIn pin={paired.pin} busy={busy} run={run} connect={connect} />
               {!invited ? (
                 <Pressable testID="show-enrol" accessibilityRole="button" onPress={() => setInvited(true)} style={{ minHeight: 44, justifyContent: 'center' }}>
                   <Text style={{ color: t.accent, fontSize: font.sm, fontWeight: font.semibold }}>I was invited (enrolment code from the owner)</Text>
@@ -228,7 +231,7 @@ export function ConnectScreen() {
                 />
               </View>
               <P muted small>The code tells the phone where to find the box and which certificate to check.</P>
-              {signInPin && <PasswordSignIn hubUrl={hubUrl} pin={signInPin} busy={busy} run={run} connect={connect} />}
+              {signInPin && <PasswordSignIn pin={signInPin} busy={busy} run={run} connect={connect} />}
             </View>
           )}
         </Card>
