@@ -799,14 +799,38 @@ F42_INDEX = json.dumps({"apps": {F42_APP_ID: {"state": "listed"}}}) + "\n"
 # Every file of the release, by its path inside releases/<F42_RELEASE>/.
 F42_RELEASE_FILES = {**{f"apps/{F42_APP_ID}/{name}": text for name, text in F42_FILES.items()}, "index.json": F42_INDEX}
 
+# F42 (f) (section 53, replacing section 39 (f)): the app through the gateway's HTTPS listener on the box's own network
+# address, the way a person opens it. Plain HTTP on :8080 is loopback-only once HTTPS is on (H-05), so it is never asked.
+# The probe trusts the box CA alone and checks the certificate for the app's name; any failure is (0, why). Inlined into
+# F42_PY and run as is by test/unit/test_install_e2e.py against a local TLS server.
+F42_CA = "/data/onemind/gateway/tls/ca.crt"
+F42_HTTPS_PROBE = r"""
+def https_get(addr, name, path, token, cafile, timeout=20):
+    import http.client, socket, ssl
+    try:
+        ctx = ssl.create_default_context(cafile=cafile)  # with a cafile, only that CA: no system roots
+        class Conn(http.client.HTTPSConnection):
+            def connect(self):
+                raw = socket.create_connection((addr, self.port), timeout)
+                self.sock = ctx.wrap_socket(raw, server_hostname=name)  # SNI and the name the certificate must carry
+        c = Conn(name, PROBE_PORT, timeout=timeout, context=ctx)
+        c.request("GET", path, headers={"Authorization": "Bearer " + token})
+        r = c.getresponse()
+        return r.status, r.read().decode("utf-8", "replace")
+    except Exception as e:
+        return 0, "%s: %s" % (type(e).__name__, e)
+PROBE_PORT = 443
+"""
+
 # Run in the guest as root with the gateway's Python: argv[1] the owner token, argv[2] F42_RELEASE_FILES as JSON.
-F42_PY = r"""
+F42_PY = F42_HTTPS_PROBE + r"""
 import datetime, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
 GW = "http://127.0.0.1:8080"
 TOKEN, FILES = sys.argv[1], json.loads(open(sys.argv[2]).read())
 APP, MARKER, RELEASE = sys.argv[3], sys.argv[4], sys.argv[5]
 NS = "app-" + APP
 CAT = "/data/onemind/catalog"
+CA = "/data/onemind/gateway/tls/ca.crt"
 REPO = "docker.io/rancher/mirrored-library-busybox"
 def out(k, v): print("F42 %s=%s" % (k, v), flush=True)
 def sh(cmd, t=120):
@@ -907,7 +931,7 @@ try:
         out("lan", lan)
         got = {}
         def proxied():
-            got["c"], got["b"] = api("GET", "/", host=APP + ".onemind.local", base="http://%s:8080" % lan, raw=True)
+            got["c"], got["b"] = https_get(lan, APP + ".onemind.local", "/", TOKEN, CA)
             return got["c"] == 200 and MARKER in (got["b"] or "")
         out("proxy_ok", bool(lan) and wait(proxied, 60))
         out("proxy_code", got.get("c")); out("proxy_body", json.dumps((got.get("b") or "")[:120]))
@@ -965,7 +989,8 @@ def f42(vm, token):
                   "rm -f /run/f42.py /run/f42-files.json", 2400)
     c = f42_judge(o)
     seen = lambda k: (re.findall(r"^F42 " + re.escape(k) + r"=(.*?)\s*$", o, re.M) or ["-"])[-1][:200]
-    info = " ".join(f"{k}={seen(k)}" for k in ("health", "pre_image", "lan", "proxy_code", "app.install_detail", "app.remove_detail"))
+    info = " ".join(f"{k}={seen(k)}" for k in ("health", "pre_image", "lan", "proxy_code", "proxy_body", "app.install_detail",
+                                               "app.remove_detail"))
     record("F42", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info + " (health is information)")
 
 # F47 (section 44, alpha item 9): a starter app installs offline from the images the OS image ships.
