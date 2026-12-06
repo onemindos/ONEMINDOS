@@ -7,6 +7,7 @@ import { LegacyAgents } from './legacy/LegacyAgents';
 import { LegacyChat } from './legacy/LegacyChat';
 import { LegacyTeams } from './legacy/LegacyTeams';
 import { LegacyRuns } from './legacy/LegacyRuns';
+import { LegacySaved } from './legacy/LegacySaved';
 import { useSignedIn } from '../session';
 
 export function Legacy() {
@@ -30,6 +31,7 @@ export function Legacy() {
       { id: 'agents', label: 'Agents', content: <LegacyAgents /> },
       { id: 'teams', label: 'Teams', content: <LegacyTeams /> },
       { id: 'runs', label: 'Runs', content: <LegacyRuns /> },
+      { id: 'saved', label: 'Saved', content: <LegacySaved /> },
       { id: 'activity', label: 'Activity', content: <LegacyActivity /> },
     ]} />
   </div>;

@@ -8,6 +8,7 @@ import { usePoll } from '../../lib/hooks';
 import { Load, useBusy, useRun } from '../../pages/parts';
 import { href } from '../../shell/routes';
 import { BuiltinRecordList, type BuiltinRecordPresentation } from '../BuiltinAppScreen';
+import { previewLine } from '../preview';
 import { useBuiltinClient, type BuiltinApp, type BuiltinRecord } from '../registry';
 
 type Account = components['schemas']['AccountSummary'];
@@ -45,7 +46,7 @@ function Mailbox({ app }: { app: BuiltinApp }) {
         <MailForm accounts={rows} />
       </>}
     </>}</Load>
-    <BuiltinRecordList key={inboxVersion} app={app} label="message" />
+    <BuiltinRecordList key={inboxVersion} app={app} label="message" presentation={inbox} />
   </>;
 }
 
@@ -155,4 +156,11 @@ export function MailProposal({ actionId }: { actionId: string }) {
   </> : null}</Load>;
 }
 
-export default { label: 'message', readOnly: true, List: Mailbox, Body: MessageBody } satisfies BuiltinRecordPresentation;
+const inbox: BuiltinRecordPresentation = {
+  subtitle: (record) => previewLine(record.body),
+  empty: { icon: 'bell', title: 'Your inbox is empty',
+    hint: 'Choose Sync inbox on an account above to copy new messages onto this box. Nothing is sent or fetched until you ask.',
+    action: '' },
+};
+
+export default { label: 'message', readOnly: true, List: Mailbox, Body: MessageBody, ...inbox } satisfies BuiltinRecordPresentation;
