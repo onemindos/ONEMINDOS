@@ -378,7 +378,7 @@ class CodeBody(BaseModel):
 
 
 class TotpConfirmBody(CodeBody):
-    recovery_codes: bool = Field(default=False, description="#1735: answer 200 with a first set of single-use "
+    recovery_codes: bool = Field(default=False, strict=True, description="#1735: answer 200 with a first set of single-use "
                                  "recovery codes, shown once (without it the answer stays 204, as before)")
 
 
