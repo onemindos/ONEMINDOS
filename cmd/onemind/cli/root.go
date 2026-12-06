@@ -123,6 +123,7 @@ var groups = []func(a *App) []*cobra.Command{
 	sshCommands,
 	extCommands,
 	tipsCommands,
+	remindersCommands,
 	agentBrowserCommands,
 	boxRestoreCommands,
 	boxBundleCommands,
