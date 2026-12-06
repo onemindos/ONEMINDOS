@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1757
 branch: alpha/ai-key-settings
 ---
 Settings > AI (worklist 33 and 34). The owner picks the model provider (Anthropic first, behind a swappable provider layer), pastes an API key, tests it ("Connected: claude-opus-5-5"), picks the model and turns Legacy chat on, in the dashboard or with `onemind ai show, test, set, rules`. The key is sealed in the browser or CLI, stored encrypted in the box secret store (namespace @ai), never returned (only its last four characters), and changed only through an owner approval in Approvals. Legacy now answers with that key when chat is on, streams the answer, and says in plain words when the key is refused, the account has no credit, the provider is busy or the box is offline. Voice shows whether the box can read aloud and how to turn it on. The written rule for the built-in AI is shown on the same screen: it may read status and start installed apps without asking; installing, removing, configuring and anything else is still filed for approval. Turning that on makes a standing approval for agent:legacy on app.start with the injection risk accepted (D-028), which needs a proven key; turning it off revokes it at once.
