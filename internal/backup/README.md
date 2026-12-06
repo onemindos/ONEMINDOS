@@ -134,7 +134,9 @@ deletion are available.
 On the source box, create an Ed25519 export key readable only by the gateway
 user. From an offline machine with the owner's Ed25519 fabric root, run
 `onemind backup copy certify BOX_ID ROOT_PRIVATE_PEM EXPORT_PUBLIC_PEM > trust.json`.
-Keep the printed fabric root fingerprint with the recovery kit. Put the export
+Keep the printed fabric root fingerprint with the recovery kit. The same `trust.json` also carries a
+`bundle_certificate` for downloadable `.omb` recovery bundles (`onemind box export`); a
+`trust.json` made before it existed must be certified again to export bundles. Put the export
 private key in `export.key` alongside `trust.json` in the gateway's configured
 `ONEMIND_BACKUPS_COPY_KEYS_DIR`. Keep the fabric root private key offline.
 

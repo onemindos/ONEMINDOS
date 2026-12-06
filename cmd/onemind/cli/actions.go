@@ -200,6 +200,17 @@ func (a *App) showAction(c *onemind.Client, x *onemind.Action) {
 			fmt.Fprintf(a.Stdout, "Configuration changes\n%s\n", sanitize(string(patch)))
 		}
 	}
+	if x.Type == "box.import" {
+		fmt.Fprintln(a.Stdout, "Box import changes")
+		for _, line := range list(x.Params["changes"]) {
+			l := obj(line)
+			fmt.Fprintf(a.Stdout, "  %-12s %s %s: %s\n", sanitize(str(l["action"])), sanitize(str(l["section"])),
+				sanitize(str(l["field"])), sanitize(fmt.Sprint(l["incoming"])))
+		}
+		for _, task := range list(x.Params["owner_tasks"]) {
+			fmt.Fprintf(a.Stdout, "  %-12s %s\n", "owner task", sanitize(str(task)))
+		}
+	}
 	if recs, _, err := c.Audit.List(bg(), onemind.AuditQuery{ActionID: x.Id, Event: "action.requested", Limit: 1}); err == nil && len(recs) == 1 {
 		if reason, ok := recs[0].Data["reason"].(string); ok && reason != "" {
 			untrustedBlock(a.Stdout, "Requester's note", reason)
