@@ -19,6 +19,9 @@ Before=getty@tty1.service
 # A browser must not run as root (Chromium refuses to): a dedicated user with a logind session on tty1.
 User=onemind-kiosk
 Group=onemind-kiosk
+# USB security keys (YubiKey and other FIDO keys) for passkeys on this screen need no group: Debian's udev ships
+# systemd's 60-fido-id.rules (any FIDO key, by its HID report descriptor, gets ID_SECURITY_TOKEN=1) and 70-uaccess.rules
+# gives such a device to the seat's active session, which is this unit's login session on tty1 (PAMName=login below).
 SupplementaryGroups=video render input
 UtmpIdentifier=tty1
 UtmpMode=user

@@ -635,6 +635,7 @@ export class HttpApi implements OneMindApi {
   setupStatus = () => this.sdkCall<components['schemas']['SetupStatus']>('GET', '/v1/auth/setup/status');
   setupOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/setup/options', {});
   setupAtBox = (body: Omit<components['schemas']['SetupBody'], 'client'>) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...body, client: 'app' });
+  kioskScreen = () => this.sdkCall<components['schemas']['KioskScreen']>('GET', '/v1/instance/kiosk/screen');
   setupKit = () => this.sdkCall<components['schemas']['SetupKit']>('POST', '/v1/auth/setup/kit', {});
   finishSetup = (body: components['schemas']['SetupFinishBody']) => this.sdkCall<void>('POST', '/v1/auth/setup/finish', body, 'empty');
   recoveryOptions = (body: components['schemas']['RecoveryOptionsBody']) => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/recovery/options', body);

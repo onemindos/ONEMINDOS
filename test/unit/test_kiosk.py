@@ -23,7 +23,7 @@ class Plan(unittest.TestCase):
     def test_cage_around_chromium_on_the_local_gateway(self):
         argv = k.plan(have("cage", "chromium"))
         self.assertEqual(argv[:3], ["/usr/bin/cage", "--", "/usr/bin/chromium"])
-        self.assertEqual(argv[-1], "http://127.0.0.1:8080/?kiosk=1")     # the dashboard's forced-idle-lock marker
+        self.assertEqual(argv[-1], "http://localhost:8080/?kiosk=1")     # the dashboard's forced-idle-lock marker
         self.assertIn("--kiosk", argv)
         self.assertIn("--incognito", argv)             # nothing saved: no token or cookie survives the session
         self.assertIn("--user-data-dir=/run/onemind-kiosk/profile", argv)   # tmpfs, gone at stop
@@ -136,12 +136,22 @@ class BrowserPolicy(unittest.TestCase):
         for key in ("URLBlocklist", "URLAllowlist", "DownloadRestrictions", "AllowFileSelectionDialogs"):
             self.assertNotIn(key, pol)
 
+    def test_the_kiosk_origin_can_hold_a_passkey(self):
+        # Founder "Not built" list: passkeys on the Dell's screen. WebAuthn refuses an IP address as the relying
+        # party ID, so the kiosk must open a host name that is a secure context without a certificate: localhost.
+        from urllib.parse import urlsplit
+        host = urlsplit(k.KIOSK_URL).hostname
+        self.assertEqual(host, "localhost")
+        import ipaddress
+        with self.assertRaises(ValueError):
+            ipaddress.ip_address(host)
+
     def test_policy_ships_and_locks_the_browser_down(self):
         import json
         with open(self.PATH) as f:
             pol = json.load(f)
         self.assertEqual(pol["URLBlocklist"], ["*", "chrome://*", "file://*", "javascript://*"])
-        self.assertEqual(pol["URLAllowlist"], ["http://127.0.0.1:8080/*"])
+        self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*"])
         self.assertTrue(k.KIOSK_URL.startswith(pol["URLAllowlist"][0].rstrip("*")))
         self.assertEqual({key: pol[key] for key in ("DeveloperToolsAvailability", "AllowFileSelectionDialogs", "DownloadRestrictions",
                                                     "BrowserGuestModeEnabled", "PrintingEnabled", "PasswordManagerEnabled", "BrowserSignin")},
@@ -241,6 +251,19 @@ class Wait(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_kiosk_session_is_the_seat_session_that_gets_security_keys(self):
+        # Passkeys on the box's own screen: systemd's 70-uaccess.rules gives FIDO keys (ID_SECURITY_TOKEN, from Debian
+        # udev's 60-fido-id.rules) to the seat's active session. The kiosk must open that session on tty1 itself.
+        unit = read("systemd", "system", "onemind-kiosk.service")
+        lines = unit.splitlines()
+        self.assertIn("PAMName=login", lines)
+        self.assertIn("TTYPath=/dev/tty1", lines)
+        self.assertIn("User=onemind-kiosk", lines)
+        # No rule file of our own for FIDO keys: the Debian-native rules do it (founder rule "Debian native first").
+        rules = os.path.join(LIB, "udev", "rules.d")
+        own = os.listdir(rules) if os.path.isdir(rules) else []
+        self.assertFalse([r for r in own if "u2f" in r or "fido" in r], own)
+
     def test_kiosk_unit_is_owner_enabled_and_replaces_the_text_screen(self):
         unit = read("systemd", "system", "onemind-kiosk.service")
         self.assertIn("ConditionPathExists=" + k.FLAG, unit)

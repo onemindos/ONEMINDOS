@@ -110,6 +110,21 @@ class BoxPresence:
                        "try)" if not code else "that is not the code on the box's screen; ask again for a new one",
                        reason="box_code_required")
 
+    def showing(self) -> dict | None:
+        """The code the box's screen shows now ({code, what, expires_at}), or None. Only for the box's own screen
+        while setup is open (routers/kiosk.py checks the caller is that screen's account); never a network answer."""
+        if self.path is None:
+            return None
+        try:
+            with self._screen_lock:
+                doc = json.loads(self.path.read_text())
+            code, expires = str(doc["code"]), int(doc["expires_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if not (len(code) == CODE_DIGITS and code.isdigit()) or expires <= self.clock().timestamp():
+            return None
+        return {"code": code, "what": str(doc.get("what") or "")[:120], "expires_at": expires}
+
     def clear(self, displayed_sha: str) -> None:
         if self.path is not None:
             try:

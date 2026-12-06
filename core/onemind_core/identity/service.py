@@ -30,6 +30,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError
 from ..netconf import NetSettings
+from .. import screenpeer
 from ..netpath import SCOPE_PATH_KEY, PathClassifier, parse_networks
 from ..permissions import remember as rm
 from . import approver_keys as ak
@@ -271,6 +272,11 @@ class IdentityService:
         fixed = request.scope.get(SCOPE_PATH_KEY)
         if fixed is not None:
             return fixed == "lan"
+        # The box's own screen (kiosk browser or PC desktop, account onemind-kiosk) reaches the gateway on loopback,
+        # which by itself proves nothing (a local proxy can carry the internet there). A loopback connection the
+        # kernel says that account opened is the person at the box: home, as the LAN is (screenpeer.py).
+        if screenpeer.from_box_screen(request):
+            return True
         if ONION_V3.fullmatch(request.url.hostname or ""):
             return False
         return self.classify_path(peer, request.headers) == "lan"

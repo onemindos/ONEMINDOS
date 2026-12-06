@@ -33,3 +33,9 @@ getent passwd onemind-kiosk | cut -d: -f6 | grep -qx /home/onemind-kiosk
 # Chromium's kiosk lockdown is bound only into the dashboard's units; the image-wide file is an empty placeholder.
 test "$(cat /etc/chromium/policies/managed/onemind-kiosk.json)" = '{}'
 grep -q '"URLBlocklist"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+# Passkeys on the box's own screen (F58): the kiosk opens localhost (WebAuthn refuses an IP address as the relying
+# party), and USB security keys reach its seat session through the rules Debian's udev and systemd ship: 60-fido-id.rules
+# marks any FIDO key ID_SECURITY_TOKEN=1 and 70-uaccess.rules gives it to the seat's active session.
+grep -q '"http://localhost:8080/\*"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+test -f /usr/lib/udev/rules.d/60-fido-id.rules && test -x /usr/lib/udev/fido_id
+grep -q 'ID_SECURITY_TOKEN.*uaccess' /usr/lib/udev/rules.d/70-uaccess.rules
