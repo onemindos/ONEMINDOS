@@ -181,3 +181,9 @@ test/unit/*	/home/onemind-kiosk	B-FP-19
 scripts/hygiene-allow.tsv	/home/onemind-kiosk	B-FP-19
 # B-FP-20: the contact address in the own-screens test is made up, on example.org, a domain RFC 2606 reserves for examples (#1775); no real person.
 dashboard/src/apps/ownScreens.test.tsx	ana@example\.org	B-FP-20
+# B-FP-6: the Calls relay unit (onemind-turn.service) lists the RFC 1918 and CGNAT ranges it may talk to, like the wsdd2 unit (ranges, not hosts).
+os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-turn.service	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.0\.0)	B-FP-6
+# B-FP-17: F72 (Calls relay) asks the relay to permit the QEMU user-network gateway, a fixed address inside the test VM only; its unit test also uses the guest's fixed address.
+test/qemu/firstboot.py	10\.0\.2\.2	B-FP-17
+test/qemu/CRITERIA-FIRSTBOOT.md	10\.0\.2\.2	B-FP-17
+test/unit/test_calls_relay.py	10\.0\.2\.(2|15)	B-FP-17

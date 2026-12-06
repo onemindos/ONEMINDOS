@@ -67,7 +67,7 @@ PORT_NAMES: dict[tuple[str, int], str] = {
     ("tcp", 445): "file sharing, Samba", ("tcp", 6443): "the cluster API, k3s", ("tcp", 7422): "the OneMind message bus link, NATS",
     ("tcp", 7443): "the rescue console", ("tcp", 8080): "the first-time setup wizard", ("tcp", 8443): "the OneMind gateway, HTTPS",
     ("tcp", 8444): "joining the mesh, Headscale", ("tcp", 10250): "the cluster node agent, kubelet",
-    ("udp", 3478): "mesh connection set-up, STUN", ("udp", 5353): "finding the box by name, mDNS",
+    ("udp", 3478): "mesh connection set-up, STUN", ("udp", 3479): "the Calls relay, TURN", ("tcp", 3479): "the Calls relay, TURN", ("udp", 5353): "finding the box by name, mDNS",
     ("udp", 8472): "the cluster network, flannel", ("udp", 41641): "the mesh tunnel", ("udp", 51820): "the cluster network, flannel",
     ("udp", 51821): "the cluster network, flannel",
 }

@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# The Calls relay follows the box's LAN address (onemind_turn.py). coturn's relay address and its one allowed peer are
+# the LAN IPv4 written into /run/onemind-turn/turnserver.conf at start; when DHCP hands the box a new address, restart
+# the relay so it renders the new one. Only when the address really changed (`onemind-turn-config changed`), and only
+# if the relay runs (try-restart): a call in progress survives every other network event.
+case "$2" in
+  up|dhcp4-change|connectivity-change) ;;
+  *) exit 0 ;;
+esac
+systemctl -q is-active onemind-turn.service || exit 0
+/usr/lib/onemind/onemind-turn-config changed && exec systemctl --no-block try-restart onemind-turn.service
+exit 0

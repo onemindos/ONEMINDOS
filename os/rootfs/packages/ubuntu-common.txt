@@ -55,3 +55,6 @@ libvips-tools mediainfo libimage-exiftool-perl
 
 # Log rotation (OS-15): Debian's stock logrotate.conf rotates wtmp and btmp, which grow on /data; our drop-in caps the gate logs.
 logrotate
+# Calls (F4): coturn TURN server, this leg's package (BSD-3-Clause, a separate program). Its own unit is
+# masked; onemind-turn.service runs it with a per-box config (docs/learning/lane-f-calls-relay.md).
+coturn

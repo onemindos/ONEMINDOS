@@ -35,6 +35,9 @@ samba samba-vfs-modules libnss-extrausers
 # Windows 10/11 see the box under Network (I20, D-017): WS-Discovery answers on UDP 3702, no LLMNR. ncdu is "what filled
 # my disk" on an SSH or rescue shell. Both with --no-install-recommends (0.2 MB together; the Debian wsdd2 unit is masked).
 wsdd2 ncdu
+# Calls (F4): Debian's coturn TURN server (BSD-3-Clause, a separate program; turnutils_* come with it). Its own unit is
+# masked; onemind-turn.service runs it with a per-box config (docs/learning/lane-f-calls-relay.md).
+coturn
 
 # "Check my connection" (I26): `mtr --report --json`, run by the host service in a sandboxed transient unit (internal/mtr).
 # 0.16 MB with --no-install-recommends (recommends are off, see configure-apt).
