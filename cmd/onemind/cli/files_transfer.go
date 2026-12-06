@@ -230,10 +230,13 @@ func filesUploadCmd(a *App) *cobra.Command {
 				}
 			}
 			progress := !a.G.JSON && !a.G.Quiet
-			buf := make([]byte, uploadChunk)
 			paced := 0
 			for offset < size {
-				n, err := f.ReadAt(buf[:min(int64(uploadChunk), size-offset)], offset)
+				// A fresh buffer per chunk: the HTTP transport may still be reading the previous request's
+				// body after its response came back (a 429 answered before the body was read), so a reused
+				// buffer would be overwritten under it.
+				buf := make([]byte, min(int64(uploadChunk), size-offset))
+				n, err := f.ReadAt(buf, offset)
 				if err != nil && err != io.EOF {
 					return err
 				}
