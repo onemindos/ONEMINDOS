@@ -233,7 +233,9 @@ class NotifyService:
             return
         pid = str(data["policy_id"])
         facts = {"action_id": a.id, "action_type": a.type, "app_id": (a.params or {}).get("app_id") or "",
-                 "requested_by": (a.requested_by or {}).get("id"), "policy_id": pid, "uses": data.get("uses") or "?"}
+                 "requested_by": (a.requested_by or {}).get("id"), "policy_id": pid,
+                 "action_label": catalogue.describe_action(a.type, a.params, a.plan),
+                 "requested_by_label": catalogue.requester_label(a.requested_by), "uses": data.get("uses") or "?"}
         spec = catalogue.lookup("approval.auto")
         actions = [{"id": "revoke", "label": "Revoke rule", "kind": "revoke", "policy_id": pid},
                    {"id": "rule", "label": "See the rule", "kind": "open", "link": f"/settings/permissions/rules/{pid}"}]
@@ -319,7 +321,7 @@ class NotifyService:
         """person id -> role: the tokens file (static principals, v0), then every feature's people
         source (identity: active household accounts, §12.6)."""
         out: dict[str, str] = {}
-        for p in self.gw.tokens.principals():
+        for p in self.gw.tokens.active_principals():
             if p.kind == "person":
                 out.setdefault(p.id, p.role)
         for source in self.gw.people_sources:

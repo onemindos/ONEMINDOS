@@ -259,6 +259,12 @@ class TokenStore:
         self._reload_if_changed()
         return list(self._by_hash.values())
 
+    def active_principals(self) -> list[Principal]:
+        """principals() without the retired first-boot principal: once the first owner account exists
+        that entry is break-glass only, not a person anyone should notify."""
+        self._reload_if_changed()
+        return [p for h, p in self._by_hash.items() if not self._is_retired(h)]
+
     def entries(self) -> list[tuple[str, Principal]]:
         """(sha256 hex, principal) of every loaded file token, for read-only listing (§12.6)."""
         self._reload_if_changed()

@@ -6,7 +6,7 @@
 // that does nothing would be worse than none.
 import { Button, Card, Meter } from '@onemind/ui';
 import type { AboutBox } from '../api/client';
-import { diskText, memText, uptimeText } from '../lib/aboutText';
+import { diskText, memText, networkAddress, uptimeText } from '../lib/aboutText';
 
 type Node = AboutBox['nodes'][number];
 
@@ -17,6 +17,12 @@ export function DeviceCard({ name, version, node, onLogOut }: { name: string; ve
   return (
     <Card title={name} level={2}>
       <dl className="om-facts">
+        {networkAddress(node?.hostname) && (
+          <div>
+            <dt>Address</dt>
+            <dd>{networkAddress(node?.hostname)}</dd>
+          </div>
+        )}
         {version && (
           <div>
             <dt>Version</dt>
