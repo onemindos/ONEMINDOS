@@ -1253,6 +1253,21 @@ POLICY |= {
                                                          f"{_ROLL}: only the owner cancels a rollout"),
 }
 
+# ---- OneFleet and OneMCP (founder app list 2026-12-06: routers/fleet.py, routers/mcp.py + mcp/manage.py) ------
+POLICY |= {
+    # The fleet joins what /v1/nodes and /v1/os/fleet show: owner, adult and agents; not guests or children.
+    ("GET", "/v1/fleet"): Row(HOUSEHOLD, w.p_static("/v1/fleet"), "routers/fleet.py: every joined machine and device, "
+                              "the household rule of /v1/os/fleet"),
+    # The owner's controls over agents (§12.5): which tools they see, the switches and the call log.
+    ("GET", "/v1/mcp/overview"): Row(ONLY_OWNER, w.p_static("/v1/mcp/overview"), "mcp/manage.py: only the owner reads "
+                                     "which tools each agent sees"),
+    ("GET", "/v1/mcp/calls"): Row(ONLY_OWNER, w.p_static("/v1/mcp/calls"), "mcp/manage.py: only the owner reads the MCP call log"),
+    ("POST", "/v1/mcp/tools/{tool}/disable"): Row(OWNER_ONLY_404, w.p_missing("/v1/mcp/tools/no_such_tool/disable"),
+                                                  "mcp/manage.py: only the owner switches a tool off; this one does not exist"),
+    ("POST", "/v1/mcp/tools/{tool}/enable"): Row(OWNER_ONLY_404, w.p_missing("/v1/mcp/tools/no_such_tool/enable"),
+                                                 "mcp/manage.py: only the owner asks to switch a tool on; this one does not exist"),
+}
+
 # ---- family controls (FAM-01, #204) -------------------------------------------------------
 # The owner passes authorization and gets 404 for these deliberately missing targets.
 # Other people and service identities are refused before target lookup.

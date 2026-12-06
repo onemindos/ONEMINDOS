@@ -275,6 +275,9 @@ class AreaReads:
     def get_mesh(self, p: Principal, a: dict):
         return self.svc("mesh_view")(p)  # the REST route itself, without ?addresses (owner-only, never to AI)
 
+    def get_fleet(self, p: Principal, a: dict):
+        return self.svc("fleet").view(p)  # OneFleet's REST view; an agent gets no actions and no person's devices
+
     def get_update_settings(self, p: Principal, a: dict):
         return self.svc("update_policy").to_json()
 
@@ -362,6 +365,8 @@ SHAPES: dict[str, Shape] = {
     "get_fabric_snapshot": Shape(("error",)),
     # Device and node names are chosen by whoever set the device up: third-party text.
     "get_mesh": Shape(("devices.*.label", "nodes.*.name")),
+    # Host names, device labels, boards and types are what a LAN device or an integration sent (H-06).
+    "get_fleet": Shape(("members.*.name", "members.*.detail", "members.*.role")),
     "read_app_logs": Shape(("lines.*",)),
 }
 _PAGED = {t.name: t.body_key for t in AREA_TOOLS if t.body_key}

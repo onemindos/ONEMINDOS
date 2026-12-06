@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import Response
+from fastapi import Depends, FastAPI, Header, Path, Query, Request
+from fastapi.responses import JSONResponse, Response
 
 from ..auth import Principal
 from ..builtin_apps.mcp import RecordTools, current_request
@@ -14,10 +15,14 @@ from ..context import Gateway
 from ..guard import reads_body
 from ..errors import error_responses
 from ..identity import ctx_of
+from ..identity.scopes import register_route_scope
 from .. import __version__
 from ..auditread import AuditReader
 from ..mcp import Catalogue, Limits, McpEndpoint, McpSettings, Services
+from ..mcp.manage import TOOL_RE, McpCall, McpManager, McpOverview, McpToolSwitched
 from ..mcp.read_tools import AreaReads
+from ..mcp.server import INSTRUCTIONS
+from ..apimodels import Action
 from ..mcp.tools import requested_by_agent
 from ..surfaces.core import CORE_TOOLS
 from ..work.access import work_reader_context
@@ -29,6 +34,11 @@ from .notifications import _can_see as can_see_alert
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 140
+
+# OneMCP (mcp/manage.py): the owner's console for this MCP server. Only an owner holds every scope.
+register_route_scope("GET,HEAD", r"/v1/mcp/overview", ("*",))
+register_route_scope("GET,HEAD", r"/v1/mcp/calls", ("*",))
+register_route_scope("POST", r"/v1/mcp/tools/[^/]+/(disable|enable)", ("*",))
 
 # Named from the one declaration of each tool (surfaces/core.py), not by hand.
 READS = [t.name for t in CORE_TOOLS if t.effect == "read" and "mcp" in t.exposure]
@@ -59,9 +69,61 @@ def register(app: FastAPI, gw: Gateway) -> None:
     )
     limits = Limits(gw.settings.section(McpSettings), gw.clock)
     catalogue = Catalogue(services, limits, route_enabled=app.state.surfaces.route_enabled)
-    mcp = McpEndpoint(catalogue, limits, refuse=lambda p, what: actions._deny(p, what))
+    manager = McpManager(gw, app.state, catalogue, INSTRUCTIONS)
+    app.state.mcp_manager = manager
+
+    def record_call(p: Principal, tool: str | None, outcome: str) -> None:
+        gw.audit.append("mcp.call", p.as_dict(), None, {"tool": tool, "outcome": outcome})
+
+    mcp = McpEndpoint(catalogue, limits, refuse=lambda p, what: actions._deny(p, what),
+                      disabled=manager.disabled, record=record_call)
 
     app.state.mcp_endpoint = mcp
+
+    # ---- OneMCP: the owner's console (owner only; no MCP tool reaches these routes) -------------------
+    Tool = Path(pattern=TOOL_RE, max_length=128)
+    OWNER_ONLY = {"security": [{"bearer": ["*"]}]}
+
+    @app.get("/v1/mcp/overview", tags=["mcp"], operation_id="mcp.overview", response_model=McpOverview,
+             responses=error_responses(401, 403), openapi_extra=OWNER_ONLY)
+    def mcp_overview(request: Request, p: Principal = Depends(principal)):
+        """The box's MCP server: where it listens, every tool it can serve with its scope and switch, and every agent
+        credential that can reach it with the tools its scopes show it now. Owner only."""
+        return manager.overview(ctx_of(request), p)
+
+    @app.get("/v1/mcp/calls", tags=["mcp"], operation_id="mcp.calls",
+             responses={200: {"model": list[McpCall], "headers": {"Link": {
+                 "description": 'The next page: `<...?cursor=...>; rel="next"` (contract §12.1)', "schema": {"type": "string"}}}},
+                 **error_responses(401, 403, 422)}, openapi_extra=OWNER_ONLY)
+    def mcp_calls(request: Request, p: Principal = Depends(principal),
+                  agent: str | None = Query(default=None, max_length=100),
+                  limit: int = Query(default=100, ge=1, le=500),
+                  cursor: str | None = Query(default=None, pattern=r"^[0-9]{1,18}$")):
+        """Agents' MCP tool calls (tool and outcome, never arguments), refusals at the door and switch changes, newest
+        first, from the hash-chained audit log. Owner only."""
+        rows, more = manager.calls(p, agent=agent, limit=limit, before=int(cursor) if cursor else None)
+        headers = {}
+        if more and rows and isinstance(rows[-1]["seq"], int):
+            q = {k: v for k, v in request.query_params.items() if k != "cursor"} | {"cursor": str(rows[-1]["seq"])}
+            headers["Link"] = f'</v1/mcp/calls?{urlencode(q)}>; rel="next"'
+        return JSONResponse(rows, headers=headers)
+
+    @app.post("/v1/mcp/tools/{tool}/disable", tags=["mcp"], operation_id="mcp.tools.disable",
+              response_model=McpToolSwitched, responses=error_responses(401, 403, 404, 422), openapi_extra=OWNER_ONLY)
+    def mcp_tool_disable(tool: str = Tool, p: Principal = Depends(principal)):
+        """Switch a tool off for every agent, at once. It only reduces what agents can do, so it needs no approval;
+        audited as mcp.tool.disabled. Owner only."""
+        return manager.disable(p, tool)
+
+    @app.post("/v1/mcp/tools/{tool}/enable", tags=["mcp"], operation_id="mcp.tools.enable", status_code=202,
+              response_model=Action, responses={200: {"model": Action, "description": "Idempotent replay"},
+                                                **error_responses(401, 403, 404, 409, 422)}, openapi_extra=OWNER_ONLY)
+    def mcp_tool_enable(tool: str = Tool, p: Principal = Depends(principal),
+                        idem: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
+        """Ask to switch a tool back on: files mcp.tool.enable, which an owner approves in Approvals (it gives agents
+        more). Owner only."""
+        out, created = manager.request_enable(p, tool, idem)
+        return JSONResponse(status_code=202 if created else 200, content=out, headers={"Location": f"/v1/actions/{out['id']}"})
 
     @app.post(
         "/mcp",
