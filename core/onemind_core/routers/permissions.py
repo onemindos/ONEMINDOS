@@ -80,7 +80,9 @@ def owner_has_passkey(app: FastAPI) -> bool:
     """F-8: has any active owner a passkey? Without identity (static tokens only) there is no passkey to add,
     so nothing can be loosened either."""
     ident = getattr(app.state, "identity", None)
-    return bool(ident is not None and ident.passkeys_active())
+    # D-046 password_bootstrap: an owner with no stronger factor proves with the password, so loosening is open
+    # to them too; it closes again when every owner without a passkey has enrolled a factor or the policy is off.
+    return bool(ident is not None and (ident.passkeys_active() or ident.password_bootstrap_household()))
 
 
 class ApprovalDenyBody(JsonBody):

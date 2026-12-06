@@ -26,7 +26,7 @@ from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.approver_keys import DeviceSignature
 from ..jsonbody import JsonBody
-from .identity import PasswordTotpProof
+from .identity import PasswordProof, PasswordTotpProof
 from ..plugins.actions import own_actions, own_action
 from ..taint import agent_answer, answer_source, rest_source
 from .apps import app_rows
@@ -70,6 +70,8 @@ class ApproveBody(JsonBody):
     )
     webauthn: dict | None = None
     password_totp: PasswordTotpProof | None = None
+    # D-045: or the account password alone, for an L1 tier (approve-options method=password).
+    password: PasswordProof | None = None
     box_code: str | None = Field(default=None, max_length=12, description="D-028 / N-1 b: the code the box's own "
                                  "screen shows, when approve-options said box_code_required")
     # #702: or a phone approver key's signature over approve-options' device_payload (identity guard).

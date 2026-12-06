@@ -121,6 +121,26 @@ describe("step-up in place", () => {
     ]);
   });
 
+  it("confirms with the password alone under password_bootstrap (D-046), with no box code", async () => {
+    const calls: { path: string; body: unknown; retry: false }[] = [];
+    const t: StepUpTransport = {
+      call: async <T>(r: { path: string; body: unknown; retry: false }) => {
+        calls.push(r);
+        return (r.path.endsWith("options") ? { publicKey: {}, challenge: "pw" } : { step_up: "g" }) as T;
+      },
+    };
+    const result = await completeStepUp(t, { ...STEP, box: "required", password_available: true }, undefined, {
+      verification: async () => ({ method: "password", password: "a fixture password" }),
+    });
+    expect(result).toBe("g");
+    expect(calls).toEqual([
+      { method: "POST", path: "/v1/auth/step-up/options", retry: false,
+        body: { op: STEP.op, target: STEP.target, body: STEP.body, method: "password" } },
+      { method: "POST", path: "/v1/auth/step-up", retry: false,
+        body: { password: { challenge: "pw", password: "a fixture password" } } },
+    ]);
+  });
+
   it("no way to ask for the box's code: fails before the hub shows one", async () => {
     let asked = false;
     const t: StepUpTransport = { call: async <T>() => { asked = true; return {} as T; } };

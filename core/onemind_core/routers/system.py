@@ -50,7 +50,7 @@ def passkey_step_up(gw: Gateway):
         if action.get("type") == "system.factory_reset" and any(
                 getattr(getattr(g, "__self__", None), "trial_reset_waived", lambda: False)() for g in identities):
             return  # trial box with no passkey yet (founder decision L5); the identity guard audited the waiver
-        if not (body.get("webauthn") or body.get("password_totp")) or not identity_present:
+        if not (body.get("webauthn") or body.get("password_totp") or body.get("password")) or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": action.get("type"), "reason": "factory_reset_needs_passkey"},

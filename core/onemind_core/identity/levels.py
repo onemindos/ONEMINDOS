@@ -23,6 +23,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..permissions.floor import GRANTS_ACCESS
+
 LEVELS = ("L0", "L1", "L2", "L3")
 LevelName = str
 
@@ -139,6 +141,21 @@ PROVEN_KEY_VOUCH = 2
 # passkey, or a password and authenticator code) or a grant made for that change (IdentityService.credential_step_up).
 CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable"})
 FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove"}) | CREDENTIAL_OPS
+
+# D-045 (founder, 2026-12-06): "Password only for approvals for now" (authenticator follow-up #1735). A person
+# with neither a passkey nor an authenticator may approve by typing their password again, once per approval, at
+# home, but only when every row that judges the action is one of these: the tiers an L1 passkey approves by
+# default. Destructive (T3), physical, every TYPE_ROWS type (security settings, high-risk administration) and
+# anything raised to L2 or more stay refused, whatever the owner's table says.
+PASSWORD_APPROVAL_ROWS = frozenset({"data.access", "tier.T0", "tier.T1", "tier.T2", "tier.T4"})
+# Types the password alone never approves even though their tier is L1: a factory reset, and everything that widens
+# who or what can reach the box or its data (the hard floor's "grants access" list, permissions/floor.py, plus SSH
+# keys and access, mesh devices and reach, exposing an app, opening a port, changing the network). These keep
+# needing a passkey or a password with an authenticator code (L1 as D-034 defines it), or more.
+PASSWORD_NEVER_TYPES = frozenset({
+    "system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.reach.set", "exposure.public",
+    "exposure.mesh", "firewall.allow", "network.configure",
+}) | GRANTS_ACCESS
 
 TYPE_KEY_PREFIX = "type:"
 

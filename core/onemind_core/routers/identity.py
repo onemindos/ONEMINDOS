@@ -27,6 +27,8 @@ from ..permissions.remember import RememberChoice
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
 ProofMethod = Literal["passkey", "password+totp"]
+# D-045: approve-options also offers "password" (the account password alone, L1 tiers, at home; approvals only).
+ApprovalMethod = Literal["passkey", "password+totp", "password"]
 IdemHeader = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 
 
@@ -36,8 +38,15 @@ class PasswordTotpProof(BaseModel):
     totp: str = Field(max_length=12)
 
 
+class PasswordProof(BaseModel):
+    """D-045: the account password typed again for one approval, over approve-options' challenge."""
+
+    challenge: str = Field(max_length=128)
+    password: str = Field(max_length=1024)
+
+
 class ApprovalOptionsBody(JsonBody):
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = "passkey"
     at_box: bool = False
     # Gateway permissions PR 12: ask for an "Approve and remember" challenge; the rule's hash is bound into it.
     remember: RememberChoice | None = None
@@ -62,6 +71,9 @@ class ApprovalChallenge(BaseModel):
                                     "the code the box's own screen now shows; send it as box_code")
     box_available: bool = Field(default=False, description="this home-network request can use the box's screen for L2")
     password_totp_available: bool = Field(default=False, description="this request can use a password and authenticator code")
+    password_available: bool = Field(default=False, description="D-045: this request can be approved with the "
+                                     "account password alone (no passkey or authenticator on the account, an L1 "
+                                     "tier, on the home network); ask approve-options with method=password")
     decided_by: str = Field(description="the verification-table row that set the level")
 
 
@@ -100,7 +112,7 @@ class StepUpOptionsBody(JsonBody):
                                  description="the request body with every field (defaults filled in)")
     at_box: bool = Field(default=False, description="when the step-up allows it (details box: alt, e.g. revoking a "
                          "lost last proven key): confirm with L1 plus the code on the box's own screen")
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = Field(default="passkey", description="D-046: password (owner under password_bootstrap)")
 
 
 class StepUpOptions(BaseModel):
@@ -117,6 +129,7 @@ class StepUpOptions(BaseModel):
 class StepUpBody(BaseModel):
     credential: dict[str, Any] | None = None
     password_totp: PasswordTotpProof | None = None
+    password: PasswordProof | None = None  # D-046: an owner under password_bootstrap
     box_code: str | None = Field(default=None, max_length=12, description="the code on the box's own screen")
 
 
@@ -653,7 +666,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/step-up", operation_id="auth.step_up.verify", tags=["auth"], response_model=StepUpGrant, responses=R(401, 403, 422), openapi_extra={"security": [{"bearer": ["*"]}]})
     def step_up_verify(body: StepUpBody, request: Request, _: Principal = Depends(principal)):
         return svc.step_up_verify(request, ctx_of(request), body.credential, body.box_code,
-                                  body.password_totp.model_dump() if body.password_totp else None)
+                                  body.password_totp.model_dump() if body.password_totp else None,
+                                  body.password.model_dump() if body.password else None)
 
     @app.get("/v1/verification-requirements", operation_id="verification.requirements.get", tags=["auth"], response_model=VerificationTable, responses=R(401, 403), openapi_extra={"security": [{"bearer": ["actions:approve"]}]})
     def verification_requirements(p: Principal = Depends(principal)):
