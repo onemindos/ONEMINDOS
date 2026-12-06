@@ -30,6 +30,9 @@ AmbientCapabilities=
 
 # --- filesystem: read-only ---
 ProtectSystem=strict
+# The owner terminal's switch and the console's audit chain (SEC-TERM-01; onemindd defaults them here on the image,
+# whose root is read-only). tmpfiles.d/onemind-rescue.conf makes the folder.
+ReadWritePaths=-/data/onemind/rescue
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

@@ -39,9 +39,10 @@ profile onemind-gateway flags=(attach_disconnected) {
   /var/lib/clamav/{,**} r,
 
   # Programs it runs (core/onemind_core): kubectl (the k3s wrapper), git for app sources, ClamAV for downloads,
-  # avahi-publish for the .local names, uname for Python's platform module. `k3s kubectl` re-executes the k3s binary
-  # it extracted: under HOME, or under k3s's root data folder once that holds the same release (onemindd's root
-  # `k3s kubectl` puts it there). Only k3s itself (kubectl is its symlink) runs from there, never containerd or runc.
+  # avahi-publish for the .local names, uname for Python's platform module, espeak-ng for Legacy's read-aloud voice.
+  # `k3s kubectl` re-executes the k3s binary it extracted: under HOME, or under k3s's root data folder once that holds
+  # the same release (onemindd's root `k3s kubectl` puts it there). Only k3s itself (kubectl is its symlink) runs
+  # from there, never containerd or runc.
   /usr/lib/onemind/gateway/venv/bin/python3* ix,
   /usr/bin/python3* ix,
   /usr/bin/{,da}sh ix,
@@ -59,6 +60,7 @@ profile onemind-gateway flags=(attach_disconnected) {
   /usr/lib/git-core/* ix,
   /usr/bin/{clamdscan,clamscan} ix,
   /usr/bin/avahi-publish ix,
+  /usr/bin/espeak-ng ix,
   dbus send bus=system peer=(name=org.freedesktop.Avahi),
   dbus receive bus=system,
   signal (send, receive) peer=onemind-gateway,

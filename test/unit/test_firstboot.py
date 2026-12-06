@@ -248,11 +248,46 @@ class Files(unittest.TestCase):
         finally:
             os.umask(old)
 
+    def test_the_box_voice_is_turned_on_when_espeak_ng_ships_and_never_over_the_owner(self):
+        # Alpha worklist: the x86 image ships espeak-ng, but no box ever set ONEMIND_LEGACY_SPEECH_ENGINE, so Legacy
+        # said "no voice" everywhere. Every hub boot adds it when the program is there; an owner's own line stays.
+        def env_after(start, espeak):
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                if espeak:
+                    fb.write(p.espeak, "#!/bin/sh\n", 0o755)
+                path = os.path.join(p.etc, "gateway.env")
+                if start is not None:
+                    fb.write(path, start, 0o600)
+                fb.ensure_voice(p)
+                fb.ensure_voice(p)                                   # idempotent
+                if not os.path.exists(path):
+                    return None
+                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+                with open(path, encoding="utf-8") as f:
+                    return f.read()
+        base = "ONEMIND_PORT=8080\n"
+        self.assertEqual(env_after(base, True), base + fb.VOICE_ENV)
+        self.assertEqual(env_after(base, True).count("ONEMIND_LEGACY_SPEECH_ENGINE="), 1)
+        self.assertEqual(env_after(base, False), base)                        # no espeak-ng: no line, honest "no voice"
+        self.assertIsNone(env_after(None, True))                              # no gateway.env yet: nothing invented
+        for own in ("ONEMIND_LEGACY_SPEECH_ENGINE=\n", "ONEMIND_LEGACY_SPEECH_ENGINE=/opt/voice/say\n"):
+            self.assertEqual(env_after(base + own, True), base + own)        # the owner's value (even "off") stays
+        self.assertIn("ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng\n", fb.VOICE_ENV)
+        # The mesh step's rewrite of gateway.env keeps it (first boot's gateway_env never writes the key).
+        kept = fb.keep_operator_env(base + fb.VOICE_ENV, "ONEMIND_PORT=8080\n")
+        self.assertIn("ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng", kept)
+
+    def test_the_gateway_profile_may_run_the_box_voice(self):
+        prof = open(os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "apparmor.d", "onemind-gateway")).read()
+        self.assertRegex(prof, r"(?m)^\s*/usr/bin/espeak-ng ix,")
+
     def test_every_hub_boot_repairs_both_folders_before_the_gateway_starts(self):
         src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
         hub = src[src.index("def start_units("):src.index("units = ROLE_UNITS")]
         self.assertIn("ensure_map_storage(p, ids)", hub)
         self.assertIn("ensure_flags_readable(p)", hub)
+        self.assertIn("ensure_voice(p)", hub)
 
     def test_hosts_block_like_install_sh(self):
         with tempfile.TemporaryDirectory() as d:
