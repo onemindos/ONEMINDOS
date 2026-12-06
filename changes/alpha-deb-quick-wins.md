@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1753
 branch: alpha/deb-quick-wins
 ---
 Debian native first, quick wins from the Debian-native audit (ranks 1 to 4 and 7). The image's system accounts (onemind 961, onemind-nats 962, onemind-headscale 963, onemind-radio 964, onemind-kiosk 965) now come from sysusers.d files applied by systemd-sysusers at build time, with the same ids so files on /data keep their owners, the build stopping on any other id, and the kiosk defined once. The wait for a good network clock is Debian's chrony-wait.service with a OneMind drop-in (Unix socket, at most 60 s, never fails) instead of a custom script and unit; the Ubuntu CI hedge uses systemd-time-wait-sync.service the same way, and first boot re-runs the wait before it makes the box CA. QR codes on the box screen and the setup page come from Debian's qrencode instead of a hand-written encoder (no QR and the address as text if it is missing). systemd-resolved now says LLMNR=no and MulticastDNS=no, so Avahi alone answers names. restic stays the upstream 0.19.1: the backup agent needs 0.19's exit code 3 for a missing source path, which Debian's 0.18.0 does not give; the reason is written in os/versions.lock.yaml.
