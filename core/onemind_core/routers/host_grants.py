@@ -36,6 +36,17 @@ class HostGrant(BaseModel):
     action_id: str
     revoked_at: datetime | None
     revoked_by: str | None
+    # After a revocation: when the app stopped running with the grant; None while its stopped app's old
+    # render still names it (start and restart wait for an update or a reinstall).
+    enforced_at: datetime | None = None
+
+
+class RevokedHostGrant(HostGrant):
+    """How the revocation reached the app: rendered again and re-applied without the grant, stopped because
+    it cannot run without it, not running, due (stopped or busy: start and restart wait for a new render) or
+    failed (the app could not be stopped; see the audit event hostgrant.enforce_failed)."""
+
+    enforcement: Literal["redeployed", "stopped", "not_running", "due", "failed"]
 
 
 class HostGrants(BaseModel):
@@ -71,6 +82,6 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return broker.request(p, body)
 
     @app.post("/v1/host-grants/{grant_id}/revoke", operation_id="plugins.host_grants.revoke", tags=["plugins"],
-              response_model=HostGrant, responses=error_responses(401, 403, 404))
+              response_model=RevokedHostGrant, responses=error_responses(401, 403, 404))
     def revoke(grant_id: str, p: Principal = Depends(gw.principal)):
         return broker.revoke(p, grant_id)

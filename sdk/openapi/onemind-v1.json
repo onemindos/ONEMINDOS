@@ -14275,6 +14275,18 @@
             ],
             "title": "Device Class"
           },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
           "granted_at": {
             "format": "date-time",
             "title": "Granted At",
@@ -26495,6 +26507,135 @@
           "expires_at"
         ],
         "title": "RevokeRequest",
+        "type": "object"
+      },
+      "RevokedHostGrant": {
+        "description": "How the revocation reached the app: rendered again and re-applied without the grant, stopped because\nit cannot run without it, not running, due (stopped or busy: start and restart wait for a new render) or\nfailed (the app could not be stopped; see the audit event hostgrant.enforce_failed).",
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "approved_by": {
+            "title": "Approved By",
+            "type": "string"
+          },
+          "device_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Class"
+          },
+          "enforced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enforced At"
+          },
+          "enforcement": {
+            "enum": [
+              "redeployed",
+              "stopped",
+              "not_running",
+              "due",
+              "failed"
+            ],
+            "title": "Enforcement",
+            "type": "string"
+          },
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "device",
+              "gpu",
+              "host-network",
+              "realtime"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked By"
+          }
+        },
+        "required": [
+          "id",
+          "app_id",
+          "kind",
+          "device_class",
+          "path",
+          "reason",
+          "active",
+          "granted_at",
+          "approved_by",
+          "action_id",
+          "revoked_at",
+          "revoked_by",
+          "enforcement"
+        ],
+        "title": "RevokedHostGrant",
         "type": "object"
       },
       "RiskCard": {
@@ -60607,7 +60748,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HostGrant"
+                  "$ref": "#/components/schemas/RevokedHostGrant"
                 }
               }
             },
