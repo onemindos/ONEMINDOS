@@ -3,6 +3,7 @@
 from typing import Any
 
 import yaml
+from jsonschema import Draft202012Validator
 
 from ..store import Database
 from .box_config import collect
@@ -36,11 +37,16 @@ def _project(value: Any, rules: dict) -> Any:
 
 
 def settings_document(db: Database) -> dict:
-    layer, _ = collect(db)
+    # Validate only what leaves the box. The recovery layer's own check (box_config.collect) also covers backup
+    # destination details that never reach settings.yaml, so one of those must not block this export (#1324 review).
+    layer, _ = collect(db, validate=False)
     rules = schema()["$defs"]["boxConfig"]
     if not _exportable(rules):
         raise BundleRefused(["box config is unavailable for cleartext export"])
-    return {"schema": SETTINGS_SCHEMA, **_project(layer, rules)}
+    doc = {"schema": SETTINGS_SCHEMA, **_project(layer, rules)}
+    if not Draft202012Validator(settings_rules()).is_valid(doc):
+        raise BundleRefused(["box settings did not pass the cleartext export checks"])
+    return doc
 
 
 def export_settings(db: Database) -> str:

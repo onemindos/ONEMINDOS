@@ -140,6 +140,10 @@
             "cool_off_hours": {"x-config-export": true, "type": "integer", "minimum": 0, "maximum": 720},
             "same_major_only": {"x-config-export": true, "type": "boolean"},
             "backoff_after_failures": {"x-config-export": true, "type": "integer", "minimum": 1, "maximum": 10},
+            "after_update_unhealthy": {"x-config-export": true, "enum": ["off", "notify", "rollback"],
+                                       "description": "What happens when an updated app stays unhealthy (app rollback)."},
+            "unhealthy_minutes": {"x-config-export": true, "type": "integer", "minimum": 3, "maximum": 240,
+                                  "description": "How long an updated app may stay unhealthy first."},
             "ai_schedule": {
               "x-config-export": true,
               "type": "object",
