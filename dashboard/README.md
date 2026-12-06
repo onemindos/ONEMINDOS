@@ -41,6 +41,9 @@ npm run dev:mock            # http://localhost:5173, sign in with owner-demo / a
 
 # Against a real gateway on :8080 (dev server proxies /v1 and /healthz to it):
 npm run dev
+# Against the lab box (pin its CA once; docs/learning/lab-live-loop.md):
+ONEMIND_DEV_HUB=https://<lab-box-address> npm run dev:hub-pin
+ONEMIND_DEV_HUB=https://<lab-box-address> npm run dev
 
 # What the gateway serves:
 npm run build               # → dashboard/dist

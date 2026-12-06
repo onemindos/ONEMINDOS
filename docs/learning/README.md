@@ -61,6 +61,8 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 | 19 | [Alpha, beta and the other release stages](founder/19-alpha-beta-and-release-stages.md) (founder question 2026-12-05; pre-alpha to LTS, what each promises and who uses it; version numbers; what moves OneMind from alpha to beta; stages versus channels) |
 | 20 | [Many images, one fix, and updates that never break a box](founder/20-many-images-one-fix-and-safe-updates.md) (founder question 2026-12-06; shared code vs board layers; a lab ring per board; what ships in the image vs the data disk vs content packs; which update protections exist today and which gaps remain) |
 
+Also from founder questions: [The lab live loop: dashboard dev server against the lab box, the gateway and daemon from a checkout without an image build, the phone app in dev mode](lab-live-loop.md) (2026-12-06).
+
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
 
 Also from founder questions: [umbrelOS screens and OneMind: what we have, what is built, what is missing](umbrelos-screen-gaps.md) (2026-11-20).
