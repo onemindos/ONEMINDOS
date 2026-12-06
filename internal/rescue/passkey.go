@@ -20,6 +20,8 @@ import (
 //	POST /v1/auth/rescue/options  makes a single-use challenge (120 s) for the owner's passkeys
 //	POST /v1/auth/rescue/verify   checks the browser's assertion and audits it
 //	POST /v1/auth/rescue/kit      checks the printed kit's owner key typed at the box (D-028: no passkey left)
+//	POST /v1/auth/rescue/password checks the owner's account password (D-046 password_bootstrap: only while that
+//	                              account has no passkey, authenticator or phone key; it then flips back to the passkey)
 //
 // The console forwards the owner's own credential, so the gateway applies its owner check too. A fresh
 // assertion is needed once, to start a session; it is never remembered between sessions.
@@ -109,6 +111,10 @@ func (g *GatewayReauth) Fresh(r *http.Request) (string, error) {
 	var body struct {
 		WebAuthn map[string]any `json:"webauthn"`
 		KitKey   string         `json:"kit_key"`
+		Password *struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		} `json:"password"`
 	}
 	if json.Unmarshal(in, &body) != nil {
 		return "", ErrNoFreshAuth
@@ -116,6 +122,14 @@ func (g *GatewayReauth) Fresh(r *http.Request) (string, error) {
 	var path string
 	var out []byte
 	switch {
+	case body.Password != nil:
+		// D-046: the account password, from the LAN (the console is LAN-only: the home network). The gateway refuses it
+		// once the account has a stronger factor, and counts failures with sign-in's lockout.
+		if len(body.WebAuthn) > 0 || body.KitKey != "" || body.Password.Username == "" || body.Password.Password == "" {
+			return "", ErrNoFreshAuth
+		}
+		path = "/v1/auth/rescue/password"
+		out, _ = json.Marshal(map[string]any{"username": body.Password.Username, "password": body.Password.Password})
 	case len(body.WebAuthn) > 0 && body.KitKey == "":
 		path = "/v1/auth/rescue/verify"
 		out, _ = json.Marshal(map[string]any{"credential": body.WebAuthn})

@@ -184,6 +184,13 @@ var termTmpl = template.Must(template.New("t").Parse(`<!doctype html><html lang=
 <h1>Rescue terminal</h1>
 <p>A root shell on this box. The session start and end are written to the audit chain (not what you type).
 It closes after a few idle minutes. <a href="./">Back</a></p>
+<p>The onemind CLI is installed in this shell. Sign it in once with:
+<code>onemind login --hub http://127.0.0.1:8080 --username &lt;your user name&gt;</code></p>
+<form id="pw" hidden><p>Your account has no passkey yet, so your password confirms it is you (until you add a passkey or
+an authenticator; then this asks for those).</p>
+<label>User name <input id="pwuser" autocomplete="username" spellcheck="false"></label>
+<label>Password <input id="pwpass" type="password" autocomplete="current-password"></label>
+<button>Open with my password</button></form>
 <form id="kit" hidden><label>Owner recovery key from the printed kit <input id="kitkey" type="password" autocomplete="off" spellcheck="false" style="width:30em"></label>
 <button>Open with the kit</button></form>
 <pre id="out" style="background:#111;color:#eee;padding:.5em;min-height:20em;overflow:auto" aria-live="off"></pre>
@@ -199,13 +206,19 @@ const atBox={{.AtBox}};
 const kitForm=document.getElementById('kit'),kitKey=document.getElementById('kitkey');
 const kitProof=()=>new Promise(res=>{kitForm.hidden=false;kitKey.focus();
  kitForm.onsubmit=e=>{e.preventDefault();const v=kitKey.value;kitKey.value='';kitForm.hidden=true;res({kit_key:v})}});
+const pwForm=document.getElementById('pw'),pwUser=document.getElementById('pwuser'),pwPass=document.getElementById('pwpass');
+const pwProof=()=>new Promise(res=>{pwForm.hidden=false;pwUser.focus();
+ pwForm.onsubmit=e=>{e.preventDefault();const p={username:pwUser.value,password:pwPass.value};pwPass.value='';pwForm.hidden=true;res({password:p})}});
 out.textContent='Touch your passkey to open the shell...';
 let proof;
 try{
  const o=await fetch('terminal/passkey/options',{method:'POST',headers:h});
  if(!o.ok){out.textContent='Could not start the passkey check: '+(await o.text());return}
- const opts=await o.json(),pk=opts.publicKey;
- if(!pk){
+ const opts=await o.json(),pk=opts.publicKey,methods=opts.methods||[];
+ if(!pk&&methods.includes('password')){
+  out.textContent='Type your user name and password to open the shell.';
+  proof=await pwProof();
+ }else if(!pk){
   if(!atBox){out.textContent='No passkey is registered. Open this page in a browser on the box itself and type the printed emergency kit key.';return}
   out.textContent='No passkey is registered. Type the owner recovery key from your printed emergency kit.';
   proof=await kitProof();

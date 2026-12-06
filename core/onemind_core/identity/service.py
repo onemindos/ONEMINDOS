@@ -2489,9 +2489,14 @@ class IdentityService:
         if not p.is_owner:
             raise self.deny(p, "start a rescue session")
         kit = self._kit_ready(request)
+        # D-046 password_bootstrap: an owner whose account has no stronger factor yet types the account password again
+        # (rescue_password). It ends for that account as soon as it enrols a passkey, an authenticator or a phone key.
+        password = self.password_bootstrap_household()
         if not self.passkeys_active():
-            if kit:  # D-028: no dead end. The printed kit, typed at the console, stands in for a passkey.
-                return {"methods": ["kit"], "kit": True}
+            # D-028: no dead end. The printed kit, typed at the console, stands in for a passkey.
+            methods = (["password"] if password else []) + (["kit"] if kit else [])
+            if methods:
+                return {"methods": methods, "kit": kit}
             raise ApiError(409, "conflict", "no owner passkey is registered on this box, and no emergency kit was issued",
                            reason="no_passkey")
         now = self.now()
@@ -2505,7 +2510,8 @@ class IdentityService:
         allow = list(self.repo.all(select(PasskeyRow.id).where(PasskeyRow.user_id.in_(allow_users))))
         row, raw = self._new_challenge("rescue", user_id=user_id)
         rp_id, _ = self.rp(request)
-        return {"challenge_id": row.id, "expires_at": iso(row.expires_at), "methods": ["passkey"] + (["kit"] if kit else []),
+        return {"challenge_id": row.id, "expires_at": iso(row.expires_at),
+                "methods": ["passkey"] + (["password"] if password else []) + (["kit"] if kit else []),
                 "kit": kit, "publicKey": pk.authentication_options(rp_id=rp_id, challenge=raw, allow=allow)}
 
     @staticmethod
@@ -2555,6 +2561,37 @@ class IdentityService:
                                                 "approval": "kit"}, p)
         return {"credential_id": f"kit:{got['fingerprint']}", "user_id": owners[0] if owners else None,
                 "verified_at": iso(self.now())}
+
+    def rescue_password(self, request: Request, p: Principal, username: str, password: str) -> dict:
+        """D-046 password_bootstrap for the rescue terminal: an owner account with no stronger factor proves a fresh
+        presence with its password, once per session start. Only through the rescue console on this box (it is
+        LAN-only, so this is the home network), with the sign-in failure count and lockout; audited either way. Once
+        the account enrols a passkey, an authenticator or a phone approval key this answers 409 and the passkey (or
+        the printed kit at the box) is needed again. It opens nothing itself."""
+        if not p.is_owner:
+            raise self.deny(p, "start a rescue session")
+        if not self._from_this_box(request):
+            err = self.deny(p, "use a password rescue sign-in away from the rescue console", reason="not_from_console")
+            raise ApiError(err.status, err.error, "the rescue password check is accepted from the rescue console only",
+                           reason="not_from_console")
+        ctx = ctx_of(request)
+        user = self.repo.one(select(UserRow).where(UserRow.username == (username or "").strip().lower()))
+        if user is None or user.disabled or user.role != "owner" or (
+                ctx is not None and ctx.user is not None and ctx.user.id != user.id):
+            now, src = self.now(), source_of(request)
+            self.limiter.check(src, now)
+            self.limiter.fail(src, now)
+            self.emit("auth", "step_up.failed", {"attempted": "rescue session", "approval": "password",
+                                                 "reason": "bad_credentials"}, p, severity="warning")
+            raise ApiError(401, "unauthenticated", "wrong user name or password", reason="bad_credentials")
+        if not self.password_bootstrap_for(user):
+            raise ApiError(409, "conflict", "this account has a passkey or an authenticator now: use your passkey, or "
+                           "the printed kit at the box", reason="password_step_up_refused")
+        self._check_approval_password(request, user, password, p, "rescue session")
+        self.emit("auth", "step_up.succeeded", {"attempted": "rescue session", "credential_id": f"password:{user.id}",
+                                                "approval": "password", "factor": "password",
+                                                "policy": "password_bootstrap", "decision": "D-046"}, p)
+        return {"credential_id": f"password:{user.id}", "user_id": user.id, "verified_at": iso(self.now())}
 
     def rescue_verify(self, request: Request, p: Principal, credential: dict) -> dict:
         """Single-use, two minutes: the assertion must answer a challenge made by rescue_options and

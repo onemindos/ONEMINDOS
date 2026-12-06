@@ -340,6 +340,11 @@ class RescueKitBody(BaseModel):
     kit_key: str = Field(min_length=8, max_length=256, json_schema_extra={"writeOnly": True})
 
 
+class RescuePasswordBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024, json_schema_extra={"writeOnly": True})
+
+
 class RescueVerifyBody(BaseModel):
     credential: dict[str, Any]
 
@@ -832,6 +837,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/rescue/kit", include_in_schema=False)
     def rescue_kit(body: RescueKitBody, request: Request, p: Principal = Depends(principal)):
         return JSONResponse(svc.rescue_kit(request, p, body.kit_key), headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/rescue/password", include_in_schema=False)
+    def rescue_password(body: RescuePasswordBody, request: Request, p: Principal = Depends(principal)):
+        return JSONResponse(svc.rescue_password(request, p, body.username, body.password),
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/rescue/verify", include_in_schema=False)
     def rescue_verify(body: RescueVerifyBody, request: Request, p: Principal = Depends(principal)):
