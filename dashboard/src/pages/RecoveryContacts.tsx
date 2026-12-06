@@ -10,14 +10,14 @@
 // household's view of claims: owners cancel (and may block), an adult can be the second person.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { OneMindError, type components } from '@onemind/sdk';
+import { OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { href } from '../shell/routes';
-import { useGateway } from '../lib/gateway';
+import { gatewayFetch, useGateway } from '../lib/gateway';
 
 type Contact = components['schemas']['ContactView'];
 type Added = components['schemas']['ContactAdded'];
@@ -62,8 +62,8 @@ function useSdk() {
 // D-028 holds new invites and invite pickup until the shared enrollment checks are available.
 export function RecoveryContacts({ legacyEnrollmentAvailable = false }: { legacyEnrollmentAvailable?: boolean } = {}) {
   const { role } = useShell();
-  if (role === 'owner') return <><RunningRecoveries /><LegacyClaims owner /><OwnerContacts /><LegacyContacts enrollmentAvailable={legacyEnrollmentAvailable} /></>;
-  return <><MyInvitations />{role === 'adult' && <LegacyClaims owner={false} />}</>;
+  if (role === 'owner') return <><RunningRecoveries /><LegacyClaims owner /><OwnerContacts /><LegacyContacts enrollmentAvailable={legacyEnrollmentAvailable} /><MyLegacyInvitations /></>;
+  return <><MyInvitations /><MyLegacyInvitations />{role === 'adult' && <LegacyClaims owner={false} />}</>;
 }
 
 function RunningRecoveries() {
@@ -194,6 +194,22 @@ function MyInvitations() {
   );
 }
 
+/** GET /v1/auth/legacy/invitations: invitations to be someone's legacy contact, waiting for this person. They are accepted in the phone app. */
+function MyLegacyInvitations() {
+  const sdk = useSdk();
+  const list = usePoll(() => checked(sdk.call<Invitation[]>({ method: 'GET', path: '/v1/auth/legacy/invitations' })), 0);
+  if (!list.data?.length) return null;
+  return (
+    <Card title="Legacy contact invitations">
+      <ul aria-label="Legacy contact invitations">
+        {list.data.map((i) => (
+          <li key={i.id}>{i.owner_display_name ?? 'An owner'} asked you to be their legacy contact. Accept in the OneMind phone app before {new Date(i.invite_expires_at).toLocaleDateString()}; your access then waits {i.cooling_off_days} days before it counts.</li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function LegacyContacts({ enrollmentAvailable }: { enrollmentAvailable: boolean }) {
   const sdk = useSdk();
   const list = usePoll(() => checked(sdk.call<Legacy[]>({ method: 'GET', path: '/v1/auth/legacy/contacts' })), 0);
@@ -259,6 +275,22 @@ function LegacyContacts({ enrollmentAvailable }: { enrollmentAvailable: boolean 
 
 function LegacyClaims({ owner }: { owner: boolean }) {
   const sdk = useSdk();
+  const { token } = useSignedIn();
+  // The certificate is evidence the claimant sent (GET …/claims/{id}/certificate); it opens as a file, never inline.
+  const certificate = async (c: Claim) => {
+    setError('');
+    try {
+      const res = await gatewayFetch(`${window.location.origin}/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/certificate`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) } });
+      if (!res.ok) throw new Error(res.status === 404 ? 'There is no certificate to show for this request.' : `The box said no (${res.status}).`);
+      const url = URL.createObjectURL(await res.blob());
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `certificate.${c.certificate_type === 'application/pdf' ? 'pdf' : c.certificate_type === 'image/png' ? 'png' : 'jpg'}`;
+        a.click();
+      } finally { URL.revokeObjectURL(url); }
+    } catch (e) { setError(why(e instanceof Error && !(e instanceof OneMindError) ? new ApiError(0, 'unknown', e.message) : e)); }
+  };
   const claims = usePoll(() => checked(sdk.call<Claim[]>({ method: 'GET', path: '/v1/auth/legacy/claims' })), 60_000);
   const [error, setError] = useState('');
   const open = claims.data?.filter((c) => c.state === 'waiting' || c.state === 'awaiting_second' || (owner && c.state === 'granted')) ?? [];
@@ -281,6 +313,7 @@ function LegacyClaims({ owner }: { owner: boolean }) {
             {c.needs_second && !c.second_confirmed ? ' · needs a second person' : ''}
             {c.second_confirmed && c.confirmed_by_display_name ? ` · confirmed by ${c.confirmed_by_display_name}` : ''}
             {c.claimant_accepted_signed_in === false ? ' · accepted on a signed-out phone: make sure the second person is someone else' : ''}
+            <Button size="sm" variant="ghost" aria-label={`Download the certificate of ${c.contact_display_name ?? 'a legacy contact'}'s request`} onClick={() => void certificate(c)}>Download certificate</Button>
             {owner && <Button size="sm" aria-label={`Cancel claim ${c.id}`} onClick={() => void act(`/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/cancel`, { block: false })}>Cancel</Button>}
             {owner && <Button size="sm" variant="ghost" aria-label={`Cancel and block ${c.id}`} onClick={() => void act(`/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/cancel`, { block: true })}>Cancel and block</Button>}
             {!owner && c.needs_second && !c.second_confirmed && <Button size="sm" variant="ghost" aria-label={`Confirm claim ${c.id}`} onClick={() => void act(`/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/confirm`)}>Confirm as second person</Button>}
