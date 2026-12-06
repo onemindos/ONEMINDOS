@@ -584,9 +584,17 @@ def f37(vm):
 
 # F41 (section 38, alpha live bug): the gateway's own kubectl runs under the gateway's profile, and the kernel refused
 # the gateway nothing this boot. The alpha lab box refused it 433 times, so no app could ever install.
+# Standard input is /dev/null and standard output a pipe: with --pipe the unit inherits the caller's descriptors, and
+# the harness shell's stdin is the serial console (/dev/ttyS0). The profile rightly does not allow that terminal, so
+# inheriting it would itself be logged as a onemind-gateway denial (file_inherit) and fail (b) for the check's sake.
 F41_RUN = ("systemd-run --wait --pipe --quiet --collect -p User=onemind -p Group=onemind -p AppArmorProfile=onemind-gateway "
            "-p EnvironmentFile=/data/onemind/etc/gateway.env -p Environment=HOME=/data/onemind/gateway "
-           "/bin/sh -c '[ -n \"$ONEMIND_KUBECTL\" ] || exit 64; exec \"$ONEMIND_KUBECTL\" get --raw /version'")
+           "/bin/sh -c '[ -n \"$ONEMIND_KUBECTL\" ] || exit 64; exec \"$ONEMIND_KUBECTL\" get --raw /version' </dev/null")
+# Each kind of denial once (pid, time and audit id differ between repeats), at most 12, so the detail names them.
+F41_DENIALS = ("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' | grep 'profile=\"onemind-gateway\"' "
+               "| sed -E 's/^.*apparmor=/apparmor=/; s/ (pid|fsuid|ouid|tid)=[0-9]+//g' | sort | uniq -c | sort -rn | head -12 "
+               "| sed 's/^ */GWDENY /'")
+F41_FIELDS = ("operation", "class", "info", "name", "requested_mask", "denied_mask", "capname", "comm", "peer")
 
 
 def f41_judge(out):
@@ -600,14 +608,25 @@ def f41_judge(out):
             "no_gateway_denials": g("GWDENIED") == "0"}
 
 
+def f41_denials(out):
+    """The denials F41 saw, one short entry per kind: "<count>x operation=... name=... requested_mask=..."."""
+    seen = []
+    for count, rest in re.findall(r"^GWDENY (\d+) (.*?)\s*$", out, re.M):
+        fields = dict(re.findall(r'(\w+)="?([^" ]*)"?', rest))
+        seen.append(f"{count}x " + " ".join(f"{k}={fields[k]}" for k in F41_FIELDS if fields.get(k)))
+    return seen
+
+
 def f41(vm):
     """The gateway's kubectl, run with the gateway's identity and profile, reaches k3s; no onemind-gateway denials."""
     cmd = [f"V=$({F41_RUN} 2>/dev/null); echo KRC=$?; echo \"VERSION=$(printf %s \"$V\" | tr -d '\\n')\"",
            "echo GWDENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
-           "| grep -c 'profile=\"onemind-gateway\"')"]
+           "| grep -c 'profile=\"onemind-gateway\"')", F41_DENIALS]
     _, out = vm.run("; ".join(cmd), 120)
     c = f41_judge(out)
-    record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+    seen = f41_denials(out)
+    record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + (" denied: " + "; ".join(seen) if seen else ""))
 
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")

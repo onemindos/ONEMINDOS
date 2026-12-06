@@ -278,6 +278,29 @@ class F41(unittest.TestCase):
         self.assertIn("-p Environment=HOME=%s " % re.search(r"^Environment=HOME=(\S+)", unit, re.M).group(1), run)
         self.assertIn('"$ONEMIND_KUBECTL" get --raw /version', run)
 
+    def test_the_check_hands_the_unit_no_terminal(self):
+        # Train alpha-4 (run 47637790291): F41 failed with kubectl_runs_confined=True no_gateway_denials=False. With
+        # --pipe the unit inherits the caller's descriptors; the harness types into a shell on the serial console, so
+        # stdin was /dev/ttyS0, which onemind-gateway does not allow: the check made its own file_inherit denial.
+        self.assertTrue(self.fb.F41_RUN.endswith(" </dev/null"), self.fb.F41_RUN)
+        self.assertIn("--pipe", self.fb.F41_RUN)
+        line = next(l for l in rd(ROOT, "test", "qemu", "firstboot.py").splitlines() if "V=$({F41_RUN}" in l)
+        self.assertIn("{F41_RUN} 2>/dev/null)", line)                  # stdout a pipe, stderr /dev/null
+        # /dev/null is what the profile lets every program inherit (abstractions/base); a terminal is not
+        self.assertFalse(any(to_regex(r["path"]).match("/dev/ttyS0") for r in file_rules("onemind-gateway") if not r["deny"]))
+
+    def test_the_detail_names_each_kind_of_denial(self):
+        out = F41_GOOD.replace("GWDENIED=0", "GWDENIED=3") + (
+            'GWDENY 2 apparmor="DENIED" operation="file_inherit" class="file" namespace="root" profile="onemind-gateway" '
+            'name="/dev/ttyS0" comm="sh" requested_mask="wr" denied_mask="wr"\n'
+            'GWDENY 1 apparmor="DENIED" operation="capable" class="cap" profile="onemind-gateway" comm="python3" '
+            'capability=2 capname="dac_read_search"\n')
+        self.assertEqual(self.fb.f41_denials(out), [
+            "2x operation=file_inherit class=file name=/dev/ttyS0 requested_mask=wr denied_mask=wr comm=sh",
+            "1x operation=capable class=cap capname=dac_read_search comm=python3"])
+        self.assertEqual(self.fb.f41_denials(F41_GOOD), [])
+        self.assertIn("F41_DENIALS]", rd(ROOT, "test", "qemu", "firstboot.py"))   # collected after the kubectl run
+
     def test_a_confined_kubectl_and_no_denials_passes(self):
         c = self.fb.f41_judge(F41_GOOD)
         self.assertTrue(all(c.values()), c)
