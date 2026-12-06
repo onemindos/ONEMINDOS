@@ -258,6 +258,8 @@ indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
 dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
+indirect dashboard oneradio.get OneRadio.tsx sends GET through getJson(sdk, '/v1/oneradio') (usePoll)
+indirect cli sync.reminders.push reminders.go sends a.gwDo(http.MethodPost, remindersPush, ...) with const remindersPush
 
 # ---- G10: the OneMind app is the mesh client ---------------------------------------------------
 group phone-attest-enrol issue=#1705 #1697: the attestation nonce goes into a key that the phone's own secure hardware makes and attests, so only the phone app can use it. A dashboard tab or a terminal has no Android Keystore to attest a key with. The phone app is the caller (#1705).
@@ -323,3 +325,14 @@ cli vault.request_import client-apps-own-routes
 
 group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
 dashboard auth.screen.unlock screen-unlock-at-box
+
+# ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
+group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
+dashboard sync.reminders.changes sync-reminders-devices
+dashboard sync.reminders.push sync-reminders-devices
+group asset-position-cli issue=#1299 A surveyed asset's position on a site (#1780): `onemind map position get|set` reads and places it and the Map draws the asset from the asset feed; a dashboard place-on-site control is still to build.
+dashboard geo.get_position asset-position-cli
+dashboard geo.set_position asset-position-cli
+group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
+dashboard tak.bridge.enroll tak-link-dashboard
+dashboard tak.markers.list tak-link-dashboard
