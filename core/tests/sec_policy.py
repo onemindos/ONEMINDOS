@@ -1703,6 +1703,15 @@ POLICY |= {
     ("GET", "/v1/sites"): Row(CHILD_CANNOT, w.p_static("/v1/sites"), "Site inventory, nodes:read"),
     ("POST", "/v1/sites"): Row({**OWNER_ONLY, "owner": 422}, w.p_missing("/v1/sites", json={}),
                                "Only an owner may create a site; probe has no anchors"),
+    ("GET", "/v1/map/twin"): Row(CHILD_CANNOT, w.p_static("/v1/map/twin"), "Map twin: where the owner placed the box and joined machines, nodes:read"),
+    ("PUT", "/v1/map/twin/places/{key}"): Row({**OWNER_ONLY, "owner": 422}, w.p_missing("/v1/map/twin/places/box", json={}),
+                                              "Only an owner places the box or a machine; the probe sends no position"),
+    ("DELETE", "/v1/map/twin/places/{key}"): Row({**OWNER_ONLY, "owner": 404}, w.p_missing("/v1/map/twin/places/box"),
+                                                 "Only an owner removes a placement; nothing is placed in the probe"),
+    ("GET", "/v1/me/map-scenes"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/me/map-scenes"),
+                                      "Map scenes: a person reads only their own; agents have none"),
+    ("PUT", "/v1/me/map-scenes"): Row(grid(200, 200, 200, 200, 403), w.p_missing("/v1/me/map-scenes", json={"scenes": []}),
+                                      "Map scenes: a person replaces only their own"),
 }
 
 # ---- the agent browser (#694: core/onemind_core/routers/agentbrowser.py) --------------------------------------

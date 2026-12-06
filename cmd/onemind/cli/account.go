@@ -306,6 +306,7 @@ func accountCommands(a *App) []*cobra.Command {
 	root.AddCommand(recover)
 	root.AddCommand(a.accountSecurityCommands(&secretsStdin)...)
 	root.AddCommand(accountSpacesCmd(a))
+	root.AddCommand(accountMapScenesCmd(a))
 	return []*cobra.Command{root}
 }
 
