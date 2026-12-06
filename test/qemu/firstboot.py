@@ -2682,7 +2682,9 @@ def read(path):
 def curl(method, path, as_screen):
     cmd = (AS_SCREEN if as_screen else []) + ["curl", "-s", "-D", "-", "-X", method, "-H", "Content-Type: application/json",
            *(["--data", "{}"] if method == "POST" else []), GW + path]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    # Bytes, not text=True: text mode turns every CRLF into LF, so the header/body split below never matched and
+    # every body read as empty (F58's first run: state, reason, challenge and code all unreadable).
+    out = subprocess.run(cmd, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     head, _, body = out.partition("\r\n\r\n")
     m = re.match(r"HTTP/\S+ (\d+)", head)
     return (int(m.group(1)) if m else 0), head.lower(), body

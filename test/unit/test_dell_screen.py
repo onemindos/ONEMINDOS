@@ -82,6 +82,28 @@ class F58(unittest.TestCase):
         self.assertIn('"setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"', probe)
         self.assertIsNone(re.search(r"\bsu\b|runuser|sudo", probe))
 
+    def test_the_probe_reads_the_body_after_crlf_headers(self):
+        # F58's first run (train/alpha-4 and alpha-6): text=True turned curl's CRLF headers into LF, the split on
+        # CRLF CRLF never matched, and every body read as empty (state, reason, challenge and code all None).
+        import types
+        src = self.fb.F58_PROBE
+        defs = src[src.index("def curl("):src.index("fido = read(")]
+        raw = (b"HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncache-control: no-store\r\n\r\n"
+               b'{"reason":"home_network_required"}')
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(kw)
+            out = raw if not kw.get("text") else raw.decode().replace("\r\n", "\n")   # what text mode does
+            return types.SimpleNamespace(stdout=out)
+        ns = {"re": re, "subprocess": types.SimpleNamespace(run=fake_run), "GW": "http://x", "AS_SCREEN": []}
+        exec(defs, ns)
+        st, head, body = ns["curl"]("POST", "/v1/auth/setup/options", False)
+        self.assertEqual(st, 403)
+        self.assertIn("cache-control: no-store", head)
+        self.assertEqual(body, '{"reason":"home_network_required"}')
+        self.assertFalse(calls[0].get("text"))
+
 
 if __name__ == "__main__":
     unittest.main()
