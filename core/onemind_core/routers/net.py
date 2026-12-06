@@ -46,7 +46,7 @@ from ..executors import ExecResult
 from ..backups.jobs import load_or_create_job_key, public_pem
 from ..backups.settings import BackupsSettings
 from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssued, K3sBootstrapTokens, TicketRequest
-from ..identity import ctx_of
+from ..identity import ctx_of, named_cookie
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 from ..lan import AvahiPublisher, desired_names
@@ -850,7 +850,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.delete("/v1/auth/app-session", operation_id="auth.app_session_clear", tags=["auth"], status_code=204)
     def app_session_clear(request: Request):
         """Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either."""
-        if app_sessions.revoke(request.cookies.get(SESSION_COOKIE, "")):
+        if app_sessions.revoke(named_cookie(request, SESSION_COOKIE)):
             gw.audit.append("auth.app_session.cleared", None, None, {"domain": _cookie_domain(request)})
         resp = Response(status_code=204)
         resp.delete_cookie(SESSION_COOKIE, path="/", domain=_cookie_domain(request), secure=True, httponly=True,

@@ -128,6 +128,12 @@ def ctx_of(request: Request) -> AuthContext | None:
     return getattr(request.state, "identity", None)
 
 
+def named_cookie(request: Request, name: str) -> str:
+    """The raw value of one named cookie, or "". H-16: identity is the only module that reads cookies; a caller
+    gets a value to revoke or check, never an authenticated principal from it (cookie auth needs CSRF defence)."""
+    return request.cookies.get(name, "")
+
+
 def source_of(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
