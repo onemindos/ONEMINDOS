@@ -122,7 +122,13 @@ export async function navTo(page: Page, screen: 'Home' | 'Nodes' | 'Market' | 'A
   if ((await launcher.count()) === 0) {
     // The Spaces desktop (default on a real hub, #1479) has no launcher: its dock pins the everyday places and
     // Fabric replaces the Nodes list. Every other screen is one search away, through the palette's "Go to" group.
-    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    // The decluttered top bar (#1778, founder 2026-12-06) keeps Search in the Control centre's "Go to" list.
+    const search = page.getByRole('button', { name: 'Search', exact: true });
+    if ((await search.count()) > 0) await search.first().click();
+    else {
+      await page.getByRole('banner').getByRole('button', { name: 'Control centre' }).click();
+      await page.getByRole('region', { name: 'Quick settings' }).getByRole('button', { name: 'Search', exact: true }).click();
+    }
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     await palette.getByRole('combobox').fill(screen);
     // Match on the options' text, not their accessible names. The palette wraps the matched part of a
