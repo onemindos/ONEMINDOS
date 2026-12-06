@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 1763
 branch: alpha/screens-backups
 ---
 Screens for backups, restore and recovery (screen-gap pass, #1232). Backups: every destination shows its own result, last backup that worked and next run, and an owner can remove it (filed for approval; backups already stored there are untouched) or ask for an independent copy of the whole box with the kit's recovery key. A backup run, a restore point (its folders, and an owner can download a file; both audited) and a restore each open a detail view in plain words. A fresh box can look for a whole-box copy and check it against the kit. Storage: a filed disk change shows its progress step by step. Tips can be marked done, dismissed or new again. Files > Send to explains what apps can hand to each other. Sign-in gains "Locked out? Recover your account": start a recovery with a contact or remotely (password and authenticator code), read the number to your contact or type their code, wait, then finish with a new password or passkey; the recovery key lives in the browser only until the recovery ends. The disk recovery key and the one-call emergency kit shortcut stay without a screen on purpose.
