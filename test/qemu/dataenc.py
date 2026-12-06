@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """OneMind QEMU battery, encrypted and btrfs data. Criteria: test/qemu/CRITERIA-DATAENC.md (E1-E4, E9) and
 test/qemu/CRITERIA-DATABTRFS.md (E5-E7) and test/qemu/CRITERIA-DATARESET.md (R1-R2) and test/qemu/CRITERIA-FIRSTBOOT.md
-section 42 (F45, the data disk grows with systemd-repart), all pre-registered; never edited to make a result pass. Reuses
+section 43 (F46, the data disk grows with systemd-repart), all pre-registered; never edited to make a result pass. Reuses
 run-tests.py's VM driver and adds a software TPM (swtpm). On signed-UKI-route fixtures (Lane S) it also runs ES1-ES3
 (CRITERIA-DATAENC.md section 6): the same encrypted /data with Secure Boot on, throwaway keys enrolled here.
 
@@ -260,13 +260,13 @@ def e57(a, logf, env):
         tpm3.stop()
     return ok
 
-# F45 (CRITERIA-FIRSTBOOT.md section 42): the disk is enlarged while the box is off; systemd-repart grows the data
+# F46 (CRITERIA-FIRSTBOOT.md section 43): the disk is enlarged while the box is off; systemd-repart grows the data
 # partition before it is opened, systemd-growfs the filesystem, and nothing else on the disk changes.
-F45_DISK = 48 << 30
+F46_DISK = 48 << 30
 HEX64 = re.compile(r"[0-9a-f]{64}")
-F45_WRITE = ("head -c 32 /dev/urandom > /data/onemind/g-marker && head -c 32 /dev/urandom > /data/storage/g-marker2 && "
+F46_WRITE = ("head -c 32 /dev/urandom > /data/onemind/g-marker && head -c 32 /dev/urandom > /data/storage/g-marker2 && "
              "head -c 1073741824 /dev/urandom > /data/storage/g-big && sync && echo WROTE=yes")
-F45_READ = ("echo GM1=$(sha256sum /data/onemind/g-marker 2>&1 | cut -c1-64); "
+F46_READ = ("echo GM1=$(sha256sum /data/onemind/g-marker 2>&1 | cut -c1-64); "
             "echo GM2=$(sha256sum /data/storage/g-marker2 2>&1 | cut -c1-64); "
             "echo GBIG=$(sha256sum /data/storage/g-big 2>&1 | cut -c1-64); "
             "echo SYSA=$(sha256sum /dev/disk/by-partlabel/onemind-system-a 2>&1 | cut -c1-64); "
@@ -277,7 +277,7 @@ F45_READ = ("echo GM1=$(sha256sum /data/onemind/g-marker 2>&1 | cut -c1-64); "
             "echo REPART=$(journalctl -b --no-pager -u onemind-data-repart.service | grep -c 'grew /dev/'); "
             "echo EXTEND=$(journalctl -b --no-pager -u onemind-data-extend.service | grep -c 'growing /dev/'); "
             "echo FAILED=$(systemctl --failed --no-legend | wc -l)")
-F45_SAME = ("start", "size", "type", "uuid", "name", "attrs")
+F46_SAME = ("start", "size", "type", "uuid", "name", "attrs")
 
 
 def decode_table(b64):
@@ -288,7 +288,7 @@ def decode_table(b64):
 
 
 def table_diff(t1, t2):
-    """F45 (d): every difference between the two tables other than onemind-data getting larger; [] when clean.
+    """F46 (d): every difference between the two tables other than onemind-data getting larger; [] when clean.
     Written here on its own (not imported from data_repart.py) so the check does not share the code it judges."""
     if not t1 or not t2:
         return ["a table could not be read"]
@@ -297,7 +297,7 @@ def table_diff(t1, t2):
     if len(p1) != len(p2):
         return out + [f"{len(p1)} partitions -> {len(p2)}"]
     for a, b in zip(p1, p2):
-        for k in F45_SAME:
+        for k in F46_SAME:
             if k == "size" and a.get("name") == "onemind-data":
                 if not int(b.get("size", 0)) > int(a.get("size", 0)):
                     out.append(f"onemind-data size {a.get('size')} -> {b.get('size')} (not larger)")
@@ -307,7 +307,7 @@ def table_diff(t1, t2):
 
 
 def f45_leg(a, logf, tag, tpm):
-    """One leg of F45: F45a (tpm=None, plain btrfs) or F45b (a software TPM, LUKS2 + btrfs). Returns (ok, detail)."""
+    """One leg of F46: F46a (tpm=None, plain btrfs) or F46b (a software TPM, LUKS2 + btrfs). Returns (ok, detail)."""
     vm, w = None, None
     plain = tpm is None
     try:
@@ -318,17 +318,17 @@ def f45_leg(a, logf, tag, tpm):
         vm.expect(r"ONEMIND-DATA-CRYPT: data partition ready \(btrfs, unencrypted\)" if plain else KEY_MADE, 900)
         vm.pos = 0
         g1 = vm.wait_gate(); vm.shell_ready()
-        wrote = guest_vals(vm, F45_WRITE, 900).get("WROTE") == "yes"
-        v1 = guest_vals(vm, F45_READ, 900)
+        wrote = guest_vals(vm, F46_WRITE, 900).get("WROTE") == "yes"
+        v1 = guest_vals(vm, F46_READ, 900)
         power_off(vm)
         with open(os.path.join(w, "disk.img"), "r+b") as f:
-            f.truncate(F45_DISK)
+            f.truncate(F46_DISK)
         boot(vm, tpm, f"{tag.upper()} boot on the disk enlarged to 48 GiB")
         seg = vm.here(); vm.pos = seg
         if not plain:
             vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \((\w[\w-]*)\)", 900)
         g2 = vm.wait_gate(); s2 = vm.since(seg); vm.shell_ready()
-        v2 = guest_vals(vm, F45_READ, 900)
+        v2 = guest_vals(vm, F46_READ, 900)
         n = sizes(vm)
         t1, t2 = decode_table(v1.get("TABLE")), decode_table(v2.get("TABLE"))
         diff = table_diff(t1, t2)
@@ -362,14 +362,14 @@ def f45_leg(a, logf, tag, tpm):
 
 
 def f45(a, logf):
-    """F45 (CRITERIA-FIRSTBOOT.md section 42): both legs must pass. Returns False when a leg failed or could not finish."""
+    """F46 (CRITERIA-FIRSTBOOT.md section 43): both legs must pass. Returns False when a leg failed or could not finish."""
     ok_a, d_a = f45_leg(a, logf, "f45a", None)
     tpm6 = Tpm(a.work, "tpm6")
     try:
         ok_b, d_b = f45_leg(a, logf, "f45b", tpm6)
     finally:
         tpm6.stop()
-    record("F45", ok_a and ok_b, f"F45a(no TPM): {'PASS' if ok_a else 'FAIL'} {d_a} | F45b(TPM): {'PASS' if ok_b else 'FAIL'} {d_b}")
+    record("F46", ok_a and ok_b, f"F46a(no TPM): {'PASS' if ok_a else 'FAIL'} {d_a} | F46b(TPM): {'PASS' if ok_b else 'FAIL'} {d_b}")
     return ok_a and ok_b
 
 
@@ -584,14 +584,14 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--results")
     ap.add_argument("--only", choices=["reset", "grow"],
-                    help="run only the factory-reset tests R1 and R2, or only F45 (the disk grows), as a quick re-run")
+                    help="run only the factory-reset tests R1 and R2, or only F46 (the disk grows), as a quick re-run")
     a = ap.parse_args()
     if a.only in ("reset", "grow"):
         logf = open(a.log, "w")
         ok = reset_tests(a, logf) if a.only == "reset" else f45(a, logf)
         logf.close()
         if a.results:
-            crit = "test/qemu/CRITERIA-DATARESET.md" if a.only == "reset" else "test/qemu/CRITERIA-FIRSTBOOT.md section 42 (F45)"
+            crit = "test/qemu/CRITERIA-DATARESET.md" if a.only == "reset" else "test/qemu/CRITERIA-FIRSTBOOT.md section 43 (F46)"
             json.dump({"criteria": crit, "results": RESULTS}, open(a.results, "w"), indent=2)
         return 0 if ok and RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
     make_work(a.fixtures, a.work)
@@ -812,7 +812,7 @@ def main():
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md (E1-E4, E9, ES1-ES3), CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md, CRITERIA-FIRSTBOOT.md section 42 (F45)",
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md (E1-E4, E9, ES1-ES3), CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md, CRITERIA-FIRSTBOOT.md section 43 (F46)",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     return 0 if rc == 0 and RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
 

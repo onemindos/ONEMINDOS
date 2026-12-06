@@ -2,7 +2,7 @@
 """Debian native audit item 6 (2026-12-06): the data partition grows with systemd-repart, and nothing else on the disk
 can change. Proves (1) the repart.d definition can only ever match the data partition, on every board layout; (2) the
 guard refuses every unexpected table or plan before repart writes anything; (3) the wiring runs it before the data
-partition is opened or mounted. The QEMU proof is F45 (test/qemu/CRITERIA-FIRSTBOOT.md section 42)."""
+partition is opened or mounted. The QEMU proof is F46 (test/qemu/CRITERIA-FIRSTBOOT.md section 43)."""
 import configparser, copy, importlib.util, json, os, subprocess, sys, tempfile, unittest
 from unittest import mock
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Grow the onemind-data partition to the end of its disk with Debian's systemd-repart, early in boot, before the
 partition is unlocked or mounted (founder rule 2026-12-06 "Debian native first"; docs/quality/DEBIAN-NATIVE-AUDIT-
-2026-12-06.md item 6; IMG-02 #149). Criteria: test/qemu/CRITERIA-FIRSTBOOT.md section 42 (F45).
+2026-12-06.md item 6; IMG-02 #149). Criteria: test/qemu/CRITERIA-FIRSTBOOT.md section 43 (F46).
 
 Who does what (all Debian, systemd 257):
   - systemd-repart grows the partition table entry, from the one definition in /usr/lib/onemind/repart.d/, which names
