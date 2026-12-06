@@ -373,6 +373,15 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/ssh/keys": CREDENTIAL,
     "DELETE /v1/ssh/keys/{key_id}": CREDENTIAL,
     "PUT /v1/ssh": CREDENTIAL,
+    # D-032: the TAK Server link. Its client certificate and the switch that sends positions off the box are the
+    # owner's alone (tak.* types have an empty requesters set); the status is the owner's console. Agents read the
+    # markers it brings in as `tak` assets through the data commons doors (/v1/events), like any map data.
+    "GET /v1/tak/bridge": CONSOLE,
+    "PUT /v1/tak/bridge": CREDENTIAL,
+    "DELETE /v1/tak/bridge": CREDENTIAL,
+    "POST /v1/tak/bridge/certificate": CREDENTIAL,
+    "POST /v1/tak/bridge/enroll": CREDENTIAL,
+    "GET /v1/tak/markers": CONSOLE,
     # The dashboard Terminal (#35): a root-equivalent shell for the signed-in owner after a fresh step-up; never an agent.
     "GET /v1/terminal": CONSOLE,
     "POST /v1/terminal/sessions": CREDENTIAL,

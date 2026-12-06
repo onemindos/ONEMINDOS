@@ -1281,6 +1281,28 @@ POLICY |= {
                             f"{_SSH}: only an owner asks to switch SSH on or off (409: no host service here); never an agent"),
 }
 
+# ---- The TAK Server link (D-032: core/onemind_core/routers/tak.py) ---------------------------------------------------
+# Owner only, except the marker list (map data, the box position's scope). This world has no client certificate, so the
+# owner's connect request answers 409 (nothing filed); the probed certificate and enrollment bodies are incomplete (422).
+_TAK = "core/onemind_core/routers/tak.py"
+POLICY |= {
+    ("GET", "/v1/tak/bridge"): Row(ONLY_OWNER, w.p_static("/v1/tak/bridge"), f"{_TAK}: the TAK link's state, settings and certificate; owner only"),
+    ("PUT", "/v1/tak/bridge"): Row(grid(409, 403, 403, 403, 403),
+                                   lambda _w: w.Req("/v1/tak/bridge", json={"host": "tak.example.org", "server_ca_pem": "x"}),
+                                   f"{_TAK}: only an owner asks to send positions to a TAK Server (409: no client certificate); never an agent"),
+    ("DELETE", "/v1/tak/bridge"): Row(ONLY_OWNER, w.p_static("/v1/tak/bridge"),
+                                      f"{_TAK}: only an owner switches the TAK link off; it takes sharing away, so no approval"),
+    ("POST", "/v1/tak/bridge/certificate"): Row(grid(422, 403, 403, 403, 403),
+                                                lambda _w: w.Req("/v1/tak/bridge/certificate", json={"source": "p12"}),
+                                                f"{_TAK}: only an owner sets the link's client certificate (422: no .p12 given)"),
+    ("POST", "/v1/tak/bridge/enroll"): Row(grid(422, 403, 403, 403, 403),
+                                           lambda _w: w.Req("/v1/tak/bridge/enroll", json={
+                                               "host": "tak.example.org", "username": "u", "password": "p", "server_ca_pem": "x"}),
+                                           f"{_TAK}: only an owner asks a TAK Server to sign a certificate (422: not a CA)"),
+    ("GET", "/v1/tak/markers"): Row(CHILD_CANNOT, w.p_static("/v1/tak/markers"),
+                                    f"{_TAK}: TAK markers on the map; the box position's scope, so no child or teen"),
+}
+
 # ---- The dashboard Terminal (worklist #35: core/onemind_core/routers/terminal.py) ----------------------------------
 # Owner only. This world has no box terminal socket, so the owner's ticket request answers 409 terminal_unavailable
 # before any step-up; test_terminal.py covers the session and step-up paths. The WebSocket is a middleware (its ticket is

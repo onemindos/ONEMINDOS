@@ -77,7 +77,7 @@ func addBuiltinAppCommands(root *cobra.Command, a *App) {
 			continue
 		}
 		if id == "tak" {
-			group.AddCommand(takStatus(a))
+			group.AddCommand(takStatus(a), takBridge(a), takMarkers(a))
 			continue
 		}
 		group.AddCommand(builtinRecordsCommand(a, id))
