@@ -85,7 +85,7 @@ profile onemind-gateway flags=(attach_disconnected) {
   /run/onemind/ r,
   /run/onemind/*.json r,
   /run/onemind/data-recovery-key rw,
-  /run/onemind/{host,storage}.sock rw,
+  /run/onemind/{host,storage,media,terminal}.sock rw,
   /run/onemind-dav/radicale.sock rw,
   /run/cups/cups.sock rw,
   /run/clamav/clamd.ctl rw,

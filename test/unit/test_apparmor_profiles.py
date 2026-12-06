@@ -233,6 +233,21 @@ class GatewayKubectl(unittest.TestCase):
         rules = [r for r in file_rules("onemind-gateway") if not r["deny"] and to_regex(r["path"]).match("/dev/null")]
         self.assertTrue(any(set("rw") <= set(r["perms"]) for r in rules), rules)
 
+    def test_the_gateway_may_connect_to_every_socket_its_unit_wants(self):
+        # Train alpha-4: #1756 added onemind-terminal.socket to the gateway's unit but not to its profile, so the
+        # Terminal's connect() would have been refused (and logged, failing F41 (b)); media.sock had the same gap.
+        unit = rd(UNITS, "onemind-gateway.service")
+        sockets = sorted(set(re.findall(r"\b(onemind-[a-z-]+\.socket)\b", unit)))
+        self.assertIn("onemind-terminal.socket", sockets)
+        writes = [to_regex(r["path"]) for r in file_rules("onemind-gateway") if not r["deny"] and "w" in r["perms"]]
+        for sock in sockets:
+            paths = [p for d in glob.glob(os.path.join(ROOT, "os", "rootfs", "layers", "*", "usr", "lib", "systemd",
+                                                         "system", sock))
+                     for p in re.findall(r"(?m)^ListenStream=(/\S+)$", rd(d))]
+            self.assertTrue(paths, sock)
+            for path in paths:
+                self.assertTrue(any(w.match(path) for w in writes), f"{sock}: {path}")
+
     def test_only_k3s_itself_runs_from_the_root_data_folder(self):
         # containerd, runc and the CNI plugins sit next to it; the gateway never runs them.
         for other in ("containerd", "runc", "cni", "containerd-shim-runc-v2"):
