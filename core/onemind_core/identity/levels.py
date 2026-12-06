@@ -156,11 +156,11 @@ FRESH_OPS = frozenset({"auth.passkeys.delete", "me.devices.remove", CREDENTIALS_
 PASSWORD_APPROVAL_ROWS = frozenset({"data.access", "tier.T0", "tier.T1", "tier.T2", "tier.T4"})
 # Types the password alone never approves even though their tier is L1: a factory reset, and everything that widens
 # who or what can reach the box or its data (the hard floor's "grants access" list, permissions/floor.py, plus SSH
-# keys and access, mesh devices and reach, exposing an app, opening a port, changing the network). These keep
+# keys and access, mesh devices, reach and settings, exposing an app, opening a port, changing the network). These keep
 # needing a passkey or a password with an authenticator code (L1 as D-034 defines it), or more.
 PASSWORD_NEVER_TYPES = frozenset({
-    "system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.reach.set", "exposure.public",
-    "exposure.mesh", "firewall.allow", "network.configure",
+    "system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.reach.set", "mesh.settings.set",
+    "exposure.public", "exposure.mesh", "firewall.allow", "network.configure",
 }) | GRANTS_ACCESS
 
 TYPE_KEY_PREFIX = "type:"

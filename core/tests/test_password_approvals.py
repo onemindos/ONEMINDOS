@@ -160,6 +160,6 @@ def test_access_widening_types_are_never_password_approvable():
     from onemind_core.identity import levels as lv
     from onemind_core.permissions.floor import GRANTS_ACCESS
 
-    assert {"system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "exposure.public",
-            "firewall.allow", "network.configure"} | GRANTS_ACCESS <= lv.PASSWORD_NEVER_TYPES
+    assert {"system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.settings.set",
+            "exposure.public", "firewall.allow", "network.configure"} | GRANTS_ACCESS <= lv.PASSWORD_NEVER_TYPES
     assert "app.install" not in lv.PASSWORD_NEVER_TYPES and "system.set_timezone" not in lv.PASSWORD_NEVER_TYPES
