@@ -32,6 +32,7 @@ function gateway(put: (c: Call) => Response) {
     if (path === '/v1/auth/step-up') return Response.json({ step_up: 'grant-1', expires_at: '2099-01-01T00:02:00Z', level: 'L2' });
     if (call.method === 'PUT') return put(call);
     if (path === '/v1/permission-modes') return Response.json(modes);
+    if (path.startsWith('/v1/permission-modes/')) { const key = decodeURIComponent(path.slice('/v1/permission-modes/'.length)); return Response.json(modes.find((m) => m.principal === key) ?? mode(key, 'ask', false)); }
     if (path === '/v1/agents') return Response.json([{ id: 'notes-helper', budget_per_day: 50, used_24h: 0, pending_approvals: 0, cancelled: false }]);
     if (path === '/v1/users') return Response.json([{ id: 'u-owner', display_name: 'Sam', role: 'owner' }, { id: 'u-kid', display_name: 'Robin', role: 'child' }]);
     return Response.json({ error: 'not_found', message: 'no' }, { status: 404 });
@@ -160,4 +161,12 @@ it('offers the owner every mode, the household default included', async () => {
   const select = await screen.findByLabelText('Mode for Household default');
   expect(within(select).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['locked', 'ask', 'remember', 'auto', 'headless']);
   expect(within(screen.getByLabelText('Mode for notes-helper')).getAllByRole('option')).toHaveLength(5);
+});
+
+it('reads the requester\'s mode fresh when a change dialog opens, before it is confirmed', async () => {
+  gateway(() => Response.json({}));
+  page();
+  await userEvent.setup().selectOptions(await screen.findByLabelText('Mode for Robin'), 'locked');
+  expect(await screen.findByText(/Right now: Always ask \(follows the household default\)/)).toBeVisible();
+  expect(calls.some((c) => c.method === 'GET' && c.path === '/v1/permission-modes/person%3Au-kid')).toBe(true);
 });

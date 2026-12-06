@@ -44,13 +44,9 @@ cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
-group m2-radio-confirm issue=#1232 M2: confirming what a found radio is (human-only) has no screen or command; the list has no screen.
-dashboard radios.list m2-radio-confirm
 group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
 cli approvals.policies.create m5-step-up-owner-screens
 cli apps.access.set m5-step-up-owner-screens
-group perm-settings-screens issue=#1271 Settings > Permissions > Modes reads every mode in one call (permissions.modes.list); reading a single principal's mode has no screen of its own (it is `onemind permissions mode get`).
-dashboard permissions.modes.get perm-settings-screens
 group m7-approver-keys issue=#1213 M7: proven approver keys: the Sign-in keys screen is in PR #1186 and the `keys` command in PR #1184, not merged.
 dashboard auth.approver_keys.list m7-approver-keys
 dashboard auth.approver_keys.register m7-approver-keys
@@ -171,30 +167,16 @@ dashboard alerts.get found-owner-screens
 dashboard apps.credentials found-owner-screens
 dashboard apps.owner_override.get found-owner-screens
 dashboard auth.app_session_clear found-owner-screens
-dashboard automation.pause found-owner-screens
-dashboard automation.resume found-owner-screens
-dashboard automation.rules.delete found-owner-screens
 dashboard bridges.get found-owner-screens
 dashboard bridges.resume found-owner-screens
 dashboard customapps.get found-owner-screens
 dashboard fabric.ticket_revoke found-owner-screens
-dashboard family.apps.get found-owner-screens
-dashboard family.apps.set found-owner-screens
-dashboard machines.devices found-owner-screens
-dashboard machines.disable found-owner-screens
-dashboard machines.enable found-owner-screens
-dashboard machines.get found-owner-screens
-dashboard mesh.settings_update found-owner-screens
-dashboard nodes.metrics found-owner-screens
-dashboard physical.lockout.set found-owner-screens
 dashboard plugins.get found-owner-screens
 dashboard plugins.settings.get found-owner-screens
 dashboard plugins.settings.request found-owner-screens
 dashboard plugins.tools found-owner-screens
 dashboard push.registrations.delete found-owner-screens
 dashboard sources.get found-owner-screens
-dashboard system.services.logs found-owner-screens
-dashboard system.services.restart found-owner-screens
 group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
 cli agents.budget.set found-owner-commands
 cli agents.cancel found-owner-commands
@@ -443,8 +425,6 @@ dashboard mesh.device_keys.create g10-mesh-device-self
 cli mesh.device_keys.create g10-mesh-device-self
 
 # ---- features train: routes from lane PRs built before this check reached their base -----------------------
-group fabric-policy-screen issue=#1210 D-029 N7: the machines' signed stop and revoke snapshot is read-only and shown by `onemind fabric policy`; the switches it reflects (motion lockout, agent kill switch, Stop) have their dashboard screens. A "machines told" line on the Stop screen is the follow-up.
-dashboard fabric.policy fabric-policy-screen
 group glance-small-surfaces issue=#1562 GET /v1/glance is the few-number summary for a watch or a car screen; the dashboard shows the same data in full on Overview. The watch and car clients are its callers and are not built yet.
 dashboard glance.get glance-small-surfaces
 group integrations-door-screens issue=#1489 Lane J1 ships the integration door (contract, SDK, conformance suite). The dashboard view of integrations and their devices is J3 (#1496), which is not in this train yet: its device model overlaps J1's and needs one owner first.
