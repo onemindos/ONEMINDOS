@@ -83,7 +83,7 @@ export function TipsGuide({ client }: { client: OneMind }) {
       ? <p role="status">Your account cannot view the getting started guide.</p>
       : <Load res={res} what="Loading the guide">{data => data.pack
         ? <><Checklist tips={data.tips} ids={data.checklist} /><TipSetupStatus client={client} /></>
-        : <p>{NO_PACK}</p>}</Load>}
+        : <p>{data.reason ?? NO_PACK}</p>}</Load>}
     <Link to={tipsPath}>Browse all Tips</Link>
   </Card>;
 }
@@ -123,7 +123,7 @@ function TipsIndex({ client }: { client: OneMind }) {
   return <div className="dash-stack">
     <PageHeader title="Tips" actions={<CopyLink />} />
     <Load res={res} what="Loading Tips">{data => {
-      if (!data.pack) return <p>{NO_PACK}</p>;
+      if (!data.pack) return <p>{data.reason ?? NO_PACK}</p>;
       const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const tips = data.tips.filter(tip => {
         if (collection && tip.collection !== collection) return false;

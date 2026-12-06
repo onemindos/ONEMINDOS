@@ -173,6 +173,20 @@ class Moments(SqlRepository):
         """Called by an app's code that offers moments, so the rail can say it is available."""
         self.producers.add(app_id)
 
+    def offer_proposal(self, action: dict) -> None:
+        """The Agents moment: an agent's request waits for a person. The card is about that action, lives until
+        the action's own expiry (at most seven days) and goes away when the action is decided."""
+        now = self.gw.clock()
+        expires = min(datetime.fromisoformat(action["expires_at"].replace("Z", "+00:00")), now + MAX_LIFETIME)
+        if expires <= now:
+            return
+        who = (action.get("requested_by") or {}).get("id", "An agent")
+        self.offer("agents", MomentOffer(
+            kind="proposal", class_="attention", ref=MomentRef(kind="action", id=action["id"]),
+            title="Proposal waiting", line=f"{who} asks to {action['type']}"[:240], expires_at=expires,
+            action=MomentAction(label="Review", href=f"/approvals/{action['id']}"),
+            audience=MomentAudience(roles=["owner", "adult"])), push=False)  # Needs you already notifies
+
     def availability(self) -> tuple[bool, str | None]:
         if self.producers:
             return True, None
@@ -204,13 +218,14 @@ class Moments(SqlRepository):
             return bool(rows) and not rows[-1].deleted
         if ref.kind == "action":
             try:
-                self.gw.actions.get(ref.id)
+                found = self.gw.actions.get(ref.id)
             except ApiError:
                 return False
-            return True
+            # A card about a request is only for as long as the request still waits for a person.
+            return found.get("state") in ("requested", "awaiting_approval")
         return self.gw.registry.get(ref.id) is not None
 
-    def offer(self, app_id: str, offer: MomentOffer) -> Moment:
+    def offer(self, app_id: str, offer: MomentOffer, *, push: bool = True) -> Moment:
         """A built-in app offers (or refreshes) one moment. ValueError says why it was refused."""
         entry, decl = self.declared(app_id, offer.kind)
         if entry is None or decl is None:
@@ -241,7 +256,7 @@ class Moments(SqlRepository):
                     row.created_at = now
             s.flush()
             view = self._view(entry, row, "Offered by " + entry.name)
-        if fresh and offer.class_ == "attention":
+        if push and fresh and offer.class_ == "attention":
             self._push(entry, view, audience)
         return view
 
