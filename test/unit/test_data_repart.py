@@ -279,19 +279,60 @@ class RootDisk(unittest.TestCase):
             self.assertIsNone(dr.root_disk(tmp, os.makedev(0, 33)))           # overlay or tmpfs root
 
 
+class Mounted(unittest.TestCase):
+    def info(self, tmp, line):
+        p = os.path.join(tmp, "mountinfo")
+        with open(p, "w") as f:
+            f.write("22 1 8:4 / / ro,relatime shared:1 - ext4 /dev/sda4 ro\n" + line)
+        return p
+
+    def test_a_btrfs_mount_is_seen_by_its_source(self):
+        """btrfs shows an anonymous device number (0:NN) in mountinfo; the source still names the partition."""
+        with tempfile.TemporaryDirectory() as tmp:
+            node = os.path.join(tmp, "sda7")
+            open(node, "w").close()
+            st = mock.Mock(st_rdev=os.makedev(8, 7))
+            line = f"60 22 0:52 /@ /data rw,noatime shared:30 - btrfs {node} rw,space_cache=v2,subvolid=256\n"
+            with mock.patch.object(dr.os, "stat", lambda p: st), \
+                    mock.patch.object(dr.os.path, "realpath", lambda p: p.replace("/dev/", tmp + "/")):
+                self.assertTrue(dr.mounted(node, self.info(tmp, line.replace(node, "/dev/sda7"))))
+                self.assertFalse(dr.mounted(node, self.info(tmp, line.replace(node, "/dev/sdb1"))))
+
+    def test_a_mount_by_device_number_is_seen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            st = mock.Mock(st_rdev=os.makedev(8, 7))
+            with mock.patch.object(dr.os, "stat", lambda p: st):
+                self.assertTrue(dr.mounted("/dev/sda7", self.info(tmp, "61 22 8:7 / /data rw - ext4 /dev/sda7 rw\n")))
+
+
 class Main(unittest.TestCase):
     """main() with every command faked: what it runs, in which order, and that it stops before writing when it must."""
 
-    def scenario(self, before=None, plan=None, after=None, busy=False):
+    def scenario(self, before=None, plan=None, after=None, busy=False, disk_gib=None, moved=None):
+        """`disk_gib`: the real disk size (blockdev); by default the size `before`'s GPT already covers. `moved`: the
+        table after `sfdisk --relocate` (default: `before` with its last usable LBA at the real end)."""
         before = before or table()
         after = after or table(disk_gib=48)
         if after is not before:
             after["partitiontable"]["partitions"][-1]["start"] = before["partitiontable"]["partitions"][-1]["start"]
+        disk_bytes = disk_gib * GIB * 512 if disk_gib else (before["partitiontable"]["lastlba"] + 34) * 512
+        if moved is None:
+            moved = copy.deepcopy(before)
+            moved["partitiontable"]["lastlba"] = disk_bytes // 512 - 34
         plan = plan_rows(before) if plan is None else plan
         calls, lines, tables = [], [], [before, after]
+        self.relocated = False
 
         def run(cmd):
             calls.append(" ".join(cmd[:2]))
+            if cmd[0] == "blockdev":
+                self.assertEqual(cmd, ["blockdev", "--getsize64", "/dev/vda"])
+                return f"{disk_bytes}\n"
+            if cmd[0] == "sfdisk" and "--relocate" in cmd:
+                self.assertEqual(cmd, ["sfdisk", "--no-reread", "--no-tell-kernel", "--relocate", "gpt-bak-std", "/dev/vda"])
+                tables.insert(0, moved)
+                self.relocated = True
+                return ""
             if cmd[0] == "sfdisk":
                 return json.dumps(tables.pop(0) if len(tables) > 1 else tables[0])
             if cmd[0] == dr.REPART:
@@ -309,9 +350,41 @@ class Main(unittest.TestCase):
         return calls, lines
 
     def test_a_bigger_disk_dry_runs_then_grows_then_checks_the_table(self):
-        calls, lines = self.scenario()
-        self.assertEqual(calls, ["sfdisk --json", "systemd-repart --dry-run=yes", "systemd-repart --dry-run=no", "sfdisk --json"])
+        t = table()
+        t["partitiontable"]["lastlba"] += 8 * GIB      # a GPT that already spans the bigger disk: no relocation
+        calls, lines = self.scenario(before=t)
+        self.assertEqual(calls, ["sfdisk --json", "blockdev --getsize64", "systemd-repart --dry-run=yes",
+                                 "systemd-repart --dry-run=no", "sfdisk --json"])
         self.assertTrue(any(l.startswith("grew /dev/vda7 by ") for l in lines), lines)
+
+    def test_a_disk_bigger_than_its_gpt_moves_the_backup_header_first(self):
+        """C4 on cloud-proxmox (2026-12-06): the image's GPT ends at 16 GiB on a 24 GiB disk; repart reads the free space
+        from the header's last usable LBA and refused ("Can't fit ... (1004K)"). sfdisk --relocate comes first."""
+        calls, lines = self.scenario(disk_gib=48)
+        self.assertTrue(self.relocated)
+        self.assertEqual(calls, ["sfdisk --json", "blockdev --getsize64", "sfdisk --no-reread", "sfdisk --json",
+                                 "systemd-repart --dry-run=yes", "systemd-repart --dry-run=no", "sfdisk --json"])
+        self.assertTrue(any(l.startswith("moved the backup GPT header") for l in lines), lines)
+        self.assertTrue(any(l.startswith("grew /dev/vda7 by ") for l in lines), lines)
+
+    def test_a_relocation_that_changed_a_partition_stops_before_repart(self):
+        t = table()
+        moved = copy.deepcopy(t)
+        moved["partitiontable"]["lastlba"] = 48 * GIB - 34
+        moved["partitiontable"]["partitions"][2]["name"] = "renamed"
+        calls, lines = self.scenario(before=t, disk_gib=48, moved=moved)
+        self.assertNotIn("systemd-repart --dry-run=yes", calls)
+        self.assertIn("WARNING", lines[-1])
+
+    def test_no_room_behind_the_partition_never_runs_repart(self):
+        """An odd-sized data partition that ends on the last usable sector (growpart's doing, or an image's) makes
+        repart refuse every boot; with no room behind it there is nothing to ask repart for."""
+        t = table()
+        d = t["partitiontable"]["partitions"][-1]
+        d["size"] = t["partitiontable"]["lastlba"] + 1 - d["start"] - 1    # odd, one sector short of the end
+        calls, lines = self.scenario(before=t, after=t)
+        self.assertEqual(calls, ["sfdisk --json", "blockdev --getsize64"])
+        self.assertIn("already fills", lines[-1])
 
     def test_a_refused_plan_never_runs_repart_for_real(self):
         rows = plan_rows(table())
@@ -342,6 +415,12 @@ class Main(unittest.TestCase):
         calls, lines = self.scenario(after=after)
         self.assertIn("WARNING", lines[-1])
         self.assertFalse(any(l.startswith("grew") for l in lines))
+
+    def test_a_table_short_of_the_disk_end_needs_relocation(self):
+        t = table()                                  # GPT for 32 GiB
+        self.assertFalse(dr.relocate_needed(t, 32 * GIB * 512))
+        self.assertFalse(dr.relocate_needed(t, 32 * GIB * 512 + (512 << 10)))
+        self.assertTrue(dr.relocate_needed(t, 48 * GIB * 512))
 
     def test_every_failure_exits_zero(self):
         for boom in (subprocess.CalledProcessError(1, ["systemd-repart"], stderr="x"), FileNotFoundError("systemd-repart"),
