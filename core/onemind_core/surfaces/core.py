@@ -245,6 +245,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
           "on it with online state (no addresses), the box's names and the app links. Same data as GET /v1/mesh.",
           "GET /v1/mesh", "nodes:read"),
+    _area("get_fleet", "Fleet", "OneFleet: every machine and device that joined this OneMind (hub, nodes, virtual "
+          "machines, mesh and integration devices) with health, OS version, update and rollout state and position when "
+          "known. Changes are filed with request_action. Same data as GET /v1/fleet.", "GET /v1/fleet", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
     _area("get_app_releases", "App releases", "An installed app's kept releases (version, images, whether its data from "

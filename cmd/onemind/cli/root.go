@@ -98,6 +98,7 @@ var groups = []func(a *App) []*cobra.Command{
 	machinesCommands,
 	syncCommands,
 	mcpCommands,
+	fleetGroupCommands, // OneFleet (onefleet.go)
 	migrateCommands,
 	kioskCommands,
 	sayCommands,

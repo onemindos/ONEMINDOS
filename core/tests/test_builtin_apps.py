@@ -46,7 +46,7 @@ def test_registry_records_and_search(client):
     assert client.get(BASE).status_code == 401
     apps = {x["id"]: x for x in client.get(BASE, headers=OWNER).json()}
     assert apps["find"]["roles"] == ["owner"]
-    assert len(apps) == 41
+    assert len(apps) == 43  # + OneFleet and OneMCP (founder app list, 2026-12-06)
     assert apps["calls"]["route"] == "/apps/calls"
     assert apps["weather"]["roles"] == ["owner", "adult"]
     assert apps["nearby"]["route"] == "/apps/nearby"
