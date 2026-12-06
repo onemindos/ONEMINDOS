@@ -6,5 +6,8 @@ playwright-report/
 visual/
 playwright-report-visual/
 test-results-visual/
+# The informational WK-1 step in WebKit (ui-quality.yml).
+playwright-report-wk1/
+test-results-wk1/
 visual-results.json
 visual-changes-*/

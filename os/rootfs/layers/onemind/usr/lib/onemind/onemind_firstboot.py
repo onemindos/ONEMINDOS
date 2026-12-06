@@ -116,6 +116,10 @@ ONEMINDD = "/usr/bin/onemindd"
 HEADSCALE = "/usr/bin/headscale"
 TAILSCALE = "/usr/bin/tailscale"
 LAN_WAIT_S = 60          # how long `mesh` waits for a LAN IPv4 address (a slow DHCPv4 lease)
+# How long first boot waits for a LAN IPv4 address before it makes the box CA. The CA permits only the subnet the
+# box is on when it is made (core/onemind_core/ca.py, founder 2026-12-06), and first boot runs before
+# network-online.target, so without the wait a lease a few seconds late left the CA with no LAN subnet for life.
+CA_LAN_WAIT_S = 60
 JOIN_TIMEOUT = "20m"      # how long `onemind fabric join` waits for the owner's approval
 
 
@@ -545,6 +549,18 @@ def only_lan_addr(ip_addr_out: str) -> str | None:
         if not (ip.is_loopback or ip.is_link_local or ip in MESH_V4):
             found.add(str(ip))
     return found.pop() if len(found) == 1 else None
+
+
+def wait_for_lan(seconds: int, sleep=None) -> str | None:
+    """lan_addr(), asked once a second for up to `seconds` until the box has a LAN IPv4 address. Bounded, never
+    fatal: None when the network stays down (the box is then reached by name)."""
+    nap = time.sleep if sleep is None else sleep
+    for i in range(seconds + 1):
+        lan = lan_addr()
+        if lan or i == seconds:
+            return lan
+        nap(1)
+    return None
 
 
 def known_lan(p: Paths) -> str | None:
@@ -1390,9 +1406,12 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
     owner = None
     if role == "hub":
         box = box_name(socket.gethostname())
-        lan = lan_addr()
+        # Before the CA is made: its LAN constraint is the subnet of this address, fixed for the CA's life.
+        lan = wait_for_lan(CA_LAN_WAIT_S)
         if lan:
             write(p.lan_file, lan + "\n", 0o644)
+        else:
+            log(f"no LAN IPv4 address in {CA_LAN_WAIT_S} s: the box CA permits no LAN subnet; the box is reached by name")
         st["box"] = box
         wait_for_clock()
         st["ca_sha256"] = make_ca(p, box)

@@ -530,6 +530,32 @@ class Hub(Box):
         self.assertIn("home-box.local", san.get_values_for_type(x509.DNSName))
         self.assertEqual([str(i) for i in san.get_values_for_type(x509.IPAddress)], ["192.168.1.21"])
 
+    def test_a_late_lease_still_gives_the_ca_its_lan_subnet(self):
+        """F40: first boot runs before network-online, so the DHCPv4 lease can come a few seconds after it starts.
+        The box CA permits only the subnet the box is on when it is made, so first boot waits (bounded) for the
+        address before making it: the CA permits 192.168.1.0/24 and the HTTPS certificate names the address."""
+        from cryptography import x509
+        answers = [None, None, None, "192.168.1.21"]
+        with mock.patch.object(fb, "lan_addr", lambda: answers.pop(0) if answers else "192.168.1.21"), \
+                mock.patch("onemind_core.ca.interface_prefixes", lambda: {}):
+            self.first_boot()
+        self.assertEqual(self.read(self.p.lan_file), "192.168.1.21\n")
+        ca = x509.load_pem_x509_certificate(open(os.path.join(self.p.tls, "ca.crt"), "rb").read())
+        nc = ca.extensions.get_extension_for_class(x509.NameConstraints).value
+        self.assertIn("192.168.1.0/24", [str(t.value) for t in nc.permitted_subtrees if isinstance(t, x509.IPAddress)])
+        leaf = x509.load_pem_x509_certificate(open(os.path.join(self.p.tls, "https.crt"), "rb").read())
+        san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertEqual([str(i) for i in san.get_values_for_type(x509.IPAddress)], ["192.168.1.21"])
+
+    def test_the_lan_wait_before_the_ca_is_bounded(self):
+        naps = []
+        with mock.patch.object(fb, "lan_addr", lambda: None):
+            self.assertIsNone(fb.wait_for_lan(fb.CA_LAN_WAIT_S, sleep=naps.append))
+        self.assertEqual(len(naps), fb.CA_LAN_WAIT_S)
+        with mock.patch.object(fb, "lan_addr", lambda: "192.168.1.21"):
+            self.assertEqual(fb.wait_for_lan(fb.CA_LAN_WAIT_S, sleep=naps.append), "192.168.1.21")
+        self.assertEqual(len(naps), fb.CA_LAN_WAIT_S)       # an address at once: no wait
+
     def test_nats_keys_and_conf(self):
         self.first_boot()
         conf = self.etc("nats.conf")

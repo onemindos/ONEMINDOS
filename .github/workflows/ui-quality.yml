@@ -148,7 +148,30 @@ jobs:
       - name: Install ${{ matrix.browser }} (the build Playwright 1.64.1 pins) and its system libraries
         run: npx playwright install --with-deps "$BROWSER"
       - name: Playwright (axe on every screen, flows)
-        run: npx playwright test --project="$BROWSER" --grep-invert @visual
+        # WK-1 (docs/testing/CI-MATRIX.md §1.5, founder 2026-12-06): in WebKit the @wk1 ratchets do not decide the
+        # job (the runner's WebKit stalls at random; real Safari is fine); the next step runs them for information.
+        # Every other WebKit test, and the @wk1 tests in Chromium and Firefox, gate here.
+        run: |
+          if [ "$BROWSER" = webkit ]; then
+            npx playwright test --project="$BROWSER" --grep-invert '@visual|@wk1'
+          else
+            npx playwright test --project="$BROWSER" --grep-invert @visual
+          fi
+      - name: WK-1 ratchets in WebKit (informational, never fails the job)
+        if: ${{ !cancelled() && matrix.browser == 'webkit' }}
+        env:
+          PW_REPORT: playwright-report-wk1
+          PW_OUTPUT: test-results-wk1
+          PW_GITHUB: '0'
+        run: |
+          if npx playwright test --project="$BROWSER" --grep @wk1; then
+            msg="WK-1 did not reproduce: WebKit kept producing frames on Home, Appearance and the App Store."
+            echo "::notice title=WK-1 (informational)::$msg"
+          else
+            msg="WK-1 reproduced: WebKit stalled on a WK-1 screen (informational, CI-MATRIX 1.5; report playwright-report-wk1)."
+            echo "::warning title=WK-1 (informational)::$msg"
+          fi
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
       - name: Draw the reference screenshots from the base (main)
         if: ${{ !cancelled() && env.COMPARE == 'true' }}
         env:
@@ -185,6 +208,8 @@ jobs:
           path: |
             ui/test/playwright-report/
             ui/test/test-results/
+            ui/test/playwright-report-wk1/
+            ui/test/test-results-wk1/
             ui/test/playwright-report-visual/
             ui/test/test-results-visual/
           if-no-files-found: ignore
