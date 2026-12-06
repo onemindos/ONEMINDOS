@@ -50,8 +50,19 @@ export const href = {
   setting: (id: string) => `/settings/${id}`,
 };
 
-/** ui settings slugs (palette) → SettingsLayout section ids. */
-const SETTINGS_ALIAS: Record<string, string> = { people: 'users', remote: 'network' };
+/**
+ * Older or friendlier Settings slugs → SettingsLayout section ids. /settings/<alias> and "#/settings/<alias>" both land on
+ * the real section (the Settings page replace-redirects), so no old link, palette entry or notice is a dead end.
+ */
+export const SETTINGS_ALIAS: Readonly<Record<string, string>> = {
+  people: 'users', remote: 'network',
+  passkeys: 'sign-in-keys', 'sign-in': 'sign-in-keys', keys: 'sign-in-keys',
+  approvals: 'standing-approvals', 'approval-rules': 'standing-approvals', rules: 'standing-approvals',
+  services: 'activity-monitor', activity: 'activity-monitor', monitor: 'activity-monitor',
+  sharing: 'file-sharing', files: 'file-sharing', samba: 'file-sharing',
+  diagnostics: 'about', reset: 'recovery', language: 'region', 'date-time': 'time',
+  mcp: 'agents', models: 'ai', privacy: 'permissions', plugins: 'plugin-keys', display: 'appearance', 'display-sound': 'appearance',
+};
 
 /**
  * An in-app path for a ui link (or an onemind://app deep link), or undefined when it is not an in-app link (an external or

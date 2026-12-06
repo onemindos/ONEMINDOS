@@ -104,7 +104,7 @@ describe('settings registry', () => {
 
   it('links each section that has its own screen to the path that screen redirects from /settings/<id>', () => {
     const linked = [...SETTINGS_PAGES.values()].filter((p) => p.to);
-    expect(linked.map((p) => p.id).sort()).toEqual(['automation', 'backups', 'devices', 'network', 'storage', 'updates']);
+    expect(linked.map((p) => p.id).sort()).toEqual(['automation', 'backups', 'devices', 'file-sharing', 'network', 'storage', 'updates']);
     for (const p of linked) {
       const screen = SCREENS.find((s) => s.path === p.to);
       expect(screen, `${p.id} links to ${p.to}`).toBeDefined();

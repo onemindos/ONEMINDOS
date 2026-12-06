@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Settings tree: one list of grouped sections, each placed once, found by search, with stable and legacy routes.
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, useLocation } from 'react-router';
+import { afterEach, expect, it, vi } from 'vitest';
+import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '@onemind/ui';
+import { App } from '../App';
+import { DEMO_TOKENS } from '../api/fixtures';
+import { MockApi } from '../api/mock';
+import { SETTINGS_PAGES, SCREENS } from '../screens/registry';
+import { SETTINGS_ALIAS, toRoute } from '../shell/routes';
+import { SessionProvider } from '../session';
+
+/** Every Settings route that existed before the restructure (27 sections): each must still reach its screen. */
+const PREVIOUS_ROUTES = ['default-apps', 'desktop', 'appearance', 'region', 'account', 'users', 'devices', 'network', 'backups', 'updates', 'notifications', 'automation', 'agents', 'ai', 'storage', 'apps', 'care', 'about', 'time', 'recovery', 'security', 'sign-in-keys', 'verification', 'standing-approvals', 'permissions', 'activity-monitor', 'accessibility', 'plugin-keys', 'file-sharing'];
+
+function Where() {
+  return <p data-testid="where">{useLocation().pathname}</p>;
+}
+function mount(path: string, token = 'owner-demo') {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })));
+  window.sessionStorage.setItem('onemind.token', token);
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token as 'owner-demo'), knownPrincipal: () => DEMO_TOKENS[token] }}>
+        <App mock={false} />
+        <Where />
+      </SessionProvider>
+    </MemoryRouter>,
+  );
+}
+afterEach(() => vi.unstubAllGlobals());
+
+it('places every section exactly once, in a known non-empty group, in the declared group order', () => {
+  const ids = SETTINGS_SECTIONS.map((s) => s.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  const groups = [...new Set(SETTINGS_SECTIONS.map((s) => s.group))];
+  expect(groups).toEqual([...SETTINGS_GROUPS]);
+  expect(SETTINGS_GROUPS).toEqual(['You & people', 'Sign-in & security', 'Network & sharing', 'Apps & updates', 'Storage & backups', 'Devices & radios', 'AI', 'Display & sound', 'System']);
+  const labels = SETTINGS_SECTIONS.map((s) => s.label);
+  expect(new Set(labels).size).toBe(labels.length);
+});
+
+it('keeps the sign-in group together: Sign-in keys, Permissions and Approval rules', () => {
+  const group = SETTINGS_SECTIONS.filter((s) => s.group === 'Sign-in & security').map((s) => s.id);
+  expect(group).toEqual(expect.arrayContaining(['sign-in-keys', 'permissions', 'standing-approvals']));
+});
+
+it('keeps every previous settings route: each is a section with a page or a screen of its own', () => {
+  for (const id of PREVIOUS_ROUTES) {
+    expect(SETTINGS_SECTIONS.map((s) => s.id), id).toContain(id);
+    const page = SETTINGS_PAGES.get(id)!;
+    expect(page, id).toBeTruthy();
+    if (page.to) {
+      const screen = SCREENS.find((s) => s.path === page.to);
+      expect(screen?.redirects ?? [], id).toContainEqual({ from: `/settings/${id}`, to: page.to });
+    } else expect(page.load, id).toBeTypeOf('function');
+  }
+  expect(SETTINGS_SECTIONS).toHaveLength(PREVIOUS_ROUTES.length);
+});
+
+it('has no loose Settings route outside the tree', () => {
+  const settings = SCREENS.find((s) => s.id === 'settings')!;
+  expect((settings.extra ?? []).map((e) => e.path).filter((p) => !p.includes(':'))).toEqual([]);
+});
+
+it('sends every alias to a real section, and hash links through the same table', () => {
+  const ids = new Set<string>(SETTINGS_SECTIONS.map((s) => s.id));
+  for (const [from, to] of Object.entries(SETTINGS_ALIAS)) {
+    expect(ids.has(from), `${from} shadows a section`).toBe(false);
+    expect(ids.has(to), `${from} -> ${to}`).toBe(true);
+    expect(toRoute(`#/settings/${from}`)).toBe(`/settings/${to}`);
+  }
+  expect(toRoute('#/settings/plugin-keys')).toBe('/settings/plugin-keys');
+});
+
+it('opens a previous alias at its new place', async () => {
+  mount('/settings/passkeys');
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sign-in-keys'));
+});
+
+it('keeps the tab and item when an alias redirects', async () => {
+  mount('/settings/privacy/rules/r1');
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/permissions/rules/r1'));
+});
+
+it('shows the grouped list and finds a setting by a word in it, then opens it with Enter', async () => {
+  const user = userEvent.setup();
+  mount('/settings');
+  const nav = await screen.findByRole('navigation', { name: 'Settings sections' });
+  for (const g of SETTINGS_GROUPS) expect(within(nav).getByText(g, { selector: '.om-set-nav-title' })).toBeInTheDocument();
+  await user.type(within(nav).getByRole('searchbox'), 'yubikey{Enter}');
+  expect(within(nav).getAllByRole('link').map((a) => a.textContent)).toEqual(expect.arrayContaining([expect.stringContaining('Sign-in keys')]));
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/settings/sign-in-keys'));
+});
+
+it('finds a section by the name of its group', async () => {
+  const user = userEvent.setup();
+  mount('/settings');
+  const nav = await screen.findByRole('navigation', { name: 'Settings sections' });
+  await user.type(within(nav).getByRole('searchbox'), 'storage & backups');
+  const links = within(nav).getAllByRole('link').map((a) => a.textContent ?? '');
+  expect(links.some((t) => t.includes('Storage'))).toBe(true);
+  expect(links.some((t) => t.includes('Backups'))).toBe(true);
+  expect(links.some((t) => t.includes('Appearance'))).toBe(false);
+});
+
+it('serves plugin signing keys inside the Settings frame', async () => {
+  mount('/settings/plugin-keys');
+  const nav = await screen.findByRole('navigation', { name: 'Settings sections' });
+  expect(within(nav).getByRole('link', { name: /Plugin signing keys/ })).toHaveAttribute('aria-current', 'page');
+});
