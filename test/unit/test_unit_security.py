@@ -52,6 +52,10 @@ CEILINGS = {
     "onemind-data-layout.service": 9.6,
     "onemind-data-grow.service": 9.6,
     "onemind-data-extend.service": 9.6,
+    # Debian native audit item 6 (2026-12-06): runs systemd-repart on the system disk before /data is opened. It needs raw
+    # block access and CAP_SYS_ADMIN (BLKPG) as root, like Debian's own systemd-repart.service, which has no sandbox at
+    # all; it carries the light sandbox it can (no network, no home, no new privileges). Not measured on a Mac.
+    "onemind-data-repart.service": 9.6,
     "onemind-data-check.service": 9.6,
     "onemind-cloud-home.service": 9.6,
     # rv7 OS-07: bind-mounts the box's machine id over /etc/machine-id and restarts journald before sysinit.target;

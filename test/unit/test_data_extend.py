@@ -197,6 +197,22 @@ class GrowWhatIsOnThePartition(unittest.TestCase):
         self.assertEqual(self.scenario("/dev/vda7", "ext4", argv=("--fs",), todo=False, crypt=(None, None)),
                          ["blkid", "blockdev", "sfdisk", "resize2fs", "df"])
 
+    def test_a_partition_with_oneminds_own_type_is_left_to_systemd_repart_and_growfs(self):
+        """Debian native audit item 6: no table rewrite, no cryptsetup, no filesystem resize; only the reads before it."""
+        t = table(32)
+        t["partitiontable"]["partitions"][-1]["type"] = de.DATA_TYPE.upper()
+        calls = []
+        def run(cmd, **kw):
+            calls.append(cmd[0])
+            return {"blkid": "btrfs\n", "blockdev": str(256 * GIB) + "\n", "sfdisk": json.dumps(t)}.get(cmd[0], "")
+        with mock.patch.object(de, "run", run), mock.patch.object(de, "say", lambda m: None), \
+                mock.patch.object(de.os.path, "realpath", lambda p: "/dev/dm-0"), mock.patch.object(de.os.path, "exists", lambda p: True), \
+                mock.patch.object(de, "crypt_parent", lambda n: ("onemind-data", "/dev/vda7")), \
+                mock.patch.object(de, "disk_of", lambda n: "/dev/vda"), \
+                mock.patch.object(de, "rewrite_entry", lambda *a: calls.append("REWRITE")):
+            self.assertEqual(de.main(("--fs",)), 0)
+        self.assertEqual(calls, ["blkid", "blockdev", "sfdisk"])
+
     def test_anything_else_on_the_partition_is_never_touched(self):
         self.assertEqual(self.scenario("/dev/vda7", "xfs", crypt=(None, None)), ["blkid"])
 

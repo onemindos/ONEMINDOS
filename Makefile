@@ -11,7 +11,7 @@
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
 #   make fixtures BOARD=x86_64-efi SECUREBOOT=0          -> GRUB-route fixtures (the default follows the board's route)
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
-#   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2)
+#   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7, F45 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2, '--only grow' just F45)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
