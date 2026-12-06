@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import stat
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,12 @@ class Clock:
 @pytest.fixture
 def clock():
     return Clock()
+
+
+@pytest.fixture(autouse=True)
+def no_host_interfaces(monkeypatch):
+    """Subnet prefixes come from each test, never from this test machine's own interfaces."""
+    monkeypatch.setattr(ca_mod, "interface_prefixes", lambda: {})
 
 
 @pytest.fixture
@@ -68,8 +75,123 @@ def test_name_constraints(box):
     dns = sorted(n.value for n in nc.value.permitted_subtrees if isinstance(n, x509.DNSName))
     ips = sorted(str(n.value) for n in nc.value.permitted_subtrees if isinstance(n, x509.IPAddress))
     assert dns == ["box1.local", "onemind.internal", "onemind.local"]
-    # The mesh ranges, and the private LAN ranges (#1719: the HTTPS certificate names the box's LAN address).
-    assert ips == ["10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12", "192.168.0.0/16", "fd7a:115c:a1e0::/48"]
+    # A CA made without knowing the box's LAN address permits only the mesh ranges: never all private space
+    # (founder 2026-12-06; #1719 had permitted every RFC 1918 range).
+    assert ips == ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+
+
+def ca_ips(cert):
+    nc = cert.extensions.get_extension_for_class(x509.NameConstraints).value
+    return sorted(str(n.value) for n in nc.permitted_subtrees if isinstance(n, x509.IPAddress))
+
+
+def test_a_ca_made_on_a_lan_permits_only_that_subnet(box):
+    """Founder 2026-12-06: the box CA vouches for the box's own network, not every private range."""
+    assert ca_ips(box.ensure(["192.168.1.20"])) == ["100.64.0.0/10", "192.168.1.0/24", "fd7a:115c:a1e0::/48"]
+    assert box.issue("lan", ["box1.local"], ip_addresses=["192.168.1.77"]).dns_names == ("box1.local",)
+    for other in ("10.0.0.5", "192.168.2.5", "172.16.0.9"):
+        with pytest.raises(ValueError, match="address constraints"):
+            box.issue("bad", ["box1.local"], ip_addresses=[other])
+    assert box.lan_ips(["192.168.1.30", "10.0.0.5"]) == ("192.168.1.30",)
+    assert box.lan_ips_outside(["192.168.1.30", "10.0.0.5", "203.0.113.7"]) == ("10.0.0.5",)
+
+
+def test_the_constraint_holds_even_with_the_ca_key(box, tmp_path, clock):
+    """The leak case for addresses: a certificate for a device on another private network, signed with the CA key
+    itself, fails the name constraints in a verifier that trusts the CA."""
+    import ipaddress
+    box.ensure(["192.168.1.20"])
+    ca_key = serialization.load_pem_private_key((tmp_path / "tls" / "ca.key").read_bytes(), None)
+    ca_cert = x509.load_pem_x509_certificate(box.ca_pem())
+
+    def signed_for(ip: str):
+        key = ec.generate_private_key(ec.SECP256R1())
+        return (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "box1.local")]))
+            .issuer_name(ca_cert.subject).public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(clock.now).not_valid_after(clock.now + timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(ip))]), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+            .sign(ca_key, hashes.SHA256())
+        )
+
+    store = verification.Store([ca_cert])
+    when = clock.now + timedelta(days=1)
+
+    def verify(ip):
+        verification.PolicyBuilder().store(store).time(when).build_server_verifier(
+            verification.IPAddress(ipaddress.ip_address(ip))).verify(signed_for(ip), [])
+
+    verify("192.168.1.77")
+    with pytest.raises(verification.VerificationError) as exc:
+        verify("10.0.0.5")
+    assert "constraint" in str(exc.value).lower()
+
+
+def test_lan_subnets_use_the_interface_prefix_within_rfc1918():
+    assert ca_mod.lan_subnets(["10.1.2.3"], {"10.1.2.3": 16}) == (ipaddress.ip_network("10.1.0.0/16"),)
+    # Never wider than the private block the address sits in, and never anything public or IPv6.
+    assert ca_mod.lan_subnets(["10.1.2.3"], {"10.1.2.3": 4}) == (ipaddress.ip_network("10.0.0.0/8"),)
+    assert ca_mod.lan_subnets(["203.0.113.7", "fd00::1", "nope", "8.8.8.8"], {}) == ()
+    # Unknown prefix: a /24; two addresses on one network give one subnet.
+    assert ca_mod.lan_subnets(["192.168.1.20", "192.168.1.21"], {}) == (ipaddress.ip_network("192.168.1.0/24"),)
+
+
+def test_interface_prefixes_reads_iproute2_json(monkeypatch):
+    import subprocess
+    out = ('[{"ifname":"lo","addr_info":[{"family":"inet","local":"127.0.0.1","prefixlen":8}]},'
+           '{"ifname":"eth0","addr_info":[{"family":"inet","local":"192.168.1.20","prefixlen":23}]}]')
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    monkeypatch.undo()  # the real function, with a fake `ip`
+    monkeypatch.setattr(ca_mod.shutil, "which", lambda name: "/usr/sbin/ip")
+    monkeypatch.setattr(ca_mod.subprocess, "run", run)
+    assert ca_mod.interface_prefixes() == {"127.0.0.1": 8, "192.168.1.20": 23}
+    assert calls == [["/usr/sbin/ip", "-j", "-4", "addr", "show"]]
+    monkeypatch.setattr(ca_mod.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(OSError("no ip")))
+    assert ca_mod.interface_prefixes() == {}
+
+
+def test_a_box_that_moved_networks_is_served_by_name(box, clock, caplog):
+    """The CA was made on 192.168.1.0/24; the box now has 10.0.0.5. The CA is not widened: the HTTPS certificate
+    leaves the address out (the join QR then offers the name), still verifies for the box's name, and the gateway
+    says why in its log."""
+    box.ensure_https_cert(lan_ips=["192.168.1.20"])
+    assert box.https_ips() == ("192.168.1.20",)
+    with caplog.at_level("WARNING", logger="onemind_core.ca"):
+        moved = box.ensure_https_cert(lan_ips=["10.0.0.5"])
+    assert box.https_ips() == ()
+    assert "10.0.0.5" in caplog.text and "outside the box CA" in caplog.text
+    verify_chain(box, moved.cert_path, "box1.local", clock.now + timedelta(days=1))
+    assert ca_ips(x509.load_pem_x509_certificate(box.ca_pem())) == [
+        "100.64.0.0/10", "192.168.1.0/24", "fd7a:115c:a1e0::/48"]
+
+
+def test_a_ca_from_before_the_narrowing_keeps_every_private_range(tmp_path, monkeypatch):
+    """A CA made between #1719 and 2026-12-06 permits all of RFC 1918. Its constraints are fixed for its life, so it
+    stays valid and keeps issuing for any private address; narrowing it takes a CA rotation."""
+    tls = tmp_path / "tls"
+    with monkeypatch.context() as m:
+        m.setattr(ca_mod, "lan_subnets", lambda addrs, prefixes=None: ca_mod.LAN_NETS)
+        BoxCA(tls, "box1").ensure()
+    box = BoxCA(tls, "box1")
+    assert box.ensure_https_cert(lan_ips=["10.0.0.5"]) and box.https_ips() == ("10.0.0.5",)
+
+
+def test_installer_cli_seeds_the_ca_with_the_given_lan(tmp_path, capsys):
+    assert ca_mod.main(["--dir", str(tmp_path / "tls"), "--box", "box1", "--lan-ip", "192.168.1.20"]) == 0
+    box = BoxCA(tmp_path / "tls", "box1")
+    assert capsys.readouterr().out.strip() == box.ca_fingerprint()
+    assert ca_ips(box.ensure()) == ["100.64.0.0/10", "192.168.1.0/24", "fd7a:115c:a1e0::/48"]
+    assert box.https_ips() == ("192.168.1.20",)
 
 
 def test_export_is_certificate_only(box):
@@ -141,6 +263,7 @@ def test_ca_cannot_vouch_for_other_sites(box, tmp_path, clock):
 
 
 def test_issue_refuses_names_outside_constraints(box):
+    box.ensure(["192.168.1.5"])  # the box's own LAN, 192.168.1.0/24
     for names in (["example.com"], ["*.local"], ["onemind.local.example.com"], []):
         with pytest.raises(ValueError):
             box.issue("bad", names)
@@ -152,6 +275,8 @@ def test_issue_refuses_names_outside_constraints(box):
         with pytest.raises(ValueError):
             box.issue("bad", ["onemind.local"], ip_addresses=[public])
     assert box.issue("lan", ["box1.local"], ip_addresses=["192.168.1.5"]).dns_names == ("box1.local",)
+    with pytest.raises(ValueError):
+        box.issue("bad", ["box1.local"], ip_addresses=["10.0.0.5"])
 
 
 def test_renewal(box, clock):
