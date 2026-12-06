@@ -21678,6 +21678,70 @@
         "title": "OnboardingSettingsBody",
         "type": "object"
       },
+      "OnboardingSettingsSaved": {
+        "properties": {
+          "backup_choice": {
+            "enum": [
+              "usb",
+              "peer",
+              "s3",
+              "later"
+            ],
+            "title": "Backup Choice",
+            "type": "string"
+          },
+          "backup_destination_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Destination Id"
+          },
+          "box_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Box Name"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
+          },
+          "time_zone_request": {
+            "$ref": "#/components/schemas/TimeZoneRequest"
+          }
+        },
+        "required": [
+          "box_name",
+          "time_zone",
+          "backup_choice",
+          "backup_destination_id",
+          "saved",
+          "time_zone_request"
+        ],
+        "title": "OnboardingSettingsSaved",
+        "type": "object"
+      },
       "OnboardingSettingsView": {
         "properties": {
           "backup_choice": {
@@ -33292,6 +33356,47 @@
           "available"
         ],
         "title": "TimeView",
+        "type": "object"
+      },
+      "TimeZoneRequest": {
+        "description": "What saving the first-run zone did to the box clock. Saving never changes the clock by itself: the\nchange is the owner-approved `system.set_timezone` action (routers/clock.py), filed here.\nin_use: the box already runs in that zone, nothing filed; not_filed: the request could not be filed\n(message says why), the clock keeps its old zone; otherwise the filed action's state (awaiting_approval\nuntil the owner approves it).",
+        "properties": {
+          "action_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The system.set_timezone action to approve; null when none was filed",
+            "title": "Action Id"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing was filed (state not_filed)",
+            "title": "Message"
+          },
+          "state": {
+            "description": "in_use, not_filed, or the filed action's state (awaiting_approval, succeeded, ...)",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "action_id",
+          "message"
+        ],
+        "title": "TimeZoneRequest",
         "type": "object"
       },
       "TipClip": {
@@ -72021,7 +72126,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OnboardingSettingsView"
+                  "$ref": "#/components/schemas/OnboardingSettingsSaved"
                 }
               }
             },

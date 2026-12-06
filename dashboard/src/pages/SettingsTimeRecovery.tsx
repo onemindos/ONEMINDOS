@@ -83,7 +83,10 @@ export function SettingsDateTime() {
     if (pendingState === 'succeeded') void reloadTime();
   }, [pendingState, reloadTime]);
   const view = time.data?.available ? time.data : undefined;
-  const zone = view?.zone ?? settings.data?.time_zone ?? undefined;
+  // Only the box itself says which zone its clock runs in; the zone saved in first-run setup is a choice that
+  // waits for the owner's approval of system.set_timezone, so it is shown as that, never as the box's zone.
+  const zone = view?.zone ?? undefined;
+  const chosen = settings.data?.time_zone ?? undefined;
   const form = async (event: FormEvent) => {
     event.preventDefault();
     if (role !== 'owner' || !draft || saving) return;
@@ -107,7 +110,7 @@ export function SettingsDateTime() {
     <Card title="Hub clock">
       <dl>
         <dt>Current time</dt><dd>{offset === undefined || clock.error ? 'Unknown' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium', timeZone: zone || 'UTC' }).format(now + offset)}</dd>
-        <dt>Time zone</dt><dd>{zone ?? (settings.error ? failure(settings.error) : 'Unknown')}</dd>
+        <dt>Time zone</dt><dd>{zone ?? (chosen ? `Unknown (setup chose ${chosen}; the box has not confirmed it)` : settings.error ? failure(settings.error) : 'Unknown')}</dd>
         <dt>Clock synchronisation</dt><dd>{syncLabel(time.data, time.error)}</dd>
         {view?.server && <><dt>Time server</dt><dd>{view.server}{typeof view.stratum === 'number' ? ` (stratum ${view.stratum})` : ''}</dd></>}
         {last && !Number.isNaN(last.getTime()) && <><dt>Last synchronised</dt><dd>{last.toLocaleString()}</dd></>}
