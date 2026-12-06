@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Grows the onemind-data partition into the free space behind it with Debian's systemd-repart, on every boot, BEFORE
+# anything opens or mounts it (Debian native first, 2026-12-06; audit item 6; IMG-02 #149). usr/lib/onemind/data_repart.py
+# says when it refuses; usr/lib/onemind/repart.d/50-onemind-data.conf is the only definition (OneMind's data type GUID,
+# so the ESP, boot and system slots and recovery are never matched). A no-op when the partition already fills the disk.
+# The filesystem then grows when /data is mounted (x-systemd.growfs in /etc/fstab, systemd-growfs); a LUKS2 volume
+# opened after this covers the grown partition by itself (dynamic segment size).
+[Unit]
+Description=OneMind: grow the data partition to the end of the disk (systemd-repart)
+Documentation=man:systemd-repart(8) man:repart.d(5)
+DefaultDependencies=no
+ConditionVirtualization=!container
+# udevd must run so the partition change is settled before the unlock and the mount look for the partition by name.
+After=systemd-udevd.service systemd-udev-trigger.service
+# Before the first-boot format or the unlock of the data partition (onemind-data-encrypt), its fsck and its mount.
+Before=onemind-data-encrypt.service local-fs-pre.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The leading '-' : a failure is logged, never a failed unit (the health gate treats a failed unit as fatal, and growing
+# the disk is never worth a box that does not boot).
+ExecStart=-/usr/lib/onemind/data-repart
+# It rewrites the system disk's partition table as root (raw block access, BLKPG ioctls need CAP_SYS_ADMIN), so the
+# sandbox is what cannot get in its way. Left out on purpose: PrivateDevices= and ProtectClock= (both restrict device
+# access, ProtectClock= through an implied DeviceAllow=, which would hide the disk) and ProtectSystem= (nothing it runs
+# writes a file, but a refused write would only show on hardware). Debian's own systemd-repart.service has no sandbox.
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+NoNewPrivileges=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=sysinit.target
