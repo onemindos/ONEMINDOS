@@ -4,10 +4,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import type { OneMind } from '@onemind/sdk';
-import { Button, Dialog } from '@onemind/ui';
+import { Button, Dialog, StatusPill } from '@onemind/ui';
 import { href } from '../../shell/routes';
 import { TextField } from '../parts';
-import { useFiling } from './shared';
+import { CopyRequest } from './Copies';
+import { stateWord, text, useFiling, when } from './shared';
 
 const KINDS = [
   { id: 'usb', label: 'USB disk', hint: 'A disk plugged into this box, found by its filesystem UUID.' },
@@ -66,4 +67,48 @@ export function DestinationForm({ sdk }: { sdk: OneMind }) {
       {error && <p role="alert">{error}</p>}
     </Dialog>
   </>;
+}
+
+export interface DestinationRow { id: string; label: string; kind: string; primary: boolean; appendOnly: boolean }
+const KIND_WORD: Record<string, string> = { usb: 'USB disk', box: 'Another OneMind box', rest: 'Restic REST server', s3: 'S3 off-site bucket' };
+
+/**
+ * One backup destination with its own status: the result of its last run, the last time a backup there worked and when
+ * the next one is due (the schedule is the box's, one for every destination). An owner can remove it or ask for an
+ * independent copy; removing files an approval request (DELETE /v1/backups/destinations/{id}) and never deletes
+ * backups already stored there.
+ */
+export function DestinationItem({ sdk, owner, dest, status, lastSuccess, lastRun, nextRun, onOpenRun, onFiled }: {
+  sdk: OneMind; owner: boolean; dest: DestinationRow; status: unknown; lastSuccess: unknown; lastRun: Record<string, unknown> | undefined; nextRun: unknown; onOpenRun: (id: string) => void; onFiled: () => void;
+}) {
+  const [ask, setAsk] = useState(false);
+  const [receipt, setReceipt] = useState<string>();
+  const { file, busy, error } = useFiling(sdk);
+  const w = stateWord(status);
+  const run = lastRun ? stateWord(lastRun.state) : undefined;
+  const remove = async () => {
+    const r = await file(`/v1/backups/destinations/${encodeURIComponent(dest.id)}`, 'backup.destination.remove', {}, 'DELETE');
+    if (r) { setReceipt(r.id); setAsk(false); onFiled(); }
+  };
+  return <li>
+    <strong>{dest.label}</strong> — {KIND_WORD[dest.kind] ?? dest.kind}{dest.primary ? ' · primary' : ''}{dest.appendOnly ? ' · append-only' : ''}{' '}
+    <StatusPill tone={w.tone} label={w.word} />
+    <dl className="om-facts">
+      <div><dt>Last backup that worked</dt><dd>{when(lastSuccess, 'None yet')}</dd></div>
+      <div><dt>Last run</dt><dd>{lastRun && run ? <>{run.word}{typeof lastRun.finished_at === 'string' ? `, ${when(lastRun.finished_at)}` : ''}{typeof lastRun.error === 'string' && lastRun.error ? `: ${lastRun.error}` : ''}{typeof lastRun.id === 'string' && <> <Button size="sm" variant="ghost" onClick={() => onOpenRun(lastRun.id as string)} aria-label={`Details of the last run on ${dest.label}`}>Details</Button></>}</> : 'No run on this destination yet'}</dd></div>
+      <div><dt>Next run</dt><dd>{text(nextRun, '') ? when(nextRun) : 'Not scheduled'}</dd></div>
+    </dl>
+    {owner && <p>
+      <CopyRequest sdk={sdk} destination={{ id: dest.id, label: dest.label }} />{' '}
+      <Button size="sm" variant="secondary" onClick={() => setAsk(true)} aria-label={`Remove ${dest.label}`}>Remove…</Button>
+    </p>}
+    {receipt && <p role="status">Request to remove {dest.label} filed; it stays until an owner approves it. <Link to={href.approval(receipt)}>Open it in Approvals</Link></p>}
+    <Dialog role="alertdialog" open={ask} onClose={() => { if (!busy) setAsk(false); }} title={`Remove ${dest.label}?`}
+      description="This files a request. The destination is taken off the list only when an owner approves it."
+      actions={<><Button variant="secondary" disabled={busy} onClick={() => setAsk(false)}>Keep it</Button><Button disabled={busy} onClick={() => void remove()}>{busy ? 'Sending request…' : error ? 'Retry same request' : 'File removal request'}</Button></>}>
+      <p>New backups stop going there. Backups already stored there are left untouched: removing a destination never deletes them.</p>
+      {dest.primary && <p className="om-note om-tone-warn">This is the primary destination.</p>}
+      {error && <p role="alert">{error}</p>}
+    </Dialog>
+  </li>;
 }

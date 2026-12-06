@@ -201,6 +201,7 @@ it('lets an owner review and approve a request they filed themselves', async () 
 it('sends a file to an app that accepts files: a pointer, keyed once, never the content', async () => {
   const calls = mount((c) => {
     if (c.path === '/v1/share/targets') return json({ type: 'file', targets: [{ app_id: 'photos', name: 'Photos', verbs: ['open', 'add'] }] });
+    if (c.path === '/v1/share/types') return json({ types: [{ name: 'file', title: 'A file', data_class: 'files', ref: 'file' }, { name: 'note', title: 'A note', data_class: 'notes', ref: 'note' }] });
     if (c.path === '/v1/share' && c.method === 'POST') return json({ id: 'evt1', to: 'photos', verb: 'add', object: { type: 'file', ref: 'home:owner:/notes.txt' }, link: 'onemind://photos/file/x', sent_at: '2026-11-26T12:00:00Z' }, 201);
     return undefined;
   });
@@ -208,6 +209,10 @@ it('sends a file to an app that accepts files: a pointer, keyed once, never the 
   await u.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
   expect(calls.find((c) => c.path === '/v1/share/targets')!.search.get('type')).toBe('file');
   const dialog = within(await screen.findByRole('dialog'));
+  // What apps can hand to each other, from GET /v1/share/types, in words (no internal type ids).
+  await u.click(await dialog.findByText('What apps can hand to each other'));
+  expect(await dialog.findByText('A note')).toBeInTheDocument();
+  expect(dialog.getByText(/the receiving app needs access to your notes/)).toBeInTheDocument();
   await u.click(dialog.getByRole('button', { name: 'Add to Photos' }));
   // No app on a box picks up a share by itself yet (nothing consumes share.sent), so the screen must not claim it did.
   expect(await dialog.findByText(/Photos does not pick up shared files by itself yet, so nothing was added to it/)).toBeInTheDocument();

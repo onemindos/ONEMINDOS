@@ -136,6 +136,7 @@ export const en = {
   'verify.confirmPassword': 'Approve with password',
   'verify.addAuthenticator': 'Add an authenticator app in Account and security to verify at the box with your password.',
   'recovery.forgot': 'Forgot your password?',
+  'recovery.locked': 'Locked out? Recover your account',
   'recovery.title': 'Reset your password at the box',
   'recovery.lede': 'You need to read a code on the box’s screen and enter the code from your saved recovery kit. Your data stays on the box.',
   'recovery.remote': 'Remote recovery keeps the 72-hour wait. Email alone cannot reset your password.',

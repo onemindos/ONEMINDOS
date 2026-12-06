@@ -178,3 +178,12 @@ it('marks a tip done for this person only, and the button goes away once it is',
   const post = fetch.mock.calls.find(([url, init]) => String(url).endsWith('/v1/tips/find-an-app/state') && init?.method === 'POST')!;
   expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
 });
+
+it('marks a tip done and saves the mark through the hub', async () => {
+  const { fetch, user } = mount('/tips/find-an-app');
+  expect(await screen.findByText('Not done yet.')).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Mark as done' }));
+  const post = fetch.mock.calls.find(([u, i]) => String(u).endsWith('/v1/tips/find-an-app/state') && i?.method === 'POST')!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
+  expect(await screen.findByRole('button', { name: 'Hide this tip' })).toBeInTheDocument();
+});

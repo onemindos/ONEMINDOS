@@ -63,6 +63,7 @@ function TipLinks({ tips }: { tips: readonly Tip[] }) {
   return <ul>{tips.map(tip => <li key={tip.id}>
     <Link to={tipPath(tip.id)}>{tip.title}</Link>
     {tip.state === 'done' && <span> · Done</span>}
+    {tip.state === 'dismissed' && <span> · Dismissed</span>}
   </li>)}</ul>;
 }
 
