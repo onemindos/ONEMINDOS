@@ -27,6 +27,8 @@ from ..permissions.remember import RememberChoice
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
 ProofMethod = Literal["passkey", "password+totp"]
+# D-045: approve-options also offers "password" (the account password alone, L1 tiers, at home; approvals only).
+ApprovalMethod = Literal["passkey", "password+totp", "password"]
 IdemHeader = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 
 
@@ -36,8 +38,15 @@ class PasswordTotpProof(BaseModel):
     totp: str = Field(max_length=12)
 
 
+class PasswordProof(BaseModel):
+    """D-045: the account password typed again for one approval, over approve-options' challenge."""
+
+    challenge: str = Field(max_length=128)
+    password: str = Field(max_length=1024)
+
+
 class ApprovalOptionsBody(JsonBody):
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = "passkey"
     at_box: bool = False
     # Gateway permissions PR 12: ask for an "Approve and remember" challenge; the rule's hash is bound into it.
     remember: RememberChoice | None = None
@@ -62,6 +71,9 @@ class ApprovalChallenge(BaseModel):
                                     "the code the box's own screen now shows; send it as box_code")
     box_available: bool = Field(default=False, description="this home-network request can use the box's screen for L2")
     password_totp_available: bool = Field(default=False, description="this request can use a password and authenticator code")
+    password_available: bool = Field(default=False, description="D-045: this request can be approved with the "
+                                     "account password alone (no passkey or authenticator on the account, an L1 "
+                                     "tier, on the home network); ask approve-options with method=password")
     decided_by: str = Field(description="the verification-table row that set the level")
 
 

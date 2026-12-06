@@ -3127,6 +3127,12 @@
             "title": "Grace",
             "type": "boolean"
           },
+          "password_available": {
+            "default": false,
+            "description": "D-045: this request can be approved with the account password alone (no passkey or authenticator on the account, an L1 tier, on the home network); ask approve-options with method=password",
+            "title": "Password Available",
+            "type": "boolean"
+          },
           "password_totp_available": {
             "default": false,
             "description": "this request can use a password and authenticator code",
@@ -3366,7 +3372,8 @@
             "default": "passkey",
             "enum": [
               "passkey",
-              "password+totp"
+              "password+totp",
+              "password"
             ],
             "title": "Method",
             "type": "string"
@@ -22453,6 +22460,27 @@
         "title": "PasswordOnlyBody",
         "type": "object"
       },
+      "PasswordProof": {
+        "description": "D-045: the account password typed again for one approval, over approve-options' challenge.",
+        "properties": {
+          "challenge": {
+            "maxLength": 128,
+            "title": "Challenge",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 1024,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge",
+          "password"
+        ],
+        "title": "PasswordProof",
+        "type": "object"
+      },
       "PasswordTotpProof": {
         "properties": {
           "challenge": {
@@ -35648,6 +35676,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OverrideInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "password": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PasswordProof"
               },
               {
                 "type": "null"

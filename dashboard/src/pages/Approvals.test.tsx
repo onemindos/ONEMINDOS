@@ -515,6 +515,32 @@ describe('approveWithStepUp', () => {
     expect(sign).not.toHaveBeenCalled();
   });
 
+  it('asks for the password when the gateway offers password-only approval (D-045)', async () => {
+    const availability = { required_level: 'L1', box_available: false, password_totp_available: false, password_available: true };
+    const approveOptions = vi.fn()
+      .mockResolvedValueOnce(opts)
+      .mockResolvedValueOnce({ ...opts, challenge: 'pw-challenge', publicKey: {} });
+    const approve = vi.fn()
+      .mockRejectedValueOnce(new ApiError(401, 'unauthenticated', 'confirm with your password', 'step_up_required', [{ approval_verification: availability }]))
+      .mockResolvedValueOnce({ id: 'x' });
+    const sign = vi.fn();
+    const password = vi.fn(async () => 'a test passphrase');
+    await approveWithStepUp({ approveOptions, approve }, act, { sign, password });
+    expect(password).toHaveBeenCalledWith(expect.objectContaining({ required_level: 'L1' }));
+    expect(approveOptions).toHaveBeenNthCalledWith(2, 'x', { method: 'password' });
+    expect(approve).toHaveBeenLastCalledWith('x', { plan_sha256: SHA, password: { challenge: 'pw-challenge', password: 'a test passphrase' } });
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it('never asks for the password when the gateway does not offer it', async () => {
+    const approveOptions = vi.fn(async () => { throw new ApiError(409, 'conflict', 'this needs your proven key (L2)', 'verification_level_unmet', [{ approval_verification: { required_level: 'L2', box_available: false, password_totp_available: false, password_available: false } }]); });
+    const approve = vi.fn();
+    const password = vi.fn(async () => 'a test passphrase');
+    await expect(approveWithStepUp({ approveOptions, approve }, act, { sign: vi.fn(), password })).rejects.toMatchObject({ reason: 'verification_level_unmet' });
+    expect(password).not.toHaveBeenCalled();
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('sends a measured hold with the passkey and reviewed fingerprint', async () => {
     const approve = vi.fn(async () => ({ id: 'x' }));
     const sign = vi.fn(async () => ({ id: 'sig' }));
