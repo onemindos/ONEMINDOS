@@ -38,6 +38,7 @@ def test_every_decision_is_audited_and_chain_verifies(client, clock, settings):
         "notification.created",
         "app.status",
         "app.desired.changed",  # Market 3.0 task 12: the approved desired state the reconciler follows
+        "app.release.kept",  # #1734: the release an app can roll back to is recorded when it is applied
     ]
     assert lines[0]["prev_hash"] == GENESIS
     for prev, cur in zip(lines, lines[1:]):

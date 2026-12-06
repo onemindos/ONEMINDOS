@@ -26,6 +26,8 @@ from threading import Lock
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..jsonbody import JsonBody
+
 from ..actions import FeatureAction
 from ..appsecrets.api import SealedInput
 from ..appsecrets.crypto import SealedInputError, sealed_context
@@ -61,7 +63,7 @@ class AIConfig:
         return bool(self.chat_enabled and self.provider and self.model and self.key_set)
 
 
-class AISettingsChange(BaseModel):
+class AISettingsChange(JsonBody):
     model_config = ConfigDict(extra="forbid")
     provider: str = Field(pattern=r"^[a-z][a-z0-9-]{0,31}$", description="anthropic (more providers later)")
     model: str | None = Field(default=None, max_length=80, description="the provider's model id, e.g. claude-opus-5-5")
