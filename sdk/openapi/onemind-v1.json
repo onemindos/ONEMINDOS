@@ -18901,6 +18901,22 @@
         "title": "MailSync",
         "type": "object"
       },
+      "MapTwin": {
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/TwinPlace"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": [
+          "places"
+        ],
+        "title": "MapTwin",
+        "type": "object"
+      },
       "MarketCatalogueEntry": {
         "description": "One app of the signed catalogue (appstore/upstream.py): where it is signed and which upstream images it runs.",
         "properties": {
@@ -24884,6 +24900,29 @@
         "title": "Place",
         "type": "object"
       },
+      "PlaceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "lat": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "PlaceBody",
+        "type": "object"
+      },
       "PlaceMatches": {
         "additionalProperties": false,
         "properties": {
@@ -29334,6 +29373,118 @@
           "class"
         ],
         "title": "ScannedLicence",
+        "type": "object"
+      },
+      "Scene": {
+        "additionalProperties": false,
+        "properties": {
+          "floor_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Id"
+          },
+          "hidden_layers": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Hidden Layers",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
+          },
+          "show_sites": {
+            "default": true,
+            "title": "Show Sites",
+            "type": "boolean"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          },
+          "states": {
+            "items": {
+              "enum": [
+                "live",
+                "stale",
+                "offline",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "States",
+            "type": "array"
+          },
+          "view": {
+            "enum": [
+              "street",
+              "plan",
+              "list"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "view"
+        ],
+        "title": "Scene",
+        "type": "object"
+      },
+      "SceneDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/Scene"
+            },
+            "maxItems": 24,
+            "title": "Scenes",
+            "type": "array"
+          }
+        },
+        "title": "SceneDocument",
         "type": "object"
       },
       "ScreenBoxCode": {
@@ -36694,6 +36845,40 @@
           "prompt"
         ],
         "title": "Turn",
+        "type": "object"
+      },
+      "TwinPlace": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "set_at": {
+            "title": "Set At",
+            "type": "string"
+          },
+          "source": {
+            "const": "owner",
+            "default": "owner",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "lat",
+          "lon",
+          "set_at"
+        ],
+        "title": "TwinPlace",
         "type": "object"
       },
       "UpdateCandidate": {
@@ -68763,6 +68948,196 @@
         ]
       }
     },
+    "/v1/map/twin": {
+      "get": {
+        "description": "Where the owner placed the box and its joined machines. Empty until the owner places something.",
+        "operationId": "map.twin_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapTwin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Twin",
+        "tags": [
+          "geo"
+        ]
+      }
+    },
+    "/v1/map/twin/places/{key}": {
+      "delete": {
+        "operationId": "map.twin_unplace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:box|(?:node|machine):[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Unplace",
+        "tags": [
+          "geo"
+        ]
+      },
+      "put": {
+        "description": "Set where `box`, `node:<id>` or `machine:<name>` is. The owner's word, not a measurement.",
+        "operationId": "map.twin_place",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:box|(?:node|machine):[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinPlace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Place",
+        "tags": [
+          "geo"
+        ]
+      }
+    },
     "/v1/market/catalogue": {
       "get": {
         "description": "The signed catalogue as upstream references: every app the OS image or the signed catalog channel offers,\nwith the registry reference, tag and digest of each image. Community, Git, Compose and Helm apps are not on it.",
@@ -69737,6 +70112,131 @@
           }
         },
         "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/map-scenes": {
+      "get": {
+        "operationId": "me.map_scenes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Scenes",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Replace this person's saved Map scenes (at most 24). Names stay out of the audit log.",
+        "operationId": "me.map_scenes_save",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Save Scenes",
         "tags": [
           "me"
         ]

@@ -169,6 +169,7 @@ func mapCommands(a *App) []*cobra.Command {
 	})
 	root.AddCommand(sites)
 	root.AddCommand(mapPositionCmd(a))
+	root.AddCommand(mapTwinCommands(a))
 	return []*cobra.Command{root}
 }
 

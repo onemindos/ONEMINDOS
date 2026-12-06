@@ -421,6 +421,8 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/me/home": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
+    "GET /v1/me/map-scenes": PERSON,
+    "PUT /v1/me/map-scenes": PERSON,
     "GET /v1/me/continuity": PERSON,
     "PUT /v1/me/continuity": PERSON,
     "DELETE /v1/me/continuity": PERSON,
@@ -450,6 +452,7 @@ HUMAN_ONLY: dict[str, str] = {
     # ---- shared map configuration
     "GET /v1/sites": SITE_MAP,
     "GET /v1/assets/{id}/position": SITE_MAP,  # a surveyed position; agents read assets through the asset feed
+    "GET /v1/map/twin": SITE_MAP,
     "GET /v1/instance/mode": PERSON,
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
@@ -597,6 +600,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/shares/smb/{share_id}/stop": WRITE,
     "POST /v1/sites": WRITE,
     "PUT /v1/assets/{id}/position": WRITE,
+    "PUT /v1/map/twin/places/{key}": WRITE,
+    "DELETE /v1/map/twin/places/{key}": WRITE,
     "POST /v1/storage/actions": WRITE,
     "POST /v1/storage/plans": WRITE,
     "POST /v1/storage/removable/{name}/eject": WRITE,
