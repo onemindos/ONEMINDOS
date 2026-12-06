@@ -32,6 +32,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get(
         "/v1/oneradio", tags=["nodes"], operation_id="oneradio.get",
         response_model=OneRadioView, responses=error_responses(401, 403),
+        openapi_extra={"security": [{"bearer": ["nodes:read"]}]},
     )
     def get_oneradio(_: Principal = Depends(gw.principal)):
         """OneRadio: the ham radio and LoRa tools in this box's image (with their Debian versions), the RTL-SDR

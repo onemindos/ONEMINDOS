@@ -16,6 +16,8 @@ from ..maptwin import PLACE_KEY_RE, MapTwin, MapTwinStore, PlaceBody, SceneDocum
 
 ORDER = 254
 SECURITY = {"security": [{"bearer": ["*"]}]}
+READ = {"security": [{"bearer": ["nodes:read"]}]}
+ADMIN = {"security": [{"bearer": ["geo:admin"]}]}
 
 register_route_scope("GET,HEAD", r"/v1/map/twin", ("nodes:read",))
 register_route_scope("PUT,DELETE", r"/v1/map/twin/places/.+", ("geo:admin",))
@@ -39,13 +41,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return p
 
     @app.get("/v1/map/twin", tags=["geo"], operation_id="map.twin_get", response_model=MapTwin,
-             responses=error_responses(401, 403))
+             responses=error_responses(401, 403), openapi_extra=READ)
     def twin(_: Principal = Depends(gw.principal)) -> MapTwin:
         """Where the owner placed the box and its joined machines. Empty until the owner places something."""
         return MapTwin(places=store.places())
 
     @app.put("/v1/map/twin/places/{key}", tags=["geo"], operation_id="map.twin_place", response_model=TwinPlace,
-             responses=error_responses(401, 403, 422))
+             responses=error_responses(401, 403, 422), openapi_extra=ADMIN)
     def place(body: PlaceBody, key: Annotated[str, Path(pattern=PLACE_KEY_RE.pattern)], p: Principal = Depends(owner)) -> TwinPlace:
         """Set where `box`, `node:<id>` or `machine:<name>` is. The owner's word, not a measurement."""
         saved = store.place(key, body, p.id, gw.clock())
@@ -53,7 +55,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return saved
 
     @app.delete("/v1/map/twin/places/{key}", tags=["geo"], operation_id="map.twin_unplace", status_code=204,
-                responses=error_responses(401, 403, 404))
+                responses=error_responses(401, 403, 404), openapi_extra=ADMIN)
     def unplace(key: Annotated[str, Path(pattern=PLACE_KEY_RE.pattern)], p: Principal = Depends(owner)) -> Response:
         if not store.unplace(key):
             raise ApiError(404, "not_found", "nothing is placed there")

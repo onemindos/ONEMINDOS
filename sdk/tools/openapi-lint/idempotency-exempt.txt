@@ -147,3 +147,7 @@ POST /v1/auth/screen/lock  # locking twice is the same as once
 POST /v1/auth/screen/unlock  # unlocking twice is the same as once; the password is never stored for a replay
 DELETE /v1/tak/bridge  # switching the TAK link off twice is the same as once: off stays off (D-032)
 POST /v1/tak/bridge/certificate  # the body may carry a .p12 password, which a replay store must never keep; a retry replaces the certificate with an equal one and connects nowhere
+POST /v1/auth/totp/recovery-codes  # answers with fresh single-use recovery codes, which a replay store must never keep; a retry replaces them with another set (#1735)
+PUT /v1/map/twin/places/{key}  # sets one placement to a value; the same value again changes nothing
+DELETE /v1/map/twin/places/{key}  # removing a placement twice leaves it removed (the second answers 404)
+PUT /v1/me/map-scenes  # replaces this person's saved scenes with the body; the same body again changes nothing

@@ -800,7 +800,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/totp/recovery-codes", operation_id="auth.totp.recovery_codes", tags=["auth"],
-              response_model=TotpRecoveryCodes, responses=R(401, 403, 409, 429))
+              response_model=TotpRecoveryCodes, dependencies=SIGNED_IN, responses=R(401, 403, 409, 429))
     def totp_recovery_codes(body: PasswordOnlyBody, request: Request, response: Response,
                             _: Principal = Depends(principal)):
         """#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password."""
