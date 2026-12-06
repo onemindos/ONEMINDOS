@@ -84,6 +84,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             mon.app_observers.append(svc.observe)
 
     @app.get("/v1/apps/{app_id}/releases", tags=["apps"], operation_id="apps.releases",
+             openapi_extra={"security": [{"bearer": ["apps:read"]}]},
              response_model=AppReleasesView, responses=error_responses(401, 403, 404))
     def app_releases(app_id: str, request: Request, p: Principal = Depends(gw.principal)):
         """The app's kept releases and what rolling it back would return (app.rollback). Changes nothing."""
