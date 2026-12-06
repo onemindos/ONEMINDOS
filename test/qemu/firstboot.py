@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, F45, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -618,6 +618,38 @@ def f40(vm):
     c = f40_judge(out)
     host = (re.findall(r"^HOST=(.*?)\s*$", out, re.M) or ["?"])[-1]
     record("F40", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" host={host!r}")
+
+# F45 (section 42, Debian-native audit rank 10): the health gate is the unit boot-complete.target requires.
+F45_CYCLE = re.compile(r"ordering cycle", re.I)
+
+
+def f45_judge(out):
+    """F45's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    cycles = [l for l in re.findall(r"^CYCLE=(.*)$", out, re.M)
+              if F45_CYCLE.search(l) and ("boot-complete.target" in l or "onemind-health-gate.service" in l)]
+    return {"required_by": "boot-complete.target" in g("REQBY").split(),
+            "ordered_after_gate": "onemind-health-gate.service" in g("AFTER").split(),
+            "gate_active": g("GATE") == "active",
+            "target_reached": g("START") == "0" and g("TARGET") == "active",
+            "no_cycle": g("JOURNAL") == "ok" and not cycles}
+
+
+def f45(vm):
+    """boot-complete.target requires the gate and is ordered after it; once the gate has decided, it starts."""
+    cmd = ["echo REQBY=$(systemctl show -p RequiredBy --value onemind-health-gate.service)",
+           "echo AFTER=$(systemctl show -p After --value boot-complete.target)",
+           "echo GATE=$(systemctl is-active onemind-health-gate.service)",
+           "timeout 60 systemctl start boot-complete.target; echo START=$?",
+           "echo TARGET=$(systemctl is-active boot-complete.target)",
+           # JOURNAL=ok only when journalctl itself worked, so an unreadable journal is never a pass; written o''k so
+           # the echoed command line cannot match.
+           "j=$(journalctl -b -o cat --no-pager 2>/dev/null) && echo JOURNAL=o''k",
+           # 'cyc[l]e': the echoed command line itself never contains the words it looks for.
+           "printf '%s\\n' \"$j\" | grep -i 'ordering cyc[l]e' | sed 's/^/CYCLE=/' | head -n 20"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f45_judge(out)
+    record("F45", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
 
 # F15's pseudo-terminal login, run in the guest (section 11): what a getty on tty2 does, with login(1) and PAM.
 # The password arrives in the environment (F15_PW) and is never printed; only the parsed results are.
@@ -1890,6 +1922,7 @@ def main():
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
+        vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)
