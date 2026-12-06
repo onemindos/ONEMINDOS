@@ -12,7 +12,8 @@ import {
   KeyIcon, LayoutIcon, ListChecksIcon, LockKeyIcon, MagnifyingGlassIcon, MapTrifoldIcon, MonitorPlayIcon, PlugsIcon,
   PulseIcon, PuzzlePieceIcon, RobotIcon, SealCheckIcon, ShareNetworkIcon, ShieldCheckIcon, ShieldStarIcon, SlidersIcon,
   SparkleIcon, SquaresFourIcon, StopCircleIcon, StorefrontIcon, TerminalWindowIcon, TextAaIcon, ToolboxIcon, TrashIcon,
-  TranslateIcon, UserCirclePlusIcon, UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, WrenchIcon, type Icon,
+  TranslateIcon, UserCirclePlusIcon, UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, WrenchIcon, RadioIcon,
+  type Icon,
 } from '@phosphor-icons/react';
 
 /** Screen ids (dashboard/src/screens/<id>) and app ids that have an identity of their own. */
@@ -29,6 +30,7 @@ export const SCREEN_GLYPHS = {
   dashboards: ChartLineIcon, work: ListChecksIcon, world: GlobeHemisphereWestIcon, studio: ToolboxIcon,
   display: MonitorPlayIcon, 'desktop-apps': DesktopIcon, connectors: PlugsIcon, 'control-hub': SlidersIcon,
   feed: BellIcon, spatial: CameraIcon, tak: CompassIcon, calendar: CalendarCheckIcon,
+  oneradio: RadioIcon,
 } as const satisfies Record<string, Icon>;
 
 /** Settings sections (ui/src/settings SETTINGS_SECTIONS ids). */
