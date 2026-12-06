@@ -11,6 +11,7 @@ import { agentRecords, agentSummaries, toActivity, type AgentSummary } from '../
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { AgentsOnBox } from './AgentDetail';
 
 export const AGENTS_NOTE =
   'Built from the agents’ requests on this hub (GET /v1/actions). The hash-chained audit log could not be read with this account (GET /v1/audit/events).';
@@ -42,6 +43,7 @@ export function Agents() {
     { key: 'last', header: 'Last seen', render: (r) => formatAgo(secondsSince(r.last, hub.now)), secondary: true },
   ];
 
+  const manage = api.agent ? <AgentsOnBox api={api} /> : null;
   const head = { title: 'AI & Agents', lede: 'What each agent asked for and what a person decided. Agents only ever file requests; an owner approves each one.' };
 
   if (audit.data) {
@@ -51,6 +53,7 @@ export function Agents() {
       <div className="dash-stack">
         <AuditTimeline {...head} data={data} now={hub.now} onVerify={() => void audit.reload()} onRetry={() => void audit.reload()} />
         <p className="om-hint">{AGENTS_WINDOW_NOTE}</p>
+        {manage}
         <Card title="Agents" variant="sunken">
           <Table caption="Agents" hideCaption columns={cols} rows={agentSummaries(records)} rowKey={(r) => r.id} empty="No agent has made a request yet." />
         </Card>
@@ -67,5 +70,5 @@ export function Agents() {
       : hub.actions.error
         ? { status: 'error', error: { error: 'unavailable', message: hub.actions.error.message } }
         : { status: 'loading' };
-  return <AuditTimeline {...head} data={fallback} now={hub.now} onRetry={hub.reloadAll} chainNote={AGENTS_NOTE} calls={['GET /v1/actions']} />;
+  return <div className="dash-stack"><AuditTimeline {...head} data={fallback} now={hub.now} onRetry={hub.reloadAll} chainNote={AGENTS_NOTE} calls={['GET /v1/actions']} />{manage}</div>;
 }

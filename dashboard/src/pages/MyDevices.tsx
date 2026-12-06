@@ -14,6 +14,7 @@ import { usePoll } from '../lib/hooks';
 import { formatAgo, secondsSince } from '../lib/time';
 import { useSignedIn } from '../session';
 import { Load } from './parts';
+import { AppSignOut, PushDevices } from './OwnerPanels';
 
 type Devices = components['schemas']['MyDevices'];
 type Device = components['schemas']['MyDevice'];
@@ -54,6 +55,7 @@ export function MyDevices() {
 
 function LiveDevices({ token }: { token: string }) {
   const sdk = useGateway(token);
+  const { api } = useSignedIn();
   const list = usePoll(() => viaSdk(() => sdk.call<Devices>({ method: 'GET', path: '/v1/me/devices' })), 30_000);
   const [asking, setAsking] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -82,6 +84,7 @@ function LiveDevices({ token }: { token: string }) {
   };
 
   return (
+    <>
     <Card title="My devices" subtitle="Phones, browsers and apps signed in as you">
       <p>If you lose a phone or laptop, remove it here. Everything it holds stops working at once, and it has to sign in again to come back.</p>
       {msg && <p className={`om-note om-tone-${msg.tone}`} role={msg.tone === 'bad' ? 'alert' : 'status'}>{msg.text}</p>}
@@ -130,5 +133,8 @@ function LiveDevices({ token }: { token: string }) {
         }
       </Load>
     </Card>
+    {api?.pushRegistrations && <PushDevices api={api} />}
+    {api?.clearAppSession && <AppSignOut api={api} />}
+    </>
   );
 }

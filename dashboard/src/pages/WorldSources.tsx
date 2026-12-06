@@ -6,6 +6,7 @@ import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
+import { BridgeDetail } from './OwnerPanels';
 
 type Bridge = components['schemas']['BridgeStatus'];
 type Latest = components['schemas']['LatestValue'];
@@ -48,7 +49,7 @@ function SourceItems({ sdk, bridge }: { sdk: OneMind; bridge: Bridge }) {
 }
 
 export function WorldSources() {
-  const { token } = useSignedIn();
+  const { token, api } = useSignedIn();
   const sdk = useGateway(token);
   const sources = usePoll(() => read<Bridge[]>(sdk, '/v1/bridges'), 30_000);
   const [selected, setSelected] = useState<string>();
@@ -69,6 +70,6 @@ export function WorldSources() {
           </li>)}</ul>
         </>}
     </Card>
-    {source && !denied(sources.error) && <Card title={source.provider}><SourceItems key={source.id} sdk={sdk} bridge={source} /></Card>}
+    {source && !denied(sources.error) && <Card title={source.provider}><BridgeDetail key={`${source.id}-detail`} api={api} id={source.id} name={source.provider} /><SourceItems key={source.id} sdk={sdk} bridge={source} /></Card>}
   </>;
 }
