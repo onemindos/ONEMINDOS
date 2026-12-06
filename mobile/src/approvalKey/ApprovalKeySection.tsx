@@ -101,7 +101,7 @@ export function ApprovalKeySection({
         <>
           <Row label="Kept in" value={WHERE[rec.securityLevel]} />
           <Row label="Box recorded" value={levelLabel(rec.level)} />
-          {levelNote(rec.level) ? <P muted small>{levelNote(rec.level)}</P> : null}
+          <P muted small>{levelNote(rec.level)}</P>
           {rec.attestationRefused ? (
             <P muted small>{`Not proven: ${attestationRefusalText(rec.attestationRefused)}.`}</P>
           ) : null}

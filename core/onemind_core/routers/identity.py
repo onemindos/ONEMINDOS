@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import error_responses
+from ..errors import ApiError, error_responses
 from ..identity import IdentityService, ctx_of
 from ..identity import email as account_email
 from ..identity import remote_recovery
@@ -194,6 +194,21 @@ class LoginBody(BaseModel):
     install_id: str | None = Field(default=None, pattern=INSTALL_ID)
 
 
+class ScreenUnlockBody(BaseModel):
+    password: str = Field(min_length=1, max_length=1024, description="the password of an owner, or of the person whose box screen session is locked")
+
+
+class ScreenLockResult(BaseModel):
+    locked_sessions: int = Field(description="screen sessions this locked (ones already locked are not counted)")
+    lock_screen: bool = Field(description="false before anyone has a password: the screen then stays open, since nobody could unlock it")
+    locked_at: str
+
+
+class ScreenUnlockResult(BaseModel):
+    unlocked_sessions: int
+    person: str = Field(description="whose password unlocked the screen")
+
+
 class SetupBody(BaseModel):
     username: str = Field(max_length=64)
     display_name: str | None = Field(default=None, max_length=100)
@@ -362,6 +377,16 @@ class CodeBody(BaseModel):
     code: str = Field(max_length=12)
 
 
+class TotpConfirmBody(CodeBody):
+    recovery_codes: bool = Field(default=False, strict=True, description="#1735: answer 200 with a first set of single-use "
+                                 "recovery codes, shown once (without it the answer stays 204, as before)")
+
+
+class TotpRecoveryCodes(BaseModel):
+    recovery_codes: list[str] = Field(description="Ten single-use codes, each standing in for one authenticator code "
+                                      "when the phone with the app is lost. Shown once; a new set replaces the old.")
+
+
 class EmailCodeBody(CodeBody):
     challenge_id: str = Field(max_length=40)
 
@@ -405,6 +430,8 @@ class Me(BaseModel):
     email: str | None
     email_verified: bool
     totp: bool
+    totp_recovery_codes_left: int | None = Field(default=None, description="#1735: authenticator recovery codes left "
+                                                 "(null without an authenticator)")
     setup_pending: bool
     token: dict[str, Any] | None
     session: dict[str, Any] | None
@@ -639,6 +666,30 @@ def register(app: FastAPI, gw: Gateway) -> None:
             resp.delete_cookie(name, path="/", secure=cfg.cookie_secure, samesite="strict")
         return resp
 
+    # ---- the box screen's lock (worklist 60, identity/screenlock.py) ----------------------------------------
+    @app.post("/v1/auth/screen/lock", operation_id="auth.screen.lock", tags=["auth"], response_model=ScreenLockResult,
+              responses=R(401, 403))
+    def screen_lock(request: Request) -> dict:
+        """Lock the box's screen and every session signed in on it. The screen's own idle timer calls this over
+        loopback with no credential (locking only ever takes access away); from anywhere else only an owner may."""
+        at_box = svc._from_this_box(request)
+        try:
+            p: Principal | None = principal(request)
+        except ApiError:
+            if not at_box:
+                raise
+            p = None
+        if not at_box and (p is None or not p.is_owner):
+            raise svc.deny(p, "lock the box's screen")
+        return svc.screen.lock(p, "screen" if at_box and p is None else "owner" if p is not None and p.is_owner else "person")
+
+    @app.post("/v1/auth/screen/unlock", operation_id="auth.screen.unlock", tags=["auth"], response_model=ScreenUnlockResult,
+              responses=R(401, 403, 422, 429))
+    def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
+        """At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's
+        password unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited."""
+        return svc.screen.unlock(request, body.password)
+
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))
     def sessions(request: Request, p: Principal = Depends(principal)):
         return svc.list_sessions(ctx_of(request), p)
@@ -738,10 +789,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return svc.totp_setup(request, ctx_of(request), body.password if body else None)
 
-    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204, responses=R(401, 403, 409, 422))
-    def totp_confirm(body: CodeBody, request: Request, _: Principal = Depends(principal)):
-        svc.totp_confirm(ctx_of(request), body.code)
-        return Response(status_code=204)
+    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204,
+              responses={**R(401, 403, 409, 422), 200: {"model": TotpRecoveryCodes,
+                                                         "description": "with recovery_codes: the codes, shown once"}})
+    def totp_confirm(body: TotpConfirmBody, request: Request, _: Principal = Depends(principal)):
+        """Turn the authenticator on with the code it shows now. D-046: for an owner this ends password_bootstrap."""
+        out = svc.totp_confirm(ctx_of(request), body.code, body.recovery_codes)
+        if out is None:
+            return Response(status_code=204)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/totp/recovery-codes", operation_id="auth.totp.recovery_codes", tags=["auth"],
+              response_model=TotpRecoveryCodes, dependencies=SIGNED_IN, responses=R(401, 403, 409, 429))
+    def totp_recovery_codes(body: PasswordOnlyBody, request: Request, response: Response,
+                            _: Principal = Depends(principal)):
+        """#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password."""
+        response.headers["Cache-Control"] = "no-store"
+        return svc.totp_recovery_codes(request, ctx_of(request), body.password)
 
     @app.post("/v1/auth/totp/disable", operation_id="auth.totp.disable", tags=["auth"], status_code=204, responses=R(401, 403, 429))
     def totp_disable(body: PasswordOnlyBody, request: Request, _: Principal = Depends(principal)):

@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+// The built-in apps that used to share one generic editor each have their own list, empty state and fields.
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { ToastProvider } from '@onemind/ui';
+import { encodeContactBody, encodeWellnessBody, parseWellnessDay } from '@onemind/sdk';
+import { MockApi } from '../api/mock';
+import { AppRoute } from '../pages/AppRoute';
+import { SessionProvider } from '../session';
+import type { BuiltinApp, BuiltinRecord } from './registry';
+import { EMPTY_BOARD } from './boards/scene';
+import { LegacySaved } from '../pages/legacy/LegacySaved';
+
+const APPS: Record<string, { name: string; kinds: string[]; empty: string; first?: string }> = {
+  notes: { name: 'Notes', kinds: ['note'], empty: 'No notes yet', first: 'Write your first note' },
+  contacts: { name: 'Contacts', kinds: ['contact'], empty: 'No contacts yet', first: 'Add your first contact' },
+  boards: { name: 'Boards', kinds: ['board'], empty: 'No boards yet', first: 'Start your first board' },
+  calendar: { name: 'Calendar', kinds: ['event'], empty: 'No events yet', first: 'Add your first event' },
+  wellness: { name: 'Wellness', kinds: ['daily'], empty: 'No daily records yet', first: 'Log your first day' },
+  mail: { name: 'Mail', kinds: ['message'], empty: 'Your inbox is empty' },
+};
+const registry = [...Object.entries(APPS), ['legacy', { name: 'Legacy', kinds: ['conversation'] }] as const].map(([id, a]) => ({
+  id, name: a.name, state: 'records', route: `/apps/${id}`, kinds: a.kinds, roles: ['owner', 'adult'],
+})) as BuiltinApp[];
+
+function record(over: Partial<BuiltinRecord>): BuiltinRecord {
+  return {
+    id: '00000000-0000-4000-8000-000000000001', kind: 'note', title: 'Item', body: '', place_id: null, node_id: null,
+    tags: [], shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
+    created_at: '2026-12-01T16:00:00Z', updated_at: '2026-12-01T16:00:00Z', ...over,
+  } as BuiltinRecord;
+}
+const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+function mount(app: string, rows: BuiltinRecord[]) {
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = new URL(input, window.location.origin);
+    if (url.pathname === '/v1/builtin-apps') return json(registry);
+    if (url.pathname.endsWith('/records')) return json(rows);
+    if (url.pathname === '/v1/mail/accounts') return json([]);
+    if (url.pathname === '/v1/agents') return json([]);
+    return json([]);
+  }));
+  render(<MemoryRouter initialEntries={[`/apps/${app}`]}>
+    <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+      <ToastProvider><Routes><Route path="/apps/:appId/*" element={<AppRoute />} /></Routes></ToastProvider>
+    </SessionProvider>
+  </MemoryRouter>);
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it.each(Object.entries(APPS))('%s says why it is empty and offers a first action', async (id, app) => {
+  mount(id, []);
+  expect(await screen.findByText(app.empty)).toBeInTheDocument();
+  if (app.first) {
+    await userEvent.setup().click(screen.getByRole('button', { name: app.first }));
+    // The editor opens without internal IDs on show.
+    expect(screen.queryByLabelText(/Place ID|Node ID|Kind/)).toBeNull();
+  } else {
+    expect(screen.queryByRole('button', { name: /^New / })).toBeNull();
+  }
+});
+
+it('keeps place, tags and sharing under Advanced in the editor', async () => {
+  mount('contacts', []);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Add your first contact' }));
+  const advanced = screen.getByText('Advanced: place, tags and sharing').closest('details')!;
+  expect(advanced.open).toBe(false);
+  expect(within(advanced).getByLabelText('Share with AI agents (agent IDs, comma separated)')).toBeInTheDocument();
+  expect(screen.getByLabelText('Phone')).toBeInTheDocument();
+});
+
+it('shows a plain subtitle and a date on each row', async () => {
+  const wellness = encodeWellnessBody(parseWellnessDay({ date: '2026-12-01', sleep_minutes: 450, steps: 8000, notes: '' }));
+  const cases: [string, BuiltinRecord, string][] = [
+    ['notes', record({ title: 'Garden', body: '# Plan\nPlant **beans**' }), 'Plan'],
+    ['contacts', record({ kind: 'contact', title: 'Ana', body: encodeContactBody({ phone: '555 0100', email: 'ana@example.org', address: '', notes: '' }) }), '555 0100 · ana@example.org'],
+    ['boards', record({ kind: 'board', title: 'Roof', body: EMPTY_BOARD }), 'Empty board'],
+    ['wellness', record({ kind: 'daily', title: '2026-12-01', body: wellness }), 'Sleep 7 h 30 min · 8,000 steps'],
+    ['mail', record({ kind: 'message', title: 'Hello', body: 'Dinner at seven?' }), 'Dinner at seven?'],
+  ];
+  for (const [id, row, subtitle] of cases) {
+    mount(id, [row]);
+    expect(await screen.findByRole('link', { name: row.title })).toBeInTheDocument();
+    expect(screen.getByText(subtitle)).toBeInTheDocument();
+    expect(screen.getByText('Dec 1, 2026')).toBeInTheDocument();
+    cleanup();
+  }
+});
+
+it('contact page offers Call and Email links for a real number and address', async () => {
+  const row = record({ kind: 'contact', title: 'Ana', body: encodeContactBody({ phone: '+1 555 0100', email: 'ana@example.org', address: '', notes: '' }) });
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = new URL(input, window.location.origin);
+    if (url.pathname === '/v1/builtin-apps') return json(registry);
+    if (url.pathname.endsWith(`/records/${row.id}`)) return json(row);
+    return json([]);
+  }));
+  render(<MemoryRouter initialEntries={[`/apps/contacts/records/${row.id}`]}>
+    <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+      <ToastProvider><Routes><Route path="/apps/:appId/*" element={<AppRoute />} /></Routes></ToastProvider>
+    </SessionProvider>
+  </MemoryRouter>);
+  expect(await screen.findByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+15550100');
+  expect(screen.getByRole('link', { name: 'Email' })).toHaveAttribute('href', 'mailto:ana%40example.org');
+});
+
+it('Legacy keeps its saved conversations in the Saved tab, with a plain first action and a preview', async () => {
+  for (const rows of [[], [record({ kind: 'conversation', title: 'Planning', body: 'We agreed on the shed.' })]]) {
+    window.sessionStorage.setItem('onemind.token', 'owner-demo');
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const url = new URL(input, window.location.origin);
+      if (url.pathname === '/v1/builtin-apps') return json(registry);
+      return json(rows);
+    }));
+    render(<MemoryRouter>
+      <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+        <ToastProvider><LegacySaved /></ToastProvider>
+      </SessionProvider>
+    </MemoryRouter>);
+    if (rows.length) {
+      expect(await screen.findByRole('link', { name: 'Planning' })).toBeInTheDocument();
+      expect(screen.getByText('We agreed on the shed.')).toBeInTheDocument();
+    } else {
+      expect(await screen.findByText('No saved conversations yet')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save your first conversation' })).toBeInTheDocument();
+    }
+    cleanup();
+  }
+});

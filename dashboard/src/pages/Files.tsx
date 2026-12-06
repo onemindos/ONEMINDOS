@@ -16,7 +16,8 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { FilesQuotas } from './FilesQuotas';
 import { FilesDownloads } from './FilesDownloads';
-import { FilesDropZone, FilesFooter, FilesLayout } from './files/FilesAtlas';
+import { FilesDropZone, FilesFooter, FilesLayout, useBackupState } from './files/FilesAtlas';
+import { copiesOf } from './files/backupFacts';
 import { FileHistory } from './files/FileHistory';
 import { Load, TextField, useRun } from './parts';
 
@@ -105,6 +106,15 @@ function FileLinkBrowser({ path, ...props }: BrowserProps & { path: string }) {
     : item.type === 'file'
       ? <Browser {...props} initialDir={parent(item.path)} initialPreview={item} />
       : <p role="status">This file type cannot be opened.</p>}</Load>;
+}
+
+/** "2 of 3 backups hold this version", or what changed since; nothing when the box cannot say (no ctime, no destination). */
+function CopyCount({ entry }: { entry: Entry }) {
+  const state = useBackupState();
+  const c = entry.type === 'file' && state ? copiesOf(state, entry.changed_at) : undefined;
+  if (!c) return null;
+  const title = c.holding.length ? `Held by ${c.holding.join(', ')}${c.missing.length ? `. Not yet: ${c.missing.join(', ')}` : ''}` : `Not yet on ${c.missing.join(', ')}`;
+  return <span title={title}>{c.have === 0 ? 'Not backed up since it changed' : `${c.have} of ${c.of} ${c.of === 1 ? 'copy' : 'copies'} of this version`}</span>;
 }
 
 function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview }: BrowserProps & {
@@ -212,6 +222,8 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
   };
   const files = (entries.data ?? []).filter((entry) => !office || entry.type === 'dir' ||
     office.extensions.includes(/\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ''));
+  const backup = useBackupState();
+  const showCopies = !!backup && files.some((e) => e.type === 'file' && copiesOf(backup, e.changed_at) !== undefined);
   return <Card title={space.name} aside={<span className="om-hint">{human(space.used_bytes)} used{space.quota_bytes ? ` of ${human(space.quota_bytes)}` : ''}{space.free_bytes !== null ? ` · ${human(space.free_bytes)} free on the box` : ''}</span>}>
     <nav aria-label="Folder path">
       <Button size="sm" variant="ghost" onClick={() => setDir(space.path)}>{space.name}</Button>
@@ -246,11 +258,12 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     </>}
     {entries.error && entries.data !== undefined && <p role="status">Could not refresh. Showing the folder as last fetched.</p>}
     <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
-      <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th><th scope="col">Actions</th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th>{showCopies && <th scope="col">Backed up</th>}<th scope="col">Actions</th></tr></thead>
       <tbody>{files.map((e) => <tr key={e.path}>
         <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
           disabled={opening && e.type !== 'dir'} onClick={() => open(e)}>{e.type === 'dir' ? '📁 ' : ''}{e.name}</Button></td>
         <td>{e.type === 'dir' ? '' : human(e.size)}</td><td>{when(e.mtime)}</td>
+        {showCopies && <td><CopyCount entry={e} /></td>}
         <td>{e.type !== 'dir' && <Button size="sm" variant="secondary" aria-label={`Download ${e.name}`} onClick={() => download(e)}>Download</Button>}{' '}
           {e.type !== 'dir' && <><SendToButton api={api} space={space} entry={e} />{' '}</>}
           {space.writable && <><Button size="sm" variant="secondary" aria-label={`Rename ${e.name}`} onClick={() => { setNewName(e.name); setRenaming(e); }}>Rename</Button>{' '}</>}

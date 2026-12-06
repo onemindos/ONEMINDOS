@@ -150,7 +150,7 @@ function Progress({ saved, onEnded, onSession }: { saved: Saved; onEnded: (messa
   const sendCode = (e: FormEvent) => {
     e.preventDefault();
     void act(async () => {
-      await viaSdk(() => sdk.call<View>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/code`, body: { code: code.trim() } satisfies components['schemas']['onemind_core__routers__recovery__CodeBody'] }));
+      await viaSdk(() => sdk.call<View>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/code`, body: { code: code.trim() } satisfies components['schemas']['CodeBody'] }));
       setCode(''); await refresh();
     });
   };

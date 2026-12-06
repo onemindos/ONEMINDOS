@@ -195,7 +195,9 @@ it('accepts an invite link and offers optional authenticator enrolment for the n
   await user.type(screen.getByLabelText('Six-digit authenticator code'), '012345');
   await user.click(screen.getByRole('button', { name: 'Enable authenticator' }));
   expect(await screen.findByText('Authenticator enabled.')).toBeVisible();
-  expect(call.mock.calls.find(([, path]) => path === '/v1/auth/totp/confirm')?.[2]).toEqual({ code: '012345' });
+  // #1735: the dashboard asks for recovery codes; a hub from before them answers 204 and setup still finishes.
+  expect(call.mock.calls.find(([, path]) => path === '/v1/auth/totp/confirm')?.[2]).toEqual({ code: '012345', recovery_codes: true });
+  expect(screen.queryByTestId('recovery-codes')).toBeNull();
   expect(screen.getByRole('button', { name: 'Go to your dashboard' })).toBeEnabled();
 });
 

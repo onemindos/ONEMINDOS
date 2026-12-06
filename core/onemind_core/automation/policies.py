@@ -29,7 +29,13 @@ Hard limits, checked when it is created and again on every match:
   revoked, its app removed or installed again, its NATS key replaced) every rule naming it is paused
   until the owner confirms it again (#1322 review; ActionService.retire_agent);
 - `app.update` (F-6) needs a window and matches only a patch update of a `verified` app whose
-  scan passes, and that the owner's update policy does not hold back (updatepolicy.py, #132).
+  scan passes, and that the owner's update policy does not hold back (updatepolicy.py, #132);
+- the one rule the "Update apps automatically from the OneMind catalogue" switch makes (created_from
+  AUTO_UPDATE_RULE, appstore/autoupdate.py) is checked by its own gate instead of F-6: an `app.update`
+  the market watch filed for an app whose signed catalogue entry says `auto: true` (never a blocked tier,
+  never a failing scan, never what the owner's update policy holds back, only with a release to roll back
+  to), and the code-only `app.rollback` the health watch files for an update that rule made, which does not
+  wait for the window.
 
 Evaluation order is deterministic: kill switch, risk, then every live policy that matches, most
 specific first (most constrained parameters, then oldest), and the first with room left wins.
@@ -74,6 +80,9 @@ WILDCARD_KINDS: tuple[str, ...] = ()
 LEGACY_WILDCARD_KINDS = ("automation", "person")
 WILDCARD_PERSON_ROLES = frozenset({"owner", "adult"})
 SYSTEM_AUTOMATIONS = frozenset({"automation:update-policy"})
+# created_from of the rule the update policy page's auto-update switch makes (appstore/autoupdate.py). Set only
+# by that route: approve-and-remember stores an action id there, and the create body has no such field.
+AUTO_UPDATE_RULE = "app-autoupdate"
 REQUESTER_RE = re.compile(r"^(automation|person|agent|plugin):([A-Za-z0-9][A-Za-z0-9_.:-]{0,79}|\*)$")
 PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
@@ -299,6 +308,10 @@ class PolicyService:
         # NMD-07 (#132): the owner's update policy (cool-off, same major, back-off) may hold an
         # update back; fn(params, at) -> reason or None. It never approves anything.
         self.update_gate: Callable[[dict, datetime], str | None] = lambda _params, _at: None
+        # The auto-update rule's own gate (appstore/autoupdate.py): fn(action type, params, requested_by, at) ->
+        # why that rule does not cover this request, or None. Until it is wired the rule covers nothing.
+        self.auto_update_gate: Callable[[str, dict, dict, datetime], str | None] = \
+            lambda _t, _params, _who, _at: "auto_update_unavailable"
         # Whether the gateway files requests of a type (ActionService.can_file); a rule that names
         # a type nothing files could never fire, so it is refused when made.
         self.can_file: Callable[[str], bool] = lambda _type: True
@@ -789,12 +802,20 @@ class PolicyService:
             if not closed_keys_ok(p["allow"], params):
                 reason = "parameter_not_pinned"
                 continue
-            if action_type == "app.update":
+            auto = p.get("created_from") == AUTO_UPDATE_RULE
+            if auto:
+                problem = self.auto_update_gate(action_type, params, requested_by, at)
+                if problem:
+                    reason = problem
+                    continue
+            elif action_type == "app.update":
                 problem = self._f6_problem(params, at)
                 if problem:
                     reason = problem
                     continue
-            if not self.window_is_open(p["window_id"], at):
+            # The auto-update rule's rollback of an update it made does not wait for the window: it puts back
+            # the release that ran before, and a broken app should not stay broken until the next night.
+            if not (auto and action_type == "app.rollback") and not self.window_is_open(p["window_id"], at):
                 reason = "outside_window"
                 continue
             matched.append(p)

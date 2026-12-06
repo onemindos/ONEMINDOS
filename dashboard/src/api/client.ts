@@ -165,10 +165,14 @@ export interface OneMindApi extends WiringApi {
   planCompose?(body: { app_id: string; name?: string; compose: string }): Promise<DeployPlan>;
   /** Market 2.0 task 7 (owner only): renders a Helm chart in a locked-down job, checks and scans it; installs nothing. */
   planHelm?(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }): Promise<DeployPlan>;
+  /** One-step image install (owner only): pins an image name to its digest on the box, checks and scans it; installs nothing. */
+  planImage?(body: { image: string; app_id?: string; name?: string; port?: number }): Promise<DeployPlan>;
   /** Market 3.0 task 13: the kits on this box with each member's status, tier and risk level. Read only. */
   kits?(): Promise<Kit[]>;
   /** One kit with the state of each member (GET /v1/kits/{kit_id}); 404 when the box has no such kit. */
   kit?(id: string): Promise<Kit>;
+  /** Files one kit.install for these apps of the kit (default: every app not installed yet); the owner approves it once. */
+  installKit?(id: string, apps?: string[]): Promise<Action>;
   /** PLG-GIT-01: apps linked from a Git repository, with their revisions. */
   customApps?(): Promise<CustomApp[]>;
   /** Fetches and checks a repository (owner only). Records a revision; installs nothing. */
@@ -438,10 +442,13 @@ export class HttpApi implements OneMindApi {
       return !req.plan_sha256 || action.plan_sha256 === req.plan_sha256;
     });
   }
-  private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
+  private async sdkCall<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', path: string, body?: unknown, shape: boolean | 'empty' | 'empty-or-object' = false, headers?: Record<string, string>, retry?: boolean): Promise<T> {
     try {
       const value = await this.sdk.call<T>({ method, path, body, ...(headers ? { headers } : {}), ...(retry !== undefined ? { retry } : {}) });
-      const valid = shape === 'empty' ? value === undefined : !!value && typeof value === 'object' && Array.isArray(value) === shape;
+      const object = !!value && typeof value === 'object';
+      const valid = shape === 'empty' ? value === undefined
+        : shape === 'empty-or-object' ? value === undefined || (object && !Array.isArray(value))
+          : object && Array.isArray(value) === shape;
       if (!valid) throw new ApiError(200, 'unknown', 'Unexpected response from the hub');
       return value;
     }
@@ -606,7 +613,10 @@ export class HttpApi implements OneMindApi {
   async planHelm(body: { app_id: string; name?: string; chart: string; version: string; repo?: string }) {
     return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/helm/plan', body, false, undefined, false), 'helm');
   }
-  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm') {
+  async planImage(body: { image: string; app_id?: string; name?: string; port?: number }) {
+    return this.checkedPlan(await this.sdkCall<DeployPlan>('POST', '/v1/deploy/image/plan', body, false, undefined, false), 'image');
+  }
+  private checkedPlan(raw: DeployPlan, source: 'compose' | 'helm' | 'image') {
     const facts = raw.facts;
     if (raw.source !== source || (raw.verdict !== 'ready' && raw.verdict !== 'blocked') || !Array.isArray(raw.problems) || !Array.isArray(raw.notes) || !Array.isArray(raw.warnings) || !Array.isArray(raw.refusals)
       || (raw.verdict === 'ready' && (typeof raw.app_id !== 'string' || !raw.action_type))
@@ -616,6 +626,11 @@ export class HttpApi implements OneMindApi {
   async kit(id: string) {
     const raw = await this.sdkCall<Kit>('GET', `/v1/kits/${encodeURIComponent(id)}`, undefined, false);
     if (!raw || raw.id !== id || !Array.isArray(raw.apps)) throw new ApiError(200, 'unknown', 'Invalid gateway kit');
+    return raw;
+  }
+  async installKit(id: string, apps?: string[]) {
+    const raw = await this.sdkCall<Action>('POST', `/v1/kits/${encodeURIComponent(id)}/install`, apps ? { apps } : {}, false, { 'Idempotency-Key': uuidv4() }, false);
+    if (raw.type !== 'kit.install' || typeof raw.id !== 'string') throw new ApiError(200, 'unknown', 'Invalid gateway kit request');
     return raw;
   }
   async kits() {
@@ -709,7 +724,11 @@ export class HttpApi implements OneMindApi {
   verifyIdentityEmail = (body: components['schemas']['EmailCodeBody']) => this.sdkCall<void>('POST', '/v1/auth/email/verify', body, 'empty');
   /** #1281: send the current password; once the box has passkeys the SDK completes the named step-up in place. */
   setupTotp = (body: { password?: string } = {}) => this.sdkCall<components['schemas']['TotpSetup']>('POST', '/v1/auth/totp/setup', body);
-  confirmTotp = (body: components['schemas']['onemind_core__routers__identity__CodeBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/confirm', body, 'empty');
+  /** #1735: with recovery_codes the hub answers once with ten single-use recovery codes; without, 204 as before. */
+  /** A hub from before #1735 answers 204 either way, so the codes are optional here. */
+  confirmTotp = (body: components['schemas']['TotpConfirmBody']) => this.sdkCall<components['schemas']['TotpRecoveryCodes'] | void>('POST', '/v1/auth/totp/confirm', body, body.recovery_codes ? 'empty-or-object' : 'empty');
+  /** #1735: a new set of recovery codes; the old set stops working. */
+  newTotpRecoveryCodes = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<components['schemas']['TotpRecoveryCodes']>('POST', '/v1/auth/totp/recovery-codes', body);
   disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
   changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');
   async logout() {

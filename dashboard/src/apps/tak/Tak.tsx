@@ -6,6 +6,7 @@ import { viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { Load } from '../../pages/parts';
 import { useBuiltinClient } from '../registry';
+import { TakLink } from './TakLink';
 
 type CatalogApp = components['schemas']['CatalogApp'];
 const ENGINES = [{ id: 'tak-server', name: 'TAK Server' }, { id: 'cloudtak', name: 'CloudTAK' }] as const;
@@ -28,5 +29,6 @@ export function Tak() {
           </>}
       </Card>;
     })}</Load>
+    <TakLink />
   </div>;
 }

@@ -4359,6 +4359,126 @@
         "title": "ApproverKeyBody",
         "type": "object"
       },
+      "AssetPosition": {
+        "additionalProperties": false,
+        "properties": {
+          "accuracy_m": {
+            "minimum": 0.0,
+            "title": "Accuracy M",
+            "type": "number"
+          },
+          "age_s": {
+            "title": "Age S",
+            "type": "number"
+          },
+          "area_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Id"
+          },
+          "asset_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "floor_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Id"
+          },
+          "heading_deg": {
+            "exclusiveMaximum": 360.0,
+            "minimum": 0.0,
+            "title": "Heading Deg",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "camera",
+              "device",
+              "machine",
+              "sensor",
+              "node",
+              "vehicle",
+              "lora"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "site_id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "source": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          },
+          "x": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "z": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "Z",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "site_id",
+          "x",
+          "y",
+          "z",
+          "heading_deg",
+          "accuracy_m",
+          "source",
+          "time",
+          "asset_id",
+          "lat",
+          "lon",
+          "age_s"
+        ],
+        "title": "AssetPosition",
+        "type": "object"
+      },
       "AttestationChallenge": {
         "properties": {
           "challenge": {
@@ -4626,6 +4746,43 @@
         "title": "AutoUpdate",
         "type": "object"
       },
+      "AutoUpdateApp": {
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "eligible": {
+            "description": "the signed catalogue marks it as safe to update on its own (auto: true)",
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why the switch never covers it: not_marked_auto, not_in_the_signed_catalogue, tier_blocked, updated_with_the_os",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "app_id",
+          "name",
+          "eligible",
+          "reason"
+        ],
+        "title": "AutoUpdateApp",
+        "type": "object"
+      },
       "AutoUpdateBody": {
         "additionalProperties": false,
         "properties": {
@@ -4644,6 +4801,142 @@
           "enabled"
         ],
         "title": "AutoUpdateBody",
+        "type": "object"
+      },
+      "AutoUpdateChange": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "description": "true: update the apps the catalogue marks auto: true without asking; false: stop",
+            "title": "On",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "AutoUpdateChange",
+        "type": "object"
+      },
+      "AutoUpdateView": {
+        "description": "Automatic app updates from the OneMind catalogue: on or off, and what they cover.",
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AutoUpdateApp"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the rule ends; null for a rule with no end date",
+            "title": "Expires At"
+          },
+          "forever": {
+            "title": "Forever",
+            "type": "boolean"
+          },
+          "on": {
+            "title": "On",
+            "type": "boolean"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
+          },
+          "policy_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the standing approval it made (Settings > Permissions > Standing approvals)",
+            "title": "Policy Id"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "that rule's state: active, paused, expired; null when there is none",
+            "title": "State"
+          },
+          "text": {
+            "description": "what it does, in plain words",
+            "items": {
+              "type": "string"
+            },
+            "title": "Text",
+            "type": "array"
+          },
+          "window": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoUpdateWindow"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the maintenance window updates run in"
+          }
+        },
+        "required": [
+          "on",
+          "policy_id",
+          "state",
+          "expires_at",
+          "forever",
+          "window",
+          "apps",
+          "text"
+        ],
+        "title": "AutoUpdateView",
+        "type": "object"
+      },
+      "AutoUpdateWindow": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_now": {
+            "title": "Open Now",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "open_now"
+        ],
+        "title": "AutoUpdateWindow",
         "type": "object"
       },
       "AvailableRegion": {
@@ -6009,6 +6302,29 @@
         "title": "BundlePreview",
         "type": "object"
       },
+      "CaInfo": {
+        "properties": {
+          "not_after": {
+            "title": "Not After",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "sha256",
+          "not_after"
+        ],
+        "title": "CaInfo",
+        "type": "object"
+      },
       "Calculation": {
         "properties": {
           "result": {
@@ -6892,6 +7208,50 @@
         "title": "CatalogueView",
         "type": "object"
       },
+      "CertRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "p12_base64": {
+            "anyOf": [
+              {
+                "maxLength": 90000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "source p12: the .p12 file, base64.",
+            "title": "P12 Base64"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "source p12: the .p12 password.",
+            "title": "Password"
+          },
+          "source": {
+            "enum": [
+              "box_ca",
+              "p12"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "CertRequest",
+        "type": "object"
+      },
       "ChangeBody": {
         "additionalProperties": false,
         "properties": {
@@ -7590,6 +7950,40 @@
         "title": "ClassOut",
         "type": "object"
       },
+      "ClientCertInfo": {
+        "properties": {
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "not_after": {
+            "title": "Not After",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "source": {
+            "description": "box_ca | p12 | enroll",
+            "title": "Source",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "subject",
+          "issuer",
+          "sha256",
+          "not_after"
+        ],
+        "title": "ClientCertInfo",
+        "type": "object"
+      },
       "Clip": {
         "description": "A short audio clip (WAV from the desktop, M4A from phones), base64 encoded (about 24 MiB at most).",
         "properties": {
@@ -7621,6 +8015,22 @@
           "audio"
         ],
         "title": "Clip",
+        "type": "object"
+      },
+      "CodeBody": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "the 8 ASCII digits your contact's app shows",
+            "maxLength": 16,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CodeBody",
         "type": "object"
       },
       "CommandAck": {
@@ -8230,6 +8640,106 @@
           "params"
         ],
         "title": "ConfigurePlanRequest",
+        "type": "object"
+      },
+      "ConnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "callsign": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The box's name on TAK maps.",
+            "title": "Callsign"
+          },
+          "host": {
+            "description": "The TAK Server's host name or IP address.",
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "interval_s": {
+            "default": 10,
+            "description": "Seconds between position updates.",
+            "maximum": 300.0,
+            "minimum": 5.0,
+            "title": "Interval S",
+            "type": "integer"
+          },
+          "port": {
+            "default": 8089,
+            "description": "Its TLS streaming port (TAK Server default 8089).",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "server_ca_pem": {
+            "description": "The TAK Server's CA certificate(s), PEM, from its truststore.",
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Server Ca Pem",
+            "type": "string"
+          },
+          "share": {
+            "description": "Assets to send, as <asset_class>.<asset_id>. People are refused.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Share",
+            "type": "array"
+          },
+          "share_box": {
+            "default": false,
+            "description": "Send this box's own position (from its GNSS receiver).",
+            "title": "Share Box",
+            "type": "boolean"
+          },
+          "verify_hostname": {
+            "default": true,
+            "description": "Check the server certificate names the host.",
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "server_ca_pem"
+        ],
+        "title": "ConnectRequest",
         "type": "object"
       },
       "ConnectorSnapshot": {
@@ -10414,7 +10924,8 @@
           "source": {
             "enum": [
               "compose",
-              "helm"
+              "helm",
+              "image"
             ],
             "title": "Source",
             "type": "string"
@@ -10478,6 +10989,14 @@
               "$ref": "#/components/schemas/FlathubApp"
             },
             "title": "Installed",
+            "type": "array"
+          },
+          "not_native": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NotNativeApp"
+            },
+            "title": "Not Native",
             "type": "array"
           },
           "service": {
@@ -11420,6 +11939,14 @@
             "description": "backlight level for a built-in panel; null leaves it as the hardware has it",
             "title": "Brightness Percent"
           },
+          "lock_after_minutes": {
+            "default": 10,
+            "description": "the screen locks after this many minutes without input, and whatever is signed in on it is refused until someone unlocks it with their password; 0 never locks it",
+            "maximum": 720.0,
+            "minimum": 0.0,
+            "title": "Lock After Minutes",
+            "type": "integer"
+          },
           "outputs": {
             "items": {
               "$ref": "#/components/schemas/OutputSetting"
@@ -11457,6 +11984,10 @@
             ],
             "title": "Brightness Percent"
           },
+          "lock_after_minutes": {
+            "title": "Lock After Minutes",
+            "type": "integer"
+          },
           "monitors": {
             "description": "the monitors connected now; empty when the box has no screen session running",
             "items": {
@@ -11480,6 +12011,7 @@
         },
         "required": [
           "blank_after_minutes",
+          "lock_after_minutes",
           "brightness_percent",
           "outputs",
           "monitors",
@@ -12208,6 +12740,83 @@
         "title": "EnrolBody",
         "type": "object"
       },
+      "EnrollRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "password": {
+            "description": "Sent to the TAK Server once; never stored.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "port": {
+            "default": 8446,
+            "description": "The enrollment port (TAK Server default 8446).",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "server_ca_pem": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Server Ca Pem",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$",
+            "title": "Username",
+            "type": "string"
+          },
+          "verify_hostname": {
+            "default": true,
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "username",
+          "password",
+          "server_ca_pem"
+        ],
+        "title": "EnrollRequest",
+        "type": "object"
+      },
       "ErrorBody": {
         "description": "The section 3 error envelope, published in /openapi.json.",
         "properties": {
@@ -12826,8 +13435,11 @@
               "authenticator.allowlist.add",
               "data.grant",
               "desktop.app.install",
+              "desktop.app.launch",
               "desktop.app.remove",
               "desktop.app.update",
+              "desktop.source.trust",
+              "desktop.source.untrust",
               "device.command",
               "exposure.mesh",
               "exposure.private",
@@ -12836,6 +13448,7 @@
               "files.share.create",
               "host.grant",
               "integration.actuate",
+              "kit.install",
               "machine.attach_device",
               "machine.clone",
               "machine.create",
@@ -12856,6 +13469,7 @@
               "map.pack.planet",
               "map.pack.remove",
               "map.pack.tak_export",
+              "mcp.tool.enable",
               "mesh.device.add",
               "mesh.reach.set",
               "mesh.settings.set",
@@ -13763,6 +14377,421 @@
         "title": "FlathubApp",
         "type": "object"
       },
+      "FleetAction": {
+        "description": "One thing the API already offers for this member. `kind` request: POST /v1/actions with `type` and `params`\n(waits for an owner's approval). `kind` direct: call `method` `path` (with `body`). `confirm`: the field the owner\nmust type (a machine's name before it is deleted).",
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "request",
+              "direct"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Method"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "title": "FleetAction",
+        "type": "object"
+      },
+      "FleetLocation": {
+        "properties": {
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy M"
+          },
+          "latitude": {
+            "title": "Latitude",
+            "type": "number"
+          },
+          "longitude": {
+            "title": "Longitude",
+            "type": "number"
+          },
+          "source": {
+            "description": "where the position comes from: phone, device",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "source"
+        ],
+        "title": "FleetLocation",
+        "type": "object"
+      },
+      "FleetMember": {
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FleetAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "board, architecture, integration or owner, as reported",
+            "title": "Detail"
+          },
+          "health": {
+            "enum": [
+              "online",
+              "stale",
+              "offline",
+              "unknown"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "id": {
+            "description": "kind-prefixed, unique in this list, e.g. node:abc, vm:web, phone:mdv_…",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "hub",
+              "node",
+              "vm",
+              "phone",
+              "app_device",
+              "mesh_device",
+              "integration_device"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_seen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetLocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetOS"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "hub | worker | leaf for machines; the device type otherwise",
+            "title": "Role"
+          },
+          "rollout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FleetRollout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "health"
+        ],
+        "title": "FleetMember",
+        "type": "object"
+      },
+      "FleetOS": {
+        "properties": {
+          "available_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Version"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "update_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Update State"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "version",
+          "channel",
+          "update_state",
+          "available_version"
+        ],
+        "title": "FleetOS",
+        "type": "object"
+      },
+      "FleetRollout": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "state": {
+            "description": "this member's state in the active rollout: waiting | offered | succeeded | failed",
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "state"
+        ],
+        "title": "FleetRollout",
+        "type": "object"
+      },
+      "FleetSource": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "off",
+              "unavailable",
+              "not_allowed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state"
+        ],
+        "title": "FleetSource",
+        "type": "object"
+      },
+      "FleetView": {
+        "description": "GET /v1/fleet.",
+        "properties": {
+          "active_rollout_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Rollout Id"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "members per kind, plus online",
+            "title": "Counts",
+            "type": "object"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/FleetMember"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/FleetSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "versions": {
+            "description": "OS versions in use and how many machines run each",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "counts",
+          "versions",
+          "active_rollout_id",
+          "sources"
+        ],
+        "title": "FleetView",
+        "type": "object"
+      },
       "Forecast": {
         "properties": {
           "days": {
@@ -13859,6 +14888,105 @@
           "found"
         ],
         "title": "FoundReport",
+        "type": "object"
+      },
+      "GeoObservation": {
+        "additionalProperties": false,
+        "properties": {
+          "accuracy_m": {
+            "minimum": 0.0,
+            "title": "Accuracy M",
+            "type": "number"
+          },
+          "area_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Area Id"
+          },
+          "floor_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Id"
+          },
+          "heading_deg": {
+            "exclusiveMaximum": 360.0,
+            "minimum": 0.0,
+            "title": "Heading Deg",
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "camera",
+              "device",
+              "machine",
+              "sensor",
+              "node",
+              "vehicle",
+              "lora"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "site_id": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "title": "Site Id",
+            "type": "string"
+          },
+          "source": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+            "title": "Source",
+            "type": "string"
+          },
+          "time": {
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          },
+          "x": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "z": {
+            "maximum": 40100000.0,
+            "minimum": -40100000.0,
+            "title": "Z",
+            "type": "number"
+          }
+        },
+        "required": [
+          "kind",
+          "site_id",
+          "x",
+          "y",
+          "z",
+          "heading_deg",
+          "accuracy_m",
+          "source",
+          "time"
+        ],
+        "title": "GeoObservation",
         "type": "object"
       },
       "GeoSite": {
@@ -15382,6 +16510,65 @@
         "title": "Housekeeping",
         "type": "object"
       },
+      "ImagePlanBody": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "anyOf": [
+              {
+                "maxLength": 59,
+                "minLength": 1,
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The new app's id; by default made from the image name",
+            "title": "App Id"
+          },
+          "image": {
+            "description": "An image name such as nginx:1.27 or ghcr.io/owner/app:1.2; pinned to its digest on this box",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Image",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "maximum": 65535.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The port the app's web page listens on, if any",
+            "title": "Port"
+          }
+        },
+        "required": [
+          "image"
+        ],
+        "title": "ImagePlanBody",
+        "type": "object"
+      },
       "ImportBody": {
         "additionalProperties": false,
         "properties": {
@@ -16804,6 +17991,43 @@
           "answers"
         ],
         "title": "KitConfirmBody",
+        "type": "object"
+      },
+      "KitInstallBody": {
+        "additionalProperties": false,
+        "description": "Which apps of the kit to install (default: every app of the kit that is not installed yet).",
+        "properties": {
+          "apps": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apps"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          }
+        },
+        "title": "KitInstallBody",
         "type": "object"
       },
       "KitIssueBody": {
@@ -18480,6 +19704,22 @@
         "title": "MailSync",
         "type": "object"
       },
+      "MapTwin": {
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/TwinPlace"
+            },
+            "title": "Places",
+            "type": "array"
+          }
+        },
+        "required": [
+          "places"
+        ],
+        "title": "MapTwin",
+        "type": "object"
+      },
       "MarketCatalogueEntry": {
         "description": "One app of the signed catalogue (appstore/upstream.py): where it is signed and which upstream images it runs.",
         "properties": {
@@ -18563,6 +19803,320 @@
           "images"
         ],
         "title": "MarketCatalogueEntry",
+        "type": "object"
+      },
+      "McpAgent": {
+        "properties": {
+          "id": {
+            "description": "the principal id the gateway records, e.g. hermes or agent:claude",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "names": {
+            "description": "the names of this principal's live tokens",
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "file",
+              "token"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "tools": {
+            "description": "the tools tools/list shows this agent now",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "names",
+          "scopes",
+          "tools"
+        ],
+        "title": "McpAgent",
+        "type": "object"
+      },
+      "McpCall": {
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ok | refused | error for mcp.call; denied for a refusal at the door",
+            "title": "Outcome"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ts"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "event",
+          "agent",
+          "tool",
+          "outcome"
+        ],
+        "title": "McpCall",
+        "type": "object"
+      },
+      "McpOverview": {
+        "description": "GET /v1/mcp/overview.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/McpAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "kill_switch": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true: every agent is refused (GET /v1/agents/kill-switch); null: unknown",
+            "title": "Kill Switch"
+          },
+          "server": {
+            "$ref": "#/components/schemas/McpServerInfo"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "server",
+          "tools",
+          "agents",
+          "kill_switch"
+        ],
+        "title": "McpOverview",
+        "type": "object"
+      },
+      "McpServerInfo": {
+        "properties": {
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "protocol_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Protocol Versions",
+            "type": "array"
+          },
+          "transports": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Transports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "endpoint",
+          "protocol_versions",
+          "transports",
+          "instructions"
+        ],
+        "title": "McpServerInfo",
+        "type": "object"
+      },
+      "McpTool": {
+        "properties": {
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Id"
+          },
+          "available": {
+            "description": "false: the app that owns the tool's route is switched off",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "disabled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled At"
+          },
+          "disabled_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled By"
+          },
+          "effect": {
+            "description": "read, or write: it only files a request an owner approves",
+            "title": "Effect",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "false: the owner switched this tool off for every agent",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scope": {
+            "description": "the scope an agent token needs; actions:request:* means the requested type's own",
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "core",
+              "builtin",
+              "app",
+              "records"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "source",
+          "effect",
+          "scope",
+          "available",
+          "enabled"
+        ],
+        "title": "McpTool",
+        "type": "object"
+      },
+      "McpToolSwitched": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "enabled"
+        ],
+        "title": "McpToolSwitched",
         "type": "object"
       },
       "Me": {
@@ -18652,6 +20206,18 @@
           "totp": {
             "title": "Totp",
             "type": "boolean"
+          },
+          "totp_recovery_codes_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "#1735: authenticator recovery codes left (null without an authenticator)",
+            "title": "Totp Recovery Codes Left"
           }
         },
         "required": [
@@ -21948,6 +23514,60 @@
         "title": "NodeUSBDevice",
         "type": "object"
       },
+      "NotNativeApp": {
+        "description": "A desktop app with no native Linux build to install yet, the reason, and the path that works today.",
+        "properties": {
+          "alternative": {
+            "title": "Alternative",
+            "type": "string"
+          },
+          "alternative_app": {
+            "title": "Alternative App",
+            "type": "string"
+          },
+          "alternative_installed": {
+            "default": false,
+            "title": "Alternative Installed",
+            "type": "boolean"
+          },
+          "alternative_name": {
+            "title": "Alternative Name",
+            "type": "string"
+          },
+          "checked": {
+            "title": "Checked",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "native_linux": {
+            "default": false,
+            "title": "Native Linux",
+            "type": "boolean"
+          },
+          "upstream": {
+            "title": "Upstream",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "upstream",
+          "checked",
+          "why",
+          "alternative_app",
+          "alternative_name",
+          "alternative"
+        ],
+        "title": "NotNativeApp",
+        "type": "object"
+      },
       "NoteAttachment": {
         "properties": {
           "id": {
@@ -22748,6 +24368,300 @@
           "kit"
         ],
         "title": "OnboardingStateView",
+        "type": "object"
+      },
+      "OneRadioAvailability": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available",
+          "reason"
+        ],
+        "title": "OneRadioAvailability",
+        "type": "object"
+      },
+      "OneRadioKit": {
+        "description": "A OneRadio kit: one Debian Hamradio blend task (or Meshtastic), listed with what this box has.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "installed": {
+            "description": "the kit's signed system extension is merged on this box",
+            "title": "Installed",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioKitPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "task": {
+            "description": "the Debian metapackage the kit follows, e.g. hamradio-datamodes",
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "task",
+          "description",
+          "packages",
+          "installed"
+        ],
+        "title": "OneRadioKit",
+        "type": "object"
+      },
+      "OneRadioKitPackage": {
+        "properties": {
+          "gui": {
+            "description": "needs a screen",
+            "title": "Gui",
+            "type": "boolean"
+          },
+          "in_image": {
+            "description": "this box's image already has the package",
+            "title": "In Image",
+            "type": "boolean"
+          },
+          "installed_kib": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the package's own installed size in KiB (not its dependencies)",
+            "title": "Installed Kib"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the Debian 13 version the kit table was checked against",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "installed_kib",
+          "gui",
+          "in_image"
+        ],
+        "title": "OneRadioKitPackage",
+        "type": "object"
+      },
+      "OneRadioReceiver": {
+        "description": "An SDR receiver on a machine, matched by USB id in its latest heartbeat. Never opened or probed.",
+        "properties": {
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "kind": {
+            "description": "rtl-sdr",
+            "title": "Kind",
+            "type": "string",
+            "x-onemind-open-enum": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "node_status": {
+            "description": "online | stale | offline",
+            "title": "Node Status",
+            "type": "string",
+            "x-onemind-open-enum": true
+          },
+          "usb_id": {
+            "pattern": "^[0-9a-f]{4}:[0-9a-f]{4}$",
+            "title": "Usb Id",
+            "type": "string"
+          },
+          "usb_port": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]+-[0-9]+(\\.[0-9]+)*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usb Port"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_status",
+          "kind",
+          "usb_id",
+          "usb_port"
+        ],
+        "title": "OneRadioReceiver",
+        "type": "object"
+      },
+      "OneRadioTool": {
+        "description": "One OneRadio core tool: a Debian package the image installs, with the version its package list says.",
+        "properties": {
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the program to run, e.g. rigctl; null for a library or driver",
+            "title": "Command"
+          },
+          "package": {
+            "title": "Package",
+            "type": "string"
+          },
+          "present": {
+            "description": "the image's package list (/usr/lib/onemind/packages.txt) names the package",
+            "title": "Present",
+            "type": "boolean"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the installed Debian version; null when not present",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "package",
+          "command",
+          "purpose",
+          "present",
+          "version"
+        ],
+        "title": "OneRadioTool",
+        "type": "object"
+      },
+      "OneRadioView": {
+        "description": "GET /v1/oneradio: the box's radio side, read-only.",
+        "properties": {
+          "kit_install": {
+            "$ref": "#/components/schemas/OneRadioAvailability"
+          },
+          "kits": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioKit"
+            },
+            "title": "Kits",
+            "type": "array"
+          },
+          "messages": {
+            "$ref": "#/components/schemas/OneRadioAvailability"
+          },
+          "package_list": {
+            "description": "the image's package list could be read; false off the image",
+            "title": "Package List",
+            "type": "boolean"
+          },
+          "radios": {
+            "items": {
+              "$ref": "#/components/schemas/RadioCard"
+            },
+            "title": "Radios",
+            "type": "array"
+          },
+          "receivers": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioReceiver"
+            },
+            "title": "Receivers",
+            "type": "array"
+          },
+          "schema": {
+            "const": "onemind.oneradio/v1",
+            "title": "Schema",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/OneRadioTool"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema",
+          "package_list",
+          "tools",
+          "receivers",
+          "radios",
+          "kits",
+          "kit_install",
+          "messages"
+        ],
+        "title": "OneRadioView",
         "type": "object"
       },
       "OneTimeKit": {
@@ -24155,6 +26069,29 @@
           "label"
         ],
         "title": "Place",
+        "type": "object"
+      },
+      "PlaceBody": {
+        "additionalProperties": false,
+        "properties": {
+          "lat": {
+            "maximum": 90.0,
+            "minimum": -90.0,
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "maximum": 180.0,
+            "minimum": -180.0,
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon"
+        ],
+        "title": "PlaceBody",
         "type": "object"
       },
       "PlaceMatches": {
@@ -26946,6 +28883,40 @@
         "title": "RememberChoice",
         "type": "object"
       },
+      "ReminderData": {
+        "additionalProperties": false,
+        "description": "What a client sends for a reminder. The id is the operation's item_id; the gateway sets updated_at.",
+        "properties": {
+          "done": {
+            "default": false,
+            "title": "Done",
+            "type": "boolean"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "ReminderData",
+        "type": "object"
+      },
       "RemoteRecoveryBody": {
         "properties": {
           "recovery_code": {
@@ -28575,6 +30546,118 @@
         "title": "ScannedLicence",
         "type": "object"
       },
+      "Scene": {
+        "additionalProperties": false,
+        "properties": {
+          "floor_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Floor Id"
+          },
+          "hidden_layers": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Hidden Layers",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
+          },
+          "show_sites": {
+            "default": true,
+            "title": "Show Sites",
+            "type": "boolean"
+          },
+          "site_id": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Id"
+          },
+          "states": {
+            "items": {
+              "enum": [
+                "live",
+                "stale",
+                "offline",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "States",
+            "type": "array"
+          },
+          "view": {
+            "enum": [
+              "street",
+              "plan",
+              "list"
+            ],
+            "title": "View",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "view"
+        ],
+        "title": "Scene",
+        "type": "object"
+      },
+      "SceneDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "scenes": {
+            "items": {
+              "$ref": "#/components/schemas/Scene"
+            },
+            "maxItems": 24,
+            "title": "Scenes",
+            "type": "array"
+          }
+        },
+        "title": "SceneDocument",
+        "type": "object"
+      },
       "ScreenBoxCode": {
         "properties": {
           "code": {
@@ -28601,6 +30684,31 @@
         "title": "ScreenBoxCode",
         "type": "object"
       },
+      "ScreenLockResult": {
+        "properties": {
+          "lock_screen": {
+            "description": "false before anyone has a password: the screen then stays open, since nobody could unlock it",
+            "title": "Lock Screen",
+            "type": "boolean"
+          },
+          "locked_at": {
+            "title": "Locked At",
+            "type": "string"
+          },
+          "locked_sessions": {
+            "description": "screen sessions this locked (ones already locked are not counted)",
+            "title": "Locked Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "locked_sessions",
+          "lock_screen",
+          "locked_at"
+        ],
+        "title": "ScreenLockResult",
+        "type": "object"
+      },
       "ScreenPhonePair": {
         "properties": {
           "expires_at": {
@@ -28618,6 +30726,41 @@
           "expires_at"
         ],
         "title": "ScreenPhonePair",
+        "type": "object"
+      },
+      "ScreenUnlockBody": {
+        "properties": {
+          "password": {
+            "description": "the password of an owner, or of the person whose box screen session is locked",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "title": "ScreenUnlockBody",
+        "type": "object"
+      },
+      "ScreenUnlockResult": {
+        "properties": {
+          "person": {
+            "description": "whose password unlocked the screen",
+            "title": "Person",
+            "type": "string"
+          },
+          "unlocked_sessions": {
+            "title": "Unlocked Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unlocked_sessions",
+          "person"
+        ],
+        "title": "ScreenUnlockResult",
         "type": "object"
       },
       "SealedInput": {
@@ -29471,6 +31614,15 @@
               "type": "string"
             },
             "title": "Sandbox",
+            "type": "array"
+          },
+          "trusted_sources": {
+            "default": [],
+            "description": "Remotes an owner approved (desktop.source.trust). Installs need `flathub` here.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Trusted Sources",
             "type": "array"
           }
         },
@@ -33684,6 +35836,266 @@
         "title": "SyncLocks",
         "type": "object"
       },
+      "SyncPushResult": {
+        "properties": {
+          "conflict_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on a conflict copy: the item it was copied from",
+            "title": "Conflict Of"
+          },
+          "item_id": {
+            "description": "Where the data went: the item, or its new conflict copy",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "replayed": {
+            "description": "true: this key was applied before; this is the first answer again",
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "conflict: nothing was overwritten (SYNC.md §5)",
+            "enum": [
+              "applied",
+              "conflict"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That item's version now; null if it never existed",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "key",
+          "status",
+          "item_id",
+          "version",
+          "conflict_of",
+          "replayed"
+        ],
+        "title": "SyncPushResult",
+        "type": "object"
+      },
+      "SyncPushResults": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SyncPushResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "SyncPushResults",
+        "type": "object"
+      },
+      "SyncRemindersChange": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "conflict_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict Of"
+          },
+          "cursor": {
+            "description": "Resume after this change with ?cursor=",
+            "title": "Cursor",
+            "type": "string"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncRemindersRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deleted": {
+            "description": "A tombstone: forget the item",
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "origin_hub": {
+            "description": "The hub the item was created on (D-037)",
+            "title": "Origin Hub",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursor",
+          "item_id",
+          "version",
+          "deleted",
+          "conflict_of",
+          "origin_hub",
+          "changed_at",
+          "data"
+        ],
+        "title": "SyncRemindersChange",
+        "type": "object"
+      },
+      "SyncRemindersOp": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version this device last saw; null for a new item",
+            "title": "Base Version"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReminderData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item_id": {
+            "description": "Made by the client, so items can be created offline",
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(-conflict-[0-9a-f]{12})?$",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "key": {
+            "description": "Idempotency key: the same key again is answered, never applied twice",
+            "maxLength": 80,
+            "pattern": "^[A-Za-z0-9_.:-]{8,80}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "op": {
+            "enum": [
+              "upsert",
+              "delete"
+            ],
+            "title": "Op",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "item_id",
+          "op",
+          "base_version"
+        ],
+        "title": "SyncRemindersOp",
+        "type": "object"
+      },
+      "SyncRemindersPush": {
+        "additionalProperties": false,
+        "properties": {
+          "ops": {
+            "items": {
+              "$ref": "#/components/schemas/SyncRemindersOp"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Ops",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ops"
+        ],
+        "title": "SyncRemindersPush",
+        "type": "object"
+      },
+      "SyncRemindersRecord": {
+        "properties": {
+          "done": {
+            "default": false,
+            "title": "Done",
+            "type": "boolean"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "updated_at",
+          "title"
+        ],
+        "title": "SyncRemindersRecord",
+        "type": "object"
+      },
       "SyncVersion": {
         "properties": {
           "chunks": {
@@ -34053,6 +36465,384 @@
           "pending"
         ],
         "title": "SystemControls",
+        "type": "object"
+      },
+      "TakBridgeView": {
+        "properties": {
+          "callsign": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Callsign"
+          },
+          "client_cert": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientCertInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connected_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Since"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/TakCounters"
+          },
+          "enabled": {
+            "description": "the owner approved the link and has not switched it off",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval S"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "markers": {
+            "description": "TAK markers on the map now (not yet stale)",
+            "title": "Markers",
+            "type": "integer"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TakServer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "share": {
+            "description": "the assets sent, as <asset_class>.<asset_id>",
+            "items": {
+              "type": "string"
+            },
+            "title": "Share",
+            "type": "array"
+          },
+          "share_box": {
+            "title": "Share Box",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "off | connecting | connected | retrying",
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "connected_since",
+          "last_error",
+          "last_sent_at",
+          "last_received_at",
+          "counters",
+          "markers",
+          "server",
+          "share",
+          "share_box",
+          "callsign",
+          "interval_s",
+          "client_cert",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "TakBridgeView",
+        "type": "object"
+      },
+      "TakCounters": {
+        "properties": {
+          "other_ignored": {
+            "description": "chat and control messages, not shown on the map",
+            "title": "Other Ignored",
+            "type": "integer"
+          },
+          "oversize": {
+            "title": "Oversize",
+            "type": "integer"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "refused": {
+            "description": "inbound events refused: malformed, oversized, stale, 0,0 or an echo of OneMind",
+            "title": "Refused",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "tasking_ignored": {
+            "description": "TAK tasking (t-*) received and never acted on",
+            "title": "Tasking Ignored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "received",
+          "refused",
+          "tasking_ignored",
+          "other_ignored",
+          "oversize"
+        ],
+        "title": "TakCounters",
+        "type": "object"
+      },
+      "TakMarker": {
+        "properties": {
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy M"
+          },
+          "asset": {
+            "description": "the asset key it rides on /v1/events: tak.<id>",
+            "title": "Asset",
+            "type": "string"
+          },
+          "callsign": {
+            "title": "Callsign",
+            "type": "string"
+          },
+          "course": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Course"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "hae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hae"
+          },
+          "how": {
+            "title": "How",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "remarks": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remarks"
+          },
+          "speed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speed"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "the CoT type, e.g. a-f-G-U-C",
+            "title": "Type",
+            "type": "string"
+          },
+          "uid": {
+            "title": "Uid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "asset",
+          "type",
+          "how",
+          "callsign",
+          "lat",
+          "lon",
+          "time",
+          "stale",
+          "hae",
+          "accuracy_m",
+          "course",
+          "speed",
+          "remarks",
+          "group"
+        ],
+        "title": "TakMarker",
+        "type": "object"
+      },
+      "TakMarkers": {
+        "properties": {
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/TakMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "markers"
+        ],
+        "title": "TakMarkers",
+        "type": "object"
+      },
+      "TakServer": {
+        "properties": {
+          "ca": {
+            "items": {
+              "$ref": "#/components/schemas/CaInfo"
+            },
+            "title": "Ca",
+            "type": "array"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "verify_hostname": {
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "verify_hostname",
+          "ca"
+        ],
+        "title": "TakServer",
         "type": "object"
       },
       "Target": {
@@ -34863,6 +37653,18 @@
             ],
             "description": "None when no signed pack for this OS version was found"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why Tips are hidden (no signed pack, or a pack that failed its check); None when shown",
+            "title": "Reason"
+          },
           "tips": {
             "items": {
               "$ref": "#/components/schemas/TipView"
@@ -34873,6 +37675,7 @@
         },
         "required": [
           "pack",
+          "reason",
           "tips"
         ],
         "title": "TipList",
@@ -35188,6 +37991,43 @@
           }
         },
         "title": "ToolCall",
+        "type": "object"
+      },
+      "TotpConfirmBody": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "title": "Code",
+            "type": "string"
+          },
+          "recovery_codes": {
+            "default": false,
+            "description": "#1735: answer 200 with a first set of single-use recovery codes, shown once (without it the answer stays 204, as before)",
+            "title": "Recovery Codes",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "TotpConfirmBody",
+        "type": "object"
+      },
+      "TotpRecoveryCodes": {
+        "properties": {
+          "recovery_codes": {
+            "description": "Ten single-use codes, each standing in for one authenticator code when the phone with the app is lost. Shown once; a new set replaces the old.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "TotpRecoveryCodes",
         "type": "object"
       },
       "TotpSecret": {
@@ -35576,6 +38416,40 @@
           "prompt"
         ],
         "title": "Turn",
+        "type": "object"
+      },
+      "TwinPlace": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "set_at": {
+            "title": "Set At",
+            "type": "string"
+          },
+          "source": {
+            "const": "owner",
+            "default": "owner",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "lat",
+          "lon",
+          "set_at"
+        ],
+        "title": "TwinPlace",
         "type": "object"
       },
       "UpdateCandidate": {
@@ -37390,36 +40264,6 @@
         },
         "title": "ApproveBody",
         "type": "object"
-      },
-      "onemind_core__routers__identity__CodeBody": {
-        "properties": {
-          "code": {
-            "maxLength": 12,
-            "title": "Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "CodeBody",
-        "type": "object"
-      },
-      "onemind_core__routers__recovery__CodeBody": {
-        "additionalProperties": false,
-        "properties": {
-          "code": {
-            "description": "the 8 ASCII digits your contact's app shows",
-            "maxLength": 16,
-            "title": "Code",
-            "type": "string"
-          }
-        },
-        "required": [
-          "code"
-        ],
-        "title": "CodeBody",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -37464,7 +40308,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, get_oneradio, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_fleet, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -43448,6 +46292,196 @@
         ]
       }
     },
+    "/v1/assets/{id}/position": {
+      "get": {
+        "description": "The asset's newest stored position, with its age in seconds.",
+        "operationId": "geo.get_position",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPosition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Get Position",
+        "tags": [
+          "geo"
+        ]
+      },
+      "put": {
+        "description": "Place an asset on a surveyed site (metres in the site's frame); the gateway works out lat/lon from the\nsite's anchors. An older observation than the stored one is 409, so a late retry never moves it back.",
+        "operationId": "geo.set_position",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$",
+              "title": "Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GeoObservation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetPosition"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "geo:admin"
+            ]
+          }
+        ],
+        "summary": "Set Position",
+        "tags": [
+          "geo"
+        ]
+      }
+    },
     "/v1/audit/events": {
       "get": {
         "operationId": "audit.events.list",
@@ -46657,7 +49691,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/onemind_core__routers__recovery__CodeBody"
+                "$ref": "#/components/schemas/CodeBody"
               }
             }
           },
@@ -47164,6 +50198,130 @@
           }
         },
         "summary": "Refresh",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/screen/lock": {
+      "post": {
+        "description": "Lock the box's screen and every session signed in on it. The screen's own idle timer calls this over\nloopback with no credential (locking only ever takes access away); from anywhere else only an owner may.",
+        "operationId": "auth.screen.lock",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLockResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "summary": "Screen Lock",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/screen/unlock": {
+      "post": {
+        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "operationId": "auth.screen.unlock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenUnlockBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenUnlockResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Screen Unlock",
         "tags": [
           "auth"
         ]
@@ -47795,18 +50953,29 @@
     },
     "/v1/auth/totp/confirm": {
       "post": {
+        "description": "Turn the authenticator on with the code it shows now. D-046: for an owner this ends password_bootstrap.",
         "operationId": "auth.totp.confirm",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/onemind_core__routers__identity__CodeBody"
+                "$ref": "#/components/schemas/TotpConfirmBody"
               }
             }
           },
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpRecoveryCodes"
+                }
+              }
+            },
+            "description": "with recovery_codes: the codes, shown once"
+          },
           "204": {
             "description": "Successful Response"
           },
@@ -47936,6 +51105,105 @@
           }
         },
         "summary": "Totp Disable",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/totp/recovery-codes": {
+      "post": {
+        "description": "#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password.",
+        "operationId": "auth.totp.recovery_codes",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordOnlyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpRecoveryCodes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Totp Recovery Codes",
         "tags": [
           "auth"
         ]
@@ -56503,6 +59771,95 @@
         ]
       }
     },
+    "/v1/deploy/image/plan": {
+      "post": {
+        "description": "One-step image install: paste an image name. The box pins it to the digest it finds, checks and scans it\nlike any app and returns the plan. Nothing is installed: an owner approves the app.install the plan names.",
+        "operationId": "deploy.image_plan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImagePlanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployPlanResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:approve"
+            ]
+          }
+        ],
+        "summary": "Plan Image",
+        "tags": [
+          "deploy"
+        ]
+      }
+    },
     "/v1/desktop-apps": {
       "get": {
         "description": "Whether the box can run Flathub desktop apps, the installed ones (with their folder and whether an\nupdate is waiting), the sandbox every app gets, and whether the streaming session app is installed.",
@@ -56622,7 +59979,7 @@
     },
     "/v1/desktop-apps/{app_id}/launch": {
       "post": {
-        "description": "Request that an installed app start in the streaming session. It starts after an owner approves\nthe returned action. Retry with the same Idempotency-Key to retrieve that action.",
+        "description": "Request that an installed app open on the box's own screen (default) or in the streaming session. It opens\nafter an owner approves the returned action. Retry with the same Idempotency-Key to retrieve that action.",
         "operationId": "desktopapps.launch",
         "parameters": [
           {
@@ -56631,6 +59988,22 @@
             "required": true,
             "schema": {
               "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The box's own screen (default) or the streaming session",
+            "in": "query",
+            "name": "where",
+            "required": false,
+            "schema": {
+              "default": "screen",
+              "description": "The box's own screen (default) or the streaming session",
+              "enum": [
+                "screen",
+                "stream"
+              ],
+              "title": "Where",
               "type": "string"
             }
           },
@@ -62838,6 +66211,55 @@
         ]
       }
     },
+    "/v1/fleet": {
+      "get": {
+        "description": "Every machine (hub, workers, leaves), virtual machine, phone and app install, mesh device and integration\ndevice, with health, OS version, update and rollout state, position when known, and (owners only) the\nactions the API already offers for each. Owners, adults and agents; not guests or children.",
+        "operationId": "fleet.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Fleet List",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/v1/glance": {
       "get": {
         "description": "The small-surface summary for the signed-in person. Stop and approvals are the owner's alone.",
@@ -64594,6 +68016,149 @@
           }
         ],
         "summary": "Get Kit",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/kits/{kit_id}/install": {
+      "post": {
+        "description": "Ask for every app of a kit under one approval (owner or agent; only the owner approves). The plan lists each\napp's own install plan and every risk; at approval each app is checked again, and one that cannot be installed\nfails the whole kit with its reason. A repeat with the same Idempotency-Key answers 200 with the same request.",
+        "operationId": "kits.install",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kit_id",
+            "required": true,
+            "schema": {
+              "title": "Kit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/KitInstallBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "kit.install filed; an owner approves it once for every app"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Install Kit",
         "tags": [
           "apps"
         ]
@@ -67258,6 +70823,217 @@
         ]
       }
     },
+    "/v1/map/twin": {
+      "get": {
+        "description": "Where the owner placed the box and its joined machines. Empty until the owner places something.",
+        "operationId": "map.twin_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapTwin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Twin",
+        "tags": [
+          "geo"
+        ]
+      }
+    },
+    "/v1/map/twin/places/{key}": {
+      "delete": {
+        "operationId": "map.twin_unplace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:box|(?:node|machine):[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "geo:admin"
+            ]
+          }
+        ],
+        "summary": "Unplace",
+        "tags": [
+          "geo"
+        ]
+      },
+      "put": {
+        "description": "Set where `box`, `node:<id>` or `machine:<name>` is. The owner's word, not a measurement.",
+        "operationId": "map.twin_place",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^(?:box|(?:node|machine):[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$",
+              "title": "Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinPlace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "geo:admin"
+            ]
+          }
+        ],
+        "summary": "Place",
+        "tags": [
+          "geo"
+        ]
+      }
+    },
     "/v1/market/catalogue": {
       "get": {
         "description": "The signed catalogue as upstream references: every app the OS image or the signed catalog channel offers,\nwith the registry reference, tag and digest of each image. Community, Git, Compose and Helm apps are not on it.",
@@ -67390,6 +71166,376 @@
         "summary": "Market Updates Propose",
         "tags": [
           "apps"
+        ]
+      }
+    },
+    "/v1/mcp/calls": {
+      "get": {
+        "description": "Agents' MCP tool calls (tool and outcome, never arguments), refusals at the door and switch changes, newest\nfirst, from the hash-chained audit log. Owner only.",
+        "operationId": "mcp.calls",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "agent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{1,18}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/McpCall"
+                  },
+                  "title": "Response 200 Mcp.Calls",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "The next page: `<...?cursor=...>; rel=\"next\"` (contract §12.1)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Calls",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/overview": {
+      "get": {
+        "description": "The box's MCP server: where it listens, every tool it can serve with its scope and switch, and every agent\ncredential that can reach it with the tools its scopes show it now. Owner only.",
+        "operationId": "mcp.overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Overview",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/tools/{tool}/disable": {
+      "post": {
+        "description": "Switch a tool off for every agent, at once. It only reduces what agents can do, so it needs no approval;\naudited as mcp.tool.disabled. Owner only.",
+        "operationId": "mcp.tools.disable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_.:-]{0,127}$",
+              "title": "Tool",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpToolSwitched"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Tool Disable",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/v1/mcp/tools/{tool}/enable": {
+      "post": {
+        "description": "Ask to switch a tool back on: files mcp.tool.enable, which an owner approves in Approvals (it gives agents\nmore). Owner only.",
+        "operationId": "mcp.tools.enable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tool",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_.:-]{0,127}$",
+              "title": "Tool",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Mcp Tool Enable",
+        "tags": [
+          "mcp"
         ]
       }
     },
@@ -68232,6 +72378,131 @@
           }
         },
         "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/map-scenes": {
+      "get": {
+        "operationId": "me.map_scenes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Scenes",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "description": "Replace this person's saved Map scenes (at most 24). Names stay out of the audit log.",
+        "operationId": "me.map_scenes_save",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SceneDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneDocument"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Save Scenes",
         "tags": [
           "me"
         ]
@@ -74752,6 +79023,55 @@
         "summary": "State",
         "tags": [
           "onboarding"
+        ]
+      }
+    },
+    "/v1/oneradio": {
+      "get": {
+        "description": "OneRadio: the ham radio and LoRa tools in this box's image (with their Debian versions), the RTL-SDR\nreceivers and USB radios the machines report, the OneRadio kits (the Debian Hamradio blend tasks and\nMeshtastic) with what this image already has, and why kit install and messages on the map are not\navailable yet. Read-only: nothing is opened, probed or sent.",
+        "operationId": "oneradio.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneRadioView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Get Oneradio",
+        "tags": [
+          "nodes"
         ]
       }
     },
@@ -83307,6 +87627,218 @@
         ]
       }
     },
+    "/v1/sync/reminders/changes": {
+      "get": {
+        "description": "Oldest first; no cursor: from the start. Keep the last change's cursor and resume from it. 410 cursor_expired: the box no longer has that point in its log; sync again with no cursor.",
+        "operationId": "sync.reminders.changes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 18,
+                  "pattern": "^[0-9]{1,18}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncRemindersChange"
+                  },
+                  "title": "Response Sync.Reminders.Changes",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Changes after the cursor",
+            "headers": {
+              "Link": {
+                "description": "More changes wait: `<...?cursor=...>; rel=\"next\"` (contract §12.1)",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "expired (reason cursor_expired): sync again with no cursor"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Your reminders changes after a cursor",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/v1/sync/reminders/push": {
+      "post": {
+        "description": "Each operation is applied once per key, in order, all or none. A stale base_version never overwrites: an edit is kept as a conflict copy, a delete is dropped.",
+        "operationId": "sync.reminders.push",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncRemindersPush"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncPushResults"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Send this device's reminders changes",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/v1/sync/versions": {
       "get": {
         "operationId": "sync.versions.list",
@@ -84732,6 +89264,476 @@
         ]
       }
     },
+    "/v1/tak/bridge": {
+      "delete": {
+        "description": "Switch the TAK link off now (owner only). It only takes sharing away, so it needs no approval; it stays\noff after a restart until the owner approves switching it on again.",
+        "operationId": "tak.bridge.disconnect",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakBridgeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Disconnect",
+        "tags": [
+          "tak"
+        ]
+      },
+      "get": {
+        "description": "The TAK Server link: on or off, connected or not, what it sends, its certificate and counters (owner only).",
+        "operationId": "tak.bridge.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakBridgeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Get",
+        "tags": [
+          "tak"
+        ]
+      },
+      "put": {
+        "description": "Ask to switch the TAK Server link on with these settings. It waits for the owner's approval; nothing\nconnects before. 409 without a client certificate; 422 for a bad CA, host or share list (people and TAK's own\nmarkers are refused). Asking again with new settings replaces the link once approved.",
+        "operationId": "tak.bridge.connect",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Connect",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/bridge/certificate": {
+      "post": {
+        "description": "Give the TAK link its client certificate, made on the box: from the box CA (the TAK Server's admin then\ntrusts the box CA), or from a .p12 a TAK Server admin made. Connects nowhere. Replaces the one before.",
+        "operationId": "tak.bridge.certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Certificate",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/bridge/enroll": {
+      "post": {
+        "description": "Ask the TAK Server's enrollment API (port 8446) to sign a certificate for this box. It waits for the owner's\napproval; the password stays in memory only (at most an hour) and is sent once, after approval.",
+        "operationId": "tak.bridge.enroll",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Enroll",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/markers": {
+      "get": {
+        "description": "What TAK devices reported over the link and is not stale yet, newest first. Display data from outside the\nbox: it never makes OneMind act. The same markers ride /v1/events as `tak` assets for the map.",
+        "operationId": "tak.markers.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakMarkers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Tak Markers",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
     "/v1/tips": {
       "get": {
         "operationId": "tips.list",
@@ -85572,6 +90574,145 @@
           }
         },
         "summary": "Put Update Policy",
+        "tags": [
+          "updates"
+        ]
+      }
+    },
+    "/v1/update-policy/auto-update": {
+      "get": {
+        "description": "Whether apps update automatically from the OneMind catalogue, and which installed apps that covers.",
+        "operationId": "updates.autoupdate.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoUpdateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "updates:read"
+            ]
+          }
+        ],
+        "summary": "Get Auto Update",
+        "tags": [
+          "updates"
+        ]
+      },
+      "put": {
+        "description": "Turn automatic app updates on (owner only, with the owner's step-up: it makes a standing approval) or off.",
+        "operationId": "updates.autoupdate.set",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoUpdateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoUpdateView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "updates:admin"
+            ]
+          }
+        ],
+        "summary": "Set Auto Update",
         "tags": [
           "updates"
         ]

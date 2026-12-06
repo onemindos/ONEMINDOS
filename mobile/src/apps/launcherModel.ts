@@ -20,8 +20,8 @@ const FILED: Record<Group, string[]> = {
   daily: ['notes', 'calendar', 'contacts', 'messages', 'mail', 'calls', 'files', 'clock', 'calculator', 'weather', 'recorder', 'boards', 'home'],
   home: ['find', 'nearby', 'onemap', 'cameras', 'tak', 'wellness', 'family'],
   media: ['photos', 'media', 'library', 'news'],
-  tools: ['agents', 'automation', 'studio', 'terminal', 'vault', 'fabric', 'projects', 'legacy'],
-  box: ['approvals', 'backups', 'health', 'machines', 'network', 'settings', 'updates', 'feed', 'market'],
+  tools: ['agents', 'automation', 'studio', 'terminal', 'vault', 'fabric', 'projects', 'legacy', 'onemcp'],
+  box: ['approvals', 'backups', 'health', 'machines', 'onefleet', 'network', 'settings', 'updates', 'feed', 'market'],
   more: [],
 };
 const GROUP_OF = new Map<string, Group>(Object.entries(FILED).flatMap(([g, ids]) => ids.map(id => [id, g as Group] as const)));

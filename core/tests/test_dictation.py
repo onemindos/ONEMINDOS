@@ -93,3 +93,22 @@ def test_a_running_engine_is_ready_without_a_chosen_model(fc, monkeypatch):
     monkeypatch.setattr(fc.app.state.dictation_transcriber, "origin", "http://127.0.0.1:1")
     body = fc.get(PATH, headers=OWNER).json()
     assert body["state"] == "ready" and body["active_model"] is None
+
+
+def test_choosing_an_installed_model_is_refused_because_the_worker_would_ignore_it(settings, clock, executor, files_settings, tmp_path):
+    # An installed model used to be saved to a file nothing reads and answered as a success.
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from onemind_core.app import create_app
+    from onemind_core.routers.dictation import DictationSettings
+    (tmp_path / "ggml-base.en.bin").write_bytes(b"x")
+    s = replace(settings, sections={**settings.sections, "files": files_settings,
+                                    "dictation": DictationSettings(models_dir=tmp_path)})
+    with TestClient(create_app(s, clock=clock, executor=executor)) as c:
+        status = c.get(PATH, headers=OWNER).json()
+        assert [m["installed"] for m in status["models"]].count(True) == 1 and not any(m["active"] for m in status["models"])
+        refused = c.put(PATH + "/model", headers=OWNER, json={"id": "whisper-base.en"})
+        assert refused.status_code == 409 and refused.json()["reason"] == "model_choice_unavailable"
+        assert not any(m["active"] for m in c.get(PATH, headers=OWNER).json()["models"])

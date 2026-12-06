@@ -28,6 +28,10 @@ adwaita-icon-theme unzip zip 7zip foot
 # wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
 # /v1/system/display; the session runs them (onemind-display.service).
 brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# Worklist 60: the screen lock. swaylock (Debian, MIT) draws the lock over labwc (ext-session-lock-v1) when swayidle's
+# timer fires or an owner locks the screen; its PAM file (etc/pam.d/swaylock) checks the typed password with the
+# gateway (pam_exec, libpam-modules, already on the image), so the owner's own OneMind password unlocks it.
+swaylock
 # I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.

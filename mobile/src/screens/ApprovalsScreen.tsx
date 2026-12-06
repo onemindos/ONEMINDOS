@@ -10,7 +10,7 @@ import { HoldButton, requiresHold } from '../ui/HoldButton';
 import { TwoPane } from '../ui/TwoPane';
 import { useTwoPane } from '../ui/layout';
 import { approvalKeyNative, type ApprovalKeyNative } from '../../modules/onemind-approval-key';
-import { forget } from '../approvalKey';
+import { forget, keyRemembers } from '../approvalKey';
 import { ApprovalKeySection, useApprovalKey } from '../approvalKey/ApprovalKeySection';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import type { Action, AppSecrets, ApproveBody, ApproveOptions, Risk, SecretValues } from '../api/types';
@@ -364,7 +364,9 @@ export function ApprovalsScreen({ keyNative = approvalKeyNative }: { keyNative?:
   const [sealing, setSealing] = useState(false);
   // Approve and remember: the hub's rule for one request, open until approved, refused or cancelled.
   const [remember, setRemember] = useState<{ action: Action; opts: RememberOpts }>();
-  const keyInHardware = !!key.rec && key.rec.securityLevel !== 'software';
+  // #1706: only a key kept in secure hardware AND proven by the box (L2/L3) may approve and remember; the hub
+  // checks the same and refuses with a plain reason, this only keeps the sheet honest.
+  const keyInHardware = keyRemembers(key.rec);
 
   async function onRemember(a: Action) {
     if (deciding.current || busy !== undefined || error || canDecide === 'no') return;

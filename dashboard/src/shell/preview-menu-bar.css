@@ -127,3 +127,14 @@
 @media (max-width: 340px) {
   .dsk-preview-voice { display: none; }
 }
+
+/* The quick-settings panel's "Go to" links and box facts (moved out of the bar to declutter it). */
+.dsk-quick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.dsk-quick-link {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: var(--om-space-2);
+  width: 100%; min-height: 44px; padding: 0 var(--om-space-2); border-radius: var(--om-radius-sm); color: var(--om-color-text);
+}
+.dsk-quick-link:hover { background: var(--om-color-accent-soft); }
+.dsk-quick-link:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
+.dsk-quick-facts { margin-top: var(--om-space-2); color: var(--om-color-text-muted); font-size: var(--om-font-size-sm, 0.875rem); }
+.dsk-quick-fact { display: flex; align-items: center; gap: var(--om-space-2); min-height: 32px; padding: 0 var(--om-space-2); }

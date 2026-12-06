@@ -4,7 +4,7 @@
 // Styles are imported by primitives.tsx, which every component here uses: package.json marks
 // JS as side-effect free, so a CSS import in this barrel could be dropped by the bundler.
 
-export { SettingsLayout, SETTINGS_SECTIONS } from './SettingsLayout';
+export { SettingsLayout, SETTINGS_SECTIONS, SETTINGS_GROUPS } from './SettingsLayout';
 export type { SettingsLayoutProps, SettingsSectionId, SettingsSectionMeta } from './SettingsLayout';
 export { AccountSection, UsersSection, AgentsSection } from './SectionsAccess';
 export type { SectionProps as SettingsSectionProps } from './SectionsAccess';

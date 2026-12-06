@@ -67,7 +67,7 @@ def test_saving_writes_the_three_files_the_session_reads(box):
 
 def test_never_blank_and_no_brightness_leave_the_session_nothing_to_run(box):
     c, tmp = box
-    assert put(c).status_code == 200
+    assert put(c, lock_after_minutes=0).status_code == 200  # never lock either (worklist 60 locks by default)
     d = tmp / "display"
     assert "timeout" not in (d / "swayidle.conf").read_text()
     assert "profile" not in (d / "kanshi.conf").read_text()
@@ -141,3 +141,19 @@ def test_a_hostile_monitor_file_never_reaches_a_config(tmp_path):
 def test_configs_for_a_single_monitor_have_one_profile():
     text = display.kanshi_conf(DisplayChange(blank_after_minutes=0, outputs=[OutputSetting(output=DELL, rotation="90")]))
     assert text.count("profile ") == 1 and "onemind-all" not in text
+
+
+def test_the_screen_locks_by_default_and_the_owner_can_change_or_turn_it_off(box):
+    """Worklist 60: a screen left signed in locks after 10 minutes unless the owner says otherwise."""
+    c, tmp = box
+    assert c.get("/v1/system/display", headers=OWNER).json()["lock_after_minutes"] == 10
+    assert put(c).status_code == 200
+    conf = (tmp / "display" / "swayidle.conf").read_text()
+    assert "timeout 600 '/usr/lib/onemind/onemind-display lock'\n" in conf
+    assert put(c, lock_after_minutes=3, blank_after_minutes=15).status_code == 200
+    lines = (tmp / "display" / "swayidle.conf").read_text().splitlines()
+    assert "timeout 180 '/usr/lib/onemind/onemind-display lock'" in lines and lines[-1].startswith("timeout 900 'wlopm")
+    assert c.get("/v1/system/display", headers=OWNER).json()["lock_after_minutes"] == 3
+    assert put(c, lock_after_minutes=0).status_code == 200
+    assert "onemind-display lock" not in (tmp / "display" / "swayidle.conf").read_text()
+    assert put(c, lock_after_minutes=721).status_code == 422

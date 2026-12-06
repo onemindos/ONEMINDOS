@@ -351,3 +351,44 @@ class F34KioskByDefault(unittest.TestCase):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
         self.assertLess(src.index("f34(vm, a.board)"), src.index("f15(vm)\n"))
         self.assertIn('f34(vm, a.board, "F34r", after_reboot=True)', src)
+
+
+class F66F67NativeApps(unittest.TestCase):
+    """F66 and F67 (CRITERIA-FIRSTBOOT.md section 50): the verdicts read from canned probe facts."""
+
+    NONE = {"listed": True, "names": [], "remotes_d": [], "none": True}
+    GOOD66 = {"a": {"exec": True, "pkg": "flatpak"},
+              "b": {"conf": True, "installations": True, "mount": "/data"},
+              "c": NONE,
+              "d": {"status": 409, "reason": "source_not_trusted", "after": NONE},
+              "e": {"view": 200, "available": True, "trusted": [], "install": 409, "install_reason": "source_not_trusted"},
+              "f": {"status": 201, "state": "awaiting_approval", "after": NONE, "deny": 200}}
+    GOOD67 = {"A": "/data/onemind/flatpak/exports/share:/usr/local/share:/usr/share", "B": "ok", "C": "active", "CW": "ok",
+              "D": "root:755", "DW": "no"}
+
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_good_facts_pass_every_check(self):
+        self.assertTrue(all(self.fb.f66_judge(self.GOOD66).values()))
+        self.assertTrue(all(self.fb.f67_judge(self.GOOD67).values()))
+
+    def test_each_f66_failure_is_caught(self):
+        remote = {"listed": True, "names": ["flathub"], "remotes_d": [], "none": False}
+        bad = {"a": {"pkg": "local-build"}, "b": {"mount": "/"}, "c": remote,
+               "d": {"after": remote}, "e": {"trusted": ["flathub"]}, "f": {"state": "approved"}}
+        for key, change in bad.items():
+            facts = {**self.GOOD66, key: {**self.GOOD66[key], **change}}
+            checks = self.fb.f66_judge(facts)
+            self.assertFalse(all(checks.values()), key)
+        self.assertFalse(any(self.fb.f66_judge({}).values()))   # missing output fails, never passes
+
+    def test_each_f67_failure_is_caught(self):
+        for key, value in {"A": "/usr/local/share:/usr/share:/data/onemind/flatpak/exports/share", "B": "bad", "C": "inactive",
+                           "CW": "bad", "D": "onemind-kiosk:755", "DW": "writable"}.items():
+            self.assertFalse(all(self.fb.f67_judge({**self.GOOD67, key: value}).values()), key)
+        self.assertFalse(any(self.fb.f67_judge({}).values()))
+
+    def test_f66_runs_after_f47_with_the_token(self):
+        src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
+        self.assertLess(src.index("; f47(vm, token)\n"), src.index("\n        f66(vm, token)"))

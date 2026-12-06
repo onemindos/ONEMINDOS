@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Atlas Files (prototype 07): the sidebar (spaces, Photos, disks with health, backup destinations and
 // the last run to the primary, machines that cannot be reached), the footer line and the drop zone.
-// No per-file copy count: see backupFacts.ts.
+// The per-file copy count (FileCopies) comes from backupFacts.ts and counts only by ctime, never mtime.
 // Everything is read from the hub: GET /v1/files/roots (passed in), GET /v1/backups/status and /runs, the
 // owner-only GET /v1/storage/devices and the shared node poll. A value the hub does not give a
 // person (a 403 for their role) leaves that part out; nothing is filled in. This file changes nothing:
@@ -140,6 +140,9 @@ function FilesSidebar({ roots, current, onPick, backups, disks }: { roots: FileR
     </nav>
   );
 }
+
+/** The backup facts of this Files page, or undefined when this role may not read them or they could not be read. */
+export const useBackupState = () => useContext(Ctx);
 
 /** "8 items · 1.4 GB · last backup to black-usb at 02:10 · Also set up: NAS (daily, not checked here)". A fact about runs,
  *  never about a file. Not a live region: it re-renders on every refresh. */

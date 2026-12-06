@@ -1,0 +1,5 @@
+SPDX-License-Identifier: Apache-2.0
+
+OneMind points FLATPAK_USER_DIR here for apps started on the box's screen (onemind-desktop). The folder is on the
+read-only root and holds no overrides, so the sandbox an owner approved (internal/flatpak SandboxArgs) is the one
+that applies; a per-user `flatpak override --user` cannot widen it.

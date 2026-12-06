@@ -13,6 +13,8 @@ reserved:
   - {port: 2379, protocol: tcp, what: k3s-datastore}
   - {port: 2380, protocol: tcp, what: k3s-datastore-peer}
   - {port: 3478, protocol: udp, what: derp-stun}
+  - {port: 3479, protocol: udp, what: calls-turn}
+  - {port: 3479, protocol: tcp, what: calls-turn}
   - {port: 4222, protocol: tcp, what: nats}
   - {port: 5353, protocol: udp, what: mdns}
   - {port: 6443, protocol: tcp, what: k3s-api}

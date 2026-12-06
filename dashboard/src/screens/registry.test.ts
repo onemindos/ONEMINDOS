@@ -46,6 +46,7 @@ describe('screen registry', () => {
       ['world', '/world', 'Your box'],
       ['machines', '/machines', 'Your box'],
       ['photos', '/photos', 'Your box'],
+      ['oneradio', '/oneradio', 'Your box'],
       ['alerts', '/alerts', 'Your box'],
       ['usage', '/usage', 'Your box'],
       ['dashboards', '/dashboards', 'Your box'],
@@ -68,7 +69,7 @@ describe('screen registry', () => {
     expected.splice(expected.findIndex(([id]) => id === 'storage'), 0, ['work', '/work', 'Your box']);
     expect(navItems(2).map((n) => [n.id, n.href, n.group ?? 'primary'])).toEqual(expected);
     expect(navItems(2).find((n) => n.id === 'approvals')).toMatchObject({ badge: 2, badgeLabel: '2 waiting' });
-    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'plugins', 'storage', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
+    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'onefleet', 'onemcp', 'oneradio', 'plugins', 'storage', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
     // connectors (Todoist import), feed (audited events), studio (custom app planner), tak (engine status) and terminal (a box shell, from the Apps launcher) are hidden, Pro-only screens: windowed and routed, never in the sidebar.
     // The Atlas default dock (final design 01); Map takes slot 2 when its screen is registered.
     expect(DOCK_ORDER.filter((id) => id !== 'map')).toEqual(['home', 'approvals', 'files', 'market', 'backups', 'machines']);
@@ -104,7 +105,7 @@ describe('settings registry', () => {
 
   it('links each section that has its own screen to the path that screen redirects from /settings/<id>', () => {
     const linked = [...SETTINGS_PAGES.values()].filter((p) => p.to);
-    expect(linked.map((p) => p.id).sort()).toEqual(['automation', 'backups', 'devices', 'network', 'storage', 'updates']);
+    expect(linked.map((p) => p.id).sort()).toEqual(['automation', 'backups', 'devices', 'file-sharing', 'network', 'storage', 'updates']);
     for (const p of linked) {
       const screen = SCREENS.find((s) => s.path === p.to);
       expect(screen, `${p.id} links to ${p.to}`).toBeDefined();

@@ -267,6 +267,8 @@ class AppReleases:
         self._probes: dict[str, tuple[float, dict]] = {}
         self._suggested: set[str] = set()
         self._lock = threading.Lock()
+        # Automatic app updates (appstore/autoupdate.py, set by routers/app_autoupdate.py), or None.
+        self.auto: Any = None
 
     # ---- which release a rollback returns to ---------------------------------------------------
     def releases(self, app_id: str) -> tuple[Release | None, list[Release]]:
@@ -543,14 +545,21 @@ class AppReleases:
 
     def check(self, app_id: str) -> str | None:
         """Act on an app updated in the last day that has not been healthy for the owner's minutes. Returns what
-        was done ("notified" or "requested") or None."""
+        was done ("notified", "requested", or "confirmed" for an automatic update that stayed healthy) or None.
+
+        An update the auto-update rule made (appstore/autoupdate.py) is always rolled back when it stays unhealthy,
+        whatever the owner's after_update_unhealthy says: that promise is what the owner turned on. Its health is
+        the pods' readiness and, when the manifest declares one, its health path."""
         pol = self._policy()
         mode = getattr(pol, "after_update_unhealthy", "notify") if pol is not None else "notify"
         minutes = getattr(pol, "unhealthy_minutes", 10) if pol is not None else 10
-        if mode == "off":
-            return None
         current, _ = self.releases(app_id)
         if current is None or current.installed_by != "app.update" or not current.action_id:
+            return None
+        auto = self.auto is not None and self.auto.made_by_rule(current.action_id)
+        if auto:
+            mode = "rollback"
+        if mode == "off":
             return None
         now = self.gw.clock()
         updated = utc(datetime.fromisoformat(current.recorded_at.replace("Z", "+00:00")))
@@ -558,7 +567,16 @@ class AppReleases:
             return None
         mon = self._monitoring()
         since = mon.not_ready_since(app_id) if mon is not None else None
-        if since is None or since < updated - timedelta(seconds=60) or now - since < timedelta(minutes=minutes):
+        unhealthy: tuple[datetime, str] | None = None
+        if since is not None and since >= updated - timedelta(seconds=60):
+            unhealthy = (since, "its pods were not ready")
+        if auto and current.action_id not in self._suggested:
+            probed = self.auto.probe_failing(app_id, current.action_id, now)
+            if probed is not None and (unhealthy is None or probed[0] < unhealthy[0]):
+                unhealthy = probed
+        if unhealthy is None or now - unhealthy[0] < timedelta(minutes=minutes):
+            if auto and unhealthy is None and since is None and now - updated >= timedelta(minutes=minutes):
+                return self.auto.confirm(app_id, current)
             return None
         if current.action_id in self._suggested:
             return None
@@ -567,23 +585,31 @@ class AppReleases:
             return None
         self._suggested.add(current.action_id)
         data = {"app_id": app_id, "from_version": current.version or "?", "to_version": target.version or "?",
-                "minutes": int((now - since).total_seconds() // 60), "mode": mode}
-        self.gw.events.publish_event("app", "rollback_suggested", data, severity="warning",
-                                     source_id="gateway:app-releases")
+                "minutes": int((now - unhealthy[0]).total_seconds() // 60), "mode": mode}
+        if not auto:
+            self.gw.events.publish_event("app", "rollback_suggested", data, severity="warning",
+                                         source_id="gateway:app-releases")
         if mode != "rollback":
             return "notified"
+        why = f"{unhealthy[1]} for {data['minutes']} minutes after the update"
         req = ActionRequest.model_validate({
             "type": "app.rollback", "params": {"app_id": app_id},
             "idempotency_key": f"auto-rollback:{current.action_id}", "expires_at": iso(now + REQUEST_TTL)})
+        if auto:  # before filing: the rule approves it at once, so the rollback may finish inside create()
+            self.auto.expect_rollback(current.action_id, why)
         try:
             action, created = self.gw.actions.create(
                 WATCHER, req, reason=f"not healthy for {data['minutes']} minutes since its update to {current.version}")
         except ApiError as exc:
             log.info("automatic rollback of %s not filed: %s", app_id, exc.message)
+            if auto:
+                self.auto.rollback_filed(None, data)
             return "notified"
         if created:
             self.gw.audit.append("app.rollback.proposed", None, action["id"], {
                 "app_id": app_id, "from_version": current.version, "to_version": target.version, "state": action["state"]})
+        if auto:
+            self.auto.rollback_filed(action, data)
         return "requested"
 
     # ---- what the owner reads ----------------------------------------------------------------------

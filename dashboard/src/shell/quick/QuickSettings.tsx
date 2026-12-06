@@ -5,7 +5,7 @@
 // and focus returns to the button; the button says aria-expanded, so the desktop's Esc rule leaves
 // the windows alone while it is open. The button is named "Quick controls" because the Network page
 // test forbids any button there whose name contains "set".
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMindError } from '@onemind/sdk';
 import { Button, Dialog, Icon, formatAgo, useOptionalCustomize } from '@onemind/ui';
@@ -17,6 +17,7 @@ import { href } from '../routes';
 import { PRO_ROLES, type View } from '../roles';
 import { backupTile, networkTile, storageTile, updatesTile, UNKNOWN, type TileValue } from './quickData';
 import { type ViewChoice } from './viewPref';
+import { QuickExtraContext } from './quickExtra';
 import './quick.css';
 import { useGateway } from '../../lib/gateway';
 
@@ -81,8 +82,10 @@ export function QuickSettings(props: QuickSettingsProps) {
 function Panel({ role, view, viewChoice, onViewChoice, onModal, onNavigate }: QuickSettingsProps & { onModal: (b: boolean) => void; onNavigate: () => void }) {
   const { mock } = useSignedIn();
   const proRole = role !== undefined && role !== null && PRO_ROLES.has(role);
+  const extra = useContext(QuickExtraContext);
   return (
     <>
+      {extra}
       <ThemeSection />
       <section className="qs-sec" aria-labelledby="qs-view">
         <h3 id="qs-view" className="qs-title">View</h3>

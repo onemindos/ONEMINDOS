@@ -400,9 +400,10 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 		from := st.TargetVersion
 		if box.Version == st.TargetVersion {
 			st.State, st.LastResult = heartbeat.UpdateCommitted, "committed "+box.Version+" (health gate passed)"
-			st.PreviousVersion = ""
+			st.PreviousVersion, st.PreviousData = "", ""
 			if st.FromVersion != box.Version {
 				st.PreviousVersion = st.FromVersion // the other slot still holds it: "go back" boots it (P-16)
+				st.PreviousData = st.LocalSnapshot  // and this snapshot the data from before it (worklist 59)
 			}
 			st.addHistory(HistoryEntry{At: now, From: st.FromVersion, To: box.Version, Result: heartbeat.UpdateCommitted})
 		} else {
@@ -411,7 +412,7 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 				v = "unknown"
 			}
 			st.State = heartbeat.UpdateRolledBack
-			st.PreviousVersion = "" // the other slot holds the version the gate turned away
+			st.PreviousVersion, st.PreviousData = "", "" // the other slot holds the version the gate turned away
 			st.LastResult = fmt.Sprintf("rolled back from %s to %s (gate verdict %s)", from, box.Version, v)
 			detail := "gate verdict " + v
 			if note := dataRestoreNote(e.Cfg, box.Version, from); note != "" {
@@ -425,9 +426,14 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 		// The owner approved going back (P-16): the host marked the other slot active and rebooted. The
 		// status still says "committed <prev>", so record the go-back like the gate's own rollback.
 		st.State, st.TargetVersion, st.FromVersion = heartbeat.UpdateRolledBack, prev, box.Version
-		st.PreviousVersion = "" // the other slot holds the version the owner turned away
+		st.PreviousVersion, st.PreviousData = "", "" // the other slot holds the version the owner turned away
 		st.LastResult = fmt.Sprintf("went back from %s to %s (owner request)", prev, box.Version)
-		st.addHistory(HistoryEntry{At: now, From: prev, To: box.Version, Result: heartbeat.UpdateRolledBack, Detail: "owner rollback"})
+		detail := "owner rollback"
+		if note := dataRestoreNote(e.Cfg, box.Version, prev); note != "" { // the owner asked for the data too
+			st.LastResult += "; " + note
+			detail += "; " + note
+		}
+		st.addHistory(HistoryEntry{At: now, From: prev, To: box.Version, Result: heartbeat.UpdateRolledBack, Detail: detail})
 		e.Log.Info("owner rollback", "from", prev, "to", box.Version)
 	case st.State == heartbeat.UpdateDownloading || st.State == heartbeat.UpdateInstalling:
 		st.State, st.LastResult = heartbeat.UpdateError, "interrupted while "+st.State+" "+st.TargetVersion
@@ -439,7 +445,7 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	to := t.Meta.Version
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
 	st.LocalSnapshot, st.LocalSnapshotSkipped = "", ""
-	st.PreviousVersion = "" // the install is about to overwrite the other slot
+	st.PreviousVersion, st.PreviousData = "", "" // the install is about to overwrite the other slot
 	st.LastResult = "downloading " + to
 	if err := st.Save(e.Cfg); err != nil {
 		return err

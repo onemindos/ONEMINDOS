@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: Apache-2.0
+# The Calls relay (F4 Calls, docs/learning/lane-f-calls-relay.md): Debian 13's coturn (BSD-3-Clause, a separate
+# program) as the box's own TURN server, so call media between two signed-in people flows through the box only, with
+# no public STUN/TURN, account or cloud. Debian's coturn.service is masked in the image (it reads /etc/turnserver.conf,
+# which is read-only and the same on every box). Hub only: onemind-firstboot makes the per-box secret
+# (/data/onemind/etc/turn.secret, never in the image) and starts this unit on every hub boot.
+# ExecStartPre renders /run/onemind-turn/turnserver.conf (onemind_turn.py): the secret, realm = the box's name,
+# relay address = the box's LAN IPv4, and the only allowed peer is that same address (no open relay). It fails while
+# the box has no LAN address; Restart= tries again.
+# Host firewall (host.nft): 3479 UDP and TCP are open from LAN and mesh sources only while this unit runs (the "turn"
+# chain). 3478/udp stays Headscale's STUN. The relay ports (49160-49259) need no firewall rule: both ends of a call are
+# relayed through this box, so relay-to-relay packets stay on the box (loopback interface).
+# The kernel only lets the relay talk to LAN, link-local, mesh and loopback addresses, in both directions.
+[Unit]
+Description=OneMind Calls relay (coturn TURN, box-only peers)
+Documentation=man:turnserver(1) https://github.com/onemindos/ONEMINDOS/blob/main/docs/learning/lane-f-calls-relay.md
+After=network-online.target onemind-firstboot.service onemind-firewall.service
+Wants=network-online.target
+# A firewall restart reloads host.nft and empties the turn chain: restart with it so the 3479 rules come back.
+PartOf=onemind-firewall.service
+RequiresMountsFor=/data
+ConditionPathExists=/data/onemind/etc/turn.secret
+
+[Service]
+Type=simple
+RuntimeDirectory=onemind-turn
+RuntimeDirectoryMode=0700
+# "+": the config renderer and nft run as root outside the sandbox below (they read the 0600 secret and need
+# CAP_NET_ADMIN); turnserver itself never gets either. "-" on nft keeps a box without the firewall table working.
+ExecStartPre=+/usr/lib/onemind/onemind-turn-config render
+ExecStartPre=-+/usr/sbin/nft flush chain inet onemind_host turn
+ExecStartPre=-+/usr/sbin/nft add rule inet onemind_host turn udp dport 3479 accept
+ExecStartPre=-+/usr/sbin/nft add rule inet onemind_host turn tcp dport 3479 accept
+ExecStart=/usr/bin/turnserver -c /run/onemind-turn/turnserver.conf
+ExecStopPost=-+/usr/sbin/nft flush chain inet onemind_host turn
+Restart=on-failure
+RestartSec=10s
+LimitNOFILE=16384
+
+# --- identity / privileges: a throwaway user, no capabilities (3479 is above 1024) ---
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+
+# --- filesystem: nothing writable but its runtime directory ---
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+# --- network: only LAN, link-local, mesh and loopback peers, in both directions ---
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10 ::1 fe80::/10 fc00::/7

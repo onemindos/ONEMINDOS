@@ -44,66 +44,17 @@ cli find.update_device find-install-consent
 
 
 # ---- must-have gaps: the #1232 checklist -------------------------------------------------------------
-group m5-step-up-owner-screens issue=#1214 M5: app sharing and standing approvals are written through the body-bound step-up, which no dashboard screen or command does yet.
-cli approvals.policies.create m5-step-up-owner-screens
-cli apps.access.set m5-step-up-owner-screens
 group m7-approver-keys issue=#1213 M7: proven approver keys: Settings > Sign-in keys lists and revokes them. Registering one is the phone's call: the private half lives in the phone's secure hardware and the attestation covers it, so a dashboard tab cannot make or attest the key.
 dashboard auth.approver_keys.register m7-approver-keys
 cli auth.approver_keys.revoke m7-approver-keys
 
 # ---- should-have gaps named in the report (#1232 S-rows) ---------------------------------------------
-group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI still lacks preferences, sources, inbox and channel edits.
+group s3-notifications issue=#1232 S3: Settings > Notifications now has sources, channel edits, one notification in full and the test button. POST /v1/notifications/send is an agent's or plugin's call under its own topic (the gateway refuses everyone else), so it has no person's screen. The CLI has preferences, sources, inbox and channel edits.
 dashboard notifications.send s3-notifications
-cli notifications.channels.delete s3-notifications
-cli notifications.channels.update s3-notifications
-cli notifications.read s3-notifications
-cli notifications.read_all s3-notifications
 cli notifications.send s3-notifications
-group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains.check and domains.remove commands are still to build.
+group s4-storage-domains issue=#1232 The data set's recovery key is handed over once, inside the printed emergency kit (D-028, backups.kit.*). The general route (storage.recovery_key.take) is off by default pending F-61/F-62/F-63, so no screen or command shows the disk key on its own; storage actions and plans have a screen, and domain names are in the Domains card. The domains check and remove commands exist.
 dashboard storage.recovery_key.take s4-storage-domains
-cli domains.check s4-storage-domains
-cli domains.remove s4-storage-domains
 cli storage.recovery_key.take s4-storage-domains
-group s5-backups issue=#1232 S5: the backup screens are built (destination status, removal, run and restore-point detail, file browser, independent copies); several backup writes still have no `onemind` command.
-cli backups.content.set s5-backups
-cli backups.destinations.add s5-backups
-cli backups.destinations.remove s5-backups
-cli backups.kit.confirm s5-backups
-dashboard backups.kit.attach s5-backups
-group s6-work issue=#1232 S6: Work has project and task management screens, but the project detail and delete routes, sections, member changes, comments, task activity, parse and task details and deletion have no dashboard caller; some Work writes lack a recognized `onemind` caller.
-cli work.capture s6-work
-cli work.comment_add s6-work
-cli work.comment_delete s6-work
-cli work.member_add s6-work
-cli work.member_remove s6-work
-cli work.section_create s6-work
-cli work.section_delete s6-work
-cli work.section_update s6-work
-group s8-cli-groups issue=#1232 S8: these settings have a dashboard screen but no `onemind` command group yet (automation, alerts, family, onboarding, files, sharing, plugins and others).
-cli alerts.ack s8-cli-groups
-cli alerts.resolve s8-cli-groups
-cli automation.pause s8-cli-groups
-cli automation.resume s8-cli-groups
-cli automation.rules.disable s8-cli-groups
-cli automation.rules.enable s8-cli-groups
-cli automation.rules.update s8-cli-groups
-cli content.auto_update s8-cli-groups
-cli content.changes s8-cli-groups
-cli content.plan s8-cli-groups
-cli fabric.ticket_revoke s8-cli-groups
-cli instance.kiosk.set s8-cli-groups
-cli machines.disable s8-cli-groups
-cli machines.enable s8-cli-groups
-cli machines.upload s8-cli-groups
-cli migrate.copy s8-cli-groups
-cli migrate.cutover s8-cli-groups
-cli migrate.import s8-cli-groups
-cli migrate.revert s8-cli-groups
-cli physical.lockout.set s8-cli-groups
-cli shares.smb.password s8-cli-groups
-cli tips.set_state s8-cli-groups
-cli updates.policy.resume s8-cli-groups
-cli users.update s8-cli-groups
 
 # ---- later (report section 4) ------------------------------------------------------------------------
 group later-agent-browser issue=#1232 Not built yet, so no screen: starting a session and opening a page are the AI agent's own calls (the agent browser's sites, sessions list and End now already have a screen), and the box cannot run them at all until the locked-down browser image is part of OneMind (GET /v1/agent-browser says so: available false, and a start answers 409 agent_browser_off). A button for them would only fail. Revisit when the image ships. No `onemind` command either, for the same reason.
@@ -111,16 +62,8 @@ dashboard agentbrowser.sessions.start later-agent-browser
 dashboard agentbrowser.sessions.visit later-agent-browser
 cli agentbrowser.sessions.start later-agent-browser
 cli agentbrowser.sessions.visit later-agent-browser
-group later-sites-map issue=#1232 Later: sites, map packs and subjects have no screen or command.
-cli geo.create_site later-sites-map
 
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
-group found-owner-commands issue=#1244 Found by the ratchet (not in the 2026-11-26 report): owner controls for agents with an API and a phone or dashboard path but no `onemind` command.
-cli agents.budget.set found-owner-commands
-cli agents.cancel found-owner-commands
-cli agents.nats_key.delete found-owner-commands
-cli agents.nats_key.set found-owner-commands
-cli agents.resume found-owner-commands
 
 # ---- not a person's screen or command, by design -----------------------------------------------------
 group door issue=#1232 A door for machines, not a person's screen: the MCP endpoint, the protocol and surface registries, Prometheus metrics, the built-in and database listings for operators, loopback forward-auth, token refresh and the web-push key. Confirm per row when a screen is wanted.
@@ -212,8 +155,6 @@ dashboard backups.kit.issue kit-issue-shortcut
 cli backups.kit.issue kit-issue-shortcut
 group family-invite-filed issue=#1325 The filed invitation request (POST /v1/users/invites, approved separately) has no screen or command yet: people are invited with POST /v1/users (step-up in place) and re-invited with POST /v1/users/{id}/invite; the CLI tells the owner to collect a link in the dashboard's Approvals, which claims it.
 dashboard users.invite family-invite-filed
-cli users.invite family-invite-filed
-cli users.invites.claim family-invite-filed
 indirect dashboard auth.recovery.remote.status SignInKeys.tsx RecoverRemoteApprovals sends GET through its call(client, method, path) helper (usePoll)
 indirect dashboard auth.recovery.remote.start SignInKeys.tsx RecoverRemoteApprovals sends POST through its call(client, 'POST', path, body) helper
 indirect dashboard auth.recovery.remote.cancel SignInKeys.tsx RecoverRemoteApprovals sends DELETE through its call(client, 'DELETE', path) helper
@@ -223,41 +164,12 @@ indirect cli users.create users.go createUserInvite sends c.Do(http.MethodPost, 
 indirect cli users.reinvite users.go reinvite sends POST through requestFamilyInvite(path, body) (c.Do(http.MethodPost, path))
 group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from the `onemind config apply --dir` command because the files are on the operator's machine; the dashboard shows the plan (config.diff) and the owner approves it in Approvals, but never posts the bundle itself.
 dashboard config.apply cli-starts-config-apply
-group box-bundle-card issue=#1287 The Box bundle card (Settings > Backups and recovery: Export now, download, Restore a OneMind box with the per-layer preview) belongs to the backups/restore/recovery screen lane building those screens in parallel; `onemind box export|download|inspect|import` covers every operation meanwhile and the owner approves the filed actions in Approvals.
-dashboard box.bundle.preview box-bundle-card
-dashboard box.exports.request box-bundle-card
-dashboard box.exports.file box-bundle-card
-dashboard box.imports.inspect box-bundle-card
-dashboard box.imports.request box-bundle-card
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
-group mobile-files-browse-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone browses, downloads and uploads files and handles Send to; file requests, sharing, trash, quotas, app passwords, the office editor, and polling or cancelling an unfinished upload are dashboard-only.
-mobile files.app_passwords.create mobile-files-browse-only
-mobile files.app_passwords.list mobile-files-browse-only
-mobile files.app_passwords.revoke mobile-files-browse-only
-mobile files.downloads.discard mobile-files-browse-only
-mobile files.downloads.list mobile-files-browse-only
-mobile files.downloads.release mobile-files-browse-only
-mobile files.grants.list mobile-files-browse-only
-mobile files.grants.request mobile-files-browse-only
-mobile files.grants.revoke mobile-files-browse-only
-mobile files.ops mobile-files-browse-only
+group mobile-files-browse-only issue=#1232 Mobile scope: the phone browses, downloads, uploads, renames, trashes and shares files and handles requests, trash, held downloads, access and app passwords (Files > Manage). Owner quotas, the file-details dump, the office editor (WOPI, a protocol for the editor's own client) and polling or cancelling an unfinished upload (the phone's tus client resumes by HEAD) stay on the dashboard.
 mobile files.details mobile-files-browse-only
-mobile files.preview mobile-files-browse-only
-mobile files.thumbnail mobile-files-browse-only
 mobile files.quotas.list mobile-files-browse-only
 mobile files.quotas.set mobile-files-browse-only
-mobile files.requests.approve mobile-files-browse-only
-mobile files.requests.cancel mobile-files-browse-only
-mobile files.requests.deny mobile-files-browse-only
-mobile files.requests.get mobile-files-browse-only
-mobile files.requests.list mobile-files-browse-only
-mobile files.shares.create mobile-files-browse-only
-mobile files.shares.list mobile-files-browse-only
-mobile files.shares.revoke mobile-files-browse-only
-mobile files.stat mobile-files-browse-only
-mobile files.trash.empty mobile-files-browse-only
-mobile files.trash.list mobile-files-browse-only
 mobile files.uploads.delete mobile-files-browse-only
 mobile files.uploads.status mobile-files-browse-only
 mobile files.wopi.check_file_info mobile-files-browse-only
@@ -266,15 +178,6 @@ mobile files.wopi.get_file mobile-files-browse-only
 mobile files.wopi.lock mobile-files-browse-only
 mobile files.wopi.put_file mobile-files-browse-only
 mobile files.wopi.tokens.create mobile-files-browse-only
-group mobile-photos-backup-only issue=#1232 Mobile 1.0 scope (founder to confirm): the phone backs photos up; the library view and the owner-only Photos on/off switch (an owner approval) are on the dashboard and CLI.
-mobile photos.asset_content mobile-photos-backup-only
-mobile photos.asset_details mobile-photos-backup-only
-mobile photos.asset_thumbnail mobile-photos-backup-only
-mobile photos.library mobile-photos-backup-only
-mobile photos.pins mobile-photos-backup-only
-mobile photos.receipts mobile-photos-backup-only
-mobile photos.switch.get mobile-photos-backup-only
-mobile photos.switch.set mobile-photos-backup-only
 
 # ---- scanner blind spot, not a gap ---------------------------------------------------------------------
 # A resumable upload (tus) answers its create with a Location header, and every later chunk (PATCH) and
@@ -342,20 +245,23 @@ indirect dashboard system.journal.read LogViewer.tsx reads the journal with fetc
 indirect dashboard legacy.claims.cancel RecoveryContacts.tsx LegacyClaims sends POST through its act(path, body) helper (sdk.call method POST)
 indirect dashboard legacy.claims.confirm_adult RecoveryContacts.tsx LegacyClaims sends POST through its act(path, body) helper (sdk.call method POST)
 indirect mobile files.download FilesScreen.tsx downloads (GET) the url filesDownloadRequest returns
+indirect mobile files.thumbnail FileActions.tsx hands filesThumbnailRequest (GET url and bearer header) to the Image component, which fetches it
+indirect mobile photos.asset_thumbnail PhotoLibraryScreen.tsx hands photoThumbnailRequest (GET url and bearer header) to the Image component, which fetches it
+indirect mobile photos.asset_content PhotoLibraryScreen.tsx hands photoContentRequest (GET url and bearer header) to the Image component, which fetches it
 # cmd/onemind/cli: the path is a constant or an argument of a helper that takes the method.
 indirect cli customapps.plan app_custom.go `app deploy --git` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli deploy.compose_plan app_custom.go `app deploy --compose` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli deploy.helm_plan app_custom.go `app deploy --helm-chart` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
+indirect cli deploy.image_plan app_custom.go `app deploy --image` sends POST through c.Do(http.MethodPost, path, body) with the path deployInput returns
 indirect cli agents.kill_switch.set agents.go sends PUT through call(http.MethodPut, body) with const path
 indirect cli agents.inputs.set agents.go `agents inputs set` sends PUT through c.Do(http.MethodPut, path(id), body)
-indirect cli backups.runs.request backup.go `backup run` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli backups.verify backup.go `backup verify` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli backups.copies.request backup_copy.go `backup copy start` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
-indirect cli restores.request backup.go `restore` sends POST through backupRequest, gwDoKeyed(http.MethodPost)
 
 group phone-pairing-handshake issue=#1292 The phone submits the one-use code only after verifying the hub. This protocol step establishes no dashboard session and is not an operator command.
 dashboard fabric.phone_claim phone-pairing-handshake
 cli fabric.phone_claim phone-pairing-handshake
+indirect dashboard oneradio.get OneRadio.tsx sends GET through getJson(sdk, '/v1/oneradio') (usePoll)
+indirect cli sync.reminders.push reminders.go sends a.gwDo(http.MethodPost, remindersPush, ...) with const remindersPush
+indirect cli kits.install kits.go kits install sends a.gwDoKeyed(http.MethodPost, path, ...) with path "/v1/kits/{id}/install"
 
 # ---- G10: the OneMind app is the mesh client ---------------------------------------------------
 group phone-attest-enrol issue=#1705 #1697: the attestation nonce goes into a key that the phone's own secure hardware makes and attests, so only the phone app can use it. A dashboard tab or a terminal has no Android Keystore to attest a key with. The phone app is the caller (#1705).
@@ -418,3 +324,17 @@ dashboard vault.request_import client-apps-own-routes
 cli vault.request_import client-apps-own-routes
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
+
+group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
+dashboard auth.screen.unlock screen-unlock-at-box
+
+# ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
+group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
+dashboard sync.reminders.changes sync-reminders-devices
+dashboard sync.reminders.push sync-reminders-devices
+group asset-position-cli issue=#1299 A surveyed asset's position on a site (#1780): `onemind map position get|set` reads and places it and the Map draws the asset from the asset feed; a dashboard place-on-site control is still to build.
+dashboard geo.get_position asset-position-cli
+dashboard geo.set_position asset-position-cli
+group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
+dashboard tak.bridge.enroll tak-link-dashboard
+dashboard tak.markers.list tak-link-dashboard

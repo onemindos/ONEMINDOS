@@ -60,10 +60,14 @@ SERVER_INFO = {"name": "onemind-gateway", "title": "OneMind gateway", "version":
 
 
 class McpEndpoint:
-    def __init__(self, catalogue: Catalogue, limits: Limits, refuse):
+    def __init__(self, catalogue: Catalogue, limits: Limits, refuse, *, disabled=None, record=None):
         self.catalogue = catalogue
         self.limits = limits
         self.refuse = refuse  # (principal, what) -> ApiError, audited as authz.denied
+        # OneMCP (mcp/manage.py): the tools the owner switched off, read on every call, and the audit hook that
+        # writes one mcp.call line per tools/call (tool name and outcome only, never arguments or results).
+        self.disabled = disabled or (lambda: frozenset())
+        self.record = record
 
     # ---- HTTP layer ---------------------------------------------------------------------
     async def handle(self, request: Request, principal: Principal) -> Response:
@@ -117,15 +121,22 @@ class McpEndpoint:
             problem = versions.header_problem(request.headers, method, params)
             if problem:
                 return _rpc_error(id_, versions.HEADER_MISMATCH, f"Header mismatch: {problem}", 400)
+        tool = params.get("name") if method == "tools/call" and isinstance(params.get("name"), str) else None
         try:
             if modern:
                 result = self.dispatch_modern(principal, method, params)
             else:
                 result = self.dispatch(principal, method, params)
         except RpcError as e:
+            self._record(principal, tool, method, "error")
             status = 404 if e.code == METHOD_NOT_FOUND and modern else 200
             return _rpc_error(id_, e.code, e.message, status)
+        self._record(principal, tool, method, "refused" if isinstance(result, dict) and result.get("isError") else "ok")
         return JSONResponse({"jsonrpc": "2.0", "id": id_, "result": result})
+
+    def _record(self, principal: Principal, tool: str | None, method: str, outcome: str) -> None:
+        if self.record is not None and method == "tools/call":
+            self.record(principal, (tool or "")[:128] or None, outcome)
 
     # ---- JSON-RPC methods ---------------------------------------------------------------
     def dispatch_modern(self, principal: Principal, method: str, params: dict) -> dict:
@@ -171,16 +182,20 @@ class McpEndpoint:
         if method == "ping":
             return {}
         if method == "tools/list":
+            off = self.disabled()
             builtin = [t for t, typ in self.catalogue.builtin_tools()
                        if authz.may_request(principal, typ) and tool_in_grant(principal, t["name"])]
-            return {"tools": [t for t in TOOLS if authz.may_call(principal, t["name"])
-                              and self.catalogue.core_tool_enabled(t["name"])
-                              and tool_in_grant(principal, t["name"])] + builtin
-                    + (list(self.catalogue.svc.record_tools.list(principal)) if self.catalogue.svc.record_tools else [])}
+            listed = ([t for t in TOOLS if authz.may_call(principal, t["name"])
+                       and self.catalogue.core_tool_enabled(t["name"])
+                       and tool_in_grant(principal, t["name"])] + builtin
+                      + (list(self.catalogue.svc.record_tools.list(principal)) if self.catalogue.svc.record_tools else []))
+            return {"tools": [t for t in listed if t["name"] not in off]}
         if method == "tools/call":
             name = params.get("name")
             targs = params.get("arguments")
             targs = targs if isinstance(targs, dict) else {}
+            if isinstance(name, str) and name in self.disabled():
+                return refusal("tool_disabled", f"the owner switched tool {name} off for every agent")
             if isinstance(name, str) and name in authz.TOOL_SCOPES and not authz.may_call(principal, name, targs):
                 self.refuse(principal, f"call tool {name}")  # audited authz.denied
                 need = authz.TOOL_SCOPES[name]

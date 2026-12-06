@@ -96,6 +96,13 @@ CORE_TOOLS: tuple[ToolSurface, ...] = (
         "read", "GET /v1/nodes/{node_id}", "nodes:read", obj({"node_id": ID}, ["node_id"]),
     ),
     ToolSurface(
+        "get_oneradio", "OneRadio",
+        "The box's radio side: the ham radio and LoRa tools in its image with their Debian versions, the RTL-SDR "
+        "receivers and USB radios the machines report, and the OneRadio kits with what the image has. Same data as "
+        "GET /v1/oneradio. Read-only: nothing is opened, probed or sent.",
+        "read", "GET /v1/oneradio", "nodes:read", obj(),
+    ),
+    ToolSurface(
         "list_apps", "List Market apps",
         "The app catalog with install status, links, licence, tier and last scan. Same data "
         "as GET /v1/apps. Optional filters: category, installed. Read-only.",
@@ -245,6 +252,9 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
           "on it with online state (no addresses), the box's names and the app links. Same data as GET /v1/mesh.",
           "GET /v1/mesh", "nodes:read"),
+    _area("get_fleet", "Fleet", "OneFleet: every machine and device that joined this OneMind (hub, nodes, virtual "
+          "machines, mesh and integration devices) with health, OS version, update and rollout state and position when "
+          "known. Changes are filed with request_action. Same data as GET /v1/fleet.", "GET /v1/fleet", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
     _area("get_app_releases", "App releases", "An installed app's kept releases (version, images, whether its data from "

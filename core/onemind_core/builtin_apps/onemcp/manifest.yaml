@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id: onemcp
+name: OneMCP
+icon: Robot
+color: '#6B4FA3'
+route: /onemcp
+panels: [mcp]
+cli_group: mcp
+state: existing
+kinds: []
+roles: [owner]
+description: The box's MCP server, which tools each agent sees, per-tool switches and the audit of agent calls.

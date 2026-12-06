@@ -6,7 +6,7 @@ const sdp = 'v=0\r\na=candidate:1 1 udp 10 192.0.2.1 49160 typ relay\r\n';
 const call: Call = {
   id: 'current-call', mode: 'voice', outgoing: false,
   peer: { id: 'other-person', name: 'Other person' },
-  ice: { urls: ['turn:relay.example.test:3478?transport=udp'], username: 'test', credential: 'sample' },
+  ice: { urls: ['turn:relay.example.test:3479?transport=udp'], username: 'test', credential: 'sample' },
   offer: sdp, answer: null,
 };
 

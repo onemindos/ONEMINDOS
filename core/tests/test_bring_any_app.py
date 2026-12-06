@@ -231,3 +231,42 @@ def test_plan_facts_name_what_runs_the_ports_and_the_storage():
     assert facts["storage"] == [{"name": "data", "size": "5Gi"}]
     assert facts["services"] == [{"name": "web", "type": "NodePort", "ports": [5432]}]
     assert bringany.plan_facts({}) == {"workloads": [], "services": [], "storage": []}
+
+
+def test_one_step_image_install_pins_scans_and_waits_for_one_owner_approval(client, clock, executor, store):
+    """Founder 2026-12-06, "one-step image installs": paste an image name, get the plan, request the install."""
+    tools = store.bring.tools = FakeTools()
+    r = client.post("/v1/deploy/image/plan", headers=OWNER, json={"image": "ghcr.io/example/status_page:2.0", "port": 3001})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert (plan["source"], plan["app_id"], plan["verdict"], plan["action_type"]) == ("image", "status-page", "ready", "app.install")
+    pinned = f"ghcr.io/example/status_page:2.0@{INDEX_DIGEST}"
+    assert tools.resolved == ["ghcr.io/example/status_page:2.0"] and store.image_scanner.seen == [[pinned]]
+    assert plan["facts"]["workloads"][0]["image"] == pinned and plan["facts"]["workloads"][0]["ports"] == [3001]
+    assert any("One-step install of the image" in n for n in plan["notes"])
+    assert not executor.calls  # planning installs nothing
+    action = request(client, clock, "app.install", {"app_id": "status-page"}, headers=OWNER)
+    assert action.status_code == 201 and action.json()["state"] == "awaiting_approval" and not executor.calls
+
+
+def test_one_step_image_install_keeps_the_owner_gate_and_refuses_odd_names(client, store):
+    store.bring.tools = FakeTools()
+    for headers in (ADULT, AGENT):
+        assert client.post("/v1/deploy/image/plan", headers=headers, json={"image": "nginx:1.27"}).status_code == 403
+    for bad in ({"image": "https://evil.example/x"}, {"image": "nginx 1.27"}, {"image": "../etc:1"},
+                {"image": "nginx:1.27", "port": 0}, {"image": "nginx:1.27", "app_id": "Bad_Id"}, {"image": "nginx:1.27", "privileged": True}):
+        assert client.post("/v1/deploy/image/plan", headers=OWNER, json=bad).status_code == 422, bad
+    assert client.post("/v1/deploy/image/plan", headers=OWNER, json={"image": "nginx:1.27", "app_id": "notes"}).status_code == 409
+    assert store.bring.tools.resolved == []
+    # A box that cannot pin the tag never installs it unpinned: the plan is blocked with I-01.
+    store.bring.tools = FakeTools(fail_resolve=True)
+    plan = client.post("/v1/deploy/image/plan", headers=OWNER, json={"image": "nginx:1.27"}).json()
+    assert plan["verdict"] == "blocked" and "I-01" in {x["rule"] for x in plan["refusals"]}
+
+
+def test_image_app_ids_are_dns_labels():
+    assert bringany.image_app_id("nginx") == "nginx"
+    assert bringany.image_app_id("docker.io/library/nginx:1.27") == "nginx"
+    assert bringany.image_app_id("ghcr.io/acme/Uptime_Kuma@sha256:" + "a" * 64) == "uptime-kuma"
+    assert bringany.image_app_id("ghcr.io/acme/2fauth:1") == "fauth"
+    assert bringany.image_app_id("ghcr.io/acme/123:1") == "app"

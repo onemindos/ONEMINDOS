@@ -5,6 +5,8 @@ package cli
 // onemind system display: the box's own screen (GET and PUT /v1/system/display, I17). Owner only.
 // `display` shows when it blanks, its brightness and the monitors connected; `display set` changes the blank time
 // and brightness and keeps every remembered monitor as it is (the PUT replaces the whole setting).
+// Worklist 60: `display set --lock-after` sets when the screen locks; `display lock` locks the screen and every session
+// signed in on it now (an owner, from anywhere); `display unlock` unlocks it with a password, at the box only.
 
 import (
 	"fmt"
@@ -15,7 +17,8 @@ import (
 )
 
 func displayCommand(a *App) *cobra.Command {
-	var blank, brightness int
+	var blank, brightness, lockAfter int
+	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "display",
 		Short: "The box's own screen: blanking, brightness and monitors (GET /v1/system/display)",
@@ -26,11 +29,11 @@ func displayCommand(a *App) *cobra.Command {
 	}
 	set := &cobra.Command{
 		Use:   "set",
-		Short: "Change when the screen blanks (minutes, 0 never) and its brightness (5-100 percent)",
+		Short: "Change when the screen locks and blanks (minutes, 0 never) and its brightness (5-100 percent)",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if !c.Flags().Changed("blank-after") && !c.Flags().Changed("brightness") {
-				return usageErr(c, "give --blank-after and/or --brightness")
+			if !c.Flags().Changed("blank-after") && !c.Flags().Changed("brightness") && !c.Flags().Changed("lock-after") {
+				return usageErr(c, "give --lock-after, --blank-after and/or --brightness")
 			}
 			cur, err := a.gwDo(http.MethodGet, "/v1/system/display", nil)
 			if err != nil {
@@ -38,6 +41,12 @@ func displayCommand(a *App) *cobra.Command {
 			}
 			m := obj(cur)
 			body := map[string]any{"blank_after_minutes": m["blank_after_minutes"], "brightness_percent": m["brightness_percent"], "outputs": m["outputs"]}
+			if v, ok := m["lock_after_minutes"]; ok {
+				body["lock_after_minutes"] = v // the PUT replaces the whole setting: keep the owner's lock time
+			}
+			if c.Flags().Changed("lock-after") {
+				body["lock_after_minutes"] = lockAfter
+			}
 			if c.Flags().Changed("blank-after") {
 				body["blank_after_minutes"] = blank
 			}
@@ -53,12 +62,66 @@ func displayCommand(a *App) *cobra.Command {
 	}
 	set.Flags().IntVar(&blank, "blank-after", 0, "minutes without input before the screen goes dark; 0 never")
 	set.Flags().IntVar(&brightness, "brightness", 100, "backlight percent for a built-in panel")
-	cmd.AddCommand(set)
+	set.Flags().IntVar(&lockAfter, "lock-after", 10, "minutes without input before the screen locks (its sessions too); 0 never")
+	lock := &cobra.Command{
+		Use:   "lock",
+		Short: "Lock the box's screen and every session signed in on it now (an owner, from anywhere)",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			v, err := a.gwDo(http.MethodPost, "/v1/auth/screen/lock", map[string]any{})
+			if err != nil {
+				return err
+			}
+			return a.withJSONOrText(v, func(w io.Writer, v any) error {
+				m := obj(v)
+				if m["lock_screen"] != true {
+					_, err := fmt.Fprintln(w, "Nobody has a password on this box yet, so the screen stays open (nobody could unlock it).")
+					return err
+				}
+				_, err := fmt.Fprintf(w, "Locked the box's screen (%s signed-in session(s)). It opens again with an owner's password, or the password of the person signed in there.\n", countText(m["locked_sessions"]))
+				return err
+			})
+		},
+	}
+	unlock := &cobra.Command{
+		Use:   "unlock",
+		Short: "Unlock the box's screen with your password (at the box itself: ONEMIND_HUB=http://127.0.0.1:8080)",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			pw, err := a.accountSecret("Password", fromStdin)
+			if err != nil {
+				return err
+			}
+			v, err := a.gwDo(http.MethodPost, "/v1/auth/screen/unlock", map[string]any{"password": pw})
+			if err != nil {
+				return err
+			}
+			return a.withJSONOrText(v, func(w io.Writer, v any) error {
+				m := obj(v)
+				_, err := fmt.Fprintf(w, "Unlocked by %s (%s session(s)).\n", sanitize(str(m["person"])), countText(m["unlocked_sessions"]))
+				return err
+			})
+		},
+	}
+	unlock.Flags().BoolVar(&fromStdin, "password-stdin", false, "read the password from the first line of stdin")
+	cmd.AddCommand(set, lock, unlock)
 	return cmd
+}
+
+func countText(v any) string {
+	if n, ok := v.(float64); ok {
+		return fmt.Sprintf("%.0f", n)
+	}
+	return "0"
 }
 
 func printDisplay(w io.Writer, v any) error {
 	m := obj(v)
+	if n, ok := m["lock_after_minutes"].(float64); ok && n == 0 {
+		fmt.Fprintln(w, "Locks       never")
+	} else if ok {
+		fmt.Fprintf(w, "Locks       after %.0f minutes without input\n", n)
+	}
 	if n, ok := m["blank_after_minutes"].(float64); !ok || n == 0 {
 		fmt.Fprintln(w, "Blanks      never")
 	} else {

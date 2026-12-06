@@ -120,6 +120,8 @@ STEP_UP_ROWS = {
     "permissions.modes.set": "security.settings",  # both mode routes (the household default's target is "*")
     # Settings > AI (#34): the built-in AI may start apps without asking (a rule that accepts the injection risk).
     "ai.rules.set": "security.settings",
+    # Update policy (app pipeline step 4): update the apps the catalogue marks auto: true without asking (a rule).
+    "updates.autoupdate.set": "security.settings",
     "physical.lockout.set": "physical.lockout_off",
     "stop.resume": "security.settings",
     "instance.mode.set": "security.settings",
@@ -145,7 +147,8 @@ PROVEN_KEY_VOUCH = 2
 # Routes with a fixed step-up rule when a proof is needed.
 # Changing your own sign-in (#1281, D-028): once the household has passkeys, these ask for a fresh L1 proof (a
 # passkey, or a password and authenticator code) or a grant made for that change (IdentityService.credential_step_up).
-CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable"})
+CREDENTIAL_OPS = frozenset({"auth.password.change", "auth.totp.setup", "auth.totp.confirm", "auth.totp.disable",
+                            "auth.totp.recovery_codes"})  # #1735: a new set of authenticator recovery codes
 # Revealing a plaintext secret (endpoint audit 2026-12-06): an app's generated login asks for the same fresh L1 proof,
 # or a grant made for that app.
 CREDENTIALS_OP = "apps.credentials"

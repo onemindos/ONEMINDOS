@@ -16,6 +16,11 @@ for f in $(git ls-files -co --exclude-standard $OURS | grep -E '\.py$'); do pyth
 echo "== SPDX headers (Apache-2.0) on OneMind files"
 for f in $(git ls-files -co --exclude-standard $OURS | grep -vE '(\.keep|\.json|\.md|\.txt|\.ext|PREREGISTRATION\.sha256|etc/hostname|etc/hosts)$'); do
   [ -L "$f" ] && continue  # a symlink (os/rootfs/layers/onemind/etc/avahi/services/onemind-smb.service points into /data) has no text of its own
+  # Vendored third-party files keep their own licence (MIT is Apache-compatible): only in a listed folder, only with
+  # the MIT header, and the folder's LICENSE file is the licence text itself.
+  case "$f" in (os/rootfs/layers/desktop-pc/usr/share/onemind/icons/*)
+    [ "${f##*/}" = LICENSE ] && continue
+    head -n 5 "$f" | grep -q 'SPDX-License-Identifier: MIT' && continue;; esac
   head -n 5 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0' || { echo "missing SPDX header: $f"; rc=1; }
 done
 echo "== every NATS subject in code is in the subject tree (#600, sdk/schema/onemind.subjects.json)"

@@ -398,6 +398,10 @@ RUN set -eu; \
     systemctl mask smbd.service nmbd.service winbind.service samba-ad-dc.service wsdd2.service >/dev/null; \
     systemctl mask console-setup.service keyboard-setup.service console-setup.sh.service keyboard-setup.sh.service >/dev/null; \
     systemctl enable onemind-smb.service >/dev/null; \
+    # The Calls relay (docs/learning/lane-f-calls-relay.md): Debian's coturn, run by onemind-turn.service with a per-box \
+    # config in /run; Debian's own unit reads the read-only /etc/turnserver.conf, so it is masked. First boot starts ours. \
+    systemctl mask coturn.service >/dev/null; \
+    test -x /usr/bin/turnserver || { echo "missing turnserver (coturn)"; exit 1; }; \
     systemctl mask nut-server.service nut-monitor.service nut-client.service ups-monitor.service \
       nut-driver-enumerator.service nut-driver-enumerator.path nut-driver@.service >/dev/null; \
     systemctl enable onemind-ups.service onemind-ups-monitor.service >/dev/null; \
@@ -423,6 +427,10 @@ RUN set -eu; \
       systemctl enable onemind-node-exporter.service >/dev/null; \
       command -v prometheus-node-exporter >/dev/null; \
       command -v gpsd >/dev/null; command -v gpsdctl >/dev/null; \
+      # OneRadio core (debian-common.txt): Debian's direwolf.service asserts an /etc/direwolf.conf the image does not have, \
+      # and a modem must never start by itself, so it is masked. The tools F60 runs must be there. \
+      systemctl mask direwolf.service >/dev/null; \
+      for t in rigctl rotctl direwolf rtl_test kissattach axlisten SoapySDRUtil; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
       systemctl mask radicale.service >/dev/null; \
     else rm -f /usr/lib/sysusers.d/onemind-pim-dav.conf; fi; \
     for db in passwd group shadow; do \

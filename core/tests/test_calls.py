@@ -55,7 +55,7 @@ def test_calls_session_acl_lifecycle_and_ephemeral_turn(idc, tmp_path, clock):
     ice = call["ice"]
     assert ice["credential"] == base64.b64encode(
         hmac.digest(secret.encode(), ice["username"].encode(), "sha1")).decode()
-    assert ice["urls"] == ["turn:relay.example.test:3478?transport=udp", "turn:relay.example.test:3478?transport=tcp"]
+    assert ice["urls"] == ["turn:relay.example.test:3479?transport=udp", "turn:relay.example.test:3479?transport=tcp"]
     clock.advance(10)
     assert idc.get(PATH).json()["call"]["ice"] == ice
 
@@ -95,3 +95,67 @@ def test_calls_status_and_media_policy_are_explicit(idc, settings, clock, tmp_pa
         assert "camera=(self)" in live_policy and "microphone=(self)" in live_policy
         assert "geolocation=()" in live_policy
         assert "camera=()" in client.get("/apps/calls/live/other").headers["Permissions-Policy"]
+
+
+def test_turn_credential_is_the_coturn_rest_api_password():
+    # coturn's use-auth-secret: password = base64(HMAC-SHA1(static-auth-secret, username)); a fixed vector, computed
+    # independently with the standard library, so a change to either side of the formula fails here.
+    from onemind_core.builtin_apps.calls import turn_credential, turn_username
+    from datetime import UTC, datetime
+    from uuid import UUID
+    secret = "c0" * 32
+    user = turn_username(datetime(2026, 12, 6, 12, 0, tzinfo=UTC), UUID(int=1), "dialer")
+    assert user == "1796558400:00000000-0000-0000-0000-000000000001:dialer"
+    want = base64.b64encode(hmac.new(secret.encode(), user.encode(), "sha1").digest()).decode()
+    assert turn_credential(secret, user) == want
+    assert turn_credential("f" * 64, user) != want
+
+
+def test_relay_host_follows_the_connection_and_refuses_junk():
+    from onemind_core.builtin_apps.calls import relay_host
+    assert relay_host("", "box.local") == "box.local"
+    assert relay_host("", "192.0.2.20") == "192.0.2.20"
+    assert relay_host("", "fd7a:115c:a1e0::1") == "[fd7a:115c:a1e0::1]"
+    assert relay_host("relay.example.test", "box.local") == "relay.example.test"   # the setting wins
+    for bad in ("", None, "bad host", "a/b", "-x", "x" * 300, "evil?transport=tcp"):
+        assert relay_host("", bad) is None
+
+
+def test_credential_expiry_covers_the_longest_call_and_no_more(idc, tmp_path, clock):
+    from onemind_core.builtin_apps.calls import CALL_TTL, INVITATION_TTL
+    setup_owner(idc, username="owner")
+    callee = enrol(idc, "adult", "callee")
+    setup_relay(idc, tmp_path)
+    contacts = {p["name"]: p["id"] for p in idc.get(PATH).json()["people"]}
+    start = clock()
+    ice = write(idc, "dial", to=contacts["Callee"], mode="voice").json()["call"]["ice"]
+    expiry, call_id, side = ice["username"].split(":")
+    assert side == "dialer" and int(expiry) == int((start + INVITATION_TTL + CALL_TTL).timestamp())
+    assert callee.get(PATH).json()["call"] is None
+
+
+def test_turn_urls_use_the_connection_host_and_the_relay_port(idc, tmp_path, clock):
+    from onemind_core.builtin_apps.calls import CallSettings
+    setup_owner(idc, username="owner")
+    enrol(idc, "adult", "callee")
+    secret_file = tmp_path / "turn"
+    secret_file.write_text("b" * 64 + "\n", encoding="ascii")
+    idc.app.state.calls.settings = CallSettings("", secret_file, 3479)   # the image: no host set
+    contacts = {p["name"]: p["id"] for p in idc.get(PATH).json()["people"]}
+    call = write(idc, "dial", to=contacts["Callee"], mode="voice").json()["call"]
+    assert call["ice"]["urls"] == ["turn:testserver:3479?transport=udp", "turn:testserver:3479?transport=tcp"]
+    # A broken setting is "not configured", never a URL built from it.
+    idc.app.state.calls.settings = CallSettings("bad host", secret_file, 3479)
+    assert idc.get(PATH).json()["configured"] is False
+
+
+def test_a_damaged_secret_file_means_not_configured(idc, tmp_path):
+    from onemind_core.builtin_apps.calls import CallSettings
+    setup_owner(idc, username="owner")
+    bad = tmp_path / "turn"
+    for text in ("", "short\n", "g" * 64 + "\n"):
+        bad.write_text(text, encoding="ascii")
+        idc.app.state.calls.settings = CallSettings("", bad, 3479)
+        assert idc.get(PATH).json()["configured"] is False
+    idc.app.state.calls.settings = CallSettings("", tmp_path / "missing", 3479)
+    assert idc.get(PATH).json()["configured"] is False

@@ -139,3 +139,33 @@ func TestRadiosConfirmIsRefusedForAnAgentToken(t *testing.T) {
 		t.Fatalf("exactly one attempt expected")
 	}
 }
+
+func TestOneRadioPrintsToolsReceiversKitsAndWhyKitsCannotInstallYet(t *testing.T) {
+	isolate(t)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	g := newAreaGW(t, func(g *areaGW, w http.ResponseWriter, r *http.Request, _ map[string]any) {
+		if r.URL.Path != "/v1/oneradio" {
+			jsonOut(w, 404, map[string]string{"error": "not_found", "message": r.URL.Path})
+			return
+		}
+		jsonOut(w, 200, map[string]any{"schema": "onemind.oneradio/v1", "package_list": true,
+			"tools": []any{map[string]any{"package": "libhamlib-utils", "command": "rigctl", "present": true, "version": "4.6.2-1"},
+				map[string]any{"package": "ax25-apps", "command": "axlisten", "present": false, "version": nil}},
+			"receivers": []any{map[string]any{"node_id": "abc", "hostname": "garage", "node_status": "online", "model": "RTL2832U receiver (RTL-SDR)", "usb_id": "0bda:2838"}},
+			"radios":    []any{},
+			"kits": []any{map[string]any{"id": "packet-aprs", "name": "Packet and APRS", "task": "hamradio-packetmodes", "installed": false,
+				"packages": []any{map[string]any{"name": "direwolf", "in_image": true}, map[string]any{"name": "xastir", "in_image": false}}}},
+			"kit_install": map[string]any{"available": false, "reason": "OneRadio kits are listed but cannot be installed on this box yet."},
+			"messages":    map[string]any{"available": false, "reason": "APRS and LoRa messages on the map are not built yet."}})
+	})
+	r := run(t, "", false, "oneradio")
+	for _, want := range []string{"rigctl", "4.6.2-1", "not installed", "garage", "RTL2832U receiver (RTL-SDR)", "packet-aprs",
+		"hamradio-packetmodes", "1 of 2 in the image", "cannot be installed on this box yet", "not built yet"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("missing %q: %+v", want, r)
+		}
+	}
+	if len(g.requests("GET", "/v1/oneradio")) != 1 || len(g.log) != 1 {
+		t.Fatalf("one read only: %+v", g.log)
+	}
+}

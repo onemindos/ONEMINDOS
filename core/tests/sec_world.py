@@ -509,6 +509,10 @@ def p_totp_disable(w: World) -> Req:
     return Req("/v1/auth/totp/disable", json={"password": ID_PASSWORD})
 
 
+def p_totp_recovery_codes(w: World) -> Req:
+    return Req("/v1/auth/totp/recovery-codes", json={"password": ID_PASSWORD})  # #1735
+
+
 def p_user_create(w: World) -> Req:
     return Req("/v1/users", json={"display_name": "Probe", "role": "adult"})
 

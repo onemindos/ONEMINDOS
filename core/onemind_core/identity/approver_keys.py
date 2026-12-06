@@ -16,6 +16,8 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import json
+from pathlib import Path
 from typing import Literal
 
 from cryptography.exceptions import InvalidSignature
@@ -36,6 +38,50 @@ PAYLOAD_TAG = "onemind-approve-v1"
 # plain approval can never be lifted into making a standing rule, and the reverse.
 REMEMBER_TAG = "onemind-approve-remember-v1"
 MAX_ACTIVE_PER_USER = 10
+# The revocation snapshot android_attestation.py checks at enrolment; read here too (stdlib only, so the gateway
+# does not load the attestation parser at start-up) to check an enrolled key again each time it is used (#1706).
+STATUS_FILE = Path(__file__).resolve().parent / "android-attestation-status.json"
+LEVEL_RANK = {"L1": 1, "L2": 2, "L3": 3}
+
+
+def load_revoked(path: Path = STATUS_FILE) -> frozenset[str]:
+    """The revoked certificate serials in Google's attestation status snapshot (lower-case, as listed)."""
+    doc = json.loads(path.read_text())
+    return frozenset(str(s).strip().lower() for s in doc["revoked"])
+
+
+def serials_text(serials: tuple[str, ...] | list[str]) -> str | None:
+    """What the row keeps: the chain's serials, hex, comma-separated (None when there are none)."""
+    return ",".join(serials) or None
+
+
+def revoked_serial(att_serials: str | None, revoked: frozenset[str]) -> bool:
+    """A serial of this chain is on the revocation list, in hex or decimal (Google lists both forms)."""
+    for s in (att_serials or "").split(","):
+        s = s.strip().lower()
+        if not s:
+            continue
+        try:
+            dec = str(int(s, 16))
+        except ValueError:
+            return True  # a row this code did not write: never trust it above L1
+        if s in revoked or dec in revoked:
+            return True
+    return False
+
+
+def acting_level(key_kind: str, level: str | None, att_serials: str | None, revoked: frozenset[str]) -> tuple[int, str | None]:
+    """(the level a phone key acts at now, why it was lowered or None). A key acts above L1 only when a verified
+    Android Key Attestation recorded L2 or L3 (#1697), its chain's serials were kept (v9) and none of them is on
+    the current revocation snapshot (#1706). Keys enrolled before v9 have no serials: L1 until enrolled again."""
+    have = LEVEL_RANK.get(level or "", 1)
+    if have < 2 or key_kind != "hardware-attested":
+        return 1, None
+    if not att_serials:
+        return 1, "enrol_again"
+    if revoked_serial(att_serials, revoked):
+        return 1, "revoked"
+    return have, None
 
 
 class ApproverKeyError(ValueError):

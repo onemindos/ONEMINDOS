@@ -94,7 +94,15 @@ Already on `main`:
 
 In review in the alpha-4 train: single-app rollback ([#1734](https://github.com/onemindos/ONEMINDOS/pull/1734)). It adds the pre-update data snapshot, the health watch after an update, and the owner's "when an updated app stays unhealthy" setting (`after_update_unhealthy: rollback`).
 
-Next step, after #1734 lands: one toggle on the update policy page, "Auto-update apps from the OneMind catalogue". Turning it on creates the standing approval through the normal owner step-up; it is not a bypass. The approval covers only `app.update` requests from `automation:market-watch` for apps whose catalogue entry says `auto: true`. It runs through #1734's snapshot, health check and automatic rollback, and reads `health` and `dataVolumes` from the manifest. It is off by default.
+**Automatic app updates (app pipeline step 4, in the alpha-4 train).** One switch on the update policy page: "Update apps automatically from the OneMind catalogue". It is off by default. Here is what happens when the owner turns it on:
+- **One standing approval.** The box creates it through the owner's normal step-up; under D-046 the password counts. It is not a bypass, and it is listed (and can be ended in one tap) under Standing approvals. It names only two box automations: `automation:market-watch` filing `app.update`, and `automation:app-health` filing the code-only `app.rollback` of an update this rule made.
+- **Only `auto: true` apps.** It covers an installed app only when its signed catalogue entry says `auto: true`. `catalogue-build` copies `auto`, `health` and `dataVolumes` from `spec.updates` into `index.json`; an app shipped in the OS image is read from its manifest.
+- **What it never covers:** a blocked tier, a failing or stale scan, a system app updated with the OS, anything the update policy holds back (cool-off, same major only, back-off), an app with no kept release to roll back to, or an app that declares `dataVolumes` when no data snapshot can be taken. Those updates wait in Approvals as before.
+- **Timing.** The market watch files the update only while the maintenance window is open. A request filed outside the window would wait for a person, because a rule only looks at a request once.
+- **Health check.** The update runs with #1734's data snapshot. For the owner's `unhealthy_minutes`, the box then watches the app's pods and `GET <health path>`.
+- **Automatic rollback.** If the app stays unhealthy, the rollback runs by itself. It puts back code and settings; the data stays as it is, and the snapshot is kept for the owner.
+- **Notifications.** The owner gets one per update: updated, put back and why, or did not update and why.
+- **Who can turn it on.** Only the owner. Agents get 403. CLI: `onemind apps autoupdate on|off|status`.
 
 ## Check yourself
 

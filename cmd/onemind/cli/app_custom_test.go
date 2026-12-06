@@ -190,8 +190,13 @@ func TestAppDeployFromComposeAndHelmUsesTheSamePlanAndRequest(t *testing.T) {
 	if len(g.actions) != 2 {
 		t.Fatalf("want one request per plan, got %v", g.actions)
 	}
+	r = run(t, "", false, "app", "deploy", "--image", "ghcr.io/x/web:1", "--port", "8080", "--app-id", "ntfy", "--no-approve")
+	if !strings.Contains(r.out, "from an image name") || g.calls[2] != "POST /v1/deploy/image/plan" ||
+		g.bodies[2]["image"] != "ghcr.io/x/web:1" || g.bodies[2]["port"] != float64(8080) || len(g.actions) != 3 {
+		t.Fatalf("image %+v %v %v", r, g.calls, g.bodies)
+	}
 	g.verdict = "blocked"
-	if r := run(t, "", false, "app", "deploy", "--compose", compose, "--app-id", "ntfy", "--no-approve"); r.code != ExitVerifyFailed || !strings.Contains(r.errOut, "I-01") || len(g.actions) != 2 {
+	if r := run(t, "", false, "app", "deploy", "--compose", compose, "--app-id", "ntfy", "--no-approve"); r.code != ExitVerifyFailed || !strings.Contains(r.errOut, "I-01") || len(g.actions) != 3 {
 		t.Fatalf("blocked compose %+v", r)
 	}
 }
@@ -204,6 +209,9 @@ func TestAppDeploySourceFlagsAreExclusive(t *testing.T) {
 		{"--compose", "x.yaml"},
 		{"--helm-chart", "web", "--app-id", "web"},
 		{"--compose", "/does/not/exist.yaml", "--app-id", "web"},
+		{"--image", "nginx:1", "--compose", "x.yaml"},
+		{"--compose", "x.yaml", "--app-id", "web", "--port", "80"},
+		{"--image", "nginx:1", "--port", "70000"},
 		{},
 	} {
 		if r := run(t, "", false, append([]string{"app", "deploy", "--no-approve"}, args...)...); r.code != ExitUsage {

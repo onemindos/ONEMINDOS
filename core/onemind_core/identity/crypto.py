@@ -95,6 +95,36 @@ def totp_match(secret: str, code: str, now: float | None = None, last_step: int 
     return None
 
 
+# ---- authenticator recovery codes (#1735) ---------------------------------------------------------
+# Ten single-use codes, shown once, each standing in for one authenticator code when the phone with the app is
+# lost. 10 characters from a 31-letter alphabet without look-alikes (no 0/O, 1/I/L): about 49 bits each.
+# Stored as plain sha256: they sit in the same row as the authenticator secret itself, so a slow hash would
+# protect nothing a database thief does not already hold; online guessing meets the sign-in lockout.
+RECOVERY_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+RECOVERY_CODES, RECOVERY_LEN = 10, 10
+
+
+def new_recovery_codes(n: int = RECOVERY_CODES) -> list[str]:
+    """`n` fresh codes, written XXXXX-XXXXX for reading aloud or writing down."""
+    out = []
+    for _ in range(n):
+        raw = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(RECOVERY_LEN))
+        out.append(f"{raw[:5]}-{raw[5:]}")
+    return out
+
+
+def normalize_recovery_code(code: str) -> str | None:
+    """The code as stored (upper case, no dash or spaces), or None when it cannot be one."""
+    c = (code or "").strip().upper().replace("-", "").replace(" ", "")
+    if len(c) != RECOVERY_LEN or any(ch not in RECOVERY_ALPHABET for ch in c):
+        return None
+    return c
+
+
+def recovery_code_hash(code: str) -> str:
+    return hashlib.sha256(b"onemind-totp-recovery-v1\n" + code.encode()).hexdigest()
+
+
 def otpauth_uri(secret: str, account: str, issuer: str) -> str:
     label = quote(f"{issuer}:{account}")
     return f"otpauth://totp/{label}?secret={secret}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"

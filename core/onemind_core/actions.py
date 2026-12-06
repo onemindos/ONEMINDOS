@@ -97,6 +97,9 @@ SELF_RECONCILED_TYPES = frozenset({
     "instance.rename",  # P-05: a host action; a gateway restarted meanwhile reads the verdict from the host's journal
     "storage.eject",  # P-10: the host's journal knows whether the drive was powered off
     "os.update.settings",  # REL-02: the host's journal has the verdict; hostlink reads it after a restart
+    # The device's outbox says whether the adapter collected the command: one never sent ends failed, not
+    # outcome_unknown (routers/integration_devices.py reconcile_after_restart).
+    "device.command",
 })
 
 
@@ -656,6 +659,8 @@ class ActionService:
         # again, its token revoked, its NATS key replaced). Whatever was granted to that identity (a
         # raised budget, standing approvals naming it, its NATS user) ends with it (retire_agent).
         self.agent_retired: list[Callable[[str, str], None]] = []
+        # fn(action_dict): an agent's request just went to awaiting_approval (the Agents moment, moments.py).
+        self.proposal_listeners: list[Callable[[dict], None]] = []
         # MH-12: register / drop the bus key of a harness app (routers/agents.py wires AgentNatsKeys in).
         self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
         self.agent_key_leave: Callable[[str], None] | None = None
@@ -1001,6 +1006,12 @@ class ActionService:
         )
         if req.input and created:  # the source of a spoken or gestured request, for the audit trail only
             self.audit.append("action.input", principal.as_dict(), body["id"], {"input": req.input})
+        if created and principal.kind == "agent" and body.get("state") == "awaiting_approval":
+            for fn in self.proposal_listeners:
+                try:
+                    fn(body)
+                except Exception:  # a card on the rail is a courtesy: it never fails the request
+                    log.exception("proposal listener failed")
         return body, created
 
     def deny(self, principal: Principal, action_id: str) -> dict:

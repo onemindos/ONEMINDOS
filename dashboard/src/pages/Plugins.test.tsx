@@ -18,12 +18,18 @@ const SOLAR = { id: 'solar-monitor', name: 'Solar Monitor', installed_version: n
 
 const BROKEN = { id: 'zigbee', name: 'Zigbee Devices', installed_version: '1.2.0', status: 'failed', slots: SOLAR.slots };
 
+const release = (revision: number, version: string, extra = {}) => ({ revision, version, recorded_at: '2026-12-05T10:00:00Z', current: false, data_snapshot: null, ...extra });
+const RELEASES = { app_id: 'irrigation', can_roll_back: true, reason: null, rollback_to: release(1, '1.1.0'), releases: [release(2, '1.2.0', { current: true }), release(1, '1.1.0')],
+  data_rollback: { available: false, reason: 'no snapshot was kept' }, auto_rollback: { mode: 'notify', unhealthy_minutes: 10 } };
+
 function setup(plugins: unknown[]) {
   const writes: Array<Record<string, unknown>> = [];
   const previews: Array<Record<string, unknown>> = [];
   const fetchFn = vi.fn(async (path: string, init?: RequestInit) => {
     path = new URL(path, window.location.origin).pathname;
     if (path === '/v1/plugins') return Response.json(plugins);
+    if (path === '/v1/apps/irrigation/releases') return Response.json(RELEASES);
+    if (path.endsWith('/releases')) return Response.json({ ...RELEASES, can_roll_back: false, rollback_to: null, reason: 'no earlier release is kept', releases: [] });
     if (path === '/v1/actions') {
       const body = JSON.parse(init!.body as string);
       writes.push(body);
@@ -35,7 +41,7 @@ function setup(plugins: unknown[]) {
   });
   const http = new HttpApi({ token: 'test-only', fetchFn });
   const api = Object.assign(new MockApi('owner-demo'), {
-    plugins: http.plugins.bind(http), previewAction: http.previewAction.bind(http), createAction: http.createAction.bind(http), appPlan: http.appPlan.bind(http),
+    plugins: http.plugins.bind(http), appReleases: http.appReleases.bind(http), previewAction: http.previewAction.bind(http), createAction: http.createAction.bind(http), appPlan: http.appPlan.bind(http),
   });
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/plugins']}><SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => ({ id: 'test-owner', kind: 'person', role: 'owner' }) }}><App mock={false} /></SessionProvider></MemoryRouter>);
@@ -64,6 +70,19 @@ describe('Plugins screen', () => {
     expect(rows[3]).toHaveTextContent('run, skip');
     expect(rows[3]).toHaveTextContent('A person approves each call');
     expect(rows[4]).toHaveTextContent('Not declared');
+  });
+
+  it('rolls a plugin back to its previous version through the reviewed request path', async () => {
+    const { user, writes, previews } = setup([IRRIGATION]);
+    const section = await screen.findByRole('region', { name: 'Roll back' });
+    expect(await within(section).findByText(/returns this app to version 1.1.0/)).toBeInTheDocument();
+    await user.click(within(section).getByRole('button', { name: /Roll back to 1.1.0/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Review app request' });
+    expect(writes).toEqual([]);
+    expect(previews[0]).toMatchObject({ type: 'app.rollback', params: { app_id: 'irrigation' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Send request' }));
+    await screen.findByText('Request sent');
+    expect(writes[0]).toMatchObject({ type: 'app.rollback', params: { app_id: 'irrigation' } });
   });
 
   it('shows a stopped plugin paused on its own row and offers Enable, not Restart', async () => {

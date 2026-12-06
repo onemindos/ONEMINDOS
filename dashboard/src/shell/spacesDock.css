@@ -30,3 +30,18 @@
   border-radius: 50%;
   background: var(--om-color-text-muted);
 }
+/* Running and recent places (not pinned): a little quieter than the pins, so the pinned row still reads as home. */
+.dsk-dock-spaces li[data-dynamic] .dsk-dock-label { font-style: italic; }
+.dsk-dock-spaces li[draggable='true'] { cursor: grab; }
+.dsk-dock-menu {
+  position: fixed; z-index: calc(var(--om-z-nav) + 5); display: flex; flex-direction: column; min-width: 12rem; padding: var(--om-space-1);
+  border-radius: var(--om-radius-md); background: var(--om-color-surface-raised); color: var(--om-color-text);
+  border: 1px solid var(--om-color-border); box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.55);
+}
+.dsk-dock-menu button {
+  all: unset; box-sizing: border-box; cursor: pointer; min-height: 40px; padding: 0 var(--om-space-3); border-radius: var(--om-radius-sm);
+  display: flex; align-items: center;
+}
+.dsk-dock-menu button:hover:not(:disabled), .dsk-dock-menu button:focus-visible { background: var(--om-color-accent-soft); }
+.dsk-dock-menu button:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
+.dsk-dock-menu button:disabled { opacity: 0.5; cursor: default; }

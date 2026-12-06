@@ -10,12 +10,14 @@
 - The desktop session app (`desktop-apps`, the Neko runtime) must be installed for the last step of A. It is a separate change: until it lands, step A6 can only show that the launch file was written.
 
 ## A. Install and open (owner)
+0. **Trusted source (2026-12-06).** Desktop apps says "Trust Flathub first" and offers no search. Before anything: `sudo flatpak --installation=onemind remotes` prints nothing. **Ask to trust Flathub**, approve it in **Approvals**. **Expect:** nothing changes before the approval; after it the remotes list shows `flathub` and the search box appears.
 1. Desktop apps, search `obsidian`. **Expect:** `md.obsidian.Obsidian` is listed.
 2. **Ask to install Obsidian**, then open the request in **Approvals** and approve it. **Expect:** nothing is installed before the approval; after it the action ends `succeeded` (a few minutes; the runtime downloads).
 3. On the box: `sudo flatpak --installation=onemind list --app` shows Obsidian.
 4. **Sandbox check, on the box:** `sudo flatpak --installation=onemind info --show-permissions md.obsidian.Obsidian` and `sudo flatpak --installation=onemind override --show md.obsidian.Obsidian`. **Expect:** `filesystem=` lists only `/data/onemind/desktop-apps/md.obsidian.Obsidian/files:rw` (no `host`, no `home`), and `org.freedesktop.Flatpak` is not in `[Session Bus Policy]`.
-5. Desktop apps, **Open Obsidian**. **Expect:** `cat /data/onemind/desktop-session/launch` prints `md.obsidian.Obsidian`.
-6. Open the desktop session from the page on a laptop. **Expect:** Obsidian in a browser tab; create a vault inside its granted folder, and a note.
+5. **On the box's own screen (the Dell):** click **Apps** in the top bar. **Expect:** Obsidian is in the list; choosing it opens the Obsidian window on the screen. Create a vault inside its granted folder (`/data/onemind/desktop-apps/md.obsidian.Obsidian/files`) and a note.
+6. From a laptop, Desktop apps, **Ask to open Obsidian on the box screen**, approve it. **Expect:** Obsidian opens once on the box's screen; approving nothing else opens nothing (`cat /data/onemind/desktop-session/screen-launch` shows the id and a number).
+7. Optional, only when the desktop session app (`desktop-apps`, Neko) is installed: **Ask to open Obsidian in the browser stream**. **Expect:** Obsidian in a browser tab.
 
 ## B. Survives a reboot and an A/B update
 1. Reboot the box. Desktop apps still lists Obsidian; the note from A6 is still in `/data/onemind/desktop-apps/md.obsidian.Obsidian/files`.

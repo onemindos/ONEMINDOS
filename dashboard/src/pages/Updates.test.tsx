@@ -114,6 +114,30 @@ it('names the previous version and files an os.rollback request for the owner, n
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-9');
 });
 
+// Worklist 59: the data from before the update is offered only when the box has the copy, with a plain warning.
+it('offers the data from before the update as a choice when the box has the copy', async () => {
+  const sent: unknown[] = [];
+  const data = { available: true, snapshot: 'pre-0.1.1', message: 'Everything changed since that update leaves view, but nothing is deleted: it is kept read-only.' };
+  mount((method, path, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-10', type: 'os.rollback', state: 'awaiting_approval' }, 201); }
+    return response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: { ...rollback, data } }] } : history);
+  });
+  const user = userEvent.setup();
+  expect(await screen.findByText(/Your data stays as it is now; the older version reads it/)).toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox', { name: /Also put back my data from before the update/ }));
+  expect(screen.getByText(/nothing is deleted: it is kept read-only/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Go back to 0.1.0 with the earlier data' }));
+  expect(await screen.findByText(/Go-back request act-10: awaiting_approval/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'os.rollback', params: { node_id: 'box0123456789', version: '0.1.0', restore_data: true } })]);
+});
+
+it('says honestly when there is no copy of the earlier data', async () => {
+  const data = { available: false, snapshot: null, message: 'This box has no copy of the data from before the update.' };
+  mount((_, path) => response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: { ...rollback, data } }] } : history));
+  expect(await screen.findByText(/This box has no copy of the data from before the update/)).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: /put back my data/ })).not.toBeInTheDocument();
+});
+
 it('offers no way back when the other slot is not known good, and says why', async () => {
   const none = { available: false, version: null, slot: null, reason: 'previous_not_good', message: 'Slot B is not marked good (bad): it did not pass the health gate.' };
   mount((_, path) => response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: none }] } : history));

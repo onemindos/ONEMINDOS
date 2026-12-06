@@ -242,3 +242,31 @@ def test_real_clamav_flags_eicar(tmp_path):
     sample.write_bytes(EICAR)
     result = scan("clamscan", sample, 300)
     assert result.result in ("infected", "unscanned")  # unscanned only when the signature database is missing
+
+
+# ---- worklist 60: the box screen's own browser saves outside Files, and still goes through quarantine ----------------
+def test_the_box_screens_downloads_are_quarantined_for_the_person_signed_in_there(settings, clock, executor, tmp_path,
+                                                                                     files_settings, scanner):
+    intake = tmp_path / "screen-downloads"
+    intake.mkdir()
+    with client(settings, clock, executor, tmp_path, files_settings, scanner=scanner, screen_intake=intake) as c:
+        dl = c.app.state.downloads
+        (intake / "eicar.com.txt").write_bytes(EICAR)
+        (intake / "report.pdf").write_bytes(PDF)
+        (intake / "big.iso.crdownload").write_bytes(b"still downloading")
+        dl.screen_person = lambda: None
+        assert dl.sweep() == 0 and len(os.listdir(intake)) == 3  # nobody to give it to yet: nothing is read
+        dl.screen_person = lambda: "adult"
+        assert dl.sweep() == 2
+        assert sorted(os.listdir(intake)) == ["big.iso.crdownload"]  # a download still running stays where it is
+        assert downloads_folder(c) == ["report.pdf"]  # clean: the person's own Downloads in Files
+        [h] = held(c)
+        assert h["verdict"] == "infected" and h["person_id"] == "adult"  # and the alert, as for any download
+        assert [a["title"] for a in alerts(c)] == ["Download held: eicar.com.txt"]
+        os.symlink("/etc/passwd", intake / "sneaky")
+        assert dl.sweep() == 0 and not (intake / "sneaky").exists()  # a link is removed, never followed
+
+
+def test_a_box_without_a_screen_intake_sweeps_as_before(dc):
+    assert dc.app.state.downloads.cfg.screen_intake is not None  # the image default ...
+    assert dc.app.state.downloads.sweep() == 0                     # ... and missing here: skipped quietly
