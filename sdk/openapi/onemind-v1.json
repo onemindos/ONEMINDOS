@@ -2814,6 +2814,159 @@
         "title": "AppQuality",
         "type": "object"
       },
+      "AppRelease": {
+        "properties": {
+          "bundle_sha256": {
+            "title": "Bundle Sha256",
+            "type": "string"
+          },
+          "current": {
+            "description": "the release running now",
+            "title": "Current",
+            "type": "boolean"
+          },
+          "data_snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseData"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null until an update replaced this release"
+          },
+          "images": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "installed_by": {
+            "description": "app.install | app.update",
+            "title": "Installed By",
+            "type": "string"
+          },
+          "recorded_at": {
+            "title": "Recorded At",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "rolled_back_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "when the owner rolled back away from this release",
+            "title": "Rolled Back At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "revision",
+          "version",
+          "bundle_sha256",
+          "images",
+          "recorded_at",
+          "installed_by",
+          "current",
+          "data_snapshot",
+          "rolled_back_at"
+        ],
+        "title": "AppRelease",
+        "type": "object"
+      },
+      "AppReleasesView": {
+        "description": "The kept releases of one app, newest first, and what `app.rollback` would do now.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "auto_rollback": {
+            "$ref": "#/components/schemas/AutoRollback"
+          },
+          "can_roll_back": {
+            "title": "Can Roll Back",
+            "type": "boolean"
+          },
+          "current_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision"
+          },
+          "data_rollback": {
+            "$ref": "#/components/schemas/DataRollback",
+            "description": "whether restore_data can bring back that release's data"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why there is nothing to roll back to; null when there is",
+            "title": "Reason"
+          },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/AppRelease"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
+          "rollback_to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppRelease"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the release app.rollback returns to without to_revision"
+          }
+        },
+        "required": [
+          "app_id",
+          "current_revision",
+          "can_roll_back",
+          "reason",
+          "rollback_to",
+          "data_rollback",
+          "auto_rollback",
+          "releases"
+        ],
+        "title": "AppReleasesView",
+        "type": "object"
+      },
       "AppScope": {
         "additionalProperties": false,
         "properties": {
@@ -3973,6 +4126,25 @@
           "last_checkpoint"
         ],
         "title": "AuditVerify",
+        "type": "object"
+      },
+      "AutoRollback": {
+        "properties": {
+          "mode": {
+            "description": "off | notify | rollback (PUT /v1/update-policy after_update_unhealthy)",
+            "title": "Mode",
+            "type": "string"
+          },
+          "unhealthy_minutes": {
+            "title": "Unhealthy Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "mode",
+          "unhealthy_minutes"
+        ],
+        "title": "AutoRollback",
         "type": "object"
       },
       "AutoUpdate": {
@@ -9201,6 +9373,30 @@
           "kubeconfig"
         ],
         "title": "CutoverBody",
+        "type": "object"
+      },
+      "DataRollback": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "DataRollback",
         "type": "object"
       },
       "DecideOffer": {
@@ -25842,6 +26038,43 @@
         "title": "RegistryRow",
         "type": "object"
       },
+      "ReleaseData": {
+        "properties": {
+          "available": {
+            "description": "a snapshot of this release's data from just before the next update exists",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "why no snapshot exists (no btrfs data disk, no backup agent, ...)",
+            "title": "Reason"
+          },
+          "taken_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taken At"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ReleaseData",
+        "type": "object"
+      },
       "RememberApproval": {
         "additionalProperties": false,
         "description": "Gateway permissions PR 12: the rule exactly as approve-options returned it under remember.rule.",
@@ -26909,6 +27142,125 @@
           "text"
         ],
         "title": "RiskReason",
+        "type": "object"
+      },
+      "RollbackActionParams": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "maxLength": 59,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "restore_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restore Data"
+          },
+          "to_revision": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Revision"
+          }
+        },
+        "required": [
+          "app_id"
+        ],
+        "title": "RollbackActionParams",
+        "type": "object"
+      },
+      "RollbackActionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "enum": [
+                  "voice",
+                  "gesture"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "params": {
+            "$ref": "#/components/schemas/RollbackActionParams"
+          },
+          "plan_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Sha256"
+          },
+          "type": {
+            "const": "app.rollback",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key",
+          "expires_at",
+          "type",
+          "params"
+        ],
+        "title": "RollbackActionRequest",
+        "type": "object"
+      },
+      "RollbackPlanRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "params": {
+            "$ref": "#/components/schemas/RollbackActionParams"
+          },
+          "type": {
+            "const": "app.rollback",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "params"
+        ],
+        "title": "RollbackPlanRequest",
         "type": "object"
       },
       "Room": {
@@ -34458,6 +34810,16 @@
       "UpdatePolicyBody": {
         "additionalProperties": false,
         "properties": {
+          "after_update_unhealthy": {
+            "default": "notify",
+            "enum": [
+              "off",
+              "notify",
+              "rollback"
+            ],
+            "title": "After Update Unhealthy",
+            "type": "string"
+          },
           "ai_schedule": {
             "$ref": "#/components/schemas/AiSchedule"
           },
@@ -34479,6 +34841,13 @@
             "default": true,
             "title": "Same Major Only",
             "type": "boolean"
+          },
+          "unhealthy_minutes": {
+            "default": 10,
+            "maximum": 240.0,
+            "minimum": 3.0,
+            "title": "Unhealthy Minutes",
+            "type": "integer"
           },
           "window_id": {
             "default": "win_nightly",
@@ -36221,7 +36590,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
+        "description": "One JSON-RPC 2.0 message per request: initialize, ping, tools/list, tools/call. Read tools (get_instance, list_nodes, get_node, list_apps, get_app, list_actions, get_action, search_audit, list_studio_templates, market_catalogue, market_updates, get_calls_status, get_weather, get_nearby_status, calculate, native_library_status, map_packs_list, map_places_search, work_tasks_list, work_task_get, get_backup_status, get_app_backup, list_backup_runs, list_backup_snapshots, get_box_status, run_selftest, get_os_updates, get_os_update_history, stat_file, list_machines, get_machine, get_storage, list_alerts, get_alert, get_fabric_snapshot, get_mesh, get_update_settings, get_app_releases, read_app_logs), one request-only tool (request_action) and onemind:// resources. No approve tool. Notifications get 202; over the per-agent message limit, 429.",
         "operationId": "mcp.post",
         "requestBody": {
           "content": {
@@ -36426,6 +36795,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteDataActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RollbackActionRequest"
                   },
                   {
                     "$ref": "#/components/schemas/FeatureActionRequest"
@@ -41361,6 +41733,7 @@
                 "app.stop",
                 "app.restart",
                 "app.update",
+                "app.rollback",
                 "app.configure",
                 "app.remove",
                 "app.delete_data"
@@ -41423,6 +41796,79 @@
           }
         },
         "summary": "App Plan",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/releases": {
+      "get": {
+        "description": "The app's kept releases and what rolling it back would return (app.rollback). Changes nothing.",
+        "operationId": "apps.releases",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppReleasesView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "App Releases",
         "tags": [
           "apps"
         ]
@@ -74726,6 +75172,7 @@
                     "app.install": "#/components/schemas/PlacedPlanRequest",
                     "app.remove": "#/components/schemas/PlainPlanRequest",
                     "app.restart": "#/components/schemas/PlainPlanRequest",
+                    "app.rollback": "#/components/schemas/RollbackPlanRequest",
                     "app.start": "#/components/schemas/PlainPlanRequest",
                     "app.stop": "#/components/schemas/PlainPlanRequest",
                     "app.update": "#/components/schemas/PlacedPlanRequest"
@@ -74744,6 +75191,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteDataPlanRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RollbackPlanRequest"
                   }
                 ],
                 "title": "Body"

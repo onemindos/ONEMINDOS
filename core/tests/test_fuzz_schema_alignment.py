@@ -24,7 +24,7 @@ def resolve(doc, schema):
 
 # ---- POST /v1/actions and /v1/plans: params depend on type ---------------------------------------
 LIFECYCLE = {"app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update", "app.configure",
-             "app.delete_data"}
+             "app.delete_data", "app.rollback"}
 
 
 @pytest.mark.parametrize("path", ["/v1/actions", "/v1/plans"])
@@ -56,6 +56,9 @@ def test_action_body_schema_offers_settings_and_confirm_only_where_the_server_ta
     assert variants["app.configure"] >= {"settings", "~required:settings"}
     assert "confirm" not in variants["app.configure"]
     assert variants["app.delete_data"] >= {"confirm", "~required:confirm"}
+    # app rollback: only app.rollback offers the kept release and the data choice, and neither is required
+    assert variants["app.rollback"] == {"app_id", "to_revision", "restore_data", "~required:app_id"}
+    assert not any("restore_data" in v or "to_revision" in v for t, v in variants.items() if t != "app.rollback")
     assert set(variants) == LIFECYCLE
     if path == "/v1/actions":
         assert len(desktop) == 1
