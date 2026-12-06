@@ -27,7 +27,7 @@ spec.loader.exec_module(sl)
 # here a second time on purpose, so an edit to SUITES that drops or adds a case cannot also pass this test.
 SERIAL_SMOKE = {
     "print": ["PRINT"],
-    "firstboot": ["F0", "F1", "F2", "FB1", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F37", "F41", "F40", "NW1", "NW2",
+    "firstboot": ["F0", "F1", "F2", "FB1", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F37", "F41", "F43", "F40", "F42", "NW1", "NW2",
                   "NW3", "F34", "F15", "F16", "F14", "F17", "F18", "F21", "F23", "F24", "F25", "FP1", "F29", "NS3",
                   "NS1", "F20", "F24b", "F25b", "F19", "F3", "F30", "FP2", "F22", "NW4", "F34r", "F16r", "NS2",
                   "F24c", "F25c", "F4", "F31", "FP3", "F16u", "F32"],
@@ -42,7 +42,7 @@ class TheList(unittest.TestCase):
     def test_the_list_is_the_serial_smoke(self):
         self.assertEqual(list(sl.SUITES), list(SERIAL_SMOKE))
         self.assertEqual({k: v["cases"] for k, v in sl.SUITES.items()}, SERIAL_SMOKE)
-        self.assertEqual(len(sl.all_cases()), 71)   # 67 + F39 (section 36) + FB1 (recovery bundle crypto, #1680) + F40 (section 37, #1719) + F41 (section 38)
+        self.assertEqual(len(sl.all_cases()), 73)   # 67 + F39 (section 36) + FB1 (recovery bundle crypto, #1680) + F40 (section 37, #1719) + F41 (section 38) + F42 (section 39) + F43 (section 40)
 
     def test_the_model_is_consistent(self):
         self.assertEqual(sl.check_model(), [])

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, F41, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -627,6 +627,343 @@ def f41(vm):
     seen = f41_denials(out)
     record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
            + (" denied: " + "; ".join(seen) if seen else ""))
+
+# F43 (section 40, alpha live review E3): the node agent and the host helper are refused nothing this boot. GET /v1/time
+# on the host socket is the call that ran chronyc; onemindd's heartbeat (and so the old login-shell lookup) runs at once.
+F43_PROFILES = ("onemindd", "onemind-host")
+
+
+def f43_judge(out):
+    """F43's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    up = g("UP")
+    return {"host_time_200": g("TIME") == "200",
+            "agent_up_60s": g("ACTIVE") == "active" and up.isdigit() and int(up) >= 60,
+            "no_denials": g("DENIED") == "0"}
+
+
+def f43(vm):
+    """GET /v1/time on the host helper answers, and no onemindd or onemind-host line says apparmor="DENIED"."""
+    profiles = "|".join(f'profile="{p}"' for p in F43_PROFILES)
+    cmd = ["for i in $(seq 1 120); do T=$(systemctl show -p ActiveEnterTimestampMonotonic --value onemindd.service); "
+           "N=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1); [ -n \"$T\" ] && [ \"$T\" -gt 0 ] && "
+           "[ $((N - T / 1000000)) -ge 60 ] && break; sleep 1; done",
+           "echo ACTIVE=$(systemctl is-active onemindd.service)",
+           "T=$(systemctl show -p ActiveEnterTimestampMonotonic --value onemindd.service); "
+           "N=$(cut -d' ' -f1 /proc/uptime | cut -d. -f1); [ -n \"$T\" ] && [ \"$T\" -gt 0 ] && echo UP=$((N - T / 1000000))",
+           f"echo TIME=$({HOSTSOCK} -o /dev/null -w '%{{http_code}}' http://host/v1/time)",
+           "echo DENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           f"| grep -cE '{profiles}')"]
+    _, out = vm.run("; ".join(cmd), 240)
+    c = f43_judge(out)
+    lines = ""
+    if not c["no_denials"]:  # say which access was refused, so a red run names it
+        _, lines = vm.run("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+                          f"| grep -E '{profiles}' | sort | uniq -c | sort -rn | head -5", 60)
+    record("F43", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + (f" denials={lines.strip()[-600:]!r}" if lines else ""))
+
+
+# F42 (section 39): an app installs and is removed end to end. The app runs busybox httpd from k3s's own air-gap
+# archive (the VM has no internet) and is written by the harness as a channel catalog release. "@IMAGE@" becomes the
+# digest name of that image and "@SCANNED_AT@" the time of the test, in the guest.
+F42_APP_ID = "battery-hello"
+F42_MARKER = "onemind-battery-hello"
+F42_RELEASE = "battery-f42"
+F42_FILES = {
+    "onemind.app.yaml": f"""# SPDX-License-Identifier: Apache-2.0
+# The QEMU battery's test app (test/qemu/CRITERIA-FIRSTBOOT.md section 39, F42): busybox httpd, one page.
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: {F42_APP_ID}
+  name: "Battery hello"
+  version: "1.0.0"
+  description: "The QEMU battery's test app: busybox httpd serving one page, from the image k3s ships for air-gapped boxes."
+  category: developer
+  age_rating: 0
+  age_reason: "One fixed page of text written by the test."
+  icon: icon.svg
+  license: "GPL-2.0-only"
+  licenceClass: L2
+  source: https://busybox.net
+  links:
+    docs: "https://busybox.net/downloads/BusyBox.html"
+    github: "https://github.com/mirror/busybox"
+    website: "https://busybox.net"
+    support: "https://bugs.busybox.net"
+  upstream: {{release: "1.0.0", released_at: "2026-12-06T00:00:00Z", archived: false}}
+  tier: community
+spec:
+  archs: [amd64, arm64]
+  requires: {{gpu: false, minMemoryMb: 8}}
+  web: {{port: 8080}}
+  manifests: manifests/
+  updates: {{channel: stable, automerge: none}}
+""",
+    "icon.svg": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#4a7"/></svg>\n',
+    "manifests/kustomization.yaml": f"""apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+- pairs:
+    app.kubernetes.io/name: {F42_APP_ID}
+    app.kubernetes.io/part-of: onemind-apps
+  includeSelectors: false
+resources:
+- deployment.yaml
+- service.yaml
+""",
+    "manifests/deployment.yaml": f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {F42_APP_ID}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {F42_APP_ID}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {F42_APP_ID}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: httpd
+        image: "@IMAGE@"
+        imagePullPolicy: IfNotPresent
+        command: ["/bin/sh", "-c", "mkdir -p /tmp/www && echo {F42_MARKER} > /tmp/www/index.html && exec httpd -f -p 8080 -h /tmp/www"]
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          periodSeconds: 2
+        resources:
+          requests:
+            cpu: 5m
+            memory: 8Mi
+          limits:
+            cpu: 100m
+            memory: 32Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 8Mi
+""",
+    "manifests/service.yaml": f"""apiVersion: v1
+kind: Service
+metadata:
+  name: {F42_APP_ID}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {F42_APP_ID}
+  ports:
+  - name: http
+    port: 8080
+    targetPort: http
+    protocol: TCP
+""",
+    "scan.json": json.dumps({"scanned_at": "@SCANNED_AT@", "result": "pass",
+                             "images": [{"ref": "@IMAGE@", "archs": ["amd64", "arm64"],
+                                         "trivy": {"version": "none", "critical_fixable": 0, "critical": 0, "high": 0},
+                                         "clamav": {"signatures": "none", "infected": 0}, "secrets": 0, "cosign": "unsigned"}],
+                             "licence": {"spdx": "GPL-2.0-only", "class": "L2"}, "smoke": "pass"}, indent=2) + "\n",
+}
+
+# The release's index.json, as catalogue-build writes it for an app the gate listed (appstore/channelindex.py refuses a
+# channel app without one: the gateway checks it at request and at approval).
+F42_INDEX = json.dumps({"apps": {F42_APP_ID: {"state": "listed"}}}) + "\n"
+# Every file of the release, by its path inside releases/<F42_RELEASE>/.
+F42_RELEASE_FILES = {**{f"apps/{F42_APP_ID}/{name}": text for name, text in F42_FILES.items()}, "index.json": F42_INDEX}
+
+# Run in the guest as root with the gateway's Python: argv[1] the owner token, argv[2] F42_RELEASE_FILES as JSON.
+F42_PY = r"""
+import datetime, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.request
+GW = "http://127.0.0.1:8080"
+TOKEN, FILES = sys.argv[1], json.loads(open(sys.argv[2]).read())
+APP, MARKER, RELEASE = sys.argv[3], sys.argv[4], sys.argv[5]
+NS = "app-" + APP
+CAT = "/data/onemind/catalog"
+REPO = "docker.io/rancher/mirrored-library-busybox"
+def out(k, v): print("F42 %s=%s" % (k, v), flush=True)
+def sh(cmd, t=120):
+    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=t)
+    return p.returncode, (p.stdout or "").strip()
+def api(method, path, body=None, host=None, base=GW, raw=False, timeout=60):
+    h = {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN}
+    if host: h["Host"] = host
+    req = urllib.request.Request(base + path, method=method, headers=h, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            b = r.read()
+            return r.status, (b.decode("utf-8", "replace") if raw else json.loads(b or b"null"))
+    except urllib.error.HTTPError as e:
+        b = e.read()
+        try: return e.code, (b.decode("utf-8", "replace") if raw else json.loads(b or b"null"))
+        except Exception: return e.code, None
+    except Exception as e:
+        return 0, str(e)
+def denied():
+    rc, o = sh("journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' | grep -c 'profile=\"onemind-gateway\"'")
+    return o if o.isdigit() else "?"
+def settle(aid, t):
+    end = time.time() + t
+    while time.time() < end:
+        c, d = api("GET", "/v1/actions/" + aid)
+        if c == 200 and d.get("state") in ("succeeded", "failed", "outcome_unknown"): return d["state"], d
+        time.sleep(2)
+    return "timeout", None
+def act(kind):
+    # The body f42_action_body describes (the test in core/tests/test_battery_install_app.py sends it to the real routes).
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"type": kind, "params": {"app_id": APP}, "idempotency_key": "f42-" + kind + "-" + str(int(time.time())), "expires_at": exp}
+    c, a = api("POST", "/v1/actions", body)
+    out(kind + "_code", c); out(kind + "_state0", (a or {}).get("state") if isinstance(a, dict) else None)
+    if c not in (200, 201) or not isinstance(a, dict):
+        out(kind + "_detail", json.dumps(a)[:300]); return "not_filed"
+    # The approval runs the action before it answers (the install waits for the pods), so it may take minutes.
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], {"plan_sha256": a.get("plan_sha256")}, timeout=420)
+    out(kind + "_approve", c)
+    if c != 200:
+        out(kind + "_detail", json.dumps(d)[:400]); return "approve_%s" % c
+    state, d = settle(a["id"], 300)
+    if state != "succeeded": out(kind + "_detail", json.dumps((d or {}).get("result"))[:400])
+    return state
+def pods():
+    # One bool per pod in the app's namespace: its Ready condition is True. None when kubectl gave no list.
+    rc, o = sh("k3s kubectl get pods -n %s -o json" % NS)
+    try: items = json.loads(o).get("items", [])
+    except Exception: return None
+    return [any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))
+            for p in items]
+def row():
+    c, rows = api("GET", "/v1/apps")
+    return next((r for r in rows if r.get("id") == APP), None) if c == 200 and isinstance(rows, list) else None
+def wait(cond, t):
+    end = time.time() + t
+    while time.time() < end:
+        if cond(): return True
+        time.sleep(2)
+    return cond()
+
+created = {"catalog": False, "tag": None, "mode": None}
+try:
+    # Preconditions: no channel catalog of the box's own, and the busybox image from k3s's air-gap archive.
+    out("pre_no_channel", not os.path.lexists(CAT + "/current"))
+    rc, o = sh("k3s ctr -n k8s.io images ls")
+    tagged = [l.split() for l in o.splitlines() if l.startswith(REPO + ":")]
+    image = None
+    if tagged and re.match(r"^sha256:[0-9a-f]{64}$", tagged[0][2]):
+        image = REPO + "@" + tagged[0][2]
+        if not any(l.startswith(image + " ") for l in o.splitlines()):
+            rc, _ = sh("k3s ctr -n k8s.io images tag %s %s" % (tagged[0][0], image))
+            if rc == 0: created["tag"] = image
+            else: image = None
+    out("pre_image", image)
+    if not os.path.lexists(CAT + "/current") and image:
+        if not os.path.isdir(CAT):
+            os.makedirs(CAT, mode=0o755); created["catalog"] = True
+        else:
+            created["mode"] = os.stat(CAT).st_mode & 0o7777
+        rel = os.path.join(CAT, "releases", RELEASE)
+        now = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for name, text in FILES.items():
+            p = os.path.join(rel, name)
+            os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
+            with open(p, "w") as f: f.write(text.replace("@IMAGE@", image).replace("@SCANNED_AT@", now))
+        sh("chmod -R a+rX %s/releases" % CAT); os.chmod(CAT, 0o755)
+        os.symlink("releases/" + RELEASE, CAT + "/current")
+        out("listed", wait(lambda: row() is not None, 30))
+        before = denied(); out("gw_denied_before", before)
+        out("install", act("app.install"))
+        out("pods_ready", wait(lambda: bool(pods()) and all(pods()), 180))
+        r = row() or {}; out("status_installed", r.get("status"))
+        c, d = api("GET", "/v1/apps/" + APP)
+        out("health", ((d or {}).get("health") or {}).get("state") if isinstance(d, dict) else c)
+        lan = sh("cat /data/onemind/etc/lan-addr 2>/dev/null")[1] or sh("ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1")[1]
+        out("lan", lan)
+        got = {}
+        def proxied():
+            got["c"], got["b"] = api("GET", "/", host=APP + ".onemind.local", base="http://%s:8080" % lan, raw=True)
+            return got["c"] == 200 and MARKER in (got["b"] or "")
+        out("proxy_ok", bool(lan) and wait(proxied, 60))
+        out("proxy_code", got.get("c")); out("proxy_body", json.dumps((got.get("b") or "")[:120]))
+        out("remove", act("app.remove"))
+        def gone():
+            p = pods()
+            rc, o = sh("k3s kubectl get deployments -n %s -o name" % NS)
+            return p == [] and rc == 0 and o == ""
+        out("gone", wait(gone, 120))
+        r = row() or {}; out("status_after", r.get("status"))
+        out("gw_denied_after", denied())
+finally:
+    # Leave the box as it was: the namespace (app.remove keeps it by design), the channel release, the digest name.
+    sh("k3s kubectl delete namespace %s --ignore-not-found=true --wait=false" % NS)
+    if os.path.islink(CAT + "/current") and os.readlink(CAT + "/current") == "releases/" + RELEASE:
+        os.remove(CAT + "/current")
+    shutil.rmtree(os.path.join(CAT, "releases", RELEASE), ignore_errors=True)
+    if created["catalog"]: shutil.rmtree(CAT, ignore_errors=True)
+    elif created["mode"] is not None: os.chmod(CAT, created["mode"])
+    if created["tag"]: sh("k3s ctr -n k8s.io images rm %s" % created["tag"])
+    out("cleaned", True)
+"""
+
+
+def f42_action_body(kind, app_id, now):
+    """The body F42_PY posts to /v1/actions (the guest script inlines the same rule): a lifecycle action needs an
+    idempotency key and an expiry."""
+    import datetime as dt
+    return {"type": kind, "params": {"app_id": app_id}, "idempotency_key": f"f42-{kind}-{int(now.timestamp())}",
+            "expires_at": (now + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def f42_judge(out):
+    """F42's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(r"^F42 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
+    before, after = g("gw_denied_before"), g("gw_denied_after")
+    return {"precondition": g("pre_no_channel") == "True" and g("pre_image").startswith("docker.io/rancher/mirrored-library-busybox@sha256:"),
+            "listed": g("listed") == "True",
+            "install_requested": g("app.install_code") == "201" and g("app.install_state0") == "awaiting_approval",
+            "install_approved": g("app.install_approve") == "200" and g("install") == "succeeded",
+            "pods_ready": g("pods_ready") == "True",
+            "status_installed": g("status_installed") == "installed",
+            "proxy_answers": g("proxy_ok") == "True",
+            "remove_approved": g("app.remove_code") == "201" and g("app.remove_approve") == "200" and g("remove") == "succeeded",
+            "gone": g("gone") == "True" and g("status_after") == "not_installed",
+            "no_gateway_denials": before.isdigit() and after.isdigit() and before == after}
+
+
+def f42(vm, token):
+    """An owner-approved install of the battery's test app reaches a running pod that answers through the gateway's
+    proxy, and an approved removal takes it away; the gateway is refused nothing meanwhile (section 39)."""
+    send_file(vm, "/run/f42.py", F42_PY)
+    send_file(vm, "/run/f42-files.json", json.dumps(F42_RELEASE_FILES))
+    _, o = vm.run(f"{PY} -I /run/f42.py '{token}' /run/f42-files.json {F42_APP_ID} {F42_MARKER} {F42_RELEASE} 2>&1 | tail -60; "
+                  "rm -f /run/f42.py /run/f42-files.json", 2400)
+    c = f42_judge(o)
+    seen = lambda k: (re.findall(r"^F42 " + re.escape(k) + r"=(.*?)\s*$", o, re.M) or ["-"])[-1][:200]
+    info = " ".join(f"{k}={seen(k)}" for k in ("health", "pre_image", "lan", "proxy_code", "app.install_detail", "app.remove_detail"))
+    record("F42", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info + " (health is information)")
 
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
@@ -1978,7 +2315,9 @@ def main():
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
         vm.mark("F41 the gateway's kubectl runs under its own AppArmor profile (alpha)"); f41(vm)
+        vm.mark("F43 the node agent and the host helper are refused nothing (alpha E3)"); f43(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
+        vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

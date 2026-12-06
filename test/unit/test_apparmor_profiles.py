@@ -345,5 +345,84 @@ class F41(unittest.TestCase):
                     "KRC=0\nVERSION=\nGWDENIED=0\n"):
             self.assertFalse(all(self.fb.f41_judge(bad).values()), bad)
 
+
+def allows(name, path, perm):
+    """True when the profile grants `perm` on `path` (an allow rule with it, and no deny rule for it)."""
+    rules = file_rules(name)
+    deny = any(r["deny"] and to_regex(r["path"]).match(path) for r in rules)
+    return not deny and any(not r["deny"] and perm in r["perms"] and to_regex(r["path"]).match(path) for r in rules)
+
+
+class LiveReviewE3(unittest.TestCase):
+    """The two smaller refusals of the alpha live review (E3), derived from the code that made them: neither access can
+    be granted usefully, so the code stopped trying (F43 in CRITERIA-FIRSTBOOT.md section 40 is the booted proof)."""
+
+    def test_the_host_helper_cannot_reach_chronyd_so_it_does_not_run_chronyc(self):
+        chrony = rd(ROOT, "os", "rootfs", "layers", "debian-services", "usr", "lib", "systemd", "system", "chrony.service")
+        self.assertRegex(chrony, r"(?m)^User=_chrony$")
+        self.assertRegex(chrony, r"(?m)^RuntimeDirectory=chrony$")
+        self.assertRegex(chrony, r"(?m)^RuntimeDirectoryMode=0700$")
+        conf = rd(ROOT, "os", "rootfs", "layers", "debian-services", "etc", "chrony", "conf.d", "20-onemind-lan.conf")
+        self.assertRegex(conf, r"(?m)^cmdport 0$")       # no UDP command port: chronyc has only the socket folder
+        caps, rw, _ = unit_settings("onemind-host.service")
+        self.assertNotIn("dac_override", caps)           # root without it cannot write into a 0700 _chrony folder
+        self.assertFalse(any(p.startswith("/run") for p in rw))
+        self.assertFalse(allows("onemind-host", "/run/chrony/chronyc.123.sock", "w"))
+        go = rd(ROOT, "internal", "host", "timezone.go")
+        self.assertIn('DefaultChronyDir = "/run/chrony"', go)
+        gate, call = go.index("if t.chronyReachable() {"), go.index('run(ctx, "chronyc"')
+        self.assertLess(gate, call)
+        self.assertEqual(go.count('run(ctx, "chronyc"'), 1)
+
+    def test_onemindd_runs_no_login_shell_as_root(self):
+        _, _, profiles = unit_settings("onemindd.service")
+        self.assertEqual(profiles, ["onemindd"])
+        self.assertRegex(rd(UNITS, "onemindd.service"), r"(?m)^User=root$")
+        self.assertFalse(allows("onemindd", "/dev/tty", "r"))
+        self.assertFalse(allows("onemindd", "/dev/tty", "w"))
+        detect = rd(ROOT, "internal", "detect", "detect.go")
+        self.assertIn('Shell: personShell(os.Geteuid(), os.Getenv("SHELL"))', detect)
+        self.assertNotIn('Shell: os.Getenv("SHELL")', detect)
+        self.assertRegex(rd(ROOT, "internal", "detect", "agents_probe.go"), r"if euid == 0 \{\n\t\treturn \"\"")
+
+
+F43_GOOD = "ACTIVE=active\nUP=842\nTIME=200\nDENIED=0\n"
+
+
+class F43(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_preregistered_and_wired_right_after_f41(self):
+        crit = rd(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")
+        self.assertIn("| F43 |", crit)
+        self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md", rd(ROOT, "test", "qemu", "PREREGISTRATION.sha256"))
+        src = rd(ROOT, "test", "qemu", "firstboot.py")
+        self.assertIn("f41(vm)\n        vm.mark(\"F43", src)
+        self.assertEqual(set(self.fb.F43_PROFILES), {"onemindd", "onemind-host"})
+
+    def test_the_check_reads_the_host_time_route_and_both_profiles(self):
+        import inspect
+        code = inspect.getsource(self.fb.f43)
+        self.assertIn("http://host/v1/time", code)
+        self.assertIn("journalctl -k -b", code)
+        self.assertIn("onemindd.service", code)
+
+    def test_nothing_refused_passes(self):
+        c = self.fb.f43_judge(F43_GOOD)
+        self.assertTrue(all(c.values()), c)
+
+    def test_each_missing_fact_fails(self):
+        for bad in (F43_GOOD.replace("DENIED=0", "DENIED=8"),            # the alpha lab box: onemindd on /dev/tty
+                    F43_GOOD.replace("DENIED=0", "DENIED=1"),            # onemind-host on chronyc's socket
+                    F43_GOOD.replace("DENIED=0", "DENIED="),
+                    F43_GOOD.replace("TIME=200", "TIME=404"),
+                    F43_GOOD.replace("TIME=200", "TIME=000"),
+                    F43_GOOD.replace("UP=842", "UP=12"),
+                    F43_GOOD.replace("UP=842\n", ""),
+                    F43_GOOD.replace("ACTIVE=active", "ACTIVE=failed")):
+            self.assertFalse(all(self.fb.f43_judge(bad).values()), bad)
+
+
 if __name__ == "__main__":
     unittest.main()
