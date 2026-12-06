@@ -1,0 +1,17 @@
+{
+  "MetricsReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false,
+  "SafeBrowsingProtectionLevel": 0,
+  "ComponentUpdatesEnabled": false,
+  "TranslateEnabled": false,
+  "SpellcheckEnabled": false,
+  "SearchSuggestEnabled": false,
+  "AlternateErrorPagesEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "BackgroundModeEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "PromotionalTabsEnabled": false,
+  "SyncDisabled": true,
+  "BrowserSignin": 0,
+  "DnsOverHttpsMode": "off"
+}

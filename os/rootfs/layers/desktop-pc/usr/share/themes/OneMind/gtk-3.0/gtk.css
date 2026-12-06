@@ -1,0 +1,27 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The one GTK3 theme of OneMind Desktop: GTK's built-in Adwaita dark, recoloured with the palette of the
+   top bar (waybar/onemind.css), the launcher (fuzzel.ini) and notifications (mako/onemind.conf), with
+   larger rows in lists and the side bar so a finger can hit them on a touch screen. */
+@import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained-dark.css");
+
+@define-color theme_bg_color #15252c;
+@define-color theme_base_color #132229;
+@define-color theme_fg_color #eaf5f3;
+@define-color theme_text_color #eaf5f3;
+@define-color theme_selected_bg_color #27434c;
+@define-color theme_selected_fg_color #ffffff;
+@define-color accent_color #7be5cc;
+@define-color borders #2d464f;
+
+window, .background, dialog { background-color: @theme_bg_color; color: @theme_fg_color; }
+headerbar, .titlebar, toolbar { background-image: none; background-color: #132229; border-color: @borders; }
+.view, iconview, treeview.view, textview text, entry { background-color: @theme_base_color; color: @theme_text_color; }
+.view:selected, iconview:selected, treeview.view:selected, row:selected, *:selected {
+  background-color: @theme_selected_bg_color; color: @theme_selected_fg_color; }
+entry:focus, button:focus { border-color: #4cad98; }
+button.suggested-action { background-image: none; background-color: #4cad98; color: #0d1a1f; }
+link, *:link { color: @accent_color; }
+.sidebar, placessidebar list { background-color: #132229; }
+placessidebar row, .sidebar row { min-height: 40px; }
+treeview.view { -GtkTreeView-vertical-separator: 8; }
+scrollbar slider { min-width: 8px; min-height: 8px; }

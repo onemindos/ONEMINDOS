@@ -3,6 +3,8 @@
 window#waybar { background: #132229; color: #eaf5f3; }
 #custom-onemind { color: #7be5cc; font-weight: bold; }
 #place, #tools { border-left: 1px solid #2d464f; padding: 0 6px; }
-#network, #battery, #custom-local, #custom-apps, #wireplumber,
+#network, #battery, #custom-local, #custom-apps, #custom-files, #custom-terminal, #custom-browser, #wireplumber,
 #clock, #custom-onemind, #custom-session { padding: 0 8px; }
 #taskbar button { padding: 0 5px; border-radius: 6px; }
+/* Touch: the app buttons get at least a 48 px wide hit area. */
+#custom-apps, #custom-files, #custom-terminal, #custom-browser { min-width: 48px; }
