@@ -98,7 +98,7 @@ func actionsCommands(a *App) []*cobra.Command {
 		},
 	}
 	var yes bool
-	var acceptLicence string
+	var acceptLicence, acceptScan string
 	decide := func(verb string) *cobra.Command {
 		cmd := &cobra.Command{
 			Use:   verb + " ACTION_ID",
@@ -139,7 +139,7 @@ func actionsCommands(a *App) []*cobra.Command {
 				}
 				var got *onemind.Action
 				if verb == "approve" {
-					got, err = a.approveOrConfirmLicence(c, x, acceptLicence, yes, t)
+					got, err = a.approveOrConfirmLicence(c, x, onemind.ApproveConfirmations{AcceptLicence: acceptLicence, AcceptScan: acceptScan}, yes, t)
 				} else {
 					got, err = c.Actions.Deny(bg(), args[0])
 				}
@@ -156,6 +156,7 @@ func actionsCommands(a *App) []*cobra.Command {
 		cmd.Flags().BoolVar(&yes, "yes", false, "skip the yes/no prompt; required identity checks still apply")
 		if verb == "approve" {
 			cmd.Flags().StringVar(&acceptLicence, "accept-licence", "", "APP_ID: accept a blocked or unknown licence class for this install (the owner, in person)")
+			cmd.Flags().StringVar(&acceptScan, "accept-scan", "", "APP_ID: install an app whose images ship with this OS with the scan its release shipped, when that scan is older than 7 days (the owner, in person)")
 		}
 		return cmd
 	}
@@ -284,9 +285,10 @@ func (a *App) pollActions(ctx context.Context, c *onemind.Client, emit func(stri
 }
 
 // approveOrConfirmLicence approves; when the gateway answers licence_unconfirmed (#173: a blocked or
-// unknown licence class needs the owner to type the app id) it asks for that confirmation and
-// approves again with accept_licence. A script passes --accept-licence APP_ID instead.
-func (a *App) approveOrConfirmLicence(c *onemind.Client, x *onemind.Action, accept string, yes bool, actor *target) (*onemind.Action, error) {
+// unknown licence class needs the owner to type the app id) or scan_unconfirmed (alpha item 9: an app whose
+// images ship with the OS, installed with the older scan its release shipped) it asks for that confirmation and
+// approves again with it. A script passes --accept-licence APP_ID or --accept-scan APP_ID instead.
+func (a *App) approveOrConfirmLicence(c *onemind.Client, x *onemind.Action, confirm onemind.ApproveConfirmations, yes bool, actor *target) (*onemind.Action, error) {
 	appID, _ := x.Params["app_id"].(string)
 	// Bind the approval to the plan this command showed (AIG-04 tainted requests and physical actions
 	// refuse an approval without it); an action without a fingerprint approves as before.
@@ -294,8 +296,8 @@ func (a *App) approveOrConfirmLicence(c *onemind.Client, x *onemind.Action, acce
 	if x.PlanSha256 != nil {
 		plan = *x.PlanSha256
 	}
-	approve := func(licence string) (*onemind.Action, error) {
-		got, err := c.Actions.ApproveBound(bg(), x.Id, plan, licence)
+	approve := func(cf onemind.ApproveConfirmations) (*onemind.Action, error) {
+		got, err := c.Actions.ApproveConfirmed(bg(), x.Id, plan, cf)
 		var e *onemind.Error
 		if !errors.As(err, &e) || e.Reason != "step_up_required" {
 			return got, err
@@ -303,31 +305,44 @@ func (a *App) approveOrConfirmLicence(c *onemind.Client, x *onemind.Action, acce
 		if actor == nil || !a.Interactive() {
 			return nil, explainGateway(err)
 		}
-		return a.approveWithAuthenticator(actor, x.Id, plan, licence)
+		return a.approveWithAuthenticator(actor, x.Id, plan, cf)
 	}
-	if accept != "" {
-		return approve(accept)
+	asks := map[string]struct{ question, flag string }{
+		"licence_unconfirmed": {"Accept this licence?", "--accept-licence"},
+		"scan_unconfirmed":    {"Install with the scan this OS release shipped?", "--accept-scan"},
 	}
-	got, err := approve("")
-	var e *onemind.Error
-	if err == nil || !errors.As(err, &e) || e.Reason != "licence_unconfirmed" || appID == "" {
-		return got, err
+	for {
+		got, err := approve(confirm)
+		var e *onemind.Error
+		if err == nil || !errors.As(err, &e) || appID == "" {
+			return got, err
+		}
+		ask, known := asks[e.Reason]
+		already := (e.Reason == "licence_unconfirmed" && confirm.AcceptLicence != "") ||
+			(e.Reason == "scan_unconfirmed" && confirm.AcceptScan != "")
+		if !known || already {
+			return got, err
+		}
+		fmt.Fprintf(a.Stderr, "%s\n", e.Message)
+		if yes && !a.Interactive() {
+			return nil, exitWith(ExitUsage, "usage", "this needs your own confirmation: pass "+ask.flag+" "+appID)
+		}
+		ok, cerr := a.confirmTyped(ask.question, appID, ask.flag)
+		if cerr != nil {
+			return nil, cerr
+		}
+		if !ok {
+			return nil, exitWith(ExitPending, "pending", "not confirmed; the action still waits")
+		}
+		if e.Reason == "licence_unconfirmed" {
+			confirm.AcceptLicence = appID
+		} else {
+			confirm.AcceptScan = appID
+		}
 	}
-	fmt.Fprintf(a.Stderr, "%s\n", e.Message)
-	if yes && !a.Interactive() {
-		return nil, exitWith(ExitUsage, "usage", "this licence needs your own confirmation: pass --accept-licence "+appID)
-	}
-	ok, cerr := a.confirmTyped("Accept this licence?", appID, "--accept-licence")
-	if cerr != nil {
-		return nil, cerr
-	}
-	if !ok {
-		return nil, exitWith(ExitPending, "pending", "licence not accepted; the action still waits")
-	}
-	return approve(appID)
 }
 
-func (a *App) approveWithAuthenticator(actor *target, id, plan, licence string) (*onemind.Action, error) {
+func (a *App) approveWithAuthenticator(actor *target, id, plan string, confirm onemind.ApproveConfirmations) (*onemind.Action, error) {
 	c, err := a.accountClient(actor)
 	if err != nil {
 		return nil, err
@@ -359,5 +374,5 @@ func (a *App) approveWithAuthenticator(actor *target, id, plan, licence string) 
 		}
 		proof.BoxCode = strings.TrimSpace(proof.BoxCode)
 	}
-	return c.Actions.ApproveWithAuthenticator(bg(), id, plan, licence, proof)
+	return c.Actions.ApproveWithAuthenticatorConfirmed(bg(), id, plan, confirm, proof)
 }

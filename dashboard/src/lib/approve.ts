@@ -24,6 +24,8 @@ export interface ApproveOpts {
   sealed?: ApproveBody['sealed'];
   /** #173: the app id the owner typed to accept a licence that is not green (blocked or unknown). */
   acceptLicence?: string;
+  /** Alpha item 9: the app id the owner typed to install a preloaded app with the scan its OS release shipped. */
+  acceptScan?: string;
   /** The fingerprint rendered on the selected approval card. */
   planSha256?: string;
   /** Hold-to-approve: the measured hold, and the plan fingerprint the owner read (absent when the action has no plan). */
@@ -77,6 +79,7 @@ export const DATA_ACCESS_TYPES: ReadonlySet<string> = new Set(['backup.restore.c
 export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'> & { type?: string }, opts: ApproveOpts = {}): Promise<Result> {
   const reviewed = opts.planSha256 ?? action.plan_sha256;
   const extra: ApproveBody = { ...(opts.sealed ? { sealed: opts.sealed } : {}), ...(opts.acceptLicence ? { accept_licence: opts.acceptLicence } : {}),
+    ...(opts.acceptScan ? { accept_scan: opts.acceptScan } : {}),
     ...(opts.planSha256 ? { plan_sha256: opts.planSha256 } : {}),
     ...(opts.hold ? { hold_ms: opts.hold.ms } : {}) };
   // The hold is bound to the plan only when the action has one; many destructive actions have none.

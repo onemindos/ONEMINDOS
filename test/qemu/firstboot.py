@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40, F47, FB1, FP1-FP3; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -581,6 +581,136 @@ def f37(vm):
     c = f37_judge(out)
     denied = (re.findall(r"^DENIED=(\d+)\s*$", out, re.M) or ["?"])[-1]
     record("F37", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" denied_lines={denied} (information)")
+
+# F47 (section 44, alpha item 9): a starter app installs offline from the images the OS image ships.
+F47_APP = "memos"
+F47_PY = r"""
+import datetime, hashlib, json, os, subprocess, sys, time, urllib.error, urllib.request
+GW = "http://127.0.0.1:8080"
+TOKEN, APP = sys.argv[1], sys.argv[2]
+NS = "app-" + APP
+DIR = "/usr/lib/onemind/starter-images"
+IMAGES = "/data/k3s/agent/images"
+def out(k, v): print("F47 %s=%s" % (k, v), flush=True)
+def sh(cmd, t=120):
+    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=t)
+    return p.returncode, (p.stdout or "").strip()
+def api(method, path, body=None, timeout=60):
+    h = {"Content-Type": "application/json", "Authorization": "Bearer " + TOKEN}
+    req = urllib.request.Request(GW + path, method=method, headers=h, data=None if body is None else json.dumps(body).encode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        try: return e.code, json.loads(e.read() or b"null")
+        except Exception: return e.code, None
+    except Exception as e:
+        return 0, str(e)
+def wait(cond, t):
+    end = time.time() + t
+    while time.time() < end:
+        if cond(): return True
+        time.sleep(3)
+    return cond()
+def settle(aid, t):
+    end = time.time() + t
+    while time.time() < end:
+        c, d = api("GET", "/v1/actions/" + aid)
+        if c == 200 and d.get("state") in ("succeeded", "failed", "outcome_unknown"): return d["state"], d
+        time.sleep(2)
+    return "timeout", None
+def act(kind):
+    exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = {"type": kind, "params": {"app_id": APP}, "idempotency_key": "f47-" + kind + "-" + str(int(time.time())), "expires_at": exp}
+    c, a = api("POST", "/v1/actions", body)
+    out(kind + "_code", c); out(kind + "_state0", (a or {}).get("state") if isinstance(a, dict) else None)
+    if c not in (200, 201) or not isinstance(a, dict):
+        out(kind + "_detail", json.dumps(a)[:300]); return "not_filed"
+    approval = {"plan_sha256": a.get("plan_sha256")}
+    c, d = api("POST", "/v1/actions/%s/approve" % a["id"], approval, timeout=420)
+    if c == 409 and isinstance(d, dict) and d.get("reason") == "scan_unconfirmed":
+        out(kind + "_scan_confirm", "asked")
+        c, d = api("POST", "/v1/actions/%s/approve" % a["id"], dict(approval, accept_scan=APP), timeout=420)
+    out(kind + "_approve", c)
+    if c != 200:
+        out(kind + "_detail", json.dumps(d)[:400]); return "approve_%s" % c
+    state, d = settle(a["id"], 300)
+    if state != "succeeded": out(kind + "_detail", json.dumps((d or {}).get("result"))[:400])
+    return state
+def pods():
+    rc, o = sh("k3s kubectl get pods -n %s -o json" % NS)
+    try: items = json.loads(o).get("items", [])
+    except Exception: return None
+    return [any(c.get("type") == "Ready" and c.get("status") == "True" for c in p.get("status", {}).get("conditions", []))
+            for p in items]
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""): h.update(b)
+    return h.hexdigest()
+
+try:
+    idx = json.load(open(DIR + "/index.json"))
+except Exception as e:
+    idx = {}; out("index_error", e.__class__.__name__)
+arch = sh("dpkg --print-architecture")[1]
+images = [i for i in idx.get("images") or [] if isinstance(i, dict)]
+out("index_ok", idx.get("version") == 1 and idx.get("arch") == arch and bool(images))
+out("lists_app", any(isinstance(x, dict) and x.get("id") == APP for x in idx.get("apps") or []))
+files_ok = bool(images)
+for i in images:
+    p = os.path.join(DIR, str(i.get("file")))
+    files_ok = files_ok and os.path.isfile(p) and os.path.getsize(p) == i.get("bytes") and sha(p) == i.get("sha256")
+out("files_ok", files_ok)
+api_up = wait(lambda: sh("k3s kubectl get --raw /readyz")[1] == "ok", 300)
+def loaded():
+    links = all(os.path.realpath(os.path.join(IMAGES, "onemind-starter-" + str(i.get("file")))) == os.path.join(DIR, str(i.get("file")))
+                for i in images)
+    names = set(sh("k3s ctr -n k8s.io images ls -q", 60)[1].split())
+    return links and all(i.get("name") in names for i in images)
+out("imported", bool(images) and api_up and wait(loaded, 300))
+c, plan = api("GET", "/v1/apps/%s/plan?type=app.install" % APP)
+p = (plan or {}).get("plan") or {} if isinstance(plan, dict) else {}
+out("plan_code", c)
+out("plan_offline", c == 200 and (p.get("offline") or {}).get("installs_offline") is True
+    and any(isinstance(w, str) and w.startswith("Installs offline") for w in p.get("warnings") or []))
+out("install", act("app.install"))
+out("pods_ready", wait(lambda: bool(pods()) and all(pods()), 180))
+rc, ev = sh("k3s kubectl get events -n %s -o json" % NS)
+try: reasons = [e.get("reason") for e in json.loads(ev).get("items", [])]
+except Exception: reasons = None
+out("events_read", reasons is not None)
+out("pulled_nothing", reasons is not None and "Pulling" not in reasons)
+out("remove", act("app.remove"))
+out("gone", wait(lambda: pods() == [], 120))
+"""
+
+
+def f47_judge(out):
+    """F47's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(r"^F47 " + re.escape(k) + r"=(.*?)\s*$", out, re.M) or [""])[-1]
+    return {"precondition": g("lists_app") == "True",
+            "index_and_files": g("index_ok") == "True" and g("files_ok") == "True",
+            "imported": g("imported") == "True",
+            "plan_offline": g("plan_offline") == "True",
+            "install_requested": g("app.install_code") == "201" and g("app.install_state0") == "awaiting_approval",
+            "install_approved": g("app.install_approve") == "200" and g("install") == "succeeded",
+            "pods_ready": g("pods_ready") == "True",
+            "pulled_nothing": g("events_read") == "True" and g("pulled_nothing") == "True",
+            "remove_approved": g("app.remove_code") == "201" and g("app.remove_approve") == "200" and g("remove") == "succeeded",
+            "gone": g("gone") == "True"}
+
+
+def f47(vm, token):
+    """A starter app (memos) installs from the images in the OS image with nothing pulled, and an approved removal
+    takes it away (section 44)."""
+    send_file(vm, "/run/f47.py", F47_PY)
+    _, o = vm.run(f"{PY} -I /run/f47.py '{token}' {F47_APP} 2>&1 | tail -60; rm -f /run/f47.py", 2400)
+    c = f47_judge(o)
+    seen = lambda k: (re.findall(r"^F47 " + re.escape(k) + r"=(.*?)\s*$", o, re.M) or ["-"])[-1][:200]
+    info = " ".join(f"{k}={seen(k)}" for k in ("index_error", "plan_code", "app.install_scan_confirm",
+                                               "app.install_detail", "app.remove_detail"))
+    record("F47", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info)
 
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
@@ -1890,6 +2020,7 @@ def main():
         vm.mark("F13 disk and admin tools run (Step 2; smartd is no longer masked, F25)"); f13(vm)
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
+        vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)

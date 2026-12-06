@@ -216,7 +216,20 @@ func (s *ActionsService) ApproveAcceptingLicence(ctx context.Context, id, appID 
 // fingerprint for a tainted agent's request (AIG-04) or a physical action (#723), so a client that shows
 // the plan should always pass it. Either argument may be empty. Same read-back rule as Approve.
 func (s *ActionsService) ApproveBound(ctx context.Context, id, planSHA256, acceptLicence string) (*Action, error) {
-	body := approvalBody(planSHA256, acceptLicence)
+	return s.ApproveConfirmed(ctx, id, planSHA256, ApproveConfirmations{AcceptLicence: acceptLicence})
+}
+
+// ApproveConfirmations are the owner's typed confirmations an approval may need: AcceptLicence for a licence
+// class that is not green (#173), AcceptScan for an app whose images ship in the OS image and whose shipped scan
+// was more than 7 days old on the release date (reason scan_unconfirmed). Each is the app id, or empty.
+type ApproveConfirmations struct {
+	AcceptLicence string
+	AcceptScan    string
+}
+
+// ApproveConfirmed is ApproveBound with any typed confirmations. Same read-back rule as Approve.
+func (s *ActionsService) ApproveConfirmed(ctx context.Context, id, planSHA256 string, c ApproveConfirmations) (*Action, error) {
+	body := approvalBody(planSHA256, c)
 	if len(body) == 0 {
 		return s.decide(ctx, id, "approve", nil)
 	}
@@ -235,7 +248,12 @@ type ApprovalAuthenticator struct {
 // ApproveWithAuthenticator submits the proof for one pending action and plan.
 // A lost reply follows the same read-back rule as Approve.
 func (s *ActionsService) ApproveWithAuthenticator(ctx context.Context, id, planSHA256, acceptLicence string, proof ApprovalAuthenticator) (*Action, error) {
-	body := approvalBody(planSHA256, acceptLicence)
+	return s.ApproveWithAuthenticatorConfirmed(ctx, id, planSHA256, ApproveConfirmations{AcceptLicence: acceptLicence}, proof)
+}
+
+// ApproveWithAuthenticatorConfirmed is ApproveWithAuthenticator with any typed confirmations.
+func (s *ActionsService) ApproveWithAuthenticatorConfirmed(ctx context.Context, id, planSHA256 string, c ApproveConfirmations, proof ApprovalAuthenticator) (*Action, error) {
+	body := approvalBody(planSHA256, c)
 	body["password_totp"] = map[string]string{"challenge": proof.Challenge, "password": proof.Password, "totp": proof.TOTP}
 	if proof.BoxCode != "" {
 		body["box_code"] = proof.BoxCode
@@ -243,13 +261,16 @@ func (s *ActionsService) ApproveWithAuthenticator(ctx context.Context, id, planS
 	return s.decideRequest(ctx, id, "approve", request{body: body, noRedirects: true})
 }
 
-func approvalBody(planSHA256, acceptLicence string) map[string]any {
+func approvalBody(planSHA256 string, c ApproveConfirmations) map[string]any {
 	body := map[string]any{}
 	if planSHA256 != "" {
 		body["plan_sha256"] = planSHA256
 	}
-	if acceptLicence != "" {
-		body["accept_licence"] = acceptLicence
+	if c.AcceptLicence != "" {
+		body["accept_licence"] = c.AcceptLicence
+	}
+	if c.AcceptScan != "" {
+		body["accept_scan"] = c.AcceptScan
 	}
 	return body
 }
