@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, FB1, FP1-FP3; F36 and F44 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, base64, importlib.util, json, os, platform, re, shutil, socket, subprocess, sys, time
+import argparse, base64, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -1097,6 +1097,101 @@ def f47(vm, token):
     info = " ".join(f"{k}={seen(k)}" for k in ("index_error", "plan_code", "app.install_scan_confirm",
                                                "app.install_detail", "app.remove_detail"))
     record("F47", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + " " + info)
+
+# F48 (section 47, replaces section 46's F48): the rescue console's owner terminal (SEC-TERM-01) is off by default, the
+# owner turns it on and off at the box, and the owner token alone never opens a shell.
+F48_SWITCH = "/data/onemind/rescue/terminal.on"
+F48_AUDIT = "/data/onemind/rescue/audit.jsonl"
+
+
+def f48_script(token):
+    curl = ("curl -s -o /dev/null -w '%{http_code}' --cacert /data/onemind/identity/ca.pem "
+            "--resolve onemind.local:7443:127.0.0.1")
+    url, auth = "https://onemind.local:7443", f"-H 'Authorization: Bearer {token}'"
+    return "; ".join([
+        f"for i in $(seq 1 30); do c=$({curl} {url}/); [ \"$c\" = 401 ] && break; sleep 2; done; echo UP=$c",
+        "echo \"STATUS0=$(onemindd rescue terminal status 2>&1 | head -n 1)\"",
+        f"echo OFF_TOKEN=$({curl} {auth} {url}/terminal)",
+        "echo \"ENABLE_OUT=$(onemindd rescue terminal enable 2>&1 | tail -n 1)\"; echo ENABLE_RC=${PIPESTATUS[0]}",
+        f"echo \"SWITCH=$(stat -c '%F %U %a' {F48_SWITCH} 2>/dev/null)\"",
+        "echo \"STATUS1=$(onemindd rescue terminal status 2>&1 | head -n 1)\"",
+        f"sleep 1; echo ON_NOTOKEN=$({curl} {url}/terminal)",
+        f"echo ON_TOKEN=$({curl} {auth} {url}/terminal)",
+        f"echo START=$({curl} {auth} -X POST -H 'Content-Type: application/json' -d '{{}}' {url}/terminal/sessions)",
+        f"echo AUDIT_SWITCH=$(grep -c 'terminal.switch.*enabled' {F48_AUDIT} 2>/dev/null)",
+        f"echo AUDIT_START=$(grep -c 'terminal.start' {F48_AUDIT} 2>/dev/null)",
+        f"echo AUDIT_FILE=$(test -f {F48_AUDIT} && echo yes || echo no)",
+        "onemindd rescue terminal disable >/dev/null 2>&1; echo DISABLE_RC=$?",
+        f"echo SWITCH_GONE=$(test -e {F48_SWITCH} && echo no || echo yes)",
+        f"echo OFF_AGAIN=$({curl} {auth} {url}/terminal)",
+        "echo ACTIVE=$(systemctl is-active onemind-rescue)",
+    ])
+
+
+def f48_judge(out):
+    """F48's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    n = lambda k: int(g(k)) if g(k).isdigit() else -1
+    return {"off_by_default": g("STATUS0") == "off" and g("OFF_TOKEN") == "404",
+            "enables": g("ENABLE_RC") == "0" and g("ENABLE_OUT") == "terminal enabled"
+                       and g("SWITCH") == "regular file root 600" and g("STATUS1").startswith("on"),
+            "owner_only": g("ON_NOTOKEN") == "401" and g("ON_TOKEN") == "200",
+            "no_shell_on_token": g("START") in ("401", "503"),
+            "audited": g("AUDIT_FILE") == "yes" and n("AUDIT_SWITCH") >= 1 and n("AUDIT_START") == 0,
+            "disables": g("DISABLE_RC") == "0" and g("SWITCH_GONE") == "yes" and g("OFF_AGAIN") == "404",
+            "console_active": g("ACTIVE") == "active"}
+
+
+def f48(vm, token):
+    """The rescue terminal: off by default, the owner's switch at the box, never a shell on the token alone (section 47)."""
+    _, out = vm.run("bash -c " + shlex.quote(f48_script(token)), 240)
+    c = f48_judge(out)
+    record("F48", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" out={out.strip()[-300:]!r}")
+
+# F49 (section 46, alpha fix-safety): first boot turns the box's voice on when the image ships espeak-ng.
+F49_ENV = "/data/onemind/etc/gateway.env"
+
+
+def f49_judge(out):
+    """F49's verdict from the guest's output (pure, so test/unit can feed it canned text)."""
+    g = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
+    try:
+        voice = json.loads(g("VOICE") or "null")
+    except ValueError:
+        voice = None
+    voice = voice if isinstance(voice, dict) else None
+    size = g("SIZE")
+    if g("BIN") == "yes":
+        return {"env_once": g("ANY") == "1" and g("ENV") == "1",
+                "voice_on": g("AICODE") == "200" and voice is not None and voice.get("available") is True
+                and voice.get("engine") == "espeak-ng",
+                "speaks": g("SPEAK") == "200" and g("HEAD") == "RIFF" and size.isdigit() and int(size) > 1000,
+                "no_denials": g("DENIED") == "0"}
+    return {"binary_known": g("BIN") == "no",
+            "no_env_line": g("ANY") == "0",
+            "says_no_voice": g("AICODE") == "200" and voice is not None and voice.get("available") is False}
+
+
+def f49(vm, token):
+    """With espeak-ng in the image, gateway.env names it once, GET /v1/ai says the voice is on and the gateway returns
+    spoken audio; without it, no line and an honest "no voice" (section 45)."""
+    auth = f"-H 'Authorization: Bearer {token}'"
+    pyvoice = f"{PY} -I -c 'import json,sys; d=json.load(sys.stdin); print(json.dumps(d.get(\"voice\")))'"
+    cmd = [f"echo BIN=$(test -f /usr/bin/espeak-ng -a -x /usr/bin/espeak-ng && echo yes || echo no)",
+           f"echo ANY=$(grep -c '^ONEMIND_LEGACY_SPEECH_ENGINE=' {F49_ENV})",
+           f"echo ENV=$(grep -cx 'ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng' {F49_ENV})",
+           f"echo AICODE=$(curl -s -o /run/f49-ai.json -w '%{{http_code}}' {auth} {GW}/v1/ai)",
+           f"echo \"VOICE=$({pyvoice} < /run/f49-ai.json 2>/dev/null)\"",
+           f"echo SPEAK=$(curl -s -o /run/f49.wav -w '%{{http_code}}' -X POST {auth} -H 'Content-Type: application/json' "
+           f"-d '{{\"text\": \"OneMind voice check\"}}' {GW}/v1/legacy/speak)",
+           "echo HEAD=$(head -c 4 /run/f49.wav 2>/dev/null | tr -cd 'A-Za-z')", "echo SIZE=$(stat -c %s /run/f49.wav 2>/dev/null)",
+           "rm -f /run/f49.wav /run/f49-ai.json",
+           "echo DENIED=$(journalctl -k -b --no-pager -o cat 2>/dev/null | grep 'apparmor=\"DENIED\"' "
+           "| grep 'profile=\"onemind-gateway\"' | grep -c espeak)"]
+    _, out = vm.run("; ".join(cmd), 120)
+    c = f49_judge(out)
+    v = (re.findall(r"^VOICE=(.*?)\s*$", out, re.M) or ["-"])[-1][:200]
+    record("F49", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" voice={v}")
 
 # F40 (section 37, #1719): every box has its own name from first boot, and its certificate and settings use it.
 F40_NAME = re.compile(r"^onemind-[0-9a-hjkmnp-tv-z]{6}$")
@@ -2617,6 +2712,8 @@ def main():
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("F42 an app installs, answers through the gateway and is removed (alpha)"); f42(vm, token)
         vm.mark("F47 a starter app installs offline from the images the OS image ships (alpha item 9)"); f47(vm, token)
+        vm.mark("F48 the rescue console's owner terminal: off by default, the owner's switch, never a shell on the token (section 47)"); f48(vm, token)
+        vm.mark("F49 first boot turns the box's voice on when espeak-ng ships (alpha fix-safety)"); f49(vm, token)
         vm.mark("NW1-NW4 NetworkManager: wired DHCP, k3s order, unmanaged k3s links, saved profile")
         netcheck.nw1(vm, record); netcheck.nw2(vm, record); netcheck.nw3(vm, record)
         nw4 = netcheck.nw4_before(vm)
