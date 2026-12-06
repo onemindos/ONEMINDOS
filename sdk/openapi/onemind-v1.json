@@ -6302,6 +6302,29 @@
         "title": "BundlePreview",
         "type": "object"
       },
+      "CaInfo": {
+        "properties": {
+          "not_after": {
+            "title": "Not After",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "sha256",
+          "not_after"
+        ],
+        "title": "CaInfo",
+        "type": "object"
+      },
       "Calculation": {
         "properties": {
           "result": {
@@ -7185,6 +7208,50 @@
         "title": "CatalogueView",
         "type": "object"
       },
+      "CertRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "p12_base64": {
+            "anyOf": [
+              {
+                "maxLength": 90000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "source p12: the .p12 file, base64.",
+            "title": "P12 Base64"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "source p12: the .p12 password.",
+            "title": "Password"
+          },
+          "source": {
+            "enum": [
+              "box_ca",
+              "p12"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "CertRequest",
+        "type": "object"
+      },
       "ChangeBody": {
         "additionalProperties": false,
         "properties": {
@@ -7883,6 +7950,40 @@
         "title": "ClassOut",
         "type": "object"
       },
+      "ClientCertInfo": {
+        "properties": {
+          "issuer": {
+            "title": "Issuer",
+            "type": "string"
+          },
+          "not_after": {
+            "title": "Not After",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "source": {
+            "description": "box_ca | p12 | enroll",
+            "title": "Source",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "subject",
+          "issuer",
+          "sha256",
+          "not_after"
+        ],
+        "title": "ClientCertInfo",
+        "type": "object"
+      },
       "Clip": {
         "description": "A short audio clip (WAV from the desktop, M4A from phones), base64 encoded (about 24 MiB at most).",
         "properties": {
@@ -8539,6 +8640,106 @@
           "params"
         ],
         "title": "ConfigurePlanRequest",
+        "type": "object"
+      },
+      "ConnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "callsign": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The box's name on TAK maps.",
+            "title": "Callsign"
+          },
+          "host": {
+            "description": "The TAK Server's host name or IP address.",
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "interval_s": {
+            "default": 10,
+            "description": "Seconds between position updates.",
+            "maximum": 300.0,
+            "minimum": 5.0,
+            "title": "Interval S",
+            "type": "integer"
+          },
+          "port": {
+            "default": 8089,
+            "description": "Its TLS streaming port (TAK Server default 8089).",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "server_ca_pem": {
+            "description": "The TAK Server's CA certificate(s), PEM, from its truststore.",
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Server Ca Pem",
+            "type": "string"
+          },
+          "share": {
+            "description": "Assets to send, as <asset_class>.<asset_id>. People are refused.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Share",
+            "type": "array"
+          },
+          "share_box": {
+            "default": false,
+            "description": "Send this box's own position (from its GNSS receiver).",
+            "title": "Share Box",
+            "type": "boolean"
+          },
+          "verify_hostname": {
+            "default": true,
+            "description": "Check the server certificate names the host.",
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "server_ca_pem"
+        ],
+        "title": "ConnectRequest",
         "type": "object"
       },
       "ConnectorSnapshot": {
@@ -12528,6 +12729,83 @@
           "password"
         ],
         "title": "EnrolBody",
+        "type": "object"
+      },
+      "EnrollRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "password": {
+            "description": "Sent to the TAK Server once; never stored.",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "port": {
+            "default": 8446,
+            "description": "The enrollment port (TAK Server default 8446).",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "server_ca_pem": {
+            "maxLength": 65536,
+            "minLength": 1,
+            "title": "Server Ca Pem",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.@-]{0,63}$",
+            "title": "Username",
+            "type": "string"
+          },
+          "verify_hostname": {
+            "default": true,
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "username",
+          "password",
+          "server_ca_pem"
+        ],
+        "title": "EnrollRequest",
         "type": "object"
       },
       "ErrorBody": {
@@ -35287,6 +35565,384 @@
         "title": "SystemControls",
         "type": "object"
       },
+      "TakBridgeView": {
+        "properties": {
+          "callsign": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Callsign"
+          },
+          "client_cert": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClientCertInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connected_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected Since"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/TakCounters"
+          },
+          "enabled": {
+            "description": "the owner approved the link and has not switched it off",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "interval_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval S"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Received At"
+          },
+          "last_sent_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sent At"
+          },
+          "markers": {
+            "description": "TAK markers on the map now (not yet stale)",
+            "title": "Markers",
+            "type": "integer"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TakServer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "share": {
+            "description": "the assets sent, as <asset_class>.<asset_id>",
+            "items": {
+              "type": "string"
+            },
+            "title": "Share",
+            "type": "array"
+          },
+          "share_box": {
+            "title": "Share Box",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "off | connecting | connected | retrying",
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "connected_since",
+          "last_error",
+          "last_sent_at",
+          "last_received_at",
+          "counters",
+          "markers",
+          "server",
+          "share",
+          "share_box",
+          "callsign",
+          "interval_s",
+          "client_cert",
+          "updated_by",
+          "updated_at"
+        ],
+        "title": "TakBridgeView",
+        "type": "object"
+      },
+      "TakCounters": {
+        "properties": {
+          "other_ignored": {
+            "description": "chat and control messages, not shown on the map",
+            "title": "Other Ignored",
+            "type": "integer"
+          },
+          "oversize": {
+            "title": "Oversize",
+            "type": "integer"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "refused": {
+            "description": "inbound events refused: malformed, oversized, stale, 0,0 or an echo of OneMind",
+            "title": "Refused",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "tasking_ignored": {
+            "description": "TAK tasking (t-*) received and never acted on",
+            "title": "Tasking Ignored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sent",
+          "received",
+          "refused",
+          "tasking_ignored",
+          "other_ignored",
+          "oversize"
+        ],
+        "title": "TakCounters",
+        "type": "object"
+      },
+      "TakMarker": {
+        "properties": {
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy M"
+          },
+          "asset": {
+            "description": "the asset key it rides on /v1/events: tak.<id>",
+            "title": "Asset",
+            "type": "string"
+          },
+          "callsign": {
+            "title": "Callsign",
+            "type": "string"
+          },
+          "course": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Course"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "hae": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hae"
+          },
+          "how": {
+            "title": "How",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "remarks": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remarks"
+          },
+          "speed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speed"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "description": "the CoT type, e.g. a-f-G-U-C",
+            "title": "Type",
+            "type": "string"
+          },
+          "uid": {
+            "title": "Uid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uid",
+          "asset",
+          "type",
+          "how",
+          "callsign",
+          "lat",
+          "lon",
+          "time",
+          "stale",
+          "hae",
+          "accuracy_m",
+          "course",
+          "speed",
+          "remarks",
+          "group"
+        ],
+        "title": "TakMarker",
+        "type": "object"
+      },
+      "TakMarkers": {
+        "properties": {
+          "markers": {
+            "items": {
+              "$ref": "#/components/schemas/TakMarker"
+            },
+            "title": "Markers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "markers"
+        ],
+        "title": "TakMarkers",
+        "type": "object"
+      },
+      "TakServer": {
+        "properties": {
+          "ca": {
+            "items": {
+              "$ref": "#/components/schemas/CaInfo"
+            },
+            "title": "Ca",
+            "type": "array"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "verify_hostname": {
+            "title": "Verify Hostname",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "verify_hostname",
+          "ca"
+        ],
+        "title": "TakServer",
+        "type": "object"
+      },
       "Target": {
         "additionalProperties": false,
         "description": "RFC 9396-shaped resource pattern: what the request's target must be (e.g. a Notes folder).",
@@ -49625,6 +50281,13 @@
             "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
         "summary": "Totp Recovery Codes",
         "tags": [
           "auth"
@@ -68984,6 +69647,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
         "summary": "Twin",
         "tags": [
           "geo"
@@ -69050,6 +69720,13 @@
             "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "geo:admin"
+            ]
+          }
+        ],
         "summary": "Unplace",
         "tags": [
           "geo"
@@ -69132,6 +69809,13 @@
             "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "geo:admin"
+            ]
+          }
+        ],
         "summary": "Place",
         "tags": [
           "geo"
@@ -76796,6 +77480,13 @@
             "description": "The principal may not do this (permission_denied)"
           }
         },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
         "summary": "Get Oneradio",
         "tags": [
           "nodes"
@@ -86988,6 +87679,476 @@
         "summary": "System Ups",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/v1/tak/bridge": {
+      "delete": {
+        "description": "Switch the TAK link off now (owner only). It only takes sharing away, so it needs no approval; it stays\noff after a restart until the owner approves switching it on again.",
+        "operationId": "tak.bridge.disconnect",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakBridgeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Disconnect",
+        "tags": [
+          "tak"
+        ]
+      },
+      "get": {
+        "description": "The TAK Server link: on or off, connected or not, what it sends, its certificate and counters (owner only).",
+        "operationId": "tak.bridge.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakBridgeView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Get",
+        "tags": [
+          "tak"
+        ]
+      },
+      "put": {
+        "description": "Ask to switch the TAK Server link on with these settings. It waits for the owner's approval; nothing\nconnects before. 409 without a client certificate; 422 for a bad CA, host or share list (people and TAK's own\nmarkers are refused). Asking again with new settings replaces the link once approved.",
+        "operationId": "tak.bridge.connect",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Connect",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/bridge/certificate": {
+      "post": {
+        "description": "Give the TAK link its client certificate, made on the box: from the box CA (the TAK Server's admin then\ntrusts the box CA), or from a .p12 a TAK Server admin made. Connects nowhere. Replaces the one before.",
+        "operationId": "tak.bridge.certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCertInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Certificate",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/bridge/enroll": {
+      "post": {
+        "description": "Ask the TAK Server's enrollment API (port 8446) to sign a certificate for this box. It waits for the owner's\napproval; the password stays in memory only (at most an hour) and is sent once, after approval.",
+        "operationId": "tak.bridge.enroll",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "actions:request"
+            ]
+          }
+        ],
+        "summary": "Tak Bridge Enroll",
+        "tags": [
+          "tak"
+        ]
+      }
+    },
+    "/v1/tak/markers": {
+      "get": {
+        "description": "What TAK devices reported over the link and is not stale yet, newest first. Display data from outside the\nbox: it never makes OneMind act. The same markers ride /v1/events as `tak` assets for the map.",
+        "operationId": "tak.markers.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakMarkers"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "nodes:read"
+            ]
+          }
+        ],
+        "summary": "Tak Markers",
+        "tags": [
+          "tak"
         ]
       }
     },
