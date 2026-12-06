@@ -102,6 +102,8 @@ describe('catalog → Market (TAXONOMY §1, §11.4)', () => {
     const byIp = toInstalled(app, new Date(NOW).toISOString(), { protocol: 'http:', hostname: '192.0.2.10' });
     expect(byIp.url).toBeUndefined();
     expect(byIp.url_note).toBe(NO_APP_NAME_NOTE);
+    // #1719: every box has its own name; onemind.local may be another box on the same network.
+    expect(NO_APP_NAME_NOTE).not.toContain('onemind.local');
   });
 });
 
