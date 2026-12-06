@@ -147,6 +147,7 @@ class Paths:
         self.join_code = j("data", "onemind", "secrets", "join-code")
         self.fabric_state = j("data", "onemind", "etc", "fabric.json")  # written by `onemind fabric join`
         self.hosts = j("etc", "hosts")                                   # a bind mount from /data on the image
+        self.units = j("usr", "lib", "systemd", "system")                # the image's unit files (clock wait)
         self.state = j("data", "onemind", "firstboot", "state.json")
         self.kiosk_dir = j("data", "onemind", "kiosk")                   # the gateway owns it (onemind-gateway.service)
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
@@ -565,18 +566,23 @@ def box_ca(p: Paths, box: str):
     return BoxCA(Path(p.tls), box)
 
 
-CLOCK_WAIT = "/usr/lib/onemind/clock-wait"
-CLOCK_WAIT_SECONDS = 60
+# The leg's own wait unit, which time-sync.target pulls in (rv7 OS-11, Debian-native audit row 3): Debian's
+# chrony-wait.service (with the debian-services drop-in) or, on the Ubuntu CI hedge, systemd-time-wait-sync.service.
+CLOCK_WAIT_UNITS = ("chrony-wait.service", "systemd-time-wait-sync.service")
+SYSTEMD_UNITS = "/usr/lib/systemd/system"
+CLOCK_WAIT_TIMEOUT = 150   # past the units' own TimeoutStartSec (120 s on Debian, 90 s on Ubuntu)
 
 
-def wait_for_clock(script: str = CLOCK_WAIT, seconds: int = CLOCK_WAIT_SECONDS, runner=subprocess.run) -> None:
-    """Before the box CA is made (rv7 OS-11): give the network clock up to `seconds` to synchronise, because the CA
-    and every certificate it signs carry the clock's date as their start. Never fatal and always bounded: a box
-    without network makes its CA with the clock as it is (and says so in the journal)."""
-    if not os.access(script, os.X_OK):
+def wait_for_clock(units_dir: str = SYSTEMD_UNITS, runner=subprocess.run) -> None:
+    """Before the box CA is made (rv7 OS-11): give the network clock up to a minute to synchronise, because the CA
+    and every certificate it signs carry the clock's date as their start. It re-runs the wait unit (restart, not
+    start: when the setup wizard calls this, the boot's wait may be long over and the cable plugged in since). Never
+    fatal and always bounded: a box without network makes its CA with the clock as it is (the unit's journal says)."""
+    unit = next((u for u in CLOCK_WAIT_UNITS if os.path.exists(os.path.join(units_dir, u))), None)
+    if unit is None:
         return
     try:
-        runner([script, str(seconds)], check=False, timeout=seconds + 20)
+        runner(["systemctl", "restart", unit], check=False, timeout=CLOCK_WAIT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         log(f"clock wait skipped: {exc.__class__.__name__}")
 
@@ -1392,7 +1398,7 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         if lan:
             write(p.lan_file, lan + "\n", 0o644)
         st["box"] = box
-        wait_for_clock()
+        wait_for_clock(p.units)
         st["ca_sha256"] = make_ca(p, box)
         ensure_rescue_tls(p)                # CORE-UPDATE-9: needs the box CA above
         nats_service_keys(p)

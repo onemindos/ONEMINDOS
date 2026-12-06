@@ -409,7 +409,9 @@ RUN set -eu; \
       chmod 0644 /etc/unbound/unbound.conf.d/zz-onemind.conf; \
       systemctl mask unbound-resolvconf.service >/dev/null; \
       systemctl enable chrony.service unbound.service >/dev/null; \
-    else systemctl enable systemd-timesyncd.service >/dev/null; fi; \
+      systemctl add-wants time-sync.target chrony-wait.service >/dev/null; \
+    else systemctl enable systemd-timesyncd.service >/dev/null; \
+      systemctl add-wants time-sync.target systemd-time-wait-sync.service >/dev/null; fi; \
     # /etc/fstab is final here: order the data check after every bind from /data in it (rv7 OS-01). \
     mkdir -p /usr/lib/systemd/system/onemind-data-check.service.d; \
     sh /tmp/onemind/onemind-data-check-order /etc/fstab > /usr/lib/systemd/system/onemind-data-check.service.d/10-fstab-binds.conf; \

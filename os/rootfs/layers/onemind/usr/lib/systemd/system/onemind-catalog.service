@@ -5,7 +5,7 @@
 # A failed or refused sync changes nothing: the box keeps the catalog it has (or the image's).
 [Unit]
 Description=OneMind signed Market catalog sync (TUF check, verify, unpack, swap)
-# time-sync.target (rv7 OS-11): start with a synchronised clock, waiting at most 60 s (onemind-clock-wait).
+# time-sync.target (rv7 OS-11): start with a synchronised clock, waiting at most 60 s (chrony-wait.service, Debian).
 After=network-online.target time-sync.target onemind-firstboot.service
 Wants=network-online.target time-sync.target
 ConditionPathExists=/etc/onemind/catalog.conf

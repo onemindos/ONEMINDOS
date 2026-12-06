@@ -104,8 +104,6 @@ services:
      description: "Creates the folders every service keeps its state in on the data partition."}
   - {unit: onemind-machine-id.service, name: Machine id, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [onemind-data-layout.service],
      description: "Keeps one machine id for the life of the box: saves the first boot's id on the data disk and puts it back early on every later boot, so logs and the network see the same machine."}
-  - {unit: onemind-clock-wait.service, name: Network clock wait, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low, depends_on: [],
-     description: "Waits at most 60 seconds, once per boot, for the network clock before updates, the Market catalog and fabric joins check certificate dates. It never fails, so a box offline still boots."}
   - {unit: onemind-data-check.service, name: Data disk check, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: high,
      depends_on: [onemind-data-layout.service], description: "Checks the data partition at boot and starts recovery mode if it is not usable."}
   - {unit: onemind-leaf-local.service, name: Local sign-in upgrade, docs: docs/learning/nats-fabric.md, restartable: false, risk: high,
