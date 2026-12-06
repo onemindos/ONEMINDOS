@@ -21,3 +21,15 @@ systemctl disable greetd.service >/dev/null
 systemctl enable greetd.service >/dev/null
 test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
 /usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
+# The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F41 checks the same on a booted box).
+test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
+test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
+/usr/bin/foot --check-config --config=/etc/xdg/onemind-foot/foot.ini
+grep -qx 'org.freedesktop.impl.portal.FileChooser=gtk' /etc/xdg/xdg-desktop-portal/labwc-portals.conf
+grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list
+desktop-file-validate /usr/local/share/applications/chromium.desktop /usr/local/share/applications/foot.desktop
+grep -q mdns4_minimal /etc/nsswitch.conf
+getent passwd onemind-kiosk | cut -d: -f6 | grep -qx /home/onemind-kiosk
+# Chromium's kiosk lockdown is bound only into the dashboard's units; the image-wide file is an empty placeholder.
+test "$(cat /etc/chromium/policies/managed/onemind-kiosk.json)" = '{}'
+grep -q '"URLBlocklist"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json

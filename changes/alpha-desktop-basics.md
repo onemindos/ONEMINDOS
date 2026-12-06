@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: alpha/desktop-basics
+---
+The PC desktop gets its everyday apps. Thunar is the file manager and opens folders by default, with archives, thumbnails and a side-bar entry for your OneMind Files and the Shared folder over WebDAV (the box's own LAN name; the first open asks for an app password). foot is the terminal, with the onemind command ready and a one-line sign-in hint. A regular Chromium window opens with a lasting profile, downloads go to Downloads, and Open and Save dialogs work through the GTK file chooser portal. Files, Terminal and Browser buttons are on the top bar (Super+E, Super+Enter, Super+B), all in one OneMind GTK theme. The desktop session now keeps a lasting home in /home/onemind-kiosk on the data disk, so bookmarks, the Trash, browser profile and terminal history survive sign-out, reboots and updates. Chromium's kiosk lockdown now applies only to the dashboard's own units instead of to every Chromium on the box. QEMU check F41 (desktop run) proves the wiring.

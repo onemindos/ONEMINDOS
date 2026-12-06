@@ -1,9 +1,11 @@
 #!/usr/lib/onemind/gateway/venv/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""PC display sessions entered by greetd. No hub credential is passed to the browser."""
+"""PC display sessions entered by greetd, and the desktop's everyday apps. No hub credential is passed to a browser."""
 
 import os
 from pathlib import Path
+import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,73 @@ def open_url(target: str) -> str:
     if target not in OPEN:
         raise SystemExit("Usage: onemind-desktop open launchpad|approvals|spaces")
     return KIOSK_URL.split("?", 1)[0] + OPEN[target]
+
+
+# The desktop's everyday apps (founder, 2026-12-06): a file manager, a terminal and a regular browser window.
+FOOT_CONFIG = "/etc/xdg/onemind-foot/foot.ini"
+# What the session hands to an app started from its systemd user manager.
+PASS_ENV = ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "HOME",
+            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")
+BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def app_command(app: str, extra: list[str], home: Path) -> list[str]:
+    """The command of one desktop app. The browser is a regular Chromium window with a lasting profile in the
+    session's home; anything after it (a URL from xdg-open) follows "--", so it is never read as a flag."""
+    if app == "browser":
+        return ["/usr/bin/chromium", "--ozone-platform=wayland", "--no-default-browser-check",
+                "--password-store=basic", f"--user-data-dir={home / '.config/chromium'}", "--", *extra]
+    if app == "terminal":
+        return ["/usr/bin/foot", f"--config={FOOT_CONFIG}"]
+    if app == "files":
+        return ["/usr/bin/thunar", "--", *extra]
+    raise SystemExit("Usage: onemind-desktop browser [URL...] | terminal | files [FOLDER...]")
+
+
+def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
+    """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
+    kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
+    dashboard and sudo works in the terminal for the owner account."""
+    pass_env = [f"--setenv={key}={env[key]}" for key in PASS_ENV if env.get(key)]
+    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block",
+            f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
+
+
+def launch(app: str, extra: list[str], env: dict[str, str]) -> int:
+    command = app_command(app, extra, Path(env.get("HOME") or "/nonexistent"))
+    try:
+        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
+            return 0
+    except OSError:
+        pass
+    # No user manager (a broken session): run it here. The browser then shows only the dashboard address.
+    os.execve(command[0], command, env)
+    return 1
+
+
+def seed_home(home: Path, config: Path, box: str) -> None:
+    """First-login defaults in the session's own home, run as the session user. Nothing is overwritten: a line
+    the person removed from the bookmarks is not added back unless the file is gone.
+    - Downloads/ and XDG_DOWNLOAD_DIR: where the regular browser saves.
+    - GTK bookmarks (Thunar's side bar and the GTK file chooser): Downloads, and the person's OneMind Files and
+      the household Shared folder over WebDAV. WebDAV answers only LAN and mesh peers, never loopback
+      (files/webdav.py), so the bookmark names the box's own LAN name; the first open asks for an app password
+      (Settings > App passwords), kept for the session only because no keyring is installed. Files are never
+      written straight into /data/onemind/files, which would skip the Trash, versions, quotas and the index."""
+    downloads = home / "Downloads"
+    downloads.mkdir(mode=0o700, exist_ok=True)
+    config.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dirs = config / "user-dirs.dirs"
+    if not dirs.exists():
+        dirs.write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+    bookmarks = config / "gtk-3.0" / "bookmarks"
+    if bookmarks.exists():
+        return
+    lines = [f"{downloads.as_uri()} Downloads"]
+    if BOX_NAME.fullmatch(box):
+        lines += [f"davs://{box}.local/dav/Home OneMind Files", f"davs://{box}.local/dav/Shared OneMind Shared"]
+    bookmarks.parent.mkdir(mode=0o700, exist_ok=True)
+    bookmarks.write_text("".join(line + "\n" for line in lines))
 
 
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
@@ -47,17 +116,27 @@ def main() -> int:
         wait_for_gateway()
         args = browser_args(profile, kiosk=False)
         os.execv(args[0], args)
+    if mode[0] in ("browser", "terminal", "files"):
+        return launch(mode[0], mode[1:], dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id>")
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets.
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     with tempfile.TemporaryDirectory(prefix="onemind-desktop-", dir=runtime) as run:
         env = dict(os.environ, **keyboard_env())
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
                    ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0])
+        # The account's home is /home/<user> on /data (tmpfiles.d/onemind-desktop.conf), so the desktop keeps
+        # its state. Without one (the data disk is missing) the session still starts, in a throwaway home.
         if not Path(env.get("HOME") or "/nonexistent").is_dir():
             env.update(HOME=run, XDG_CONFIG_HOME=run + "/config",
                        XDG_CACHE_HOME=run + "/cache", XDG_DATA_HOME=run + "/data")
+        if mode == ["desktop"]:
+            home = Path(env["HOME"])
+            try:
+                seed_home(home, Path(env.get("XDG_CONFIG_HOME") or home / ".config"), socket.gethostname().lower())
+            except OSError as exc:
+                print(f"onemind-desktop: could not set up the home folder: {exc}", file=sys.stderr)
         if mode == ["kiosk"]:
             wait_for_gateway()
             command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True)]

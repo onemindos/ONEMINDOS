@@ -47,6 +47,8 @@ EXEMPT = {
     # out/firstboot-desktop-<board>). The smoke leg runs `make firstboot BOARD=x86_64-efi FUPTO=F4 ...` without
     # FDESKTOP, so F36 never runs there (and in --desktop mode none of the smoke's firstboot cases run).
     "F36": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F41 (section 38) is the same: recorded only by f41() and desktop_firstboot(), on the --desktop run after F36.
+    "F41": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -162,6 +164,11 @@ class SmokeCasesListed(unittest.TestCase):
         callers = lambda fn: {name for name, f in funcs.items() for c in ast.walk(f)
                               if isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == fn}
         self.assertEqual(callers("f36"), {"desktop_firstboot"})
+        # F41: the same proof (recorded in f41() or by desktop_firstboot() when f41() aborts; only the desktop run).
+        owners = {name for name, f in funcs.items()
+                  for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F41"}
+        self.assertEqual(owners, {"f41", "desktop_firstboot"})
+        self.assertEqual(callers("f41"), {"desktop_firstboot"})
         self.assertEqual(callers("desktop_firstboot"), {"main"})
         src = ast.get_source_segment((Q / "firstboot.py").read_text(encoding="utf-8"), funcs["main"])
         self.assertRegex(src, r"if a\.desktop:\s*\n\s*return desktop_firstboot\(")
@@ -188,7 +195,7 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36"}), ["F16r", "FB1"])
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F41"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":

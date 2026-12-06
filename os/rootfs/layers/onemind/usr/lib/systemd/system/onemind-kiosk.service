@@ -39,6 +39,10 @@ NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes
 ProtectSystem=strict
+# Chromium's kiosk lockdown (only the local gateway; no devtools, downloads, file dialogs, printing or saved
+# passwords) is bound over the image's empty placeholder in this unit's own mount namespace. It no longer
+# applies to every Chromium on the box, so the PC desktop can open a regular browser window.
+BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:/etc/chromium/policies/managed/onemind-kiosk.json
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
