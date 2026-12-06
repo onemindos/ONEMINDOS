@@ -125,14 +125,21 @@ pub fn probe_client() -> reqwest::Client {
 
 /// A client that trusts only the pinned CA (DER). `stream` is for `GET /v1/events`.
 pub fn pinned_client(ca_der: &[u8], stream: bool) -> Result<reqwest::Client, String> {
-    pinned_client_via(ca_der, stream, &[])
+    pinned_client_via(ca_der, stream, "", &[])
 }
 
-/// The pinned client, and on the domain and relay paths (`dial` not empty) the box's own TLS name
-/// resolved to the away addresses (path.rs). The pin, the name check and HTTPS-only stay the same.
-pub fn pinned_client_via(ca_der: &[u8], stream: bool, dial: &[std::net::SocketAddr]) -> Result<reqwest::Client, String> {
+/// The pinned client, and when `dial` is not empty the name in `base` resolved to those addresses: the
+/// box's own TLS name to the away addresses on the domain and relay paths, the box's `.local` name to its
+/// LAN hint on the home path (path.rs). The pin, the name check and HTTPS-only stay the same.
+pub fn pinned_client_via(ca_der: &[u8], stream: bool, base: &str, dial: &[std::net::SocketAddr]) -> Result<reqwest::Client, String> {
     let b = pinned_builder(ca_der, stream)?;
-    let b = if dial.is_empty() { b } else { b.resolve_to_addrs(crate::path::AWAY_TLS_NAME, dial) };
+    // The name in `base` (the away name, or the box's .local name on the home path) connects to `dial`;
+    // TLS still checks that name against the pinned CA.
+    let host = crate::path::host_port(base).map(|(h, _)| h);
+    let b = match host {
+        Some(h) if !dial.is_empty() => b.resolve_to_addrs(&h, dial),
+        _ => b,
+    };
     b.build().map_err(|_| "ca_invalid".to_string())
 }
 

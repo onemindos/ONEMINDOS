@@ -153,7 +153,8 @@ export function toHomeApp(a: CatalogApp, loc?: Pick<Location, 'protocol' | 'host
 }
 
 /** Shown when an app is installed but this page's address cannot name it (an IP address, say). */
-export const NO_APP_NAME_NOTE = 'open the dashboard at onemind.local to open apps behind the OneMind sign-in';
+/** #1719: the box's own <name>.local, never onemind.local, which may be another box on the network. */
+export const NO_APP_NAME_NOTE = "open the dashboard at this box's own name (<name>.local) to open apps behind the OneMind sign-in";
 
 /** An installed app for the manager. The hub reports no node or health per app in v0. */
 export function toInstalled(a: CatalogApp, checkedAt: string, loc?: Pick<Location, 'protocol' | 'hostname'>): InstalledApp {

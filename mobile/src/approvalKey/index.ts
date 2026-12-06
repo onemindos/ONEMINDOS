@@ -158,6 +158,14 @@ export function levelLabel(level: ApproverKeyLevel | undefined): string {
 }
 
 /**
+ * A plain line under the level when the box proved the key (L2/L3): approvals still count every phone
+ * key as basic (L1) until issue #1706, so the proof does not yet unlock more. Undefined for L1.
+ */
+export function levelNote(level: ApproverKeyLevel | undefined): string | undefined {
+  return level === 'L2' || level === 'L3' ? 'Approvals still treat this key as basic (L1) for now.' : undefined;
+}
+
+/**
  * Why the box refused this phone's Key Attestation, in plain words. The codes are the gateway's
  * (core/onemind_core/identity/android_attestation.py `AttestationError.reason`, and `challenge_invalid`
  * from identity/service.py).
