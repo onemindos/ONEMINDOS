@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# The OneMind dashboard in the launcher (fuzzel), opened as its own app window.
+[Desktop Entry]
+Type=Application
+Name=OneMind
+GenericName=Dashboard
+Comment=Your box: Spaces, Files, approvals and settings
+Exec=/usr/lib/onemind/onemind-desktop dashboard
+Icon=/usr/share/onemind/icons/dashboard.svg
+Categories=System;
+StartupWMClass=onemind-dashboard

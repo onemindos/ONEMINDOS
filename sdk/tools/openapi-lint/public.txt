@@ -8,6 +8,7 @@ GET /v1/instance/name  # only the box name, so the sign-in page can show it
 GET /v1/protocol  # protocol generations (#697), so an app too old to sign in can say Update needed
 POST /v1/auth/login/options  # contract §12.6: anyone may start a sign-in ceremony
 GET /v1/auth/setup/status  # D-034: sign-in needs to know whether first-run setup is available
+GET /v1/instance/kiosk/screen  # the box screen only: 404 unless the kernel says its own account called over loopback (screenpeer.py)
 POST /v1/auth/setup/options  # D-034: home network only, displays a code on the box; never returns it
 POST /v1/auth/recovery/options  # D-034: home network only, displays a code on the box; gives no account data
 POST /v1/auth/recovery/reset  # D-034: home network only, needs screen plus private recovery kit code
@@ -24,3 +25,5 @@ POST /v1/recovery/invites/{invite_id}/accept  # 25d (D-028): a recovery contact'
 POST /v1/auth/recovery  # 25e (D-028): a locked-out owner starts a recovery from the sign-in page; a contact must confirm (and an owner is told), or the password plus authenticator code start a 72-hour wait
 POST /v1/legacy/invites/{invite_id}/accept  # 25f (D-028): a legacy contact's phone accepts a box-signed single-use invite, like a recovery contact's; the invite and a proof by the new key are the credential
 POST /v1/fabric/phone-pairings/claim  # the unexpired one-use phone pairing code authenticates
+POST /v1/auth/screen/lock  # worklist 60: the box screen's idle timer locks over loopback with no credential (locking only takes access away); elsewhere an owner only
+POST /v1/auth/screen/unlock  # worklist 60: at the box only (loopback, no proxy); the password in the body is the credential; rate limited

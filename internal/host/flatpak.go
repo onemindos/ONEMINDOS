@@ -18,21 +18,26 @@ type FlatpakManager interface {
 	Install(ctx context.Context, id string) error
 	Update(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
-	Launch(ctx context.Context, id string) error
+	Launch(ctx context.Context, id, where string) error
+	Sources(ctx context.Context) ([]string, error)
+	TrustSource(ctx context.Context, name string) error
+	UntrustSource(ctx context.Context, name string) error
 }
 
 // flatpakRoutes adds the Flathub desktop-app calls (issue #1097). The gateway calls them only after an owner
 // approved the install, update or removal (D-026, D-027); the host decides nothing itself.
 //
-//	GET    /v1/flatpak                       available, why not, installed apps
-//	GET    /v1/flatpak/search?q=             Flathub apps matching q
-//	POST   /v1/flatpak/apps/{id}/install     install and sandbox
+//	GET    /v1/flatpak                       available, why not, installed apps, trusted sources
+//	GET    /v1/flatpak/search?q=             Flathub apps matching q (refused while Flathub is not trusted)
+//	POST   /v1/flatpak/sources/{name}        trust a source: add the Flathub remote (the only call that adds one)
+//	DELETE /v1/flatpak/sources/{name}        stop trusting it (refused while an app from it is installed)
+//	POST   /v1/flatpak/apps/{id}/install     install and sandbox (refused while Flathub is not trusted)
 //	POST   /v1/flatpak/apps/{id}/update      update and sandbox again
 //	DELETE /v1/flatpak/apps/{id}             remove the app (its granted folder stays)
-//	POST   /v1/flatpak/apps/{id}/launch      tell the streaming runtime to start it
+//	POST   /v1/flatpak/apps/{id}/launch?where=screen|stream   open it on the box's screen (default) or in the stream
 func (s *Server) flatpakRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/flatpak", func(w http.ResponseWriter, r *http.Request) {
-		out := map[string]any{"available": false, "unavailable_reason": nil, "installed": []flatpak.App{}}
+		out := map[string]any{"available": false, "unavailable_reason": nil, "installed": []flatpak.App{}, "trusted_sources": []string{}}
 		switch why := s.flatpakWhy(); {
 		case why != "":
 			out["unavailable_reason"] = why
@@ -42,7 +47,12 @@ func (s *Server) flatpakRoutes(mux *http.ServeMux) {
 				s.flatpakError(w, "list", err)
 				return
 			}
-			out["available"], out["installed"] = true, apps
+			sources, err := s.S.Flatpak.Sources(r.Context())
+			if err != nil {
+				s.flatpakError(w, "remotes", err)
+				return
+			}
+			out["available"], out["installed"], out["trusted_sources"] = true, apps, sources
 		}
 		writeJSON(w, http.StatusOK, out)
 	})
@@ -72,7 +82,30 @@ func (s *Server) flatpakRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/flatpak/apps/{id}/install", do("install", FlatpakManager.Install))
 	mux.HandleFunc("POST /v1/flatpak/apps/{id}/update", do("update", FlatpakManager.Update))
 	mux.HandleFunc("DELETE /v1/flatpak/apps/{id}", do("remove", FlatpakManager.Remove))
-	mux.HandleFunc("POST /v1/flatpak/apps/{id}/launch", do("launch", FlatpakManager.Launch))
+	mux.HandleFunc("POST /v1/flatpak/apps/{id}/launch", func(w http.ResponseWriter, r *http.Request) {
+		if !s.flatpakReady(w) {
+			return
+		}
+		if err := s.S.Flatpak.Launch(r.Context(), r.PathValue("id"), r.URL.Query().Get("where")); err != nil {
+			s.flatpakError(w, "launch", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "app_id": r.PathValue("id")})
+	})
+	source := func(what string, f func(FlatpakManager, context.Context, string) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !s.flatpakReady(w) {
+				return
+			}
+			if err := f(s.S.Flatpak, r.Context(), r.PathValue("name")); err != nil {
+				s.flatpakError(w, what, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "source": r.PathValue("name")})
+		}
+	}
+	mux.HandleFunc("POST /v1/flatpak/sources/{name}", source("trust", FlatpakManager.TrustSource))
+	mux.HandleFunc("DELETE /v1/flatpak/sources/{name}", source("untrust", FlatpakManager.UntrustSource))
 }
 
 func (s *Server) flatpakWhy() string {

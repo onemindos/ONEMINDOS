@@ -16,6 +16,8 @@ from ..auth import Principal
 from ..catalog import APP_ID_RE
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..identity import ctx_of
+from ..identity.levels import CREDENTIALS_OP
 from ..ledger import iso
 from ..models import CatalogApp
 
@@ -99,18 +101,24 @@ def register(app: FastAPI, gw: Gateway) -> None:
         responses=error_responses(401, 403, 404),
     )
     def app_credentials(app_id: str, request: Request, p: Principal = Depends(principal)):
-        """The app's generated login. Only the owner; every look is audited; never an agent."""
+        """The app's generated login. Only the owner, after a fresh check (a passkey, or a password and
+        authenticator code, in the last few minutes, or a step-up made for this app: the 401 names it); every
+        look is audited with how it was proved; never an agent."""
         store = gw.actions.credentials
         if not p.is_owner:
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "read app credentials", "app_id": app_id,
                                                                   "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not read app credentials")
         visible(app_id, request, p)
+        # Endpoint audit 2026-12-06: a plaintext secret, so a fresh check as for changing your own sign-in.
+        ident = getattr(request.app.state, "identity", None)
+        via = ident.require_step_up(ctx_of(request), p, "see an app's login", op=CREDENTIALS_OP,
+                                    target=app_id) if ident is not None else "token"
         try:
             revealed = store.reveal(app_id) if store is not None else None
         except Exception:  # key file lost or changed: say so plainly instead of a 500
             raise ApiError(409, "conflict", "the sealed credentials cannot be opened (credentials.key missing or replaced)") from None
         if revealed is None:
             raise ApiError(404, "not_found", "this app has no stored credentials")
-        gw.audit.append("app.credentials.revealed", p.as_dict(), None, {"app_id": app_id})  # never the value
+        gw.audit.append("app.credentials.revealed", p.as_dict(), None, {"app_id": app_id, "via": via})  # never the value
         return JSONResponse(revealed, headers={"Cache-Control": "no-store"})

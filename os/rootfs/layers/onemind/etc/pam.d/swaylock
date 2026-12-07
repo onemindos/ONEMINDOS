@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Worklist 60: the box screen's lock (swaylock, started by onemind-display). The screen runs as onemind-kiosk, which has
+# no Unix password, so this never asks pam_unix: the typed password goes (on stdin, through pam_exec) to
+# onemind-screen-unlock, which posts it to the gateway on loopback (POST /v1/auth/screen/unlock). The password of an
+# owner, or of the person signed in on the screen, unlocks the screen and its sessions. Replaces Debian's file, which
+# includes common-auth.
+auth    required  pam_exec.so quiet expose_authtok /usr/lib/onemind/onemind-screen-unlock
+account required  pam_permit.so

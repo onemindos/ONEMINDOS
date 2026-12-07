@@ -12,7 +12,8 @@ const OBS = 'md.obsidian.Obsidian';
 const icon = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNocFD4DwAEBAHg8uuA+QAAAABJRU5ErkJggg==';
 const sandbox = ['no files of the box except one folder of its own', 'no home folder', 'no way back out to the box'];
 const off = { service: { available: false, reason: 'flatpak_unavailable', message: 'This box cannot run desktop apps yet: no host.', remote: 'flathub', sandbox }, installed: [], stream: { app_id: 'desktop-apps', installed: false } };
-const on = { ...off, service: { available: true, reason: null, message: null, remote: 'flathub', sandbox } };
+const on = { ...off, service: { available: true, reason: null, message: null, remote: 'flathub', sandbox, trusted_sources: ['flathub'] } };
+const untrusted = { ...on, service: { ...on.service, trusted_sources: [] } };
 const withApp = { ...on, installed: [{ app_id: OBS, name: 'Obsidian', version: '1.8.9', installed: true, update_available: true, folder: `/data/onemind/desktop-apps/${OBS}/files` }] };
 const found = { results: [{ app_id: OBS, name: 'Obsidian', summary: 'Knowledge base', version: '1.8.9', installed: false, icon_png: icon }] };
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
@@ -57,31 +58,52 @@ it('searches Flathub and files an install request for the owner to approve', asy
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-4');
 });
 
-it('requests the first install by app ID when Flathub is not set up', async () => {
+it('asks to trust Flathub once before anything can be installed from it', async () => {
+  const sent: unknown[] = [];
+  mount((method, path, _query, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-trust', state: 'awaiting_approval' }, 201); }
+    return response(untrusted);
+  });
+  const user = userEvent.setup();
+  expect(await screen.findByText(/Flathub is not a trusted source on this box yet/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Search Flathub')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Flatpak app ID')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Ask to trust Flathub' }));
+  expect(await screen.findByText(/Request act-trust to trust Flathub is waiting for an owner/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'desktop.source.trust', params: { source: 'flathub' } })]);
+});
+
+it('requests an install by app ID once Flathub is trusted', async () => {
   const sent: unknown[] = [];
   mount((method, path, _query, body) => {
     if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-first', state: 'awaiting_approval' }, 201); }
-    if (path === '/v1/desktop-apps/search') return response({ error: 'policy_refused', reason: 'flathub_not_configured', message: 'Flathub needs the first approved install.' }, 409);
     return response(on);
   });
   const user = userEvent.setup();
-  await user.type(await screen.findByLabelText('Search Flathub'), 'obsidian');
-  await user.click(screen.getByRole('button', { name: 'Search' }));
-  expect(await screen.findByText(/Flathub needs the first approved install/)).toBeInTheDocument();
-  expect(sent).toEqual([]);
-  const id = screen.getByLabelText('Flatpak app ID');
-  expect(id).toHaveAccessibleDescription(/first approved install enables Flathub and downloads its catalogue/);
+  const id = await screen.findByLabelText('Flatpak app ID');
+  expect(id).toHaveAccessibleDescription(/Flathub is a trusted source on this box/);
   await user.type(id, ` ${OBS} `);
   await user.click(screen.getByRole('button', { name: 'Request install' }));
   expect(await screen.findByText(/Request act-first .* is waiting for an owner/)).toBeInTheDocument();
   expect(sent).toEqual([expect.objectContaining({ type: 'app.install', params: { kind: 'desktop', app_id: OBS } })]);
 });
 
+it('names Hermes Desktop honestly with the path that works today', async () => {
+  const notNative = [{ name: 'Hermes Desktop', upstream: 'https://github.com/NousResearch/hermes-agent', checked: '2026-12-06', native_linux: false,
+    why: 'Nous Research publishes no Linux download of Hermes Desktop yet.', alternative_app: 'hermes-agent', alternative_name: 'Hermes Agent',
+    alternative: 'Install Hermes Agent from the Market.', alternative_installed: false }];
+  mount(() => response({ ...on, not_native: notNative }));
+  const list = await screen.findByRole('list', { name: 'Not available as native apps' });
+  expect(list).toHaveTextContent('Hermes Desktop: Nous Research publishes no Linux download of Hermes Desktop yet.');
+  expect(screen.getByRole('link', { name: 'See Hermes Agent in the Market' })).toHaveAttribute('href', '/market/hermes-agent');
+  expect(screen.queryByRole('button', { name: /install Hermes Desktop/i })).not.toBeInTheDocument();
+});
+
 it('lists installed apps with their folder and requests updates, removals and launches', async () => {
   const sent: string[] = [];
   mount((method, path, _q, body) => {
     if (method === 'POST' && path === '/v1/actions') { sent.push((body as { type: string }).type); return response({ id: 'act-5', state: 'awaiting_approval' }, 201); }
-    if (method === 'POST' && path === `/v1/desktop-apps/${OBS}/launch`) { sent.push('launch'); return response({ id: 'act-6', state: 'awaiting_approval' }, 202); }
+    if (method === 'POST' && path === `/v1/desktop-apps/${OBS}/launch`) { sent.push(`launch${_q}`); return response({ id: 'act-6', state: 'awaiting_approval' }, 202); }
     return response(withApp);
   });
   const user = userEvent.setup();
@@ -92,10 +114,11 @@ it('lists installed apps with their folder and requests updates, removals and la
   await screen.findByText(/to update .* is waiting/);
   await user.click(screen.getByRole('button', { name: 'Ask to remove Obsidian' }));
   await screen.findByText(/to remove .* is waiting/);
-  await user.click(screen.getByRole('button', { name: 'Ask to launch Obsidian' }));
-  expect(await screen.findByText(/Request act-6 to launch md\.obsidian\.Obsidian is waiting for an owner/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /in the browser stream/ })).not.toBeInTheDocument();   // no stream app installed
+  await user.click(screen.getByRole('button', { name: 'Ask to open Obsidian on the box screen' }));
+  expect(await screen.findByText(/Request act-6 to open md\.obsidian\.Obsidian on the box screen is waiting for an owner/)).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-6');
-  expect(sent).toEqual(['desktop.app.update', 'desktop.app.remove', 'launch']);
+  expect(sent).toEqual(['desktop.app.update', 'desktop.app.remove', 'launch?where=screen']);
 });
 
 it('shows a refusal from the box instead of failing silently', async () => {

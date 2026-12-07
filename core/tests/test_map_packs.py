@@ -369,3 +369,24 @@ def test_configured_volume_that_did_not_mount_is_still_unavailable(settings, clo
         response = client.get("/v1/map/packs", headers=OWNER)
         assert response.status_code == 503, response.text
         assert response.json()["reason"] == "map_storage_unavailable", response.text
+
+
+def test_a_packs_folder_the_gateway_cannot_reach_is_unavailable_not_a_crash(settings, clock, tmp_path, monkeypatch):
+    # Alpha lab box: /data/onemind/maps was root 0700, so looking at maps/packs raised PermissionError and
+    # GET /v1/map/packs answered 500 (25 times). It is the same fault as a volume that did not mount: a 503 that
+    # says so, which the dashboard shows next to "Map data".
+    packs = tmp_path / "maps" / "packs"
+    packs.mkdir(parents=True)
+    real = Path.is_symlink
+
+    def is_symlink(self):
+        if self == packs:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "is_symlink", is_symlink)
+    sections = {**settings.sections, "map": MapSettings(packs, None)}
+    with make_client(settings, clock, sections=sections) as client:
+        response = client.get("/v1/map/packs", headers=OWNER)
+        assert response.status_code == 503, response.text
+        assert response.json()["reason"] == "map_storage_unavailable", response.text

@@ -18,6 +18,10 @@ RestartSec=2s
 NoNewPrivileges=yes
 UMask=0077
 ProtectSystem=strict
+# Every session greetd starts (the dashboard window, the OneMind Kiosk choice) sees Chromium's kiosk lockdown.
+# The desktop's regular apps run from the person's systemd user manager instead (onemind-desktop browser|terminal|files),
+# outside this namespace, so a regular browser window is not locked to the dashboard address.
+BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:/etc/chromium/policies/managed/onemind-kiosk.json
 ReadWritePaths=/run /home -/var/log/wtmp -/var/log/btmp -/var/log/lastlog
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

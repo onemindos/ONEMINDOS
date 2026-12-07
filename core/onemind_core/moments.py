@@ -134,6 +134,8 @@ class MomentList(BaseModel):
     moments: list[Moment] = Field(max_length=MAX_SHOWN)
     held: int = Field(description="Moments the mode holds back for now")
     more: int = Field(description="Moments beyond the five shown")
+    available: bool = Field(description="Something on this box offers moments; false means the rail stays empty")
+    reason: str | None = Field(default=None, description="Why the rail is not available (available false)")
 
 
 class MomentSettings(JsonBody):
@@ -163,6 +165,33 @@ class Moments(SqlRepository):
     def __init__(self, app, gw):
         super().__init__(gw.db)
         self.app, self.gw = app, gw
+        # The apps whose code really offers moments (register_producer). A declared kind in a manifest is not
+        # enough: until an app's code calls offer, nothing ever reaches the rail. Empty today (alpha truth batch).
+        self.producers: set[str] = set()
+
+    def register_producer(self, app_id: str) -> None:
+        """Called by an app's code that offers moments, so the rail can say it is available."""
+        self.producers.add(app_id)
+
+    def offer_proposal(self, action: dict) -> None:
+        """The Agents moment: an agent's request waits for a person. The card is about that action, lives until
+        the action's own expiry (at most seven days) and goes away when the action is decided."""
+        now = self.gw.clock()
+        expires = min(datetime.fromisoformat(action["expires_at"].replace("Z", "+00:00")), now + MAX_LIFETIME)
+        if expires <= now:
+            return
+        who = (action.get("requested_by") or {}).get("id", "An agent")
+        self.offer("agents", MomentOffer(
+            kind="proposal", class_="attention", ref=MomentRef(kind="action", id=action["id"]),
+            title="Proposal waiting", line=f"{who} asks to {action['type']}"[:240], expires_at=expires,
+            action=MomentAction(label="Review", href=f"/approvals/{action['id']}"),
+            audience=MomentAudience(roles=["owner", "adult"])), push=False)  # Needs you already notifies
+
+    def availability(self) -> tuple[bool, str | None]:
+        if self.producers:
+            return True, None
+        return False, ("Moments are not available on this box yet, because no app on this box offers moments yet; "
+                       "the rail stays empty until one does.")
 
     # ---- offering (apps) --------------------------------------------------------------------
     def declared(self, app_id: str, kind: str):
@@ -189,13 +218,14 @@ class Moments(SqlRepository):
             return bool(rows) and not rows[-1].deleted
         if ref.kind == "action":
             try:
-                self.gw.actions.get(ref.id)
+                found = self.gw.actions.get(ref.id)
             except ApiError:
                 return False
-            return True
+            # A card about a request is only for as long as the request still waits for a person.
+            return found.get("state") in ("requested", "awaiting_approval")
         return self.gw.registry.get(ref.id) is not None
 
-    def offer(self, app_id: str, offer: MomentOffer) -> Moment:
+    def offer(self, app_id: str, offer: MomentOffer, *, push: bool = True) -> Moment:
         """A built-in app offers (or refreshes) one moment. ValueError says why it was refused."""
         entry, decl = self.declared(app_id, offer.kind)
         if entry is None or decl is None:
@@ -226,7 +256,7 @@ class Moments(SqlRepository):
                     row.created_at = now
             s.flush()
             view = self._view(entry, row, "Offered by " + entry.name)
-        if fresh and offer.class_ == "attention":
+        if push and fresh and offer.class_ == "attention":
             self._push(entry, view, audience)
         return view
 
@@ -276,8 +306,9 @@ class Moments(SqlRepository):
         mode = mode or self.box_mode()
         found = self._visible(p, request)
         allowed = [m for m in found if m.class_ in MODE_CLASSES[mode]]
+        available, reason = self.availability()
         return MomentList(mode=mode, moments=allowed[:MAX_SHOWN], held=len(found) - len(allowed),
-                          more=max(0, len(allowed) - MAX_SHOWN))
+                          more=max(0, len(allowed) - MAX_SHOWN), available=available, reason=reason)
 
     # ---- the person's own choices -----------------------------------------------------------
     def settings_row(self, person_id: str) -> MomentPrefsRow:

@@ -39,7 +39,10 @@ def test_owner_save_is_durable_and_audited(client, settings, clock):
     saved = client.put(PATH, headers=OWNER, json=BODY)
     assert saved.status_code == 200
     expected = {**BODY, "backup_destination_id": None, "saved": True}
-    assert saved.json() == expected
+    # Saving never changes the box clock by itself; with no host service here nothing could be filed, and it says so.
+    request = saved.json().pop("time_zone_request")
+    assert request["state"] == "not_filed" and request["action_id"] is None and "old time zone" in request["message"]
+    assert {k: v for k, v in saved.json().items() if k != "time_zone_request"} == expected
     assert saved.headers["cache-control"] == "no-store"
     with TestClient(create_app(settings, clock=clock)) as restarted:
         read = restarted.get(PATH, headers=OWNER)
@@ -88,7 +91,9 @@ def test_binds_actual_backup_service_destination_without_jobs(client, clock, kin
     listed = client.get("/v1/backups/destinations", headers=OWNER).json()
     assert listed[0]["id"] == dest
     body = BODY | {"backup_choice": choice, "backup_destination_id": listed[0]["id"]}
-    assert client.put(PATH, headers=OWNER, json=body).json() == body | {"saved": True}
+    saved = client.put(PATH, headers=OWNER, json=body).json()
+    assert saved.pop("time_zone_request")["state"] == "not_filed"  # no host service in this test box
+    assert saved == body | {"saved": True}
     before = client.get(PATH, headers=OWNER).json()
     assert client.put(PATH, headers=OWNER, json=body | {"backup_choice": "later"}).status_code == 422
     wrong = "s3" if choice != "s3" else "usb"

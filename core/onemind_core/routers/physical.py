@@ -41,7 +41,7 @@ def physical_step_up(gw: Gateway):
         if not gw.actions.is_physical(str(action.get("type"))):
             return
         identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
-        if not (body.get("webauthn") or body.get("password_totp")) or not identity_present:
+        if not (body.get("webauthn") or body.get("password_totp") or body.get("password")) or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": action.get("type"),

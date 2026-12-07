@@ -8,7 +8,9 @@ suspect:
 
 - the request is filed with a `taint` note on its plan, so the approval card says where the
   agent's context came from;
-- no standing approval (contract §12.17) may accept it, however the owner set the policy up;
+- no standing approval (contract §12.17) may accept it, however the owner set the policy up, with one
+  narrow exception: a rule the owner made with `accept_injection_risk` (a proven key, D-028) for a type in
+  `ACCEPTABLE_RISK_TYPES` (today only app.start);
 - the owner's approval must name the plan fingerprint (plan_sha256), so the person approves the
   exact parameters they were shown, not "whatever this action id means now";
 - the app it targets must be visible to AI under the app's own aiPolicy (ai_policy.require, #165).
@@ -64,6 +66,11 @@ REST_CLEAN_READS = frozenset({"/v1/instance", "/v1/agents/kill-switch"})
 READ_METHODS = frozenset({"GET", "HEAD"})
 # POST routes an agent may call that only read: they file nothing and answer with third-party text.
 REST_READ_POSTS = frozenset({"/v1/plans", "/v1/storage/plans"})
+# D-028 ("the owner may accept the risk per action type") and the founder's call of 2026-12-06 (the built-in AI
+# may launch apps): the only types a standing approval may accept from a tainted or exposed requester, and only
+# when the owner set accept_injection_risk on that rule with a proven key. Starting an app the owner already
+# installed is reversible and digital (T1); nothing that installs, removes, configures, exposes or moves is here.
+ACCEPTABLE_RISK_TYPES = frozenset({"app.start"})
 
 
 @dataclass(frozen=True)

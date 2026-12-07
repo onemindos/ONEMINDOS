@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Starter apps whose container images ship inside the OS image, so they install with no internet
+# (alpha worklist item 9; docs/learning/offline-starter-apps.md). One catalogue app id per line.
+#
+# The rule for this list: a catalogue app (apps/<id>/) whose committed scan passes, that is small, that keeps
+# its data in an embedded database on its own volume (created by the app at first start, nothing downloaded),
+# and that a new owner wants on day one. Every image here is stored twice in the image (A/B slots) and once
+# more on /data after k3s imports it, so the list stays short. Sizes are the compressed amd64 images.
+#
+# Not here, on purpose: vaultwarden, actual-budget and uptime-kuma from the starter kit (their committed scans
+# fail with fixable CRITICAL findings, so they cannot be approved anyway), ollama (gigabytes), bentopdf (176 MB).
+memos          # notes; SQLite at /var/opt/memos (25.5 MB)
+vikunja        # tasks and to-do lists; SQLite at /db/vikunja.db (54.7 MB)
+adguard-home   # ad and tracker blocking for the home network; config and stats files (29.8 MB)
+ntfy           # push notifications to your phone from the box; SQLite cache and users (36.8 MB)

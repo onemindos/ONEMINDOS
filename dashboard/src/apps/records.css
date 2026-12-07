@@ -1,0 +1,17 @@
+/* Record lists shared by the built-in apps: one card row per record, a grid for boards and contacts. */
+.builtin-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-2); }
+.builtin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.builtin-row { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--om-space-3); flex-wrap: wrap;
+  padding: var(--om-space-3); min-height: var(--om-layout-touch-target); border: 1px solid var(--om-color-control-border);
+  border-radius: var(--om-radius-md); background: var(--om-color-surface); color: var(--om-color-text); height: 100%; box-sizing: border-box; position: relative; }
+.builtin-row-link { color: inherit; font-weight: var(--om-font-weight-semibold); text-decoration: none; }
+.builtin-row-link::after { content: ''; position: absolute; inset: 0; }
+.builtin-row:hover, .builtin-row:focus-within { border-color: var(--om-color-focus); }
+.builtin-row-main { display: flex; flex-direction: column; gap: var(--om-space-1); min-width: 0; flex: 1 1 12rem; overflow-wrap: anywhere; }
+.builtin-row-sub { color: var(--om-color-text-muted, inherit); opacity: 0.8; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.builtin-row-side { display: flex; gap: var(--om-space-2); align-items: center; font-size: 0.875em; opacity: 0.85; }
+.builtin-row-badge { padding: 0 var(--om-space-2); border-radius: 999px; border: 1px solid currentColor; }
+.builtin-advanced { margin: var(--om-space-2) 0; }
+.builtin-advanced > summary { cursor: pointer; font-weight: var(--om-font-weight-semibold); min-height: var(--om-layout-touch-target); display: flex; align-items: center; }
+.builtin-advanced[open] { display: flex; flex-direction: column; gap: var(--om-space-2); }
+.builtin-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }

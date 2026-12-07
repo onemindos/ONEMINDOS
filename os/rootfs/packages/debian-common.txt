@@ -17,6 +17,9 @@ kmod iproute2 iptables nftables procps util-linux mount e2fsprogs dosfstools
 wireguard-tools
 # sfdisk (data_extend.py) is in its own package on Debian 13, not in util-linux
 fdisk
+# systemd-repart grows the data partition before it is opened (data_repart.py, onemind-data-repart.service);
+# Debian 13 ships it in its own package (257), not in systemd. systemd-growfs (x-systemd.growfs) is in systemd.
+systemd-repart
 # backups: online copies of the gateway and k3s SQLite databases (internal/backup, IMG-BACKUP-01)
 sqlite3
 ca-certificates curl socat zstd squashfs-tools
@@ -32,10 +35,19 @@ samba samba-vfs-modules libnss-extrausers
 # Windows 10/11 see the box under Network (I20, D-017): WS-Discovery answers on UDP 3702, no LLMNR. ncdu is "what filled
 # my disk" on an SSH or rescue shell. Both with --no-install-recommends (0.2 MB together; the Debian wsdd2 unit is masked).
 wsdd2 ncdu
+# Calls (F4): Debian's coturn TURN server (BSD-3-Clause, a separate program; turnutils_* come with it). Its own unit is
+# masked; onemind-turn.service runs it with a per-box config (docs/learning/lane-f-calls-relay.md).
+coturn
 
 # "Check my connection" (I26): `mtr --report --json`, run by the host service in a sandboxed transient unit (internal/mtr).
 # 0.16 MB with --no-install-recommends (recommends are off, see configure-apt).
 mtr-tiny
+# The gateway's interpreter (DEBIAN-NATIVE-AUDIT row 83): Debian's own python3 (3.13). The venv in
+# /usr/lib/onemind/gateway/venv links to it; Radicale and Gunicorn below run on the same one.
+python3
+# QR codes on the box's own screen and the setup page (onemind_screen.qr_matrix; Debian-native audit row 60):
+# qrencode 4.1.1 (LGPL-2.1+, run as a separate program, unmodified) with libqrencode4.
+qrencode
 # Native calendar and contacts (D5): use Radicale over a private systemd socket, via Gunicorn WSGI.
 radicale gunicorn
 # Desktop apps from Flathub (#1097): Flatpak itself. One system installation on /data (installations.d/onemind.conf), so the
@@ -114,3 +126,12 @@ poppler-utils
 # only when a receiver appears. NOT gpsd-clients (+410 MB of GTK and SciPy) and NOT gpsd-tools (it pulls python3);
 # CI may use gpsfake from gpsd-clients in a CI container only. Read the real closure from packages.txt (budget 5 MB).
 gpsd
+
+# OneRadio core (founder 2026-12-06: "ham radio packages and LoRa", Debian native first; docs/learning/oneradio-debian.md).
+# Headless only, from Debian 13 itself (versions from the pinned snapshot): hamlib's rigctl/rigctld/rotctl (libhamlib-utils
+# 4.6.2), the Dire Wolf APRS/packet soundcard modem (1.7), RTL2832U receiver tools (rtl-sdr 2.0.2), the kernel AX.25 tools
+# (ax25-tools, ax25-apps) and SoapySDR's probe with its RTL-SDR module. About 19 MB installed together on amd64, 12 MB of it
+# libhamlib4t64, which direwolf needs anyway (packages.debian.org, trixie). Debian's direwolf.service is masked
+# (os/rootfs/Containerfile): nothing keys or listens to a radio by itself. The GUI programs and the larger groups (the
+# hamradio-* blend tasks, Meshtastic) are OneRadio kits, never the base image. Proof: first-boot checks F60 and F61.
+libhamlib-utils direwolf rtl-sdr ax25-tools ax25-apps soapysdr-tools soapysdr-module-rtlsdr

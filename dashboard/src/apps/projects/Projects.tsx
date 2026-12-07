@@ -8,6 +8,7 @@ import { viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
+import { DeleteProject, ProjectPeople, ProjectSections, TaskDetails, usePeopleNames } from '../../pages/work/ProjectExtras';
 
 type Project = components['schemas']['Project'];
 type ProjectBody = components['schemas']['ProjectBody'];
@@ -16,7 +17,9 @@ type Task = components['schemas']['Task'];
 type Capture = components['schemas']['CaptureBody'];
 type TaskChange = components['schemas']['ChangeBody'];
 type Site = components['schemas']['GeoSite'];
+type Section = components['schemas']['Section'];
 
+const AI_ACCESS = { none: 'cannot see this project', read: 'can read this project', work: 'can read and change this project' } as const;
 const STATUSES = { todo: 'To do', in_progress: 'In progress', done: 'Done' } as const;
 
 function localTime(iso?: string | null) {
@@ -90,7 +93,8 @@ export function Projects({ client, personId }: { client: OneMind; personId?: str
         <Button type="submit" disabled={create.saving}>Create project</Button>
         {create.problem && <p role="alert">{create.problem}</p>}
       </form>}
-      {project && <ProjectDetails key={project.id} client={client} project={project} sites={sites.data} personId={personId} reload={projects.reload} />}
+      {project && <ProjectDetails key={project.id} client={client} project={project} sites={sites.data} personId={personId} reload={projects.reload}
+        afterDelete={async () => { setSelected(''); await projects.reload(); }} />}
     </Card>
   );
 }
@@ -104,15 +108,22 @@ function PlaceField({ sites, place }: { sites?: Site[]; place?: string | null })
   </select></label>;
 }
 
-function ProjectDetails({ client, project, sites, personId, reload }: {
-  client: OneMind; project: Project; sites?: Site[]; personId?: string; reload: () => Promise<void>;
+function ProjectDetails({ client, project: listed, sites, personId, reload, afterDelete }: {
+  client: OneMind; project: Project; sites?: Site[]; personId?: string; reload: () => Promise<void>; afterDelete: () => Promise<void>;
 }) {
+  // The project read on its own, so the name, place and AI access shown here are the box's latest, not the list's.
+  const latest = usePoll(() => viaSdk(() => client.call<Project>({ method: 'GET', path: `/v1/work/projects/${encodeURIComponent(listed.id)}` })), 10_000);
+  const project = latest.data?.id === listed.id ? latest.data : listed;
   const [editProject, setEditProject] = useState(false);
   const [editTask, setEditTask] = useState<string>();
+  const [detail, setDetail] = useState<string>();
   const [cursor, setCursor] = useState('');
   const change = useSave();
   const path = `/v1/work/projects/${encodeURIComponent(project.id)}`;
   const members = usePoll(() => viaSdk(() => client.call<string[]>({ method: 'GET', path: `/v1/work/projects/${encodeURIComponent(project.id)}/members` })), 10_000);
+  const sections = usePoll(() => viaSdk(() => client.call<Section[]>({ method: 'GET', path: `/v1/work/projects/${encodeURIComponent(project.id)}/sections` })), 0);
+  const sectionRows = Array.isArray(sections.data) ? sections.data : [];
+  const names = usePeopleNames(client, personId);
   const tasks = usePoll(async () => {
     const query = new URLSearchParams({ project_id: project.id });
     if (cursor) query.set('cursor', cursor);
@@ -140,9 +151,11 @@ function ProjectDetails({ client, project, sites, personId, reload }: {
   const movePage = (value: string) => { setCursor(value); setEditTask(undefined); };
   return <section className="dash-stack" aria-label={project.name}>
     {place && <p>Place {place}</p>}
+    <p>AI helpers: {AI_ACCESS[project.ai_access ?? 'none']}</p>
     <div className="dash-actions">
       <Button type="button" onClick={() => setEditProject((value) => !value)}>{editProject ? 'Cancel project edit' : 'Edit project'}</Button>
       <Button type="button" onClick={() => setEditTask('')}>New task</Button>
+      <DeleteProject client={client} project={project} onDeleted={afterDelete} />
     </div>
     {editProject && <form className="dash-form" onSubmit={updateProject}>
       <label>Project name <input name="name" defaultValue={project.name} maxLength={160} required /></label>
@@ -151,7 +164,8 @@ function ProjectDetails({ client, project, sites, personId, reload }: {
       {change.problem && <p role="alert">{change.problem}</p>}
     </form>}
     {editTask !== undefined && (editTask === '' || selectedTask) && <TaskEditor key={editTask} client={client} project={project.id} path={path}
-      task={selectedTask} people={people} personId={personId} close={() => setEditTask(undefined)} reload={tasks.reload} />}
+      task={selectedTask} people={people} personId={personId} names={names.name} sections={sectionRows} close={() => setEditTask(undefined)} reload={tasks.reload} />}
+    {detail && <TaskDetails key={detail} client={client} project={project} taskId={detail} sections={sectionRows} selfId={personId} names={names} onClose={() => setDetail(undefined)} />}
     {!page && !tasks.error && <p role="status">Loading project tasks…</p>}
     {tasks.error && <p role="status">The gateway could not load project tasks.</p>}
     {page?.rows.length === 0 && <p>No tasks in this project.</p>}
@@ -159,17 +173,22 @@ function ProjectDetails({ client, project, sites, personId, reload }: {
       <li key={task.id}>
         <strong>{task.title}</strong> · {STATUSES[task.status]}
         {task.due_at && <> · Due {new Date(task.due_at).toLocaleString()}</>}
-        {task.assignee && <> · Assigned to {task.assignee.id === personId ? 'you' : task.assignee.id}</>}
+        {task.assignee && <> · Assigned to {task.assignee.id === personId ? 'you' : names.name(task.assignee.id)}</>}
+        {task.section_id && <> · {sectionRows.find((section) => section.id === task.section_id)?.name ?? 'Section'}</>}
         {' '}<Button type="button" aria-label={`Edit ${task.title}`} onClick={() => setEditTask(task.id)}>Edit</Button>
+        {' '}<Button type="button" aria-label={`Details of ${task.title}`} onClick={() => setDetail(task.id)}>Details</Button>
       </li>
     ))}</ul> : null}
+    <ProjectPeople client={client} project={project} memberIds={people} selfId={personId} names={names} onChanged={members.reload} />
+    <ProjectSections client={client} project={project} sections={sectionRows} onChanged={sections.reload} />
     {page?.next && <Button type="button" onClick={() => movePage(page.next ?? '')}>Next page</Button>}
     {cursor && <Button type="button" onClick={() => movePage('')}>First page</Button>}
   </section>;
 }
 
-function TaskEditor({ client, project, path, task: current, people, personId, close, reload }: {
+function TaskEditor({ client, project, path, task: current, people, personId, names, sections, close, reload }: {
   client: OneMind; project: string; path: string; task?: Task; people: string[]; personId?: string;
+  names: (id: string) => string; sections: Section[];
   close: () => void; reload: () => Promise<void>;
 }) {
   // Hold the revision that populated the form until the editor closes.
@@ -183,9 +202,10 @@ function TaskEditor({ client, project, path, task: current, people, personId, cl
     const status = String(fields.get('status')) as keyof typeof STATUSES;
     const assignee = String(fields.get('assignee') ?? '');
     const due = String(fields.get('due') ?? '');
+    const section = fields.has('section') ? (String(fields.get('section') ?? '') || null) : undefined;
     if (!title || !Object.hasOwn(STATUSES, status)) return;
     const due_at = due === localTime(task?.due_at) ? task?.due_at ?? null : due ? new Date(due).toISOString() : null;
-    const body = { title, status, assignee: assignee ? { id: assignee, kind: 'person' } as const : null, due_at };
+    const body = { title, status, assignee: assignee ? { id: assignee, kind: 'person' } as const : null, due_at, ...(section !== undefined ? { section_id: section } : {}) };
     void change.save(async () => {
       if (task) {
         const patch: TaskChange = body;
@@ -207,8 +227,12 @@ function TaskEditor({ client, project, path, task: current, people, personId, cl
     <label>Due date and time <input type="datetime-local" name="due" defaultValue={localTime(task?.due_at)} /></label>
     <label>Assignee <select name="assignee" defaultValue={task?.assignee?.id ?? ''}>
       <option value="">Unassigned</option>
-      {available.map((id) => <option key={id} value={id}>{id === personId ? 'You' : id}</option>)}
+      {available.map((id) => <option key={id} value={id}>{id === personId ? 'You' : names(id)}</option>)}
     </select></label>
+    {sections.length > 0 && <label>Section <select name="section" defaultValue={task?.section_id ?? ''}>
+      <option value="">No section</option>
+      {sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}
+    </select></label>}
     <div className="dash-actions">
       <Button type="submit" disabled={change.saving}>{task ? 'Save task' : 'Create task'}</Button>
       <Button type="button" onClick={close}>Cancel</Button>

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Open an owner-approved desktop app on the box's own screen (desktop.app.launch with where=screen). The host
+# service writes the request as root into /data/onemind/desktop-session (root, 0755): this session can read it,
+# never write one. Started by the desktop session's autostart (etc/xdg/onemind-labwc/autostart).
+[Unit]
+Description=OneMind Desktop: open approved apps on this screen
+ConditionUser=onemind-kiosk
+
+[Path]
+PathChanged=/data/onemind/desktop-session/screen-launch
+Unit=onemind-desktop-launch.service

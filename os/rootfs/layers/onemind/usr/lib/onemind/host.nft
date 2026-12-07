@@ -15,6 +15,7 @@
 # The setup wizard (8080) is opened from the LAN only while the box has no role, through the "setup" chain below.
 # Ports the owner opens from the dashboard (approved with a passkey, reverted unless confirmed) go in owner_lan and
 # owner_mesh below. Samba file sharing (445, D-017) is opened from the LAN only while onemind-smb.service runs, through the "samba" chain.
+# The Calls relay (3479 UDP and TCP, coturn) is opened from the LAN and the mesh while onemind-turn.service runs, through the "turn" chain.
 add table inet onemind_host
 flush table inet onemind_host
 table inet onemind_host {
@@ -45,6 +46,7 @@ table inet onemind_host {
     iifname "tailscale0" tcp dport { 443, 8443, 7422 } accept
     iifname "tailscale0" tcp dport 631 accept
     iifname "tailscale0" jump ssh
+    iifname "tailscale0" jump turn
     iifname "tailscale0" jump owner_mesh
 
     # Network basics: ping, path-MTU, IPv6 neighbour discovery, DHCP replies (they arrive before conntrack knows them).
@@ -68,6 +70,7 @@ table inet onemind_host {
     jump setup
     jump samba
     jump ssh
+    jump turn
     jump owner_lan
     tcp dport { 443, 8443, 8444, 7443 } accept
     tcp dport 631 accept
@@ -98,6 +101,13 @@ table inet onemind_host {
   # a key: ssh.service.d/20-onemind-owner-key.conf) and flushes it when it stops. Reached from the lan chain and from the
   # mesh interface only, so SSH is never offered to a public address, and a box with no owner key answers nothing on 22.
   chain ssh {
+  }
+
+  # Empty on purpose. onemind-turn.service (the Calls relay, Debian's coturn) adds "udp dport 3479 accept" and
+  # "tcp dport 3479 accept" here while it runs and flushes them when it stops. Reached from the lan chain and from the
+  # mesh interface only, so the relay is never offered to a public address. Its relay ports need no rule: both ends of
+  # a call are relayed through this box, so those packets stay on the box (loopback).
+  chain turn {
   }
 
   # Empty on purpose. onemindd host serve (P-09 part 2) writes the ports the owner approved here, one accept line

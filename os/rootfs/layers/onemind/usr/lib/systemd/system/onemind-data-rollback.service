@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# The data comes back with an automatic rollback (internal/datasnap; founder learning note 20, section 4, gap 2).
+# Runs on every boot after the data disk is unlocked and before /data is mounted. On the first boot of a new version it
+# records that the version is on trial. On the boot of the old version after the health gate turned the new one away
+# (a verdict in bad-releases, or the trial marker of a trial that crashed), it puts back the read-only snapshot
+# onemind-data-snapshot.service took before the install: the data subvolume @ is swapped for a writable copy of it,
+# the gate's verdict, the update state and RAUC's slot status are carried over, and what the new version wrote is
+# kept as a read-only post-update snapshot, so nothing is lost. Every step can be repeated: a power cut in the middle
+# is finished by the next boot. An owner's go-back after a commit keeps the data (weeks of it, maybe).
+# A box whose /data is not btrfs, or whose disk stays locked, is skipped. A failure never stops the boot (the leading
+# '-'); the console line says what happened. onemindd writes that line to every terminal the kernel console runs on
+# (ttyS0, tty0) itself, and to the journal through stdout: /dev/console, where journal+console would send it, is
+# swallowed by the boot splash this early in the boot (QEMU battery T4d).
+[Unit]
+Description=OneMind: put the data from before an OS update back after an automatic rollback
+Documentation=https://github.com/onemindos/ONEMINDOS/tree/main/internal/datasnap
+DefaultDependencies=no
+Wants=dev-disk-by\x2dpartlabel-onemind\x2ddata.device
+After=dev-disk-by\x2dpartlabel-onemind\x2ddata.device
+After=local-fs-pre.target onemind-data-encrypt.service onemind-factory-reset.service
+Before=data.mount data-storage.mount onemind-data-layout.service onemind-data-check.service onemind-health-gate.service local-fs.target
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/onemindd data-snapshot boot
+StandardOutput=journal
+TimeoutStartSec=10min
+RuntimeDirectory=onemind-data-snapshot
+RuntimeDirectoryMode=0700
+NoNewPrivileges=yes
+# mount the btrfs top level; snapshot, rename and set the default subvolume; read and copy the carried-over gate and
+# update files with their owners kept.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_READ_SEARCH CAP_CHOWN
+AmbientCapabilities=
+PrivateMounts=yes
+ProtectSystem=strict
+# No PrivateTmp= or ProtectHome=: /var/tmp, /home and /root are binds from /data, which this unit runs before; PrivateTmp
+# would order it after them (an ordering cycle with data.mount).
+PrivateNetwork=yes
+IPAddressDeny=any
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+UMask=0022
+
+[Install]
+WantedBy=local-fs.target

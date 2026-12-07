@@ -682,10 +682,14 @@ def test_install_creates_the_database_role_and_secret_before_the_app(client, bk,
     assert base64.b64decode(data["PGHOST"]).decode() == "postgres.onemind-db.svc.cluster.local"
     for blob in (json.dumps(done), settings.audit_path.read_text()):
         assert password not in blob
-    dbs = client.get("/v1/databases", headers=OWNER).json()
+    # GET /v1/databases was removed (no client, alpha truth batch); the description backups use stays, never a password.
+    gw = client.app.state.gateway
+    installed = {i for i, st in gw.repo.list_app_states().items() if st.status == "installed"}
+    dbs = client.app.state.databases.describe(list(gw.catalog.load().values()), installed)
     assert dbs == [{"app_id": "notes", "engine": "postgres", "database": "app_notes", "role": "app_notes", "secret": "notes-db",
                     "namespace": "app-notes", "host": "postgres.onemind-db.svc.cluster.local", "port": 5432, "installed": True}]
-    assert client.get("/v1/databases", headers=AGENT).status_code == 403
+    assert password not in json.dumps(dbs)
+    assert client.get("/v1/databases", headers=OWNER).status_code in (404, 405)  # the route is gone
 
 
 def test_install_fails_cleanly_when_the_database_cannot_be_prepared(client, bk, settings, clock):
@@ -1009,6 +1013,69 @@ def test_kit_reissue_adds_a_key_and_covers_destinations(client, bk):
     keys = [j for j in bk.agent.jobs if j[0] == "backup.key.add"]
     assert keys[0][1]["key"] == first and all(j[1]["which"] == "owner" for j in keys)
     assert "backup.key.remove" not in bk.agent.kinds()
+
+
+def test_kit_attach_adds_the_printed_key_to_newer_destinations_only(client, bk):
+    """Design 25a: a destination added after the kit gets the owner key when the owner types the printed key back,
+    so no new kit is needed. Only the current kit's key is accepted, only the uncovered destinations get it, and the
+    key is never kept in the action, the audit log or the database."""
+    from onemind_core.backups.kit import new_owner_key
+
+    one = client.post("/v1/backups/kit", headers=OWNER).json()["one_time"]
+    add_usb(client, bk)
+    dest = bk.repo.destinations()[0].id
+    assert client.get("/v1/backups/kit", headers=OWNER).json()["uncovered_destinations"] == [dest]
+    body = {"groups": one["groups"], "check": one["check"]}
+    assert client.post("/v1/backups/kit/attach", headers=ADULT, json=body).status_code == 403
+    assert client.post("/v1/backups/kit/attach", headers=AGENT, json=body).status_code == 403
+    typo = {"groups": one["groups"], "check": "AAAA" if one["check"] != "AAAA" else "BBBB"}
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=typo)
+    assert r.status_code == 422 and r.json()["reason"] == "kit_key_malformed", "the check group catches typos"
+    other = new_owner_key()
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json={"groups": list(other.groups), "check": other.check})
+    assert r.status_code == 409 and r.json()["reason"] == "kit_key_wrong", "another kit's key is refused"
+    assert "backup.key.add" not in bk.agent.kinds()
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["action"]["state"] == "succeeded" and r.json()["kit"]["uncovered_destinations"] == []
+    kind, params, _ = bk.agent.jobs[-1]
+    assert kind == "backup.key.add" and params == {"which": "owner", "key": one["owner_key"], "target_ids": [dest]}
+    assert r.json()["action"]["params"] == {} and one["owner_key"] not in json.dumps(r.json())
+    assert bk._attach_keys == {}, "the typed key is dropped once used"
+    # a second destination: only it gets the key
+    r = client.post("/v1/backups/destinations", headers=OWNER,
+                    json={"kind": "usb", "label": "Second disk", "config": {"usb_uuid": "5678-EFGH"}})
+    approve(client, r.json()["id"])
+    second = [d.id for d in bk.repo.destinations() if d.id != dest]
+    client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert bk.agent.jobs[-1][1]["target_ids"] == second
+    # nothing left to attach: no action is filed
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json=body)
+    assert r.status_code == 200 and r.json()["action"] is None
+
+
+def test_kit_attach_on_a_box_with_verification_waits_and_holds_nothing_after_a_denial(client, bk):
+    """Attaching widens what the kit opens (hard floor, admin.high_risk): once the box has accounts the static owner
+    token's shortcut gets step_up_required, no key reaches any repository, and a denial drops the held key."""
+    from fastapi.testclient import TestClient
+
+    from test_identity import LOCAL_PEER, setup_bearer_owner
+
+    one = client.post("/v1/backups/kit", headers=OWNER).json()["one_time"]
+    add_usb(client, bk)
+    home = TestClient(client.app, client=LOCAL_PEER)
+    setup_bearer_owner(home)
+    jobs = len(bk.agent.jobs)
+    r = client.post("/v1/backups/kit/attach", headers=OWNER, json={"groups": one["groups"], "check": one["check"]})
+    assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
+    assert "backup.key.add" not in [j[0] for j in bk.agent.jobs[jobs:]]
+    [act] = [a for a in client.get("/v1/actions", headers=OWNER).json() if a["type"] == "backup.kit.attach"]
+    assert act["state"] == "awaiting_approval" and act["params"] == {}
+    assert one["owner_key"] not in json.dumps(act)
+    assert list(bk._attach_keys) == [act["id"]], "held in memory for the approval only"
+    r = client.post(f"/v1/actions/{act['id']}/deny", headers=OWNER, json={})
+    assert r.status_code == 200 and r.json()["state"] == "cancelled", r.text
+    assert bk._attach_keys == {}, "a denied request drops the typed key"
 
 
 def test_disk_key_goes_into_the_kit_and_a_later_kit_names_the_page_that_holds_it(client, bk, settings):

@@ -23,6 +23,10 @@ function LiveAgentBrowser({ token }: { token: string }) {
   const run = useRun();
   const sites = usePoll(() => viaSdk(() => client.agentBrowser.sites()), 30_000);
   const sessions = usePoll(() => viaSdk(() => client.agentBrowser.sessions()), 15_000);
+  // The box's own switch (GET /v1/agent-browser): off, the screen says why and offers nothing that would fail.
+  // An older hub without the route reads as available, as before.
+  const status = usePoll(() => viaSdk(() => client.agentBrowser.status()), 60_000);
+  const off = status.data?.available === false ? status.data.reason ?? 'The agent browser is not available on this box yet.' : undefined;
   const [entry, setEntry] = useState('');
   const [agent, setAgent] = useState('');
   const [note, setNote] = useState('');
@@ -65,6 +69,7 @@ function LiveAgentBrowser({ token }: { token: string }) {
       <p>
         An AI agent can browse the web only on sites you have approved, inside a locked-down browser on this box. Anything it wants to sign in to, pay for, submit or download waits for you in Approvals.
       </p>
+      {off && <p role="status" className="om-note">{off}</p>}
       {filed && (
         <p role="status" className="om-note">
           Request {filed} was filed. <Link to="/approvals">Review it in Approvals</Link>: the site is not allowed until you approve it.
@@ -89,6 +94,7 @@ function LiveAgentBrowser({ token }: { token: string }) {
           )
         }
       </Load>
+      {!off && <>
       <form onSubmit={(e) => void request(e)} className="dash-form" aria-label="Ask to allow a site">
         <TextField id="ab-entry" label="Site (example.org, or *.example.org for every page under it)" value={entry} onChange={setEntry} />
         <TextField id="ab-agent" label="Agent it is for" value={agent} onChange={setAgent} />
@@ -118,6 +124,7 @@ function LiveAgentBrowser({ token }: { token: string }) {
           )
         }
       </Load>
+      </>}
       <Dialog
         open={removing !== undefined}
         onClose={() => setRemoving(undefined)}

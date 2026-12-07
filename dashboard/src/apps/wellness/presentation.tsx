@@ -5,6 +5,7 @@ import {
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import type { BuiltinRecord } from '../registry';
 import { WellnessList } from './WellnessList';
+import { dayLine, EMPTY } from './summary';
 
 function DailyBody({ record }: { record: BuiltinRecord }) {
   const { entry, notes } = decodeWellnessBody(record.body);
@@ -43,5 +44,7 @@ function encodeBody(fields: FormData) {
 }
 
 export default {
+  subtitle: dayLine,
+  empty: EMPTY,
   label: 'daily record', titleLabel: 'Entry title', Body: DailyBody, BodyField: DailyFields, encodeBody, List: WellnessList,
 } satisfies BuiltinRecordPresentation;

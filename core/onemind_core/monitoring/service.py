@@ -370,6 +370,14 @@ class MonitoringService:
         comps = [{k: v for k, v in c.items() if k != "pods"} for c in H.summarise(pods or [])]
         return H.assess(pods, True, since, now, self.cfg.unhealthy_after_s), comps
 
+    def not_ready_since(self, app_id: str) -> datetime | None:
+        """Since when the last pass has seen the app not ready, or None (ready, or not watched).
+
+        No lock: app observers call it from inside tick(), which holds the (non-reentrant) lock; one
+        dictionary read and one attribute read are atomic."""
+        t = self._apps.get(app_id)
+        return t.not_ready_since if t else None
+
     def app_states(self) -> dict[str, str]:
         with self._lock:
             return {a: (t.health or {}).get("state", "unknown") for a, t in self._apps.items()}

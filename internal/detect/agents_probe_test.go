@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,27 @@ func TestAgentsFoundRidesTheHeartbeatOnlyWhenFound(t *testing.T) {
 	raw, _ := json.Marshal(c.Collect(context.Background()))
 	if !strings.Contains(string(raw), `"agents_found":[{"harness":"hermes","via":"path"}]`) {
 		t.Fatalf("agents_found missing: %s", raw)
+	}
+}
+
+// Alpha live review E3: onemindd runs as root, and root's login shell touched /dev/tty, which its AppArmor profile
+// refuses. As root the probe asks no login shell at all; a person's agent still asks theirs.
+func TestRootAsksNoLoginShell(t *testing.T) {
+	if got := personShell(0, "/bin/bash"); got != "" {
+		t.Fatalf("root must ask no login shell, got %q", got)
+	}
+	if got := personShell(1000, "/bin/zsh"); got != "/bin/zsh" {
+		t.Fatalf("a person's shell: got %q", got)
+	}
+	shells := 0
+	p := &AgentProbe{LookPath: lookIn("claude"), Shell: personShell(0, "/bin/bash"),
+		RunShell: func(context.Context, string, []string) ([]byte, error) { shells++; return nil, nil }}
+	got := p.Found(context.Background())
+	if shells != 0 || len(got) != 1 || got[0].Harness != "claude" {
+		t.Fatalf("root: shells=%d found=%+v (the PATH sweep still runs)", shells, got)
+	}
+	if os.Geteuid() == 0 && New().Agents.Shell != "" {
+		t.Fatal("the live collector, run as root, must not ask a login shell")
 	}
 }
 

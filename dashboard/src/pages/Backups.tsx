@@ -9,10 +9,14 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
-import { object, read, rows, text } from './backups/shared';
+import { object, read, rows, stateWord, text, when } from './backups/shared';
 import { RestoreSection } from './backups/Restore';
 import { OtherBoxRestore } from './backups/OtherBox';
-import { DestinationForm } from './backups/Destinations';
+import { DestinationForm, DestinationItem } from './backups/Destinations';
+import { RunDetail } from './backups/Detail';
+import { FindCopy } from './backups/Copies';
+import { KitAttach } from './backups/KitAttach';
+import { BoxBundle } from './backups/BoxBundle';
 import { ContentSection, VerificationsSection } from './backups/Content';
 import { GithubIssuesBackup } from './backups/GithubIssuesBackup';
 import { useGateway } from '../lib/gateway';
@@ -52,6 +56,7 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
   const targets = usePoll(async () => rows(await read(sdk, '/v1/backups/destinations')), 30_000);
   const runs = usePoll(async () => rows(await read(sdk, '/v1/backups/runs')), 15_000);
   const [open, setOpen] = useState(false);
+  const [openRun, setOpenRun] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [expired, setExpired] = useState(false);
   const sending = useRef(false);
@@ -110,7 +115,14 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
       </dl>
     </Card>}</Load>
     <Load res={targets} what="Loading backup destinations">{(items) => <Card title="Backup destinations">
-      {items.length === 0 ? <p>No backup destinations configured.</p> : <ul>{items.map((d) => <li key={text(d.id)}><strong>{text(d.label)}</strong> — {text(d.kind)}{d.primary === true ? ' · primary' : ''}{d.append_only === true ? ' · append-only' : ''}</li>)}</ul>}
+      {items.length === 0 ? <p>No backup destinations configured.</p> : <ul>{items.map((d) => {
+        const id = text(d.id);
+        const reported = rows(status.data?.destinations ?? []).find((x) => x.id === d.id);
+        const last = runs.data?.filter((r) => r.destination_id === d.id).sort((a, b) => Date.parse(text(b.started_at, '')) - Date.parse(text(a.started_at, '')))[0];
+        return <DestinationItem key={id} sdk={sdk} owner={owner} onOpenRun={setOpenRun} onFiled={refresh}
+          dest={{ id, label: text(d.label), kind: text(d.kind), primary: d.primary === true, appendOnly: d.append_only === true }}
+          status={reported?.status} lastSuccess={reported?.last_success_at} lastRun={last} nextRun={status.data?.next_run_at} />;
+      })}</ul>}
       <DestinationForm sdk={sdk} />
     </Card>}</Load>
     <Card as="section" title="What a restore covers today">
@@ -119,12 +131,17 @@ function LiveBackups({ token, person, owner }: { token: string; person: string; 
     </Card>
     <RestoreSection sdk={sdk} />
     {owner && <EmergencyKit />}
+    {owner && targets.data && <KitAttach sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
+    {owner && <BoxBundle sdk={sdk} />}
     {owner && <GithubIssuesBackup client={sdk} />}
     {targets.data && <OtherBoxRestore sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} />}
+    {owner && targets.data && <Card title="Find a whole-box copy (fresh box only)"><FindCopy sdk={sdk} destinations={targets.data.flatMap((d) => (typeof d.id === 'string' ? [{ id: d.id, label: text(d.label, d.id) }] : []))} /></Card>}
     <VerificationsSection sdk={sdk} />
     <ContentSection sdk={sdk} owner={owner} />
     <Load res={runs} what="Loading backup runs">{(items) => <Card title="Backup runs">
-      {items.length === 0 ? <p>No backup runs reported.</p> : <ul>{items.map((r) => <li key={text(r.id)}><strong>{text(r.id)}</strong> — {text(r.state)}{typeof r.finished_at === 'string' ? ` · finished ${r.finished_at}` : ''}{typeof r.error === 'string' ? ` · ${r.error}` : ''}</li>)}</ul>}
+      {items.length === 0 ? <p>No backup runs reported.</p> : <ul>{items.map((r) => <li key={text(r.id)}><StatusPill tone={stateWord(r.state).tone} label={stateWord(r.state).word} /> {typeof r.started_at === 'string' ? `Started ${when(r.started_at)}` : 'Backup run'}{typeof r.finished_at === 'string' ? ` · finished ${when(r.finished_at)}` : ''}{typeof r.error === 'string' && r.error ? ` · ${r.error}` : ''}{' '}
+        <Button size="sm" variant="ghost" onClick={() => setOpenRun(text(r.id))} aria-label={`Details of the run ${typeof r.started_at === 'string' ? `from ${when(r.started_at)}` : ''}`}>Details</Button></li>)}</ul>}
     </Card>}</Load>
+    {openRun && <RunDetail sdk={sdk} id={openRun} onClose={() => setOpenRun(undefined)} />}
   </div>;
 }

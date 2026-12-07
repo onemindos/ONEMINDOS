@@ -636,6 +636,23 @@ class Guide(unittest.TestCase):
             self.assertTrue(gh["tuf-signing"][n]["private_pem"], n)
         self.assertTrue(gh["rauc-signing"]["ONEMIND_RAUC_SIGNING_KEY"]["private_pem"])
         self.assertTrue(gh["rauc-signing"]["ONEMIND_RAUC_KEYRING_CERT"]["certificate"])
+        # Y7c, optional Secure Boot part (only where efitools is installed): PK and KEK locked on both sticks, db to
+        # secureboot-signing as a private key and its certificate, the public trust files for the PR, never enrolled.
+        if all(shutil.which(t) for t in ("cert-to-efi-sig-list", "sign-efi-sig-list", "uuidgen")):
+            for i in (1, 2):
+                sb = os.path.join(work, "rehearsal", f"ca-stick-{i}", "onemind-secureboot")
+                for k in ("PK.key", "KEK.key", "db.key.enc"):
+                    self.assertIn(b"ENCRYPTED PRIVATE KEY", open(os.path.join(sb, k), "rb").read(), k)
+            self.assertEqual(sorted(gh["secureboot-signing"]), ["ONEMIND_SB_DB_CERT", "ONEMIND_SB_DB_KEY"])
+            self.assertTrue(gh["secureboot-signing"]["ONEMIND_SB_DB_KEY"]["private_pem"])
+            self.assertTrue(gh["secureboot-signing"]["ONEMIND_SB_DB_CERT"]["certificate"])
+            trust = os.path.join(work, "rehearsal", "repo-copy", "os", "secureboot", "trust")
+            self.assertEqual(sorted(os.listdir(trust)), sorted(("db.crt", "PK.crt", "KEK.crt", "PK.esl", "KEK.esl",
+                                                                "db.esl", "PK.auth", "KEK.auth", "db.auth")))
+            self.assertFalse(any(os.path.exists(os.path.join(work, "sb", k)) for k in ("PK.key", "KEK.key", "db.key")))
+            self.assertIn("NOT enrolled", out)
+        else:
+            self.assertIn("the Secure Boot part is skipped here", out)
         # Y10: the root PR files, complete and public (the same rule as test/unit/test_signing_upkeep.py).
         copy = os.path.join(work, "rehearsal", "repo-copy")
         recs = os.listdir(os.path.join(copy, "os", "update", "ceremony-records"))

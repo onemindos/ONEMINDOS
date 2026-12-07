@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: Apache-2.0
+# Daily app refresh (docs/learning/app-pipeline.md): keeps every Market app on the newest upstream version its own
+# version policy allows (spec.updates.track in apps/<id>/onemind.app.yaml), without anyone pinning digests by hand.
+# Shape:
+#   plan     sdk/tools/app-refresh plan: for every app, the newest allowed tag that has every declared arch
+#            (amd64 + arm64), pinned by its multi-arch index digest. Floating tags (latest, edge) are never followed.
+#   refresh  one job per app with a newer pin (6 at a time, each on its own runner and throwaway k3s cluster):
+#            rewrite the pin, then the unchanged app gate (sdk/tools/app-gate: licence, pins and archs, Trivy,
+#            ClamAV, cosign, non-root, and the k3s install test: apply, wait Ready, health probe, uninstall).
+#            Only the exit code, the gate report and a tar of the app's allowed files leave the job.
+#   pr       sdk/tools/app-refresh collect: copies only the allowed files (apps/<id>/manifests/*.yaml that exist,
+#            onemind.app.yaml, scan.json, README.md) of the apps that PASSED, writes apps/_status/refresh.json and
+#            opens ONE pull request for the run, closing the previous open refresh pull request. An app that fails
+#            keeps its old pin and gets its reason in the status file.
+#   issues   one `app-broken` issue per failing app (opened, updated in place, closed when clear).
+# Why one pull request per run, not one per app: one review and one CI run per day (the landing standard's
+# trains, and the hosted runner budget), while a failing app never holds the others back because it is simply
+# not in the pull request. A reviewer can still drop one app's files from it. A new branch per run (closing the
+# previous pull request) instead of updating one branch, because nothing here may force-push.
+# Never on the OS critical path: ci-apps stays informational (scripts/ci-gate.py), and this workflow blocks nothing.
+# The refresh jobs run third-party images, so they hold a read-only token; only `pr` and `issues` can write, and
+# they run no app code. Pull requests opened with the default token do not start other workflows (GitHub's rule):
+# set the secret ONEMIND_BOT_TOKEN (a fine-grained token with contents + pull requests write) so ci-apps runs on
+# them; without it the merge coordinator starts CI on the pull request by hand.
+name: app-refresh
+
+on:
+  schedule:
+    - cron: "23 3 * * *"   # daily, before catalogue-publish (04:17) and the ci-apps nightly (06:47)
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "App ids to refresh, space separated (empty: every app)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-refresh
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      apps: ${{ steps.plan.outputs.apps }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install the planner's tools (pinned)
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python3" -m pip install --disable-pip-version-check -q -r sdk/tools/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" crane
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Plan the newest allowed pins
+        id: plan
+        env:
+          APPS: ${{ github.event.inputs.apps || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/plan"
+          # shellcheck disable=SC2086  # APPS is a space-separated list of ids, validated by the planner
+          apps=$(python3 -I sdk/tools/app-refresh plan --out "$RUNNER_TEMP/plan/plan.json" $APPS)
+          jq -e 'type == "array"' <<<"$apps" >/dev/null
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          echo "apps with a newer pin: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$apps")"
+
+      - name: Upload the plan
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: refresh-plan
+          path: ${{ runner.temp }}/plan/plan.json
+          retention-days: 30
+
+  refresh:
+    needs: plan
+    if: needs.plan.outputs.apps != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false   # one failing app must not stop the others
+      max-parallel: 6
+      matrix:
+        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_TOKEN != '' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # D18: optional Docker Hub login, so docker.io pulls count against the account's rate limit.
+      - name: Docker Hub login (optional, D18)
+        if: env.HAS_DOCKERHUB == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Install the gate's tools (pinned by version and sha256)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check -r sdk/tools/requirements.txt
+          sdk/tools/ci/install-tools.sh "$RUNNER_TEMP/bin" trivy crane cosign k3d kubectl kustomize kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bash sdk/tools/ci/install-clamav-ubuntu.sh
+
+      - name: Download the plan
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: refresh-plan
+          path: ${{ runner.temp }}/plan
+
+      - name: Throwaway k3s cluster (k3d)
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          k3d cluster create refresh --wait --timeout 300s --no-lb \
+            --image docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332
+          bash sdk/tools/ci/map-packs-volume.sh "$APP" refresh
+
+      - name: Pin the newer version and run the app gate
+        env:
+          APP: ${{ matrix.app }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/result"
+          mkdir -p "$out"
+          rc=0
+          python3 -I sdk/tools/app-refresh apply "$APP" --plan "$RUNNER_TEMP/plan/plan.json" || rc=2
+          if [ "$rc" = 0 ]; then
+            # --tier write: the gate sets metadata.tier to what it computes (it never lifts a 'blocked').
+            python3 -I sdk/tools/app-gate "$APP" --smoke --tier write --clamav-db /var/lib/clamav \
+              --workdir "$RUNNER_TEMP" --report "$out/report.json" || rc=$?
+          fi
+          echo "$rc" > "$out/status"
+          if [ "$rc" = 0 ]; then python3 -I sdk/tools/app-refresh pack "$APP" --out "$out/files.tar"; fi
+          echo "$APP: refresh exit code $rc"
+
+      - name: Upload this app's result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: refresh-${{ matrix.app }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  pr:
+    needs: [plan, refresh]
+    if: always() && needs.plan.result == 'success' && needs.refresh.result != 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write        # push the bot branch only
+      pull-requests: write   # open the refresh pull request, close the one it replaces
+    outputs:
+      results: ${{ steps.collect.outputs.results }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          token: ${{ secrets.ONEMIND_BOT_TOKEN || github.token }}
+
+      - name: Download the plan and every app's result
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/results
+
+      - name: Install the collector's dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python3" -m pip install --disable-pip-version-check -q -r sdk/tools/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Collect the results (only allowed files of passing apps)
+        id: collect
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 -I sdk/tools/app-refresh collect --plan "$RUNNER_TEMP/results/refresh-plan/plan.json" \
+            --results "$RUNNER_TEMP/results" --today "$(date -u +%F)" --out-dir "$RUNNER_TEMP/out" --run-url "$RUN_URL"
+          echo "results=$(jq -c . "$RUNNER_TEMP/out/results.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Open the refresh pull request (replaces the previous one)
+        env:
+          GH_TOKEN: ${{ secrets.ONEMIND_BOT_TOKEN || github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- apps)" ]; then echo "nothing changed"; exit 0; fi
+          branch="bot/app-refresh-$(date -u +%Y%m%d)-$RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add -- apps
+          git commit -s -q -m "apps: daily refresh $(date -u +%F)" \
+            -m "Newer upstream pins that pass the app gate, fresh scan records, and apps/_status/refresh.json (app-refresh run $RUN_ID)."
+          git push -q origin "$branch"
+          gh label create app-refresh --color 0e8a16 --description "Daily app refresh pull request" 2>/dev/null || true
+          url=$(gh pr create --base main --head "$branch" --title "apps: daily refresh $(date -u +%F)" \
+            --body-file "$RUNNER_TEMP/out/pr.md" --label app-refresh)
+          echo "opened $url"
+          new=${url##*/}
+          gh pr list --label app-refresh --state open --json number,headRefName \
+            --jq ".[] | select(.number != $new and (.headRefName | startswith(\"bot/app-refresh-\"))) | .number" |
+          while read -r old; do
+            gh pr close "$old" --delete-branch --comment "Superseded by #$new (a newer daily refresh)."
+          done
+
+  issues:
+    needs: pr
+    if: always() && needs.pr.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Open, update or close app-broken issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ needs.pr.outputs.results }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RESULTS" > "$RUNNER_TEMP/results.json"
+          python3 -I sdk/tools/app-refresh issues --source refresh --results "$RUNNER_TEMP/results.json" \
+            --run-url "$RUN_URL" --repo "$GH_REPO"

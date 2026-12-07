@@ -7,7 +7,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
-import { EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
+import { Button, EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
 import { useFindDevices } from '../../apps/find/FindScreen';
 import type { MachineRecord } from '../../api/types';
 import { useHub } from '../../data/hub';
@@ -16,6 +16,10 @@ import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { counts, gridStep, labelOf, layerName, mapItems, planBounds, shortAge, type GeoSite, type MapItem } from './model';
 import { MapData } from './MapData';
+import { GoToTown } from './GoToTown';
+import { PlaceOnMap, type PlaceTarget } from './PlaceOnMap';
+import { Scenes } from './Scenes';
+import { boxFix, readTwin, type Scene } from './twin';
 import { DEVICE_ICON, useIntegrationDevices } from './devices';
 import { useAssetStream, type AssetsState, type FeedState } from './useAssetStream';
 import { useShell } from '../../shell/Shell';
@@ -69,6 +73,13 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const find = useFindDevices();
   const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
+  const { account, principal } = useSignedIn();
+  const isOwner = (account?.role ?? principal?.role) === 'owner';
+  // The twin: what the owner placed, and the box's own GNSS fix (the receiver wins for the box). An account that may not
+  // read either simply gets none of it; the Map never fills the gap with a guess.
+  const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
+  const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
+  const fix = boxFix(position.data);
 
   const [siteId, setSiteId] = useState(initialSite);
   const [floor, setFloor] = useState<string>();
@@ -77,12 +88,19 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const [preferredView, setView] = useState<View>();
   const [packId, setPackId] = useState<string>();
   const [showSites, setShowSites] = useState(true);
-  const [dataOpen, setDataOpen] = useState(false);
+  const [params] = useSearchParams();
+  // /map?data=1 (the setup's "Add map data") opens the Map data panel straight away.
+  const [dataOpen, setDataOpen] = useState(() => params.get('data') === '1');
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState<string>();
+  const [placing, setPlacing] = useState<PlaceTarget>();
+  const [focus, setFocus] = useState<[number, number]>();
 
-  // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map.
-  const noPacks = !mock && packs.data !== undefined && packs.data.packs.length === 0;
-  const showData = !compact && !mock && packs.data !== undefined && dataOpen;
+  // No pack installed is said out loud, with the way to fix it, instead of leaving a blank map. A list that
+  // could not be read counts the same: Map data says why and offers to try again (it must never hide the way in).
+  const packsFailed = !mock && packs.data === undefined && packs.error !== undefined;
+  const noPacks = !mock && ((packs.data !== undefined && packs.data.packs.length === 0) || packsFailed);
+  const showData = !compact && !mock && (packs.data !== undefined || packsFailed) && dataOpen;
   // Open by itself on a box with no map data, and stay open so a filed request keeps showing its progress.
   useEffect(() => { if (noPacks && !compact) setDataOpen(true); }, [noPacks, compact]);
   const archive = packs.data?.packs.find((p) => p.id === packId) ?? packs.data?.packs[0];
@@ -96,8 +114,8 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   }
   const all = useMemo(() => mapItems({
     now: hub.now, nodes: hub.nodes.data ?? [], nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
-    machines: machines.data ?? [], assets: values, site, devices, integrationDevices: joined.data,
-  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices, joined.data]);
+    machines: machines.data ?? [], assets: values, site, devices, integrationDevices: joined.data, twin: twin.data, boxFix: fix,
+  }), [hub.now, hub.nodes.data, hub.nodeStatus, hub.instance.data, machines.data, values, site, devices, joined.data, twin.data, position.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const layers = useMemo(() => {
     const byLayer = new Map<string, number>();
@@ -108,7 +126,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const onPlan = shown.filter((it) => it.place && (!floor || it.place.frame === floor));
   const shelf = shown.filter((it) => view === 'street' ? !it.coordinate : !it.place);
   const anchor = site?.anchors[0];
-  const center: [number, number] | undefined = anchor && [anchor.lon, anchor.lat];
+  const center: [number, number] | undefined = focus ?? (anchor && [anchor.lon, anchor.lat]);
   const points = view === 'street' ? [
     ...(showSites ? (sites.data ?? []).flatMap((place) => {
       const a = place.anchors[0];
@@ -129,6 +147,14 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
   const tally = counts(all);
   const current = all.find((it) => it.key === selected);
   const toggle = <T,>(set: ReadonlySet<T>, v: T) => { const n = new Set(set); if (n.has(v)) n.delete(v); else n.add(v); return n; };
+  const showScene = (scene: Scene) => {
+    setSiteId(scene.site_id ?? undefined); setFloor(scene.floor_id ?? undefined); setSelected(undefined); setFocus(undefined);
+    setHidden(new Set(scene.hidden_layers)); setStates(new Set(scene.states)); setShowSites(scene.show_sites);
+    setPackId(scene.pack_id ?? undefined);
+    setView(scene.view === 'street' && !(packs.data?.packs.length) ? undefined : scene.view);
+  };
+  const boxItem = all.find((it) => it.box);
+  const placeTarget = (it: MapItem): PlaceTarget | undefined => it.placeKey ? { key: it.placeKey, name: it.name, placed: twin.data?.some((p) => p.key === it.placeKey) === true } : undefined;
   const loading = hub.nodes.data === undefined && !hub.nodes.error;
   // "Nothing reported" is said only when it is known: the feed delivered a complete snapshot from a ready hub
   // and the node list was read. Otherwise the screen says what it is still waiting for, or what failed.
@@ -180,7 +206,7 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
         {' · '}{feedStatus}
       </>} actions={<>
         {viewPicker}
-        {!mock && packs.data !== undefined && (
+        {!mock && (packs.data !== undefined || packsFailed) && (
           <button type="button" className="dash-map-datatoggle" aria-pressed={showData} aria-controls="map-data"
             onClick={() => setDataOpen((v) => !v)}>Map data</button>
         )}
@@ -245,6 +271,16 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
             </div>
             <p className="om-note">Each item counts once. The shape tells the state, not only the colour.</p>
           </section>
+          {isOwner && boxItem && !boxItem.coordinate && !boxItem.place && twin.data !== undefined && (
+            <section aria-label="Place your box">
+              <h2>Your box</h2>
+              <p className="om-note">Your box is not on the map yet. Say where it is and the box and the machines on it appear here.</p>
+              <Button variant="primary" size="sm" onClick={() => setPlacing(placeTarget(boxItem))}>Place your box…</Button>
+            </section>
+          )}
+          {!mock && <GoToTown sdk={sdk} onGo={(lon, lat) => { setFocus([lon, lat]); if (archive) setView('street'); }} />}
+          {!mock && <Scenes sdk={sdk} onShow={showScene}
+            current={{ siteId: site?.id, floor, view, packId: archive?.id, hidden, states, showSites }} />}
         </aside>}
 
         <section className="dash-map-main" aria-label={VIEW_LABEL[view]}>
@@ -253,8 +289,16 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
             <>
               {view === 'street' && archive ? (
                 <Suspense fallback={plan}>
-                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}`}
-                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} trails={trails} fallback={plan} scrollZoom={!compact} />
+                  <StreetMap key={`${archive.id}:${archive.sha256}:${center?.join(',') ?? ''}:${attempt}`}
+                    sdk={sdk} packId={archive.id} sha256={archive.sha256} center={center} points={points} trails={trails} fallback={plan} scrollZoom={!compact}
+                    unavailable={<EmptyState icon="map" title="The map could not load" action={<>
+                      {compact ? <Link className="om-btn om-btn-primary" to="/map?data=1">Add map data</Link>
+                        : <button type="button" className="om-btn om-btn-primary" onClick={() => setDataOpen(true)}>Add map data</button>}
+                      <button type="button" className="om-btn om-btn-secondary" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+                      {view === 'street' && <button type="button" className="om-btn om-btn-ghost" onClick={() => setView('plan')}>Show the plan</button>}
+                    </>}>
+                      <p>This box could not read the map tiles of {archive.region}. Add a map for your area, or try again.</p>
+                    </EmptyState>} />
                 </Suspense>
               ) : plan}
               {(filteredOut > 0 || otherFloors > 0) && (
@@ -276,8 +320,10 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
           {sites.error && <p className="om-note" role="alert">Could not read places: {sites.error.message}{sites.data ? ' Showing the places last read.' : ''}</p>}
         </section>
 
-        {current && <AssetCard item={current} pro={pro} onClose={() => setSelected(undefined)} />}
+        {current && <AssetCard item={current} pro={pro} onClose={() => setSelected(undefined)}
+          onPlace={isOwner && !mock ? () => setPlacing(placeTarget(current)) : undefined} />}
       </div>
+      {placing && <PlaceOnMap sdk={sdk} target={placing} onClose={() => setPlacing(undefined)} onChanged={() => void twin.reload()} />}
     </div>
   );
 }
@@ -356,7 +402,9 @@ function ItemList({ items, empty, selected, onSelect }: { items: MapItem[]; empt
   );
 }
 
-function AssetCard({ item, pro, onClose }: { item: MapItem; pro: boolean; onClose: () => void }) {
+const PLACED_WORD = { owner: 'Placed by you, not measured.', gnss: 'Read from the GNSS receiver on the box.', host: 'Shown where the node it runs on is.' } as const;
+
+function AssetCard({ item, pro, onClose, onPlace }: { item: MapItem; pro: boolean; onClose: () => void; onPlace?: () => void }) {
   return (
     <aside className="dash-map-card" aria-label={`${item.name} details`}>
       <header>
@@ -374,6 +422,11 @@ function AssetCard({ item, pro, onClose }: { item: MapItem; pro: boolean; onClos
             <div key={`${f.field}${i}`}><dt>{f.field}</dt><dd>{f.value} · {shortAge(f.age)}{f.quality === 'simulated' ? ' · simulated' : ''}</dd></div>
           ))}
         </dl>
+      )}
+      {item.placedBy && <p className="om-note">{PLACED_WORD[item.placedBy]}</p>}
+      {/* The receiver's fix is not the owner's to override; everything else the owner can place or move. */}
+      {onPlace && item.placeKey && item.placedBy !== 'gnss' && (
+        <Button size="sm" variant="secondary" onClick={onPlace}>{item.placedBy === 'owner' ? 'Move on the map…' : 'Place on the map…'}</Button>
       )}
       <p>{item.place ? `Placed at ${item.place.x.toFixed(1)} m east, ${item.place.y.toFixed(1)} m north on ${item.place.frame}.` : `Not on the plan yet. ${item.unplaced ?? ''}`}</p>
       <p className="om-note">Read only. The Map never moves anything; changes are requests that wait in Approvals for a person.</p>

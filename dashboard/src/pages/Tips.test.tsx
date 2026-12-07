@@ -26,7 +26,7 @@ const backup: Tip = {
   collection: 'start', opens: { dashboard: '/backups', phone: 'onemind://backups' }, clip: null, state: 'done',
 };
 
-function mount(route: string, tip = market) {
+function mount(route: string, tip = market, packed = true) {
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const request = new URL(String(url));
     const path = request.pathname;
@@ -37,7 +37,7 @@ function mount(route: string, tip = market) {
           ? [{ id: backup.id, title: backup.title, provider: 'tips', app_id: 'tips', type: 'tip', link: `onemind://app/tips/${backup.id}` }]
           : []);
       case '/v1/tips':
-        return Response.json({ pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] });
+        return Response.json(packed ? { pack: { version: '0.1.0', source: 'image' }, tips: [market, backup] } : { pack: null, reason: 'Tips are hidden, because the Tips pack on this box did not pass its check (its signature does not match the release key).', tips: [] });
       case '/v1/tips/collections':
         return Response.json({
           collections: [{ id: 'apps', title: 'Apps', count: 1 }, { id: 'start', title: 'Getting started', count: 1 }],
@@ -53,6 +53,8 @@ function mount(route: string, tip = market) {
         return Response.json({ last_verified_restore_at: '2026-01-01T00:00:00Z' });
       case '/v1/backups/kit':
         return Response.json({ state: 'issued' });
+      case '/v1/tips/find-an-app/state':
+        return Response.json({ tip_id: 'find-an-app', state: JSON.parse(String(init?.body)).state, updated_at: '2026-12-06T12:00:00Z' });
       case '/v1/tips/find-an-app':
         return Response.json(tip);
       case '/v1/tips/check-backups':
@@ -158,9 +160,30 @@ it('does not turn an external path into an Open link', async () => {
   expect(fetch.mock.calls.every(([url]) => new URL(String(url)).origin === window.location.origin)).toBe(true);
 });
 
+it('says Tips is not available on a box with no signed pack, and why (alpha truth batch)', async () => {
+  mount('/tips', market, false);
+  expect(await screen.findByText(/Tips are hidden, because the Tips pack on this box did not pass its check \(its signature does not match the release key\)/)).toBeInTheDocument();
+});
+
 it('shows the actual checklist in Troubleshoot', async () => {
   mount('/troubleshoot');
   const guide = within(await screen.findByRole('region', { name: 'Getting started guide' }));
   expect(await guide.findByRole('link', { name: backup.title })).toHaveAttribute('href', '/tips/check-backups');
   expect(guide.getByRole('link', { name: 'Browse all Tips' })).toHaveAttribute('href', '/tips');
+});
+
+it('marks a tip done for this person only, and the button goes away once it is', async () => {
+  const { fetch, user } = mount('/tips/find-an-app');
+  await user.click(await screen.findByRole('button', { name: 'Mark as done' }));
+  const post = fetch.mock.calls.find(([url, init]) => String(url).endsWith('/v1/tips/find-an-app/state') && init?.method === 'POST')!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
+});
+
+it('marks a tip done and saves the mark through the hub', async () => {
+  const { fetch, user } = mount('/tips/find-an-app');
+  expect(await screen.findByText('Not done yet.')).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Mark as done' }));
+  const post = fetch.mock.calls.find(([u, i]) => String(u).endsWith('/v1/tips/find-an-app/state') && i?.method === 'POST')!;
+  expect(JSON.parse(String(post[1]!.body))).toEqual({ state: 'done' });
+  expect(await screen.findByRole('button', { name: 'Hide this tip' })).toBeInTheDocument();
 });

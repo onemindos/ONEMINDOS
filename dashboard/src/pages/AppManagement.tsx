@@ -12,6 +12,7 @@ import { href } from '../shell/routes';
 import { appPageHref } from '../lib/appPage';
 import type { AppSettings } from '../api/types';
 import { AppDepth } from './AppDepth';
+import { AppRollback } from './AppRollback';
 
 export function AppManagement({ appId }: { appId: string }) {
   const hub = useHub();
@@ -33,7 +34,7 @@ export function AppManagement({ appId }: { appId: string }) {
   const busy = hub.actionList.some((a) => a.params.app_id === appId && ['requested', 'awaiting_approval', 'accepted', 'dispatched'].includes(a.state));
   const disabled = busy || hub.canRequest === 'no' || !!hub.apps.error || hub.freshness !== 'live';
   if (!app) return <p role="status">{hub.apps.error?.message ?? (hub.apps.loading ? 'Loading app…' : 'App not found.')}</p>;
-  const present = app.installed || ['stopped', 'failed', 'unknown', 'starting', 'stopping', 'restarting', 'updating', 'configuring'].includes(app.status);
+  const present = app.installed || ['stopped', 'failed', 'unknown', 'starting', 'stopping', 'restarting', 'updating', 'rolling_back', 'configuring'].includes(app.status);
   return <>
     <a href={href.installed}>Installed apps</a> · <a href={appPageHref(appId)}>Health, usage, alerts and access</a>
     <PageHeader title={app.name || app.id} lede={`Gateway status: ${app.status}. Every change waits for owner approval.`} />
@@ -61,6 +62,7 @@ export function AppManagement({ appId }: { appId: string }) {
       </form>}
       <Button onClick={() => void settings.reload()}>Reload settings</Button>
     </section>
+    {present && <AppRollback appId={appId} disabled={disabled || !['installed', 'failed'].includes(app.status)} />}
     <AppDepth appId={appId} />
     <section aria-label="App logs">
       <h2>Logs</h2>

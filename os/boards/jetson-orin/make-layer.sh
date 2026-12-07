@@ -53,9 +53,12 @@ install -D -m 644 os/gate/onemind-local-api.service    "$L/usr/lib/systemd/syste
 B=os/rootfs/layers/base
 for f in etc/default/k3s etc/default/onemind-health-gate usr/lib/systemd/system/k3s.service \
          usr/lib/systemd/system/onemind-data-layout.service usr/lib/onemind/manifests/onemind-core.yaml \
-         usr/lib/onemind/tuf/README.md usr/lib/onemind/hosts.default; do
+         usr/lib/onemind/tuf/README.md usr/lib/onemind/hosts.default usr/lib/onemind/k3s-starter-images \
+         usr/lib/onemind/k3s-service-route; do
   install -D -m 644 "$B/$f" "$L/$f"
 done
+# k3s.service runs it; the Jetson layer ships no starter images (os/rootfs/starter-apps.txt), so it links nothing.
+chmod 755 "$L/usr/lib/onemind/k3s-starter-images" "$L/usr/lib/onemind/k3s-service-route"
 mkdir -p "$L/usr/lib/onemind/sdk" "$L/usr/lib/onemind/apps"
 cp -R sdk/schema "$L/usr/lib/onemind/sdk/"
 mkdir -p "$L/usr/lib/onemind/sdk/policy"

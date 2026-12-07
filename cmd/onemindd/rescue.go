@@ -32,8 +32,9 @@ func runRescue(args []string) int {
 	listen := fs.String("listen", env("ONEMIND_RESCUE_ADDR", ":7443"), "listen address (LAN clients only)")
 	tokens := fs.String("tokens", env("ONEMIND_TOKENS_FILE", rescue.DefaultTokensFile), "gateway tokens file (owner sha256)")
 	tlsDir := fs.String("tls-dir", env("ONEMIND_NET_TLS_DIR", "/var/lib/onemind/tls"), "box CA directory with https.crt and https.key")
-	sw := fs.String("terminal-switch", env("ONEMIND_RESCUE_TERMINAL_SWITCH", defaultTerminalSwitch), "file whose presence turns the owner terminal on")
-	auditPath := fs.String("audit", env("ONEMIND_RESCUE_AUDIT", defaultRescueAudit), "the console's own audit chain")
+	defSwitch, defAudit := rescueTerminalDefaults(applianceData)
+	sw := fs.String("terminal-switch", env("ONEMIND_RESCUE_TERMINAL_SWITCH", defSwitch), "file whose presence turns the owner terminal on")
+	auditPath := fs.String("audit", env("ONEMIND_RESCUE_AUDIT", defAudit), "the console's own audit chain")
 	gateway := fs.String("gateway", env("ONEMIND_RESCUE_GATEWAY", defaultRescueGateway), "gateway on this box (loopback only) that checks the owner's passkey")
 	helpDir := fs.String("help-dir", env("ONEMIND_HELP_DIR", rescue.DefaultHelpDir), "offline help pack served read-only under /help/")
 	if err := fs.Parse(args); err != nil {
@@ -113,14 +114,29 @@ const (
 	defaultTerminalSwitch = "/etc/onemind/rescue-terminal.on"
 	defaultRescueAudit    = "/var/lib/onemind/rescue-audit.jsonl"
 	defaultRescueGateway  = "http://127.0.0.1:8080" // the gateway's loopback-only HTTP port
+	// applianceData is the OneMind image's data layout. Its root is read-only, so /etc and /var/lib cannot hold
+	// the switch or the audit chain there (test/qemu CRITERIA-FIRSTBOOT.md section 47).
+	applianceData = "/data/onemind"
 )
+
+// rescueTerminalDefaults is where the terminal switch and the console's audit chain live: on a box with the
+// appliance data layout, in <data>/rescue/ (tmpfiles makes it, 0700 root; onemind-rescue.service may write it), so
+// `sudo onemindd rescue terminal enable` works on a read-only root; elsewhere (a compose or developer install) the
+// old /etc and /var/lib paths. The service and the CLI use the same rule, so they always agree.
+func rescueTerminalDefaults(data string) (string, string) {
+	if st, err := os.Stat(data); err == nil && st.IsDir() {
+		return filepath.Join(data, "rescue", "terminal.on"), filepath.Join(data, "rescue", "audit.jsonl")
+	}
+	return defaultTerminalSwitch, defaultRescueAudit
+}
 
 // runRescueTerminal is `onemindd rescue terminal enable|disable|status`: the owner's switch for the web
 // terminal, run as root on the box. Off by default; each change is written to the audit chain.
 func runRescueTerminal(args []string) int {
 	fs := flag.NewFlagSet("onemindd rescue terminal", flag.ContinueOnError)
-	sw := fs.String("terminal-switch", env("ONEMIND_RESCUE_TERMINAL_SWITCH", defaultTerminalSwitch), "switch file")
-	auditPath := fs.String("audit", env("ONEMIND_RESCUE_AUDIT", defaultRescueAudit), "the console's audit chain")
+	defSwitch, defAudit := rescueTerminalDefaults(applianceData)
+	sw := fs.String("terminal-switch", env("ONEMIND_RESCUE_TERMINAL_SWITCH", defSwitch), "switch file")
+	auditPath := fs.String("audit", env("ONEMIND_RESCUE_AUDIT", defAudit), "the console's audit chain")
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: onemindd rescue terminal enable|disable|status [-terminal-switch FILE] [-audit FILE]")
 		return 2

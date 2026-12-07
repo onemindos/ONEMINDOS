@@ -42,7 +42,10 @@ it('reaches real backup status, targets and runs without inventing verified rest
   const summary = screen.getByRole('article', { name: 'Backup health' });
   expect(within(summary).getByText('backed_up')).toBeInTheDocument();
   expect(within(summary).getByText('Not verified')).toBeInTheDocument();
-  expect(await screen.findByText('run-1')).toBeInTheDocument();
+  // The run is listed in plain words with a Details button; the internal run id is not shown (screens-gap rule).
+  expect(await screen.findByRole('button', { name: /Details of the run/ })).toBeInTheDocument();
+  expect(screen.getByText('Worked', { selector: '*' })).toBeInTheDocument();
+  expect(screen.queryByText('run-1')).not.toBeInTheDocument();
   // Honest restore scope (final review 2): per app and per file today; no one-step whole-box restore promised.
   const scope = screen.getByRole('region', { name: 'What a restore covers today' });
   expect(scope).toHaveTextContent('restores one app at a time');

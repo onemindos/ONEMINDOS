@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Button, Card } from '@onemind/ui';
+import { Button, Card, EmptyState } from '@onemind/ui';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import { listRecords, useBuiltinClient, type BuiltinApp, type BuiltinRecord } from '../registry';
 import { usePoll } from '../../lib/hooks';
@@ -91,7 +91,7 @@ function range(anchor: Date, mode: Mode): Date[] {
     (_, i) => new Date(anchor.getFullYear(), anchor.getMonth(), i + 1));
 }
 
-function CalendarList({ app }: { app: BuiltinApp }) {
+function CalendarList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
   const [mode, setMode] = useState<Mode>('week');
   const [anchor, setAnchor] = useState(() => new Date());
   const [q, setQuery] = useState('');
@@ -116,11 +116,11 @@ function CalendarList({ app }: { app: BuiltinApp }) {
         <Button type="submit">Search</Button>
       </form>
     </Card>
-    <CalendarDays key={q} app={app} days={range(anchor, mode)} month={mode === 'month'} q={q} />
+    <CalendarDays key={q} app={app} days={range(anchor, mode)} month={mode === 'month'} q={q} onNew={onNew} />
   </>;
 }
 
-function CalendarDays({ app, days, month, q }: { app: BuiltinApp; days: Date[]; month: boolean; q: string }) {
+function CalendarDays({ app, days, month, q, onNew }: { app: BuiltinApp; days: Date[]; month: boolean; q: string; onNew?: () => void }) {
   const client = useBuiltinClient();
   const pages = usePoll(async () => {
     const results: BuiltinRecord[] = [];
@@ -143,6 +143,11 @@ function CalendarDays({ app, days, month, q }: { app: BuiltinApp; days: Date[]; 
     ? { month: 'long', year: 'numeric' } : { dateStyle: 'long' }).format(days[0]);
   return <Card title={title} as="section">
     <Load res={pages} what="Calendar events">{(records) => {
+      if (!records.length) return q ? <p role="status">No events match “{q}”.</p>
+        : <EmptyState icon="clock" title="No events yet"
+          action={onNew && <Button variant="primary" onClick={onNew}>Add your first event</Button>}>
+          Events keep a start and end time, notes and an optional reminder that arrives in your inbox.
+        </EmptyState>;
       const entries = records.map((record) => ({ record, detail: event(record) }));
       const scheduled = entries.flatMap(({ record, detail }) => detail
         ? [{ record, begin: new Date(detail.starts_at), end: new Date(detail.ends_at) }] : [])

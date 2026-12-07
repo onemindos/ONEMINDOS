@@ -435,3 +435,39 @@ def test_real_cluster_known_vulnerable_then_clean():
     s.sync_database()
     assert s.scan([vulnerable])[0] == "fail"
     assert s.scan([clean])[0] == "pass"
+
+
+@pytest.mark.parametrize("reason", sorted(im.PULL_FAILED))
+def test_a_scanner_image_that_cannot_be_pulled_ends_the_wait_at_once(reason):
+    # Train alpha-4 F47: offline, the resolve Job's pod waited in ErrImagePull until the Job's 5-minute deadline.
+    class NoPull(FakeKubectl):
+        def __call__(self, argv, input=None, **kw):
+            if argv[1:3] == ["get", "pods"]:
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 0, f"{reason}", "")
+            if argv[1] == "get":
+                self.calls.append(list(argv))
+                return subprocess.CompletedProcess(argv, 0, "/", "")
+            return super().__call__(argv, input, **kw)
+
+    fake = NoPull()
+    ticks = iter(range(0, 10_000, 1))
+    s = im.KubeJobImageScanner(runner=fake, poll_s=0, _clock=lambda: next(ticks), _sleep=lambda _s: None)
+    ok, why = s._await_job("resolve-x", 300)
+    assert ok is False and reason in why and "pulled" in why
+    assert sum(1 for c in fake.calls if c[1:3] == ["get", "pods"]) == 1
+
+
+def test_a_pod_still_pulling_or_not_made_yet_keeps_waiting():
+    class Slow(FakeKubectl):
+        def __call__(self, argv, input=None, **kw):
+            if argv[1:3] == ["get", "pods"]:
+                return subprocess.CompletedProcess(argv, 0, "ContainerCreating", "")
+            if argv[1] == "get":
+                return subprocess.CompletedProcess(argv, 0, "/", "")
+            return super().__call__(argv, input, **kw)
+
+    ticks = iter(range(0, 10_000, 100))
+    s = im.KubeJobImageScanner(runner=Slow(), poll_s=0, _clock=lambda: next(ticks), _sleep=lambda _s: None)
+    ok, why = s._await_job("scan-x", 300)
+    assert ok is False and "within 300s" in why

@@ -141,16 +141,26 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return ident.require_step_up(ctx_of(request), p, what, op=op, target=target, body=body)
 
     # ---- rules ---------------------------------------------------------------------------------
-    @app.get("/v1/automation/rules", operation_id="automation.rules.list", tags=tags, responses=error_responses(401))
-    def list_rules(_: Principal = Depends(principal)):
+    # Endpoint audit 2026-12-06: an agent that reads the owner's rules can shape its requests to fit one (as with
+    # standing approvals, gap 3), and a guest has no business seeing the household's schedule. Rules and schedules
+    # are for the owner and adults; an agent reads only the runs of rules it made. Refusals are audited.
+    def household_reader(p: Principal, what: str) -> None:
+        if not (p.kind == "person" and p.role in ("owner", "adult")):
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
+            raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not {what}")
+
+    @app.get("/v1/automation/rules", operation_id="automation.rules.list", tags=tags, responses=error_responses(401, 403))
+    def list_rules(p: Principal = Depends(principal)):
+        household_reader(p, "read automation rules")
         return svc.list()
 
     @app.post("/v1/automation/rules", operation_id="automation.rules.create", tags=tags, status_code=201, responses=error_responses(401, 403, 404, 422))
     def create_rule(body: RuleBody, p: Principal = Depends(principal)):
         return JSONResponse(status_code=201, content=svc.create(p, body))
 
-    @app.get("/v1/automation/rules/{rule_id}", operation_id="automation.rules.get", tags=tags, responses=error_responses(401, 404))
-    def get_rule(rule_id: str, _: Principal = Depends(principal)):
+    @app.get("/v1/automation/rules/{rule_id}", operation_id="automation.rules.get", tags=tags, responses=error_responses(401, 403, 404))
+    def get_rule(rule_id: str, p: Principal = Depends(principal)):
+        household_reader(p, "read automation rules")
         return svc.get(rule_id)
 
     @app.patch("/v1/automation/rules/{rule_id}", operation_id="automation.rules.update", tags=tags, responses=error_responses(401, 403, 404, 409, 422))
@@ -174,13 +184,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def dry_run(rule_id: str, body: DryRunBody | None = None, p: Principal = Depends(principal)):
         return svc.dry_run(p, rule_id, body or DryRunBody())
 
-    @app.get("/v1/automation/runs", operation_id="automation.runs.list", tags=tags, responses=error_responses(401, 422))
+    @app.get("/v1/automation/runs", operation_id="automation.runs.list", tags=tags, responses=error_responses(401, 403, 422))
     def list_runs(rule_id: str | None = None, limit: int = Query(100, ge=1, le=500),
-                  _: Principal = Depends(principal)):
+                  p: Principal = Depends(principal)):
+        """The owner and adults see every run; an agent only the runs of rules it made itself."""
+        if p.kind in ("agent", "plugin"):
+            mine = {r.id for r in svc.repo.list_rules() if (r.created_by or {}).get("id") == p.id}
+            if rule_id is not None and rule_id not in mine:
+                return []
+            return [run for run in svc.runs(rule_id, limit) if run["rule_id"] in mine] if mine else []
+        household_reader(p, "read automation runs")
         return svc.runs(rule_id, limit)
 
-    @app.get("/v1/automation/schedules", operation_id="automation.schedules.list", tags=tags, responses=error_responses(401))
-    def list_schedules(_: Principal = Depends(principal)):
+    @app.get("/v1/automation/schedules", operation_id="automation.schedules.list", tags=tags, responses=error_responses(401, 403))
+    def list_schedules(p: Principal = Depends(principal)):
+        household_reader(p, "read automation schedules")
         return svc.schedules()
 
     # ---- kill switch ---------------------------------------------------------------------------

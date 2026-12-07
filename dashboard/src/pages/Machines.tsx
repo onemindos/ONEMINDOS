@@ -7,8 +7,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { type components, type paths } from '@onemind/sdk';
-import { useGateway } from '../lib/gateway';
+import { useGateway, viaSdk } from '../lib/gateway';
 import { MachineCreateForm } from './MachineCreateForm';
+import { MachineDetails } from './MachineDetails';
 import { Button, Card, Dialog, EmptyState, PageHeader, StatusPill, useToast, type Tone } from '@onemind/ui';
 import type { Action, MachineActionType, MachineParams, MachineRecord, MachineSnapshot } from '../api/types';
 import { isActive } from '../data/adapters';
@@ -36,7 +37,8 @@ const NAME = /^[a-z][a-z0-9-]{0,38}[a-z0-9]$/;
 const RESERVED = new Set(['capabilities', 'enable', 'disable']);
 
 export function Machines() {
-  const { api } = useSignedIn();
+  const { api, token } = useSignedIn();
+  const sdk = useGateway(token);
   const hub = useHub();
   const toast = useToast();
   const caps = usePoll(async () => (api.machineCapabilities ? api.machineCapabilities() : Promise.reject(new Error('unsupported'))), 30_000);
@@ -47,9 +49,11 @@ export function Machines() {
   const [snapping, setSnapping] = useState<MachineRecord>();
   const [cloning, setCloning] = useState<MachineRecord>();
   const [viewing, setViewing] = useState<MachineRecord>();
+  const [details, setDetails] = useState<string>();
   const [newName, setNewName] = useState('');
   const sending = useRef(false);
   const [busy, setBusy] = useState(false);
+  const { role } = useShell();
   const blocked = hub.canRequest === 'no';
   const supported = !!api.machines;
 
@@ -74,9 +78,24 @@ export function Machines() {
     }
   };
 
-  const turnOn = async () => {
-    if (await send('machines.enable', {})) void caps.reload();
+  // The owner's switch is its own route: it refuses with the reasons (no KVM, too little memory) before anything waits.
+  const flip = async (which: 'enable' | 'disable') => {
+    if (sending.current || blocked) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      await viaSdk(() => sdk.call({ method: 'POST', path: which === 'enable' ? '/v1/machines/enable' : '/v1/machines/disable' }));
+      toast.show({ tone: 'info', title: 'Request sent', body: `It waits in Approvals. Machines are not turned ${which === 'enable' ? 'on' : 'off'} until an owner approves it.` });
+      hub.reloadAll();
+      void caps.reload();
+    } catch (e) {
+      toast.show({ tone: 'bad', title: `Could not request turning machines ${which === 'enable' ? 'on' : 'off'}`, body: errorText(e).message });
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
   };
+  const turnOn = () => flip('enable');
 
   const submitRemove = async () => {
     const m = removing;
@@ -126,6 +145,9 @@ export function Machines() {
             : `This box cannot run virtual machines yet. ${reasons.join(' ') || 'No node has reported yet.'}`}
         </p>
       )}
+      {supported && on && (list.data ?? []).length === 0 && waitingCreates.length === 0 && role === 'owner' && (
+        <p><Button size="sm" variant="ghost" disabled={blocked || busy || hub.actionList.some((a) => a.type === 'machines.disable' && isActive(a))} onClick={() => void flip('disable')}>Turn machines off</Button> <span className="om-hint">Only possible while no machine exists. An owner approves it in Approvals.</span></p>
+      )}
       {supported && (
         <Load res={list} what="Loading machines">
           {(machines) => machines.length === 0 && waitingCreates.length === 0 ? (
@@ -143,7 +165,7 @@ export function Machines() {
                 </li>
               ))}
               {machines.map((m) => <MachineCard key={m.name} m={m} pending={openFor(m.name)} disabled={blocked || busy} onSend={send} onRemove={() => { setTyped(''); setRemoving(m); }}
-                onSnapshot={() => { setNewName(''); setSnapping(m); }} onClone={() => { setNewName(''); setCloning(m); }} onSnapshots={() => setViewing(m)} onTransferred={() => void list.reload()} />)}
+                onSnapshot={() => { setNewName(''); setSnapping(m); }} onClone={() => { setNewName(''); setCloning(m); }} onSnapshots={() => setViewing(m)} onDetails={() => setDetails(m.name)} onTransferred={() => void list.reload()} />)}
             </ul>
           )}
         </Load>
@@ -168,6 +190,7 @@ export function Machines() {
         {cloneProblem && <p className="om-note om-tone-bad" role="alert">{cloneProblem}</p>}
       </Dialog>
       <SnapshotsDialog machine={viewing} onClose={() => setViewing(undefined)} />
+      <MachineDetails name={details} onClose={() => setDetails(undefined)} />
     </>
   );
 }
@@ -207,7 +230,7 @@ function SnapshotsDialog({ machine, onClose }: { machine?: MachineRecord; onClos
   );
 }
 
-function MachineCard({ m, pending, disabled, onSend, onRemove, onSnapshot, onClone, onSnapshots, onTransferred }: { m: MachineRecord; pending: Action[]; disabled: boolean; onSend: (t: MachineActionType, p: MachineParams) => Promise<boolean>; onRemove: () => void; onSnapshot: () => void; onClone: () => void; onSnapshots: () => void; onTransferred: () => void }) {
+function MachineCard({ m, pending, disabled, onSend, onRemove, onSnapshot, onClone, onSnapshots, onDetails, onTransferred }: { m: MachineRecord; pending: Action[]; disabled: boolean; onSend: (t: MachineActionType, p: MachineParams) => Promise<boolean>; onRemove: () => void; onSnapshot: () => void; onClone: () => void; onSnapshots: () => void; onDetails: () => void; onTransferred: () => void }) {
   const s = STATE[m.state] ?? { tone: 'warn' as Tone, label: m.state };
   const waiting = pending.length > 0;
   const { role } = useShell();
@@ -233,6 +256,7 @@ function MachineCard({ m, pending, disabled, onSend, onRemove, onSnapshot, onClo
           {m.state === 'running' && <Button size="sm" variant="danger" disabled={off} aria-label={`Request force off of ${m.name}`} onClick={() => void onSend('machine.force_stop', { name: m.name })}>Request force off</Button>}
           {(m.state === 'running' || m.state === 'stopped') && <Button size="sm" disabled={off} aria-label={`Request snapshot of ${m.name}`} onClick={onSnapshot}>Request snapshot</Button>}
           {m.state === 'stopped' && <Button size="sm" disabled={off} aria-label={`Request copy of ${m.name}`} onClick={onClone}>Request copy</Button>}
+          <Button size="sm" variant="ghost" aria-label={`Details of ${m.name}`} onClick={onDetails}>Details</Button>
           <Button size="sm" variant="ghost" aria-label={`Snapshots of ${m.name}`} onClick={onSnapshots}>Snapshots</Button>
           <Button size="sm" variant="danger" disabled={off} aria-label={`Request removal of ${m.name}`} onClick={onRemove}>Request removal</Button>
         </div>

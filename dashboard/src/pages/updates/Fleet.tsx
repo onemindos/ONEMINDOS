@@ -5,7 +5,7 @@
 // machines (owner only); machines already updated stay updated.
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMindError } from '@onemind/sdk';
+import { OneMindError, type OneMind } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
@@ -13,7 +13,7 @@ import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { href } from '../../shell/routes';
 import { Load } from '../parts';
-import { getJson, record, records, str } from '../records';
+import { asApiError, record, records, str } from '../records';
 import { useGateway } from '../../lib/gateway';
 
 const VERSION = /^[0-9]{1,10}(\.[0-9]{1,20}){0,5}(-dev)?$/;
@@ -32,13 +32,14 @@ export function Fleet() {
 
 function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
   const sdk = useGateway(token);
-  const fleet = usePoll(async () => { const f = record(await getJson(sdk, '/v1/os/fleet')); return { machines: records(f.machines), versions: records(f.versions) }; }, 30_000);
-  const rollouts = usePoll(async () => records(await getJson(sdk, '/v1/os/rollouts')), 30_000);
+  const fleet = usePoll(async () => { const f = record(await sdk.call<unknown>({ method: 'GET', path: '/v1/os/fleet' }).catch((e) => { throw asApiError(e); })); return { machines: records(f.machines), versions: records(f.versions) }; }, 30_000);
+  const rollouts = usePoll(async () => records(await sdk.call<unknown>({ method: 'GET', path: '/v1/os/rollouts' }).catch((e) => { throw asApiError(e); })), 30_000);
   const [version, setVersion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [filed, setFiled] = useState<{ id: string; what: string }>();
   const [cancelling, setCancelling] = useState<string>();
+  const [shown, setShown] = useState<string>();
   const key = useRef<{ sig: string; key: string } | undefined>(undefined);
   // One idempotency key per exact request, kept until it succeeds, so a lost reply is never two requests.
   const file = async (type: 'os.rollout.start' | 'os.rollout.resume', params: Record<string, unknown>, what: string) => {
@@ -61,6 +62,7 @@ function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
     catch (e) { setError(e instanceof OneMindError && e.status === 403 ? 'Only an owner can cancel a rollout.' : e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
+  const names = new Map((fleet.data?.machines ?? []).map((m) => [str(m.node_id, ''), str(m.hostname, 'A machine')]));
   const active = rollouts.data?.some((r) => ACTIVE.includes(str(r.state, '')));
   return <section aria-label="Fleet" className="dash-stack">
     <Load res={fleet} what="Loading the fleet">{(f) => <Card title="Every machine and its version">
@@ -85,6 +87,8 @@ function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
             <div><dt>Machines</dt><dd>{[['waiting', 'waiting'], ['offered', 'offered'], ['succeeded', 'done'], ['failed', 'failed']].map(([k, w]) => `${typeof c[k!] === 'number' ? c[k!] : 0} ${w}`).join(', ')}</dd></div>
             {typeof r.reason === 'string' && r.reason && <div><dt>Why</dt><dd>{r.reason}</dd></div>}
           </dl>
+          <Button size="sm" variant="ghost" aria-expanded={shown === id} onClick={() => setShown(shown === id ? undefined : id)}>{shown === id ? 'Hide machines' : 'Show each machine'}</Button>
+          {shown === id && <RolloutDetail sdk={sdk} id={id} names={names} />}
           {owner && state === 'paused' && <Button size="sm" variant="secondary" disabled={busy} onClick={() => void file('os.rollout.resume', { rollout_id: id }, `Resume ${str(r.version)}`)}>Ask to resume</Button>}
           {owner && ACTIVE.includes(state) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setError(''); setCancelling(id); }}>Cancel rollout</Button>}
         </li>;
@@ -103,4 +107,18 @@ function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
       {error && <p role="alert">{error}</p>}
     </Dialog>
   </section>;
+}
+
+const NODE_WORDS: Record<string, string> = { waiting: 'Waiting for its wave', offered: 'Offered the update', succeeded: 'Updated', failed: 'Failed' };
+
+/** One rollout, machine by machine (GET /v1/os/rollouts/{id}): where each stands and why it stopped. */
+function RolloutDetail({ sdk, id, names }: { sdk: OneMind; id: string; names: Map<string, string> }) {
+  const one = usePoll(async () => record(await sdk.call<unknown>({ method: 'GET', path: `/v1/os/rollouts/${encodeURIComponent(id)}` }).catch((e) => { throw asApiError(e); })), 15_000);
+  return <Load res={one} what="Loading this rollout">{(r) => {
+    const nodes = Object.entries(record(r.nodes ?? {}));
+    return nodes.length === 0 ? <p className="om-note">No machine is part of this rollout.</p> : <ul aria-label="Machines in this rollout">{nodes.map(([node, v]) => {
+      const n = record(v);
+      return <li key={node}><strong>{names.get(node) ?? 'A machine'}</strong> · {NODE_WORDS[str(n.state, '')] ?? str(n.state, 'Unknown')}{typeof n.reason === 'string' && n.reason ? ` · ${n.reason}` : ''}</li>;
+    })}</ul>;
+  }}</Load>;
 }

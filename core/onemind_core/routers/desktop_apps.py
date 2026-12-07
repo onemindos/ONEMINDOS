@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Desktop apps from Flathub (issue #1097): `GET /v1/desktop-apps`, `GET /v1/desktop-apps/search` and
 `POST /v1/desktop-apps/{app_id}/launch`. Installing, updating and removing are the `desktop.app.install|update|remove`
-actions, filed through `POST /v1/actions` and approved by an owner (desktopapps.py)."""
+actions, and trusting Flathub is `desktop.source.trust|untrust`, all filed through `POST /v1/actions` and approved by
+an owner (desktopapps.py)."""
 
 from __future__ import annotations
 
 import re
 import uuid
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, Query
 from fastapi.responses import JSONResponse
@@ -56,13 +57,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
               responses={200: {"model": Action, "description": "Idempotent replay"}, **error_responses(401, 403, 404, 409, 422, 429)},
               openapi_extra={"security": [{"bearer": ["system:admin"]}]})
     def desktop_apps_launch(app_id: str, p: Principal = Depends(gw.principal),
+                            where: Literal["screen", "stream"] = Query(default="screen", description="The box's own screen (default) or the streaming session"),
                             idem: Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)] = None):
-        """Request that an installed app start in the streaming session. It starts after an owner approves
-        the returned action. Retry with the same Idempotency-Key to retrieve that action."""
+        """Request that an installed app open on the box's own screen (default) or in the streaming session. It opens
+        after an owner approves the returned action. Retry with the same Idempotency-Key to retrieve that action."""
         owner(p, "launch a desktop app")
         if not re.fullmatch(APP_ID_RE, app_id) or len(app_id) > 255:
             raise ApiError(404, "not_found", "that is not a Flatpak application id")
-        params = {"app_id": app_id}
+        params = {"app_id": app_id, "where": where}
         if idem is None or gw.repo.get_by_idempotency_key(idem) is None:
             svc.check_request("launch")(params, p)
         body, created = gw.actions.request_feature(

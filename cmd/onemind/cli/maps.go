@@ -116,6 +116,40 @@ func mapCommands(a *App) []*cobra.Command {
 	root.AddCommand(packs, fetch, mapRegionsCmd(a), mapImportCmd(a), mapCatalogueCmd(a), mapRegionCommands(a), takPackageCommand(a),
 		takRasterCommand(a))
 	root.AddCommand(mapTierCommands(a)...)
+	var placesLimit int
+	places := &cobra.Command{
+		Use:   "places QUERY",
+		Short: "Find a town or city on this box, offline (GET /v1/map/places; city centres, no street addresses)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			q := url.Values{"q": {args[0]}, "max": {strconv.Itoa(placesLimit)}}
+			return a.read("/v1/map/places?"+q.Encode(), func(w io.Writer, v any) error {
+				m := obj(v)
+				if str(m["state"]) == "not_installed" {
+					fmt.Fprintln(w, "This box has no place index installed.")
+					return nil
+				}
+				rows := [][]string{}
+				for _, p := range list(m["places"]) {
+					pm := obj(p)
+					lat, _ := pm["lat"].(float64)
+					lon, _ := pm["lon"].(float64)
+					rows = append(rows, []string{sanitize(str(pm["label"])), fmt.Sprintf("%.5f, %.5f", lat, lon)})
+				}
+				if len(rows) == 0 {
+					fmt.Fprintln(w, "No town or city by that name on this box.")
+					return nil
+				}
+				if err := table(w, "PLACE\tLAT, LON", rows); err != nil {
+					return err
+				}
+				fmt.Fprintln(w, sanitize(str(m["attribution"])))
+				return nil
+			})
+		},
+	}
+	places.Flags().IntVar(&placesLimit, "limit", 5, "how many matches (1 to 20)")
+	root.AddCommand(places)
 
 	sites := &cobra.Command{Use: "sites", Short: "Map sites: buildings and properties with floors and areas"}
 	sites.AddCommand(&cobra.Command{
@@ -134,6 +168,8 @@ func mapCommands(a *App) []*cobra.Command {
 		},
 	})
 	root.AddCommand(sites)
+	root.AddCommand(mapPositionCmd(a))
+	root.AddCommand(mapTwinCommands(a))
 	return []*cobra.Command{root}
 }
 

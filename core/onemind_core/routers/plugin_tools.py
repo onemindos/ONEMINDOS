@@ -40,7 +40,7 @@ def register(app: FastAPI, gw: Gateway):
         action = gw.repo.get(action_id)
         if (principal.is_owner and action and action.type == "plugin.invoke" and action.risk == "destructive"
                 and app.state.identity.account_setup_exists()
-                and not (body.get("webauthn") or body.get("password_totp"))):
+                and not (body.get("webauthn") or body.get("password_totp") or body.get("password"))):
             raise ApiError(401, "unauthenticated", "destructive plugin tools require an action-bound sign-in check",
                            reason="step_up_required")
         # Identity's following guard cryptographically verifies every supplied assertion,

@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: alpha/screens-notify
+---
+Screens for operations that had none (#1232). Settings > Notifications gets a Send a test notification button that says which places got it, a Who may notify you list where the owner mutes or unmutes an app or plugin, an Edit button on each channel (name and how much of a message it may carry) and a Details view of one notification. Settings > Sign-in keys lists the phone approval keys with what each proved and lets the owner take one away after a confirmation. OS updates shows each machine of a rollout with its state and why it stopped. Devices lists the integrations with their device counts and each one's devices. Offline maps can download a pack as a TAK map. Tips can be marked done, hidden or shown again. Recovery contacts shows the legacy invitations waiting for you and lets a household download a legacy claim's certificate. The radios list and the fleet read now call the gateway with their method, so the surface-parity check sees the screens that already existed.

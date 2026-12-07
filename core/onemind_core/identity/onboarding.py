@@ -64,6 +64,8 @@ class AccountSetup:
         self.svc = service
         self.repo = service.repo
         self.disk_key_fd = _disk_key_descriptor(service.cfg.recovery_key_file)
+        # The backups service (routers/identity.py sets it): the owner recovery key goes on the setup kit too.
+        self.backups = None
 
     def status(self) -> dict:
         pending = self.repo.count(UserRow, UserRow.setup_pending.is_(True)) > 0
@@ -202,7 +204,13 @@ class AccountSetup:
         if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.setup_pending.is_(True)],
                                 {"recovery_hash": self._kit_hash(code, disk_key)}):
             raise ApiError(409, "conflict", "setup already finished", reason="setup_not_pending")
-        return {"recovery_code": code, "disk_recovery_key": disk_key}
+        # Founder follow-up 2026-11-28 ("setup saving the recovery key into your kit"): the same page carries the
+        # owner recovery key, so the one kit setup refuses to finish without also opens the box's console menu
+        # (25c) and every backup. The box keeps only its salted hash, as for any kit (backups/kit.py).
+        owner = self.backups.setup_owner_key(sha256_hex(code), bool(disk_key)) if self.backups is not None else None
+        return {"recovery_code": code, "disk_recovery_key": disk_key,
+                "owner_key": owner["owner_key"] if owner else None,
+                "owner_key_check": owner["check"] if owner else None}
 
     def finish(self, ctx: AuthContext | None, saved: bool, method: str, recovery_code: str,
                saved_disk_key: str | None = None) -> None:
@@ -227,7 +235,9 @@ class AccountSetup:
             pass
         except OSError:
             self.svc.emit("auth", "setup.disk_key_cleanup_failed", {"user_id": user.id}, severity="warning")
-        self.svc.emit("auth", "setup.completed", {"user_id": user.id, "kit_saved_by": method}, ctx.principal)
+        owner_key = self.backups is not None and self.backups.confirm_setup_owner_key(sha256_hex(recovery_code))
+        self.svc.emit("auth", "setup.completed", {"user_id": user.id, "kit_saved_by": method,
+                                                  "owner_key_in_kit": bool(owner_key)}, ctx.principal)
 
     def recovery_options(self, request: Request, username: str) -> dict:
         self._require_home(request)

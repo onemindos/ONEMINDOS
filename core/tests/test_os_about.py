@@ -7,6 +7,7 @@ Real gateway, real route. The heartbeat is the shape `onemindd` sends (internal/
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -128,3 +129,21 @@ def test_a_damaged_flag_is_still_a_trial_box_with_no_date(settings, clock, execu
     flag.write_text(text)
     with _trial_box(settings, clock, executor, flag) as c:
         assert c.get("/v1/os/about", headers=OWNER).json()["trial"] == {"since": None}
+
+
+def test_a_flag_folder_the_gateway_cannot_enter_is_not_a_crash(settings, clock, executor, tmp_path, monkeypatch):
+    # Alpha lab box: /data/onemind/firstboot was root 0700, so looking for trial.json raised PermissionError and
+    # GET /v1/os/about answered 500 (91 times), breaking Settings > About, the device card and the trial banner.
+    flag = tmp_path / "firstboot" / "trial.json"
+    real = Path.is_file
+
+    def is_file(self, *args, **kwargs):
+        if self == flag:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    with _trial_box(settings, clock, executor, flag) as c:
+        r = c.get("/v1/os/about", headers=OWNER)
+        assert r.status_code == 200, r.text
+        assert r.json()["trial"] is None

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Build the map (founder decision 2026-12-02): Your place, the address step (offline first, the gateway
 // saves the first site) and the Approvals practice (calls no API).
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Onboarding } from './Onboarding';
@@ -111,4 +111,38 @@ it('after a 409 it shows the place that is actually saved, not what was typed, a
   const note = await screen.findByText(/already saved on this box; it was kept as it is/);
   expect(note).toHaveTextContent('Old Mill Road · 10.50000° N, 20.25000° E');
   expect(note).not.toHaveTextContent('40.71280');
+});
+
+it('finds a typed town on the box, offline, places the map at its centre, and lets the owner pick another match', async () => {
+  const user = userEvent.setup();
+  const places = [
+    { name: 'Springfield', admin1: 'Illinois', country: 'US', lat: 39.80172, lon: -89.64371, label: 'Springfield, Illinois, US' },
+    { name: 'Springfield', admin1: 'Missouri', country: 'US', lat: 37.21533, lon: -93.29824, label: 'Springfield, Missouri, US' },
+  ];
+  const lookup = vi.fn().mockResolvedValue({ state: 'ready', places, attribution: 'Places: GeoNames (geonames.org), CC BY 4.0' });
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
+  await user.type(screen.getByLabelText('Your address'), '12 Orchard Lane, Springfield');
+  await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
+  expect(lookup).toHaveBeenCalledExactlyOnceWith('12 Orchard Lane, Springfield');
+  expect(await screen.findByText(/Your map moved to the centre of Springfield, Illinois, US/)).toHaveTextContent('not streets yet');
+  expect(screen.getByText('Places: GeoNames (geonames.org), CC BY 4.0')).toBeInTheDocument();
+  await user.click(within(screen.getByRole('group', { name: 'Places with this name' })).getByRole('button', { name: 'Springfield, Missouri, US' }));
+  expect(screen.getByText(/the town centre, found on this box/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Save my place/ }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    location: { lat: 37.21533, lon: -93.29824, source: 'place', label: 'Springfield, Missouri, US' },
+  }));
+  expect(network).not.toHaveBeenCalled();
+});
+
+it('says so plainly when the box knows no such town or has no place list', async () => {
+  const user = userEvent.setup();
+  const lookup = vi.fn().mockResolvedValueOnce({ state: 'ready', places: [] }).mockResolvedValueOnce({ state: 'not_installed', places: [] });
+  connected({ initialStep: 'address', onLookupPlace: lookup });
+  await user.type(screen.getByLabelText('Your address'), 'Atlantis');
+  await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
+  expect(await screen.findByText(/No town or city by that name on this box/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
+  expect(await screen.findByText(/no place list installed/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Save my place/ })).toBeNull();
 });

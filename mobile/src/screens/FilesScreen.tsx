@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Files: browse the folders the box shares with you, save or share a file, and add a file from the phone to a
-// folder you may write to. Each part shows only when the hub serves its route. Moving, trashing and sharing
-// links are not here: those stay on the dashboard. Photos have their own backup screen.
-import { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+// folder you may write to, see details, rename, delete, make a share link and make a folder. Each part shows only
+// when the hub serves its route; Manage files holds requests, links, trash, held downloads, access and app passwords.
+// Photos have their own backup screen.
+import { useContext, useState } from 'react';
+import { NavigationContext } from '@react-navigation/native';
+import { Pressable, Text, TextInput, View } from 'react-native';
 import { OP } from '../api/client';
 import type { FileVersions } from '../api/types';
 import { uploadLocalFile, uploadProblem, type FilesDevice } from '../lib/filesTransfer';
 import { formatBytes } from '../lib/manage';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
+import { FileActions } from './files/FileActions';
 import { Badge, Button, Card, H1, H2, Loading, Notice, P, Screen, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
 
@@ -43,6 +46,9 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
   const canDownload = features.has(OP.filesDownload);
   const canUpload = features.has(OP.filesUploads);
   const canHistory = features.has(OP.filesVersions);
+  const nav = useContext(NavigationContext);
+  const canManage = [OP.filesRequests, OP.filesShares, OP.filesTrash, OP.filesHeldDownloads, OP.filesGrants, OP.appPasswords].some((o) => features.has(o));
+  const canOps = features.has(OP.filesOps);
   // The box-wide badge from the backups route (it is not per file: the hub reports no per-file state).
   const backup = useLoad(() => (features.has(OP.backupStatus) ? api.backupStatus().catch(() => undefined) : Promise.resolve(undefined)), [api]);
   const badge = backup.data?.badges?.box ? BACKUP_BADGE[backup.data.badges.box.state] : undefined;
@@ -75,7 +81,7 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
             </Card>
           </Pressable>
         ))}
-        <P muted small>Moving and deleting files is done on the dashboard.</P>
+        {canManage && nav ? <Button testID="files-manage" variant="secondary" label="Requests, share links, trash and more" onPress={() => nav.navigate('FilesManage' as never)} /> : null}
       </Screen>
     );
 
@@ -158,9 +164,11 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
                 {canHistory ? <Button testID={`history-${e.name}`} variant="secondary" label="History" onPress={() => void showHistory(e.name)} /> : null}
               </View>
             ) : null}
+            <FileActions root={at.root} path={join(at.path, e.name)} name={e.name} isDir={false} onChanged={list.reload} />
           </Card>
         ),
       )}
+      {canOps && writable ? <NewFolder root={at.root} path={at.path} onChanged={list.reload} /> : null}
       {history ? (
         <Card testID="file-history">
           <H2>History of {history.name}</H2>
@@ -178,8 +186,27 @@ export function FilesScreen({ device }: { device?: FilesDevice } = {}) {
           <Button testID="history-close" variant="secondary" label="Done" onPress={() => setHistory(undefined)} />
         </Card>
       ) : null}
-      <H2>On the dashboard</H2>
-      <P muted small>Moving, deleting and share links are done on the dashboard.</P>
     </Screen>
+  );
+}
+
+/** A new folder in the folder being shown. */
+function NewFolder({ root, path, onChanged }: { root: string; path: string; onChanged: () => Promise<void> | void }) {
+  const t = useTheme();
+  const { api } = useSignedIn();
+  const [name, setName] = useState('');
+  const [msg, setMsg] = useState<{ text: string; ok: boolean }>();
+  if (!api.filesOp) return null;
+  return (
+    <Card testID="new-folder">
+      <TextInput testID="new-folder-name" accessibilityLabel="New folder name" value={name} onChangeText={setName} placeholder="New folder name" placeholderTextColor={t.subtle} autoCapitalize="none" autoCorrect={false}
+        style={{ borderWidth: 1, borderColor: t.borderStrong, borderRadius: 8, padding: 10, color: t.text }} />
+      <Button testID="new-folder-make" variant="secondary" label="Make a folder" disabled={!name.trim() || name.includes('/')} onPress={() => {
+        void (async () => {
+          try { await api.filesOp!({ op: 'mkdir', root, path: join(path, name.trim()) }); setMsg({ text: `${name.trim()} was made.`, ok: true }); setName(''); await onChanged(); } catch (e) { setMsg({ text: `Could not make the folder: ${e instanceof Error ? e.message : String(e)}`, ok: false }); }
+        })();
+      }} />
+      {msg ? <Notice tone={msg.ok ? 'info' : 'bad'} text={msg.text} /> : null}
+    </Card>
   );
 }

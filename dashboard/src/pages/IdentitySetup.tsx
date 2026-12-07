@@ -82,6 +82,7 @@ export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () =>
       <Button variant="ghost" disabled={busy} onClick={loadKit}>{t('kit.continue')}</Button>
     </> : <>
       <p className="om-hint">{t('factors.optional')}</p>
+      {owner && !me.data?.totp && !me.data?.passkeys && <p className="om-hint">{t('factors.approvals')}</p>}
       <IdentityFactors api={api} offerEmail offerPasskey email={me.data?.email} emailVerified={me.data?.email_verified} totp={me.data?.totp} reload={me.reload} />
       {owner ? <>
         <p className="om-note om-tone-warn">{t('kit.required')}</p>

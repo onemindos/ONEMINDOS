@@ -116,7 +116,10 @@ func TestPhotosAndOnboarding(t *testing.T) {
 		"GET /v1/photos/sources/src_1/receipts": ok(map[string]any{"items": []any{map[string]any{"client_key": "k1", "received_at": "2026-11-01T00:00:00Z", "level": "on_box"}}, "next_cursor": nil}),
 		"GET /v1/onboarding/state":              ok(map[string]any{"complete": false, "settings_saved": true, "backups_enabled": false, "destinations": 0.0, "kit": map[string]any{"state": "not_issued"}}),
 		"GET /v1/onboarding/settings":           ok(map[string]any{"saved": true, "box_name": "home", "time_zone": "America/New_York", "backup_choice": "usb", "backup_destination_id": nil}),
-		"PUT /v1/onboarding/settings":           func(b map[string]any) (int, any) { return 200, b },
+		"PUT /v1/onboarding/settings": func(b map[string]any) (int, any) {
+			return 200, map[string]any{"saved": true, "box_name": b["box_name"], "time_zone": b["time_zone"], "backup_choice": b["backup_choice"],
+				"time_zone_request": map[string]any{"state": "awaiting_approval", "action_id": "act_tz", "message": nil}}
+		},
 	})
 	out := run(t, "", false, "photos", "library", "--limit", "5").out
 	outHas(t, out, "IMG_1.jpg", "3.0 MB", "in a verified backup", "--cursor c2")
@@ -133,9 +136,12 @@ func TestPhotosAndOnboarding(t *testing.T) {
 	if r := run(t, "", false, "onboarding", "settings", "save", "--name", "home"); r.code != ExitUsage {
 		t.Fatalf("needs all %+v", r)
 	}
-	if r := run(t, "", false, "onboarding", "settings", "save", "--name", "home", "--time-zone", "UTC", "--backup", "later"); r.code != 0 {
+	r := run(t, "", false, "onboarding", "settings", "save", "--name", "home", "--time-zone", "UTC", "--backup", "later")
+	if r.code != 0 {
 		t.Fatalf("save %+v", r)
 	}
+	// Saving never sets the box clock by itself: the CLI says the change waits for the owner's approval.
+	outHas(t, r.out, "waits in Approvals", "act_tz")
 	if b := g.sent("PUT", "/v1/onboarding/settings")[0].body; b["box_name"] != "home" || b["backup_choice"] != "later" || b["backup_destination_id"] != nil {
 		t.Fatalf("save body %+v", b)
 	}

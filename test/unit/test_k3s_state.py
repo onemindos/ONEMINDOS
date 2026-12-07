@@ -1091,7 +1091,7 @@ class DataMountedWithoutDelayedAllocation(unittest.TestCase):
         self.assertEqual(data[0][2], "auto")
         opts = data[0][3].split(",")
         # btrfs refuses nodelalloc and ext4 refuses flushoncommit: either would leave /data unmounted on the other
-        for o in ("nodelalloc", "delalloc", "flushoncommit", "noflushoncommit"):
+        for o in ("nodelalloc", "delalloc", "flushoncommit", "noflushoncommit", "notreelog", "treelog"):
             self.assertNotIn(o, opts)
         self.assertFalse([o for o in opts if o.startswith("data=")])
 
@@ -1124,13 +1124,21 @@ class DataMountedWithoutDelayedAllocation(unittest.TestCase):
         rc, out, args = self.run_script("ext4", "rw,noatime")
         self.assertEqual((rc, args), (0, "-o remount,nodelalloc /data"), out)
 
-    def test_btrfs_is_remounted_with_flushoncommit(self):
+    def test_btrfs_is_remounted_with_flushoncommit_and_no_tree_log(self):
         rc, out, args = self.run_script("btrfs", "rw,noatime,ssd,space_cache=v2,subvolid=256,subvol=/@")
+        self.assertEqual((rc, args), (0, "-o remount,flushoncommit,notreelog /data"), out)
+
+    def test_btrfs_gets_only_the_missing_option(self):
+        """A box already remounted with flushoncommit (every box before CI run 47688869796's log-replay failure)
+        gets notreelog, so an fsync never leaves a tree log that a power cut could make unreplayable."""
+        rc, out, args = self.run_script("btrfs", "rw,noatime,flushoncommit,space_cache=v2,subvol=/@")
+        self.assertEqual((rc, args), (0, "-o remount,notreelog /data"), out)
+        rc, out, args = self.run_script("btrfs", "rw,noatime,notreelog,space_cache=v2,subvol=/@")
         self.assertEqual((rc, args), (0, "-o remount,flushoncommit /data"), out)
 
     def test_nothing_to_do_when_the_option_is_there_or_data_is_not_mounted(self):
         self.assertIsNone(self.run_script("ext4", "rw,noatime,nodelalloc")[2])
-        self.assertIsNone(self.run_script("btrfs", "rw,flushoncommit,subvol=/@")[2])
+        self.assertIsNone(self.run_script("btrfs", "rw,notreelog,flushoncommit,subvol=/@")[2])
         self.assertIsNone(self.run_script("", "")[2])
         self.assertIsNone(self.run_script("xfs", "rw")[2])
 

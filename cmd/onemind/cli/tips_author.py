@@ -210,9 +210,43 @@ def preview(entries, collections):
           '}</script></html>')
 
 
+def build_pack(entries, collections, checklist, version):
+    """The gateway's pack document (core/onemind_core/tips/pack.py, format onemind.io/tips-pack/v1) as bytes.
+
+    The bytes are the exact input of the signature, so they are canonical: sorted keys, no spaces, UTF-8.
+    """
+    tips = []
+    for tip_id, (meta, body, _sources) in sorted(entries.items()):
+        tip = {"id": tip_id, "title": meta["title"], "collection": meta["collection"], "body": body,
+               "opens": meta["opens"], "from": meta["from"]}
+        for key in ("until", "skip_if_done", "clip"):
+            if key in meta:
+                tip[key] = meta[key]
+        tips.append(tip)
+    lows = [tuple(map(int, t["from"].split("."))) for t in tips]
+    pack = {"schema": "onemind.io/tips-pack/v1", "version": version,
+            "os": {"from": ".".join(map(str, min(lows)))},
+            "collections": [{"id": k, "title": v} for k, v in collections.items()],
+            "checklist": checklist, "tips": tips}
+    return json.dumps(pack, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def sign_pack(pack, key_file):
+    """The base64 Ed25519 signature over the exact pack bytes (pack.json.sig). The key is the release key."""
+    import base64
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    key = serialization.load_pem_private_key(Path(key_file).read_bytes(), password=None)
+    require(isinstance(key, Ed25519PrivateKey), "the signing key must be an Ed25519 private key (PEM)")
+    return base64.b64encode(key.sign(pack)) + b"\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("check", "new", "preview"))
+    parser.add_argument("command", choices=("check", "new", "preview", "build", "sign"))
+    parser.add_argument("--out", type=Path, help="build, sign: the folder that gets pack.json (and pack.json.sig)")
+    parser.add_argument("--pack-version", default="1", help="build: the pack's version label")
+    parser.add_argument("--key", type=Path, help="sign: Ed25519 private key (PEM); the release pipeline's, after the ceremony")
     parser.add_argument("--root", type=Path)
     parser.add_argument("--assets", type=Path, help="directory of staged release assets, grouped by release tag")
     args = parser.parse_args()
@@ -223,6 +257,16 @@ def main():
         print(f"Checked {len(entries)} tips.")
     elif args.command == "new":
         new(root, entries, collections, links)
+    elif args.command == "build":
+        require(args.out, "build needs --out DIR")
+        args.out.mkdir(parents=True, exist_ok=True)
+        checklist = yaml.safe_load((root / "tips/checklist.yaml").read_text())
+        (args.out / "pack.json").write_bytes(build_pack(entries, collections, checklist, args.pack_version))
+        print(f"Built {len(entries)} tips into {args.out / 'pack.json'} (unsigned: the box refuses it until it is signed).")
+    elif args.command == "sign":
+        require(args.out and args.key, "sign needs --out DIR (holding pack.json) and --key PRIVATE.pem")
+        (args.out / "pack.json.sig").write_bytes(sign_pack((args.out / "pack.json").read_bytes(), args.key))
+        print(f"Signed {args.out / 'pack.json'}.")
     else:
         preview(entries, collections)
 

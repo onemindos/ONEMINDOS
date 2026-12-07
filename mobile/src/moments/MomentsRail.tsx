@@ -71,7 +71,9 @@ export function MomentsRail({ client, onOpen }: { client: MomentsClient; onOpen(
         <P>Could not read moments from the box.</P>
         <Button label="Try again" variant="secondary" onPress={() => void rail.reload()} />
       </>}
-      {list && list.moments.length === 0 && <P muted>Nothing from your apps right now.</P>}
+      {/* The box says whether anything offers moments at all; an empty rail on such a box is not "nothing right now". */}
+      {list && list.available === false && <P muted>{list.reason ?? 'Moments are not available on this box yet.'}</P>}
+      {list && list.available !== false && list.moments.length === 0 && <P muted>Nothing from your apps right now.</P>}
       {list?.moments.slice(0, RAIL_MAX).map((m) => (
         <MomentCard key={m.id} moment={m} onOpen={onOpen} onMute={(scope) => void mute(m.id, scope)} />
       ))}

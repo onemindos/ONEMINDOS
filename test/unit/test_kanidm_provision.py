@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 import yaml
 
 try:
-    import tomllib  # Python 3.11+ (CI and the dev venv run 3.12)
+    import tomllib  # Python 3.11+ (CI and the dev venv run 3.13)
 except ImportError:  # pragma: no cover
     tomllib = None
 

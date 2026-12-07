@@ -302,8 +302,9 @@ describe('Approvals screen: approval key (#703)', () => {
 describe('Approvals screen: approve and remember (PR 18a)', () => {
   const RULE = { name: 'Remembered from act-0001', allow: { types: ['app.install'], requested_by: ['agent:ops-agent'], params: { app_id: { const: 'ollama' } } } };
   const SUMMARY = 'agent:ops-agent may app.install for app_id = ollama, up to 10 a day, until 2027-01-03T00:00:00Z; it ends if unused for 14 days. Notices: digest.';
-  const keyRegister = (key_id: string) =>
-    jest.fn(async () => ({ key_id, label: 'Android phone', key_kind: 'hardware-reported', fingerprint: 'sha256:f', created_at: '', last_used_at: null, revoked_at: null }));
+  // #1706: only a key the box proved (L2/L3) approves and remembers, so these keys come back proven unless a test says not.
+  const keyRegister = (key_id: string, level: 'L1' | 'L2' = 'L2') =>
+    jest.fn(async () => ({ key_id, label: 'Android phone', key_kind: 'hardware-reported', fingerprint: 'sha256:f', created_at: '', last_used_at: null, revoked_at: null, level }));
 
   /** approve-options as the hub answers it: with `remember`, the rule, its words, their hashes and the proof it takes. */
   function hubOptions(allowed: boolean, summaryShown = SUMMARY) {
@@ -365,6 +366,25 @@ describe('Approvals screen: approve and remember (PR 18a)', () => {
     expect(await screen.findByText(/^Approved and remembered with your passkey/)).toBeTruthy();
     expect(k.native.sign).not.toHaveBeenCalled();
     expect((approve.mock.calls[0] as unknown[])[1]).toMatchObject({ webauthn: expect.objectContaining({ signature: 'sig' }), remember: { rule: RULE } });
+  });
+
+  it('an unproven (L1) key never signs a rule, even when an older hub offers it: the passkey signs instead (#1706)', async () => {
+    const k = fakeKey();
+    const signed = { id: 'credential', response: { clientDataJSON: 'client', authenticatorData: 'auth', signature: 'sig' } };
+    jest.mocked(Passkey.isSupported).mockReturnValue(true);
+    jest.mocked(Passkey.get).mockResolvedValue(signed as Awaited<ReturnType<typeof Passkey.get>>);
+    const approve = jest.fn(async (id: string) => ({ id, type: 'app.install', params: { app_id: 'ollama' }, state: 'accepted' }) as never);
+    const api = v0Api({
+      features: async () => new Features([OP.me, OP.approveOptions, OP.approverKeys], 'openapi'), me: async () => owner(1),
+      approverKeyRegister: keyRegister('ak_l1', 'L1'), approveOptions: hubOptions(true), approve,
+    });
+    await withKey(api, k);
+    await fireEvent.press(screen.getByTestId('remember-open-act-0001'));
+    const confirm = await screen.findByTestId('remember-confirm-act-0001');
+    expect(confirm).toHaveTextContent('Approve and remember with passkey');
+    await fireEvent.press(confirm);
+    expect(await screen.findByText(/^Approved and remembered with your passkey/)).toBeTruthy();
+    expect(k.native.sign).not.toHaveBeenCalled();
   });
 
   it('words that do not match their hash are never signed', async () => {

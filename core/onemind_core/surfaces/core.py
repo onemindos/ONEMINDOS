@@ -96,6 +96,13 @@ CORE_TOOLS: tuple[ToolSurface, ...] = (
         "read", "GET /v1/nodes/{node_id}", "nodes:read", obj({"node_id": ID}, ["node_id"]),
     ),
     ToolSurface(
+        "get_oneradio", "OneRadio",
+        "The box's radio side: the ham radio and LoRa tools in its image with their Debian versions, the RTL-SDR "
+        "receivers and USB radios the machines report, and the OneRadio kits with what the image has. Same data as "
+        "GET /v1/oneradio. Read-only: nothing is opened, probed or sent.",
+        "read", "GET /v1/oneradio", "nodes:read", obj(),
+    ),
+    ToolSurface(
         "list_apps", "List Market apps",
         "The app catalog with install status, links, licence, tier and last scan. Same data "
         "as GET /v1/apps. Optional filters: category, installed. Read-only.",
@@ -194,6 +201,11 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("map_packs_list", "Offline map packs", "Installed map packs, free disk bytes, and an optional signed region preview. "
           "Same data as GET /v1/map/packs.", "GET /v1/map/packs", "nodes:read",
           {"region": {"type": "string", "maxLength": 64, "description": "Region ID to preview"}}),
+    _area("map_places_search", "Find a place offline", "Find a town or city by name on this box (offline GeoNames index): "
+          "name, state or province, country and a city-centre position. No street addresses. Same data as GET /v1/map/places.",
+          "GET /v1/map/places", "nodes:read",
+          {"q": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Place name, e.g. 'Springfield, IL'"},
+           "limit": {"type": "integer", "minimum": 1, "maximum": 20}}, required=["q"]),
     _area("work_tasks_list", "Work tasks", "List visible Work tasks.", "GET /v1/work/tasks", "work:read"),
     _area("work_task_get", "Work task", "Read one visible Work task.",
           "GET /v1/work/projects/{project_id}/tasks/{task_id}", "work:read",
@@ -240,8 +252,16 @@ AREA_TOOLS: tuple[ToolSurface, ...] = (
     _area("get_mesh", "Mesh", "Whether the mesh is on, the coordinator's state, the machines and people's devices "
           "on it with online state (no addresses), the box's names and the app links. Same data as GET /v1/mesh.",
           "GET /v1/mesh", "nodes:read"),
+    _area("get_fleet", "Fleet", "OneFleet: every machine and device that joined this OneMind (hub, nodes, virtual "
+          "machines, mesh and integration devices) with health, OS version, update and rollout state and position when "
+          "known. Changes are filed with request_action. Same data as GET /v1/fleet.", "GET /v1/fleet", "nodes:read"),
     _area("get_update_settings", "Update settings", "The owner's app update settings and the apps whose "
           "auto-update is paused. Same data as GET /v1/update-policy.", "GET /v1/update-policy", "updates:read"),
+    _area("get_app_releases", "App releases", "An installed app's kept releases (version, images, whether its data from "
+          "before the next update was kept) and which release app.rollback would return to. To roll back, file "
+          "request_action type app.rollback; the owner approves it. Same data as GET /v1/apps/{app_id}/releases.",
+          "GET /v1/apps/{app_id}/releases", "apps:read", {"app_id": {"type": "string", "minLength": 1, "maxLength": 59}},
+          ["app_id"]),
     _area("read_app_logs", "App logs", f"The last lines of an installed app's log for troubleshooting, at most "
           f"{LOG_LINES_MAX}; asking for more returns {LOG_LINES_MAX} with truncated true. Same lines as "
           "GET /v1/apps/{app_id}/logs, redacted.", "GET /v1/apps/{app_id}/logs", "logs:read",

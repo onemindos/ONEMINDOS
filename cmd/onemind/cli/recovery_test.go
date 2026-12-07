@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,8 @@ var (
 type kitHubState struct {
 	issues, collections atomic.Int32
 	approved            atomic.Bool
+	attached            []map[string]any // bodies sent to POST /v1/backups/kit/attach
+	attachKeys          []string         // their Idempotency-Key headers
 }
 
 func kitHub(t *testing.T, deliveryStatus int) *kitHubState {
@@ -79,6 +82,13 @@ func kitHub(t *testing.T, deliveryStatus int) *kitHubState {
 				"disk_key_included": true, "uncovered_destinations": []string{}},
 				"one_time": map[string]any{"owner_key": testKitKey, "disk_recovery_key": testDiskKey,
 					"text": "ONEMIND EMERGENCY KIT\n" + testKitKey + "\n" + testDiskKey + "\n"}})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/backups/kit/attach":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			state.attached = append(state.attached, body)
+			state.attachKeys = append(state.attachKeys, r.Header.Get("Idempotency-Key"))
+			jsonOut(w, 200, map[string]any{"action": map[string]any{"id": "a_attach", "type": "backup.kit.attach", "state": "succeeded"},
+				"kit": map[string]any{"state": "issued", "uncovered_destinations": []string{}}})
 		default:
 			jsonOut(w, 404, map[string]string{"error": "not_found", "message": "no such resource"})
 		}
@@ -194,5 +204,30 @@ func TestRecoveryKitCollectToTerminalOnlyOnce(t *testing.T) {
 	r := run(t, "", false, "recovery", "kit", "collect", receipt)
 	if r.code == 0 || strings.Contains(r.out+r.errOut, testKitKey) {
 		t.Fatalf("refused issue %+v", r)
+	}
+}
+
+// Design 25a: the printed key, typed on stdin as it is on the page, goes to destinations added after the kit. It is
+// sent once with its own Idempotency-Key and never printed; anything but 13 groups and a check group is a usage error.
+func TestRecoveryKitAttachSendsThePrintedKeyOnceAndNeverPrintsIt(t *testing.T) {
+	state := kitHub(t, 201)
+	r := run(t, "", false, "recovery", "kit", "status")
+	if !strings.Contains(r.out, "onemind recovery kit attach") {
+		t.Fatalf("status must point at attach for an uncovered destination: %+v", r)
+	}
+	printed := strings.Repeat("abcd-", 12) + "ABCD\nCheck group: wxyz   (proves you copied the 13 groups correctly)\n"
+	r = run(t, printed, false, "recovery", "kit", "attach")
+	if r.code != 0 || !strings.Contains(r.out, "a_attach: succeeded") {
+		t.Fatalf("attach %+v", r)
+	}
+	if strings.Contains(r.out+r.errOut, "ABCD-ABCD") || strings.Contains(r.out+r.errOut, "ABCD ABCD") {
+		t.Fatal("the key is never printed")
+	}
+	if len(state.attached) != 1 || len(state.attached[0]["groups"].([]any)) != 13 || state.attached[0]["check"] != "WXYZ" ||
+		state.attachKeys[0] == "" {
+		t.Fatalf("sent %+v %v", state.attached, state.attachKeys)
+	}
+	if r := run(t, "ABCD EFGH", false, "recovery", "kit", "attach"); r.code != ExitUsage || len(state.attached) != 1 {
+		t.Fatalf("a short key is a usage error and sends nothing: %+v", r)
 	}
 }

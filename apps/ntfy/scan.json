@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-11-27T15:00:28Z",
+  "scanned_at": "2026-12-06T19:00:41Z",
   "result": "pass",
   "images": [
     {
@@ -12,13 +12,33 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 1
+        "high": 8
       },
       "clamav": {
-        "signatures": "daily-28194",
+        "signatures": "daily-28203",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-107493",
+        "CVE-2026-107494",
+        "CVE-2026-107496",
+        "CVE-2026-120666",
+        "CVE-2026-121482",
+        "CVE-2026-124709",
+        "CVE-2026-140044",
+        "CVE-2026-4738",
+        "CVE-2026-78661",
+        "CVE-2026-84785",
+        "CVE-2026-84786",
+        "CVE-2026-88822",
+        "CVE-2026-88823",
+        "CVE-2026-95691",
+        "CVE-2026-95692",
+        "CVE-2026-97045",
+        "CVE-2026-97054",
+        "GO-2026-5932"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +46,29 @@
     "spdx": "Apache-2.0 OR GPL-2.0",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": true,
+        "backup_declared": false
+      }
+    }
+  }
 }

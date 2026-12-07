@@ -14,6 +14,9 @@ Hard limits, checked when it is created and again on every match:
 - it expires at most 180 days ahead (30, 90 or 180 on the sheet), or it is a *forever* rule: only for
   read and write types, never a floor item, never with accept_injection_risk, and only with a proven
   key (L2) behind the step-up (F-10, D-028);
+- accept_injection_risk (D-028: the owner accepts the risk per action type) lets a rule cover a tainted
+  agent's request, only for taint.ACCEPTABLE_RISK_TYPES (app.start), only naming agents or plugins,
+  never Forever, and only with a proven key (L2); a tainted request matches no other rule;
 - by default it ends itself after 14 days without a use (`lapse_unused_days`), and it may end after
   `max_uses` uses, or cap the bytes and items it writes per day;
 - it can be narrowed at once and widened only with a fresh step-up; every edit is a new revision;
@@ -26,7 +29,13 @@ Hard limits, checked when it is created and again on every match:
   revoked, its app removed or installed again, its NATS key replaced) every rule naming it is paused
   until the owner confirms it again (#1322 review; ActionService.retire_agent);
 - `app.update` (F-6) needs a window and matches only a patch update of a `verified` app whose
-  scan passes, and that the owner's update policy does not hold back (updatepolicy.py, #132).
+  scan passes, and that the owner's update policy does not hold back (updatepolicy.py, #132);
+- the one rule the "Update apps automatically from the OneMind catalogue" switch makes (created_from
+  AUTO_UPDATE_RULE, appstore/autoupdate.py) is checked by its own gate instead of F-6: an `app.update`
+  the market watch filed for an app whose signed catalogue entry says `auto: true` (never a blocked tier,
+  never a failing scan, never what the owner's update policy holds back, only with a release to roll back
+  to), and the code-only `app.rollback` the health watch files for an update that rule made, which does not
+  wait for the window.
 
 Evaluation order is deterministic: kill switch, risk, then every live policy that matches, most
 specific first (most constrained parameters, then oldest), and the first with room left wins.
@@ -52,6 +61,7 @@ from ..errors import ApiError
 from ..jsonbody import JsonBody
 from ..ledger import Action, iso, utc
 from ..scan import scan_problem
+from ..taint import ACCEPTABLE_RISK_TYPES, plan_taint
 from . import registry
 from .cron import parse_ranges, resolve_tz, window_open
 from .store import AutomationRepository, new_id
@@ -70,6 +80,9 @@ WILDCARD_KINDS: tuple[str, ...] = ()
 LEGACY_WILDCARD_KINDS = ("automation", "person")
 WILDCARD_PERSON_ROLES = frozenset({"owner", "adult"})
 SYSTEM_AUTOMATIONS = frozenset({"automation:update-policy"})
+# created_from of the rule the update policy page's auto-update switch makes (appstore/autoupdate.py). Set only
+# by that route: approve-and-remember stores an action id there, and the create body has no such field.
+AUTO_UPDATE_RULE = "app-autoupdate"
 REQUESTER_RE = re.compile(r"^(automation|person|agent|plugin):([A-Za-z0-9][A-Za-z0-9_.:-]{0,79}|\*)$")
 PARAM_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$")
@@ -295,6 +308,10 @@ class PolicyService:
         # NMD-07 (#132): the owner's update policy (cool-off, same major, back-off) may hold an
         # update back; fn(params, at) -> reason or None. It never approves anything.
         self.update_gate: Callable[[dict, datetime], str | None] = lambda _params, _at: None
+        # The auto-update rule's own gate (appstore/autoupdate.py): fn(action type, params, requested_by, at) ->
+        # why that rule does not cover this request, or None. Until it is wired the rule covers nothing.
+        self.auto_update_gate: Callable[[str, dict, dict, datetime], str | None] = \
+            lambda _t, _params, _who, _at: "auto_update_unavailable"
         # Whether the gateway files requests of a type (ActionService.can_file); a rule that names
         # a type nothing files could never fire, so it is refused when made.
         self.can_file: Callable[[str], bool] = lambda _type: True
@@ -411,8 +428,16 @@ class PolicyService:
             if "app.update" in body.allow.types and body.window_id is None:
                 raise ValueError("app.update needs a window_id (F-6: patch updates inside the window)")
             if body.accept_injection_risk:
-                raise ValueError("accept_injection_risk is refused: the hard floor keeps every tainted automatic "
-                                 "approval closed (AIG-04); opening it is a separate, deliberate loosening")
+                # D-028: the owner may accept the injection risk per action type. Only the reversible digital types in
+                # ACCEPTABLE_RISK_TYPES, only for named agents or plugins, never Forever; create() asks for L2.
+                outside = sorted(set(body.allow.types) - ACCEPTABLE_RISK_TYPES)
+                if outside:
+                    raise ValueError(f"accept_injection_risk covers only {', '.join(sorted(ACCEPTABLE_RISK_TYPES))}; "
+                                     f"not {', '.join(outside)}: the hard floor keeps those tainted requests for a person")
+                if any(not r.startswith(("agent:", "plugin:")) for r in body.allow.requested_by):
+                    raise ValueError("accept_injection_risk names agents or plugins only (a person or automation is never tainted)")
+                if body.forever:
+                    raise ValueError("accept_injection_risk is never Forever (D-028): pick 30, 90 or 180 days")
             if body.notify_after == "silent" and any(registry.risk_of(t) != "read" for t in body.allow.types):
                 raise ValueError("notify_after silent is for read-only (T0) rules only")
             if body.target is not None:
@@ -492,6 +517,8 @@ class PolicyService:
         self.validate(body)
         if body.forever:
             self._require_proven("a Forever rule", approval)
+        if body.accept_injection_risk:
+            self._require_proven("accepting the injection risk", approval)
         now = self.clock()
         p = self.repo.add_policy(id=new_id("pol_"), created_by=principal.as_dict(), created_at=now,
                                  created_from=created_from, **self._columns(body))
@@ -728,8 +755,13 @@ class PolicyService:
         return self.update_gate(params, at)
 
     def candidates(self, action_type: str, params: dict, requested_by: dict, at: datetime,
-                   paused: bool, stored_risk: object = registry._UNSET) -> tuple[list[dict], str]:
-        """Live policies that cover this request, most specific first, and why there are none."""
+                   paused: bool, stored_risk: object = registry._UNSET, *, tainted: bool = False) -> tuple[list[dict], str]:
+        """Live policies that cover this request, most specific first, and why there are none.
+
+        tainted: the requester read third-party text, so only a rule that accepts the injection risk for an
+        acceptable type may cover it (taint.ACCEPTABLE_RISK_TYPES, D-028)."""
+        if tainted and action_type not in ACCEPTABLE_RISK_TYPES:
+            return [], "tainted"
         if paused:
             return [], "automation_paused"
         if not registry.known(action_type):
@@ -749,6 +781,9 @@ class PolicyService:
         for p in self.repo.list_policies():
             if utc(p["expires_at"]) <= at or action_type not in p["allow"]["types"]:
                 continue
+            if tainted and (not p.get("accept_injection_risk") or p.get("forever")):
+                reason = "tainted"
+                continue
             if self._lapse_due(p, at):
                 reason = "rule_lapsed"
                 continue
@@ -767,12 +802,20 @@ class PolicyService:
             if not closed_keys_ok(p["allow"], params):
                 reason = "parameter_not_pinned"
                 continue
-            if action_type == "app.update":
+            auto = p.get("created_from") == AUTO_UPDATE_RULE
+            if auto:
+                problem = self.auto_update_gate(action_type, params, requested_by, at)
+                if problem:
+                    reason = problem
+                    continue
+            elif action_type == "app.update":
                 problem = self._f6_problem(params, at)
                 if problem:
                     reason = problem
                     continue
-            if not self.window_is_open(p["window_id"], at):
+            # The auto-update rule's rollback of an update it made does not wait for the window: it puts back
+            # the release that ran before, and a broken app should not stay broken until the next night.
+            if not (auto and action_type == "app.rollback") and not self.window_is_open(p["window_id"], at):
                 reason = "outside_window"
                 continue
             matched.append(p)
@@ -798,7 +841,9 @@ class PolicyService:
     def decide(self, action: Action, paused: bool) -> StandingGrant | None:
         """The ActionService hook: reserve a use of the first matching policy with room left."""
         now = self.clock()
-        matched, reason = self.candidates(action.type, action.params, action.requested_by, now, paused, action.risk)
+        tainted = plan_taint(action.plan) is not None
+        matched, reason = self.candidates(action.type, action.params, action.requested_by, now, paused, action.risk,
+                                          tainted=tainted)
         over = None
         for p in matched:
             size, items = self.size_of(action.type, action.params)
@@ -812,7 +857,8 @@ class PolicyService:
                     audit={"approved_via": "policy", "approval": "policy", "policy_id": p["id"],
                            "policy_revision": p["revision"], "policy_created_by": p["created_by"].get("id"),
                            "uses": f"{n}/{p['per_day']}", "notify_after": p.get("notify_after") or "digest",
-                           **({"forever": True} if p.get("forever") else {})},
+                           **({"forever": True} if p.get("forever") else {}),
+                           **({"accept_injection_risk": True} if tainted and p.get("accept_injection_risk") else {})},
                     release=lambda aid=action.id: self.repo.release_use(aid),
                 )
             if status == "limit":

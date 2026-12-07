@@ -20,14 +20,28 @@ const dry = {
   ],
   ai: { enabled: false, off_now: false, next_change_at: null, apps: ['hermes-like'] },
 };
+const autoOff = {
+  on: false, policy_id: null, state: null, expires_at: null, forever: false,
+  window: { id: 'win_nightly', name: 'nightly', open_now: false },
+  apps: [
+    { app_id: 'vaultwarden', name: 'Vaultwarden', eligible: true, reason: null },
+    { app_id: 'whoami', name: 'whoami', eligible: false, reason: 'not_marked_auto' },
+  ],
+  text: ['OneMind updates the apps its catalogue marks as safe to update on their own, inside your maintenance window.'],
+};
 function response(value: unknown, status = 200) { return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }); }
 
 function mount(token: 'owner-demo' | 'adult-demo' = 'owner-demo') {
-  const calls: Array<{ method: string; path: string; body: unknown }> = [];
+  const calls: Array<{ method: string; path: string; body: unknown; headers?: Headers }> = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
-    calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init?.headers) });
+    if (path === '/v1/update-policy/auto-update' && method === 'PUT') {
+      const on = (JSON.parse(String(init!.body)) as { on: boolean }).on;
+      return response({ ...autoOff, on, policy_id: on ? 'pol_auto' : null, state: on ? 'active' : null, expires_at: on ? '2027-05-10T00:00:00Z' : null });
+    }
+    if (path === '/v1/update-policy/auto-update') return response(autoOff);
     if (path === '/v1/update-policy/dry-run') return response(dry);
     if (path === '/v1/update-policy' && method === 'PUT') return response({ ...policy, ...JSON.parse(String(init!.body)), customized: true, updated_at: '2026-11-11T22:00:00Z' });
     if (path === '/v1/update-policy/resume') return response({ ...policy, paused_apps: [] });
@@ -61,8 +75,8 @@ it('saves the edited knobs with PUT and lifts a back-off with resume', async () 
   await u.type(cool, '12');
   await u.click(screen.getByLabelText('Turn AI apps off on a schedule'));
   await u.click(screen.getByRole('button', { name: 'Save update policy' }));
-  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
-  const put = calls.find((c) => c.method === 'PUT')!.body as typeof knobs;
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === '/v1/update-policy')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT' && c.path === '/v1/update-policy')!.body as typeof knobs;
   expect(put.cool_off_hours).toBe(12);
   expect(put.ai_schedule.enabled).toBe(true);
   expect(put.ai_schedule.off[0]).toEqual({ days: ['mon'], start: '23:00', end: '07:00' });
@@ -77,4 +91,41 @@ it('lets a non-owner read the policy but not change it', async () => {
   expect(await screen.findByLabelText('Cool-off after a release (hours)')).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Save update policy' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Resume whoami' })).not.toBeInTheDocument();
+});
+
+it('sets what happens when an updated app stays unhealthy (app rollback)', async () => {
+  const calls = mount();
+  const u = userEvent.setup();
+  const mode = await screen.findByLabelText('When an updated app stays unhealthy');
+  expect(mode).toHaveValue('notify');
+  await u.selectOptions(mode, 'rollback');
+  const minutes = screen.getByLabelText('Unhealthy for this many minutes');
+  await u.clear(minutes);
+  await u.type(minutes, '5');
+  await u.click(screen.getByRole('button', { name: 'Save update policy' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT')!.body as { after_update_unhealthy: string; unhealthy_minutes: number };
+  expect(put.after_update_unhealthy).toBe('rollback');
+  expect(put.unhealthy_minutes).toBe(5);
+});
+
+it('turns automatic app updates on with one switch and shows which apps it covers', async () => {
+  const calls = mount();
+  const u = userEvent.setup();
+  const toggle = await screen.findByLabelText('Update apps automatically from the OneMind catalogue');
+  expect(toggle).not.toBeChecked();
+  expect(screen.getByText('Updates by itself')).toBeInTheDocument();
+  expect(screen.getByText(/the catalogue does not mark it safe to update on its own/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Standing approvals' })).toHaveAttribute('href', '/settings/standing-approvals');
+  await u.click(toggle);
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.path === '/v1/update-policy/auto-update')).toBe(true));
+  const put = calls.find((c) => c.method === 'PUT' && c.path === '/v1/update-policy/auto-update')!;
+  expect(put.body).toEqual({ on: true });
+  expect(put.headers?.get('Idempotency-Key')).toBeTruthy();
+  expect(calls.some((c) => c.method === 'PUT' && c.path === '/v1/update-policy')).toBe(false);
+});
+
+it('keeps the automatic update switch read-only for a non-owner', async () => {
+  mount('adult-demo');
+  expect(await screen.findByLabelText('Update apps automatically from the OneMind catalogue')).toBeDisabled();
 });

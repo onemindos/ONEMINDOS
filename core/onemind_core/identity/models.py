@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Integer, LargeBinary, String, func, select, text, update
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Integer, LargeBinary, String, Text, func, select, text, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ..ledger import Base
@@ -110,6 +110,34 @@ def _identity_v8(conn) -> None:
             conn.execute(text(f"ALTER TABLE identity_approver_keys ADD COLUMN {col} {typ}"))
 
 
+@SCHEMA.step(9, "box screen sessions: which sessions the box's own screen opened, and when the screen locked them")
+def _identity_v9(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    have = {c["name"] for c in inspect(conn).get_columns("identity_sessions")}
+    for col, typ in {"screen": "BOOLEAN", "locked_at": "TIMESTAMP WITH TIME ZONE"}.items():
+        if col not in have:
+            conn.execute(text(f"ALTER TABLE identity_sessions ADD COLUMN {col} {typ}"))
+
+
+# #1706: the chain's certificate serials (hex, comma-separated), so a key whose certificate Google revokes later
+# drops to L1 at its next use, not only at enrolment. #1735: the authenticator's single-use recovery codes, as
+# sha256 hashes (a JSON list), for when the phone with the authenticator app is lost.
+_V10 = {"identity_approver_keys": {"att_serials": "VARCHAR(1024)"},
+       "identity_users": {"totp_recovery": "TEXT"}}
+
+
+@SCHEMA.step(10, "approver key chain serials for revocation at use (#1706); authenticator recovery codes (#1735)")
+def _identity_v10(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    for table, columns in _V10.items():
+        have = {c["name"] for c in inspect(conn).get_columns(table)}
+        for col, typ in columns.items():
+            if col not in have:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
+
+
 T = TypeVar("T", bound=Base)
 
 
@@ -142,6 +170,7 @@ class UserRow(Base):
     totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     totp_pending: Mapped[str | None] = mapped_column(String(64), nullable=True)
     totp_last_step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    totp_recovery: Mapped[str | None] = mapped_column(Text, nullable=True)  # #1735 (v9): JSON list of sha256 hex
     setup_pending: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     recovery_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     email: Mapped[str | None] = mapped_column(String(254), nullable=True)
@@ -232,6 +261,7 @@ class ApproverKeyRow(Base):
     att_chain_sha256: Mapped[str | None] = mapped_column(String(71), nullable=True)
     att_security: Mapped[str | None] = mapped_column(String(16), nullable=True)  # tee | strongbox
     model: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the model, never the person
+    att_serials: Mapped[str | None] = mapped_column(String(1024), nullable=True)  # #1706 (v9), hex, comma-separated
 
 
 class SessionRow(Base):
@@ -254,6 +284,10 @@ class SessionRow(Base):
     expires_at: Mapped[datetime] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     install_id: Mapped[str | None] = mapped_column(String(64), nullable=True)  # #715, see devices/service.py
+    # Worklist 60: a cookie session the box's own screen opened (loopback, no proxy), and when the screen lock
+    # locked it (identity/screenlock.py). A locked session is refused until its person or an owner unlocks it.
+    screen: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    locked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
 
 
 class TokenRow(Base):

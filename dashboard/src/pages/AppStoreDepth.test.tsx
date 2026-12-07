@@ -12,9 +12,8 @@ import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 
 const COMMIT = 'a'.repeat(40);
-const FILES = { 'onemind.app.yaml': 'kind: App\n', 'manifests/kustomization.yaml': 'resources: []\n' };
 
-function setup(route: string, opts: { refuse?: boolean; conflict?: boolean; role?: 'owner' | 'adult'; installed?: string[]; actionReplies?: Array<(body: Record<string, unknown>) => Response> } = {}) {
+function setup(route: string, opts: { conflict?: boolean; role?: 'owner' | 'adult'; installed?: string[]; actionReplies?: Array<(body: Record<string, unknown>) => Response> } = {}) {
   const writes: Array<{ path: string; body: Record<string, unknown> }> = [];
   const reads: string[] = [];
   const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
@@ -30,9 +29,11 @@ function setup(route: string, opts: { refuse?: boolean; conflict?: boolean; role
       : { app_id: app, requires: [], dependents: [{ id: 'zigbee2mqtt', name: 'Zigbee2MQTT' }] });
     if (path.endsWith('/host-ports')) return Response.json({ app_id: app, node_id: 'hub', declared: [{ port: 1900, protocol: 'UDP', description: 'DLNA discovery' }], conflicts: opts.conflict ? [{ port: 1900, protocol: 'UDP', with: 'onemind:ssdp' }] : [] });
     if (path === '/v1/sources') return Response.json([{ id: 'src_01J0000000000000000000000A', name: 'friends', url: 'https://git.example.org/apps', commit: 'b'.repeat(40), state: 'ready', added_by: 'owner', added_at: null, updated_at: null, action_id: null, apps: [{ id: 'whoami', version: '1.0', scan: { result: 'pass', scanned_at: null, checks: [] } }], errors: [] }]);
-    if (path === '/v1/deploy/compose') return Response.json(opts.refuse
-      ? { ok: false, app_id: body.app_id, files: {}, refusals: [{ service: 'web', rule: 'F-06', field: 'services.web.privileged', message: 'a privileged container is root on the host' }], warnings: [] }
-      : { ok: true, app_id: body.app_id, files: FILES, refusals: [], warnings: ['services.web.ports: 8080 becomes a Service port'] });
+    if (path === '/v1/deploy/compose/plan') return Response.json({
+      url: `compose://${body.app_id}`, ref: 'compose', commit: 'c'.repeat(40), app_id: body.app_id, name: null, version: '0.1.0', revision: null,
+      verdict: 'blocked', problems: [], notes: [], images: [], scan: null, signature: null, action_type: null, source: 'compose', warnings: [],
+      refusals: [{ service: 'web', rule: 'F-06', field: 'services.web.privileged', message: 'a privileged container is root on the host' }],
+      facts: { workloads: [], services: [], storage: [] } });
     if (path === '/v1/actions') return opts.actionReplies?.shift()?.(body) ?? Response.json({ ...body, id: 'act-1', state: 'awaiting_approval' });
     const plan = path === '/v1/plans' ? body : { type: 'app.install', params: { app_id: app } };
     return Response.json({ plan: { summary: `Plan for ${plan.params.app_id}` }, plan_sha256: 'sha256:reviewed', app_id: plan.params.app_id, type: plan.type, policy_verdict: 'needs_approval', risk: 'write', reason: null });
@@ -42,7 +43,7 @@ function setup(route: string, opts: { refuse?: boolean; conflict?: boolean; role
     appPlan: http.appPlan.bind(http), previewAction: http.previewAction.bind(http), appSettings: http.appSettings.bind(http),
     appLogs: async () => '', createAction: http.createAction.bind(http), appDependencies: http.appDependencies.bind(http),
     appHostPorts: http.appHostPorts.bind(http), sources: http.sources.bind(http), requestSourceAdd: http.requestSourceAdd.bind(http),
-    convertCompose: http.convertCompose.bind(http),
+    planCompose: http.planCompose.bind(http),
   });
   if (opts.installed) {
     const apps = api.apps.bind(api);
@@ -111,26 +112,18 @@ describe('app store depth (#143) against the #57 routes', () => {
     expect(await screen.findByText('Request sent')).toBeInTheDocument();
   });
 
-  it('converts a Compose file without installing anything, and shows sandbox refusals', async () => {
+  it('opens the Compose plan at the old Import Compose address: same checks, nothing installed (alpha truth batch)', async () => {
+    // The convert-only POST /v1/deploy/compose is folded into POST /v1/deploy/compose/plan; /compose keeps working.
     const { user, writes } = setup('/compose');
-    await user.type(await screen.findByLabelText('App id'), 'whoami');
-    await user.type(screen.getByLabelText('Compose file'), 'services: {{}');
-    await user.click(screen.getByRole('button', { name: 'Convert' }));
-    const result = await screen.findByRole('region', { name: 'Conversion result' });
-    expect(within(result).getByRole('heading', { name: 'Converted whoami' })).toBeInTheDocument();
-    expect(within(result).getByText('onemind.app.yaml')).toBeInTheDocument();
-    expect(within(result).getByText(/becomes a Service port/)).toBeInTheDocument();
-    expect(writes.map((w) => w.path)).toEqual(['/v1/deploy/compose']);
-    expect(writes[0]!.body).toEqual({ app_id: 'whoami', compose: 'services: {}' });
-  });
-
-  it('shows a refused Compose conversion with its rule id', async () => {
-    const { user } = setup('/compose', { refuse: true });
     await user.type(await screen.findByLabelText('App id'), 'bad');
-    await user.type(screen.getByLabelText('Compose file'), 'x');
-    await user.click(screen.getByRole('button', { name: 'Convert' }));
-    expect(await screen.findByRole('heading', { name: 'bad cannot be imported' })).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('F-06 (web) services.web.privileged');
+    await user.click(screen.getByLabelText('Compose file', { selector: 'textarea' }));
+    await user.paste('services: {}');
+    await user.click(screen.getByRole('button', { name: 'Check and plan' }));
+    const plan = await screen.findByRole('region', { name: 'Plan' });
+    expect(within(plan).getByText(/F-06 \(web\) services.web.privileged: a privileged container is root on the host/)).toBeInTheDocument();
+    expect(within(plan).getByText(/Nothing was installed/)).toBeInTheDocument();
+    expect(writes.map((w) => w.path)).toEqual(['/v1/deploy/compose/plan']);
+    expect(writes[0]!.body).toEqual({ app_id: 'bad', compose: 'services: {}' });
   });
 
   it('says an installed app with a removed dependency may not work, instead of the install gate', async () => {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // "Where is your place?": the owner types their address and the setup map moves there.
 // Sovereignty rule (founder, 2026-11-28): offline first, no outside account, the owner's own data.
-//  1. Offline: coordinates or a pasted map link are read on this device (location.ts). The box has no
-//     address index yet, so a street address alone cannot be placed; the screen says so plainly.
+//  1. Offline: coordinates or a pasted map link are read on this device (location.ts). A town or city is
+//     looked up on the box (lookupPlace: GET /v1/map/places, the GeoNames index in the image) and placed at
+//     its centre. The box has no street index yet, so the screen says the position is town-level.
 //  2. The owner enters the coordinates, or asks this device for its position. That second path is the
 //     browser's own permission prompt; the screen says the browser may ask its maker's location
 //     service. OneMind itself sends the address nowhere and adds no online lookup.
@@ -21,10 +22,29 @@ export function cleanAddress(text: string): string {
   return text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[\u202a-\u202e\u2066-\u2069]/g, '');
 }
 
+/** One town or city the box's own place index knows (core geo/places.py). */
+export interface PlaceMatch {
+  name: string;
+  admin1?: string | null;
+  country: string;
+  lat: number;
+  lon: number;
+  label: string;
+}
+
+/** What the box answered: its index is missing ("not_installed"), or the matches, best first. */
+export interface PlaceLookup {
+  state: 'ready' | 'not_installed';
+  places: PlaceMatch[];
+  attribution?: string;
+}
+
 export interface AddressStepProps {
   address: string;
   location?: PlaceLocation;
   onChange: (patch: { address?: string; location?: PlaceLocation }) => void;
+  /** Looks a typed town or city up on the box, offline. Without it a street address cannot be placed. */
+  lookupPlace?: (query: string) => Promise<PlaceLookup>;
   /** Whether this device can be asked for its position (a secure page with the Geolocation API). */
   deviceLocation?: () => Promise<{ lat: number; lon: number }>;
 }
@@ -39,11 +59,14 @@ export function browserLocation(): AddressStepProps['deviceLocation'] {
   ));
 }
 
-export function AddressStep({ address, location, onChange, deviceLocation }: AddressStepProps) {
+export function AddressStep({ address, location, onChange, deviceLocation, lookupPlace }: AddressStepProps) {
   const ids = { address: useId(), coords: useId(), status: useId(), device: useId() };
   const [coords, setCoords] = useState(location ? `${location.lat}, ${location.lon}` : '');
   const [note, setNote] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string }>();
   const [asking, setAsking] = useState(false);
+  const [looking, setLooking] = useState(false);
+  const [matches, setMatches] = useState<PlaceMatch[]>([]);
+  const [credit, setCredit] = useState<string>();
 
   const place = (where: PlaceLocation) => {
     onChange({ location: where });
@@ -51,13 +74,39 @@ export function AddressStep({ address, location, onChange, deviceLocation }: Add
     setNote({ tone: 'ok', text: `Your map moved to ${formatLocation(where)}.` });
   };
 
-  const find = () => {
+  const pick = (match: PlaceMatch) => {
+    const where: PlaceLocation = { lat: match.lat, lon: match.lon, source: 'place', label: match.label };
+    onChange({ location: where });
+    setCoords(`${where.lat}, ${where.lon}`);
+    setNote({ tone: 'ok', text: `Your map moved to the centre of ${match.label}. The box finds towns and cities, not streets yet: enter coordinates below to be exact.` });
+  };
+
+  const find = async () => {
     // A pasted link or coordinates in the address box count too: read on this device, never opened.
     const fromAddress = parseLocation(address);
+    setMatches([]);
     if (fromAddress) return place(fromAddress);
-    if (address.trim()) {
-      setNote({ tone: 'warn', text: 'This box has no address index yet, so it cannot turn a street address into a position by itself. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
-    } else setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
+    if (!address.trim()) return setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
+    if (!lookupPlace) {
+      return setNote({ tone: 'warn', text: 'This box has no address index yet, so it cannot turn a street address into a position by itself. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
+    }
+    setLooking(true);
+    try {
+      const found = await lookupPlace(address);
+      setCredit(found.attribution);
+      if (found.state === 'not_installed') {
+        setNote({ tone: 'warn', text: 'This box has no place list installed, so it cannot find a town by name. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
+      } else if (found.places.length === 0) {
+        setNote({ tone: 'warn', text: 'No town or city by that name on this box. Add the town after a comma (for example "12 Orchard Lane, Springfield, IL"), or enter coordinates below. Nothing was sent anywhere.' });
+      } else {
+        pick(found.places[0]!);
+        setMatches(found.places);
+      }
+    } catch (e) {
+      setNote({ tone: 'bad', text: `The box could not look the place up: ${e instanceof Error ? e.message : 'unknown error'}. Enter the coordinates below.` });
+    } finally {
+      setLooking(false);
+    }
   };
 
   const applyCoords = () => {
@@ -75,10 +124,21 @@ export function AddressStep({ address, location, onChange, deviceLocation }: Add
           <input id={ids.address} className="oms-input" value={address} maxLength={256} autoComplete="street-address"
             placeholder="12 Orchard Lane, Springfield" aria-describedby={`${ids.address}-msg`}
             onChange={(e) => onChange({ address: cleanAddress(e.target.value) })}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(); } }} />
-          <button type="button" className="om-btn om-btn-secondary" onClick={find}><ShellIcon name="search" size={16} /> Find it on this box</button>
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void find(); } }} />
+          <button type="button" className="om-btn om-btn-secondary" aria-busy={looking || undefined} disabled={looking} onClick={() => void find()}><ShellIcon name="search" size={16} /> {looking ? 'Looking on this box…' : 'Find it on this box'}</button>
         </div>
-        <p id={`${ids.address}-msg`} className="oms-field-hint">Kept on this box as the place’s address. OneMind never sends it to an outside service.</p>
+        <p id={`${ids.address}-msg`} className="oms-field-hint">Kept on this box as the place’s address. OneMind never sends it to an outside service.{lookupPlace ? ' The town or city is found on this box, offline.' : ''}</p>
+        {matches.length > 1 && (
+          <div className="oms-place-matches" role="group" aria-label="Places with this name">
+            <p className="oms-field-hint">Not this one? Pick the right place:</p>
+            {matches.map((m) => (
+              <button key={`${m.label}:${m.lat},${m.lon}`} type="button" className="om-btn om-btn-ghost"
+                aria-pressed={location?.source === 'place' && location.lat === m.lat && location.lon === m.lon}
+                onClick={() => pick(m)}>{m.label}</button>
+            ))}
+          </div>
+        )}
+        {matches.length > 0 && credit && <p className="oms-field-hint">{credit}</p>}
       </div>
 
       <div className="oms-field">
@@ -118,7 +178,7 @@ export function AddressStep({ address, location, onChange, deviceLocation }: Add
         {note && <p className={cx('oms-note', `om-tone-${note.tone}`)}><ShellIcon name={note.tone === 'ok' ? 'check' : 'alert'} size={16} /> {note.text}</p>}
       </div>
       {location && (
-        <button type="button" className="oms-linkbtn" onClick={() => { onChange({ location: undefined }); setCoords(''); setNote(undefined); }}>
+        <button type="button" className="oms-linkbtn" onClick={() => { onChange({ location: undefined }); setCoords(''); setNote(undefined); setMatches([]); }}>
           Clear the position
         </button>
       )}

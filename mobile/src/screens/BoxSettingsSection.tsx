@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { OP } from '../api/client';
-import type { BackupDestination, FirstRunSettingsBody } from '../api/types';
+import type { BackupDestination, FirstRunSettingsBody, TimeZoneRequest } from '../api/types';
 import { destinationsFor, requestError, settingsProblem } from '../lib/manage';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
@@ -20,6 +20,15 @@ const CHOICES: Array<{ id: FirstRunSettingsBody['backup_choice']; label: string 
   { id: 'later', label: 'Later' },
 ];
 
+/** What saving did to the box clock, in words: saving the zone never changes it by itself (alpha truth batch). */
+export function zoneOutcome(r: TimeZoneRequest | undefined): { text: string; warn: boolean } | undefined {
+  if (!r) return undefined; // an older hub that does not say
+  if (r.state === 'in_use') return { text: 'The box already runs in this time zone.', warn: false };
+  if (r.state === 'not_filed') return { text: `The box clock keeps its old time zone: ${r.message ?? 'the change could not be requested'}.`, warn: true };
+  if (r.state === 'awaiting_approval') return { text: 'The time zone change waits in Approvals: the box clock changes once you approve it.', warn: false };
+  return { text: `Time zone change: ${r.state.replace(/_/g, ' ')}.`, warn: r.state !== 'succeeded' };
+}
+
 export function BoxSettingsSection() {
   const t = useTheme();
   const { api, features, canDecide } = useSignedIn();
@@ -32,7 +41,7 @@ export function BoxSettingsSection() {
   );
   const [form, setForm] = useState<FirstRunSettingsBody>();
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
+  const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'warn' | 'bad' }>();
   const [denied, setDenied] = useState(false);
 
   useEffect(() => {
@@ -63,7 +72,8 @@ export function BoxSettingsSection() {
     setMsg(undefined);
     try {
       const saved = await api.saveOnboardingSettings(form);
-      setMsg({ text: 'Saved. This sets your preferences only: it does not start a backup or set one up.', tone: 'ok' });
+      const clock = zoneOutcome(saved.time_zone_request);
+      setMsg({ text: `Saved. This sets your preferences only: it does not start a backup or set one up.${clock ? ` ${clock.text}` : ''}`, tone: clock?.warn ? 'warn' : 'ok' });
       setForm({ box_name: saved.box_name ?? form.box_name, time_zone: saved.time_zone ?? form.time_zone, backup_choice: saved.backup_choice, backup_destination_id: saved.backup_destination_id });
     } catch (e) {
       const r = requestError(e, 'saving these preferences');

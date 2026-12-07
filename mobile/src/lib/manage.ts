@@ -16,7 +16,7 @@ import { REQUEST_TTL_MS } from './approvals';
 import { uuidv4 } from './uuid';
 
 /** App statuses (§3, §12.15, §12.40) in which a lifecycle action would collide with one already running. */
-const BUSY = new Set(['starting', 'stopping', 'restarting', 'updating', 'configuring', 'deleting_data', 'reverting']);
+const BUSY = new Set(['starting', 'stopping', 'restarting', 'updating', 'rolling_back', 'configuring', 'deleting_data', 'reverting']);
 
 export function isBusy(status: string): boolean {
   return BUSY.has(status);
@@ -26,7 +26,9 @@ export function isBusy(status: string): boolean {
 export function lifecycleOptions(app: Pick<CatalogApp, 'installed' | 'status'>): LifecycleType[] {
   if (!app.installed || isBusy(app.status)) return [];
   if (app.status === 'stopped') return ['app.start', 'app.remove'];
-  return ['app.stop', 'app.restart', 'app.update', 'app.remove'];
+  // Roll back returns the app's previous kept release (code and settings; restoring its data is chosen on the
+  // dashboard). The hub's plan says what returns, or why there is nothing to roll back to.
+  return ['app.stop', 'app.restart', 'app.update', 'app.rollback', 'app.remove'];
 }
 
 export const LIFECYCLE_LABEL: Record<LifecycleType | 'app.install', string> = {
@@ -35,6 +37,7 @@ export const LIFECYCLE_LABEL: Record<LifecycleType | 'app.install', string> = {
   'app.stop': 'Stop',
   'app.restart': 'Restart',
   'app.update': 'Update',
+  'app.rollback': 'Roll back',
   'app.remove': 'Remove',
 };
 

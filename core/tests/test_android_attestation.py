@@ -340,6 +340,10 @@ def test_an_attested_phone_key_enrols_at_l3_and_only_digests_are_kept(ac, settin
     assert data["level"] == "L3" and data["chain_sha256"].startswith("sha256:") and data["security_level"] == "tee"
     assert data["root"] == "Fake root (test only)"
     assert row.att_chain_sha256 == data["chain_sha256"]
+    # #1706: the chain's serials (leaf, intermediate, root) are kept so each use re-checks revocation.
+    assert row.att_serials == ",".join(format(n, "x") for n in (1, google.intermediate.serial_number,
+                                                                 google.root.serial_number))
+    assert ac.app.state.identity.approver_key_level(row) == (3, None)
     text = json.dumps(event)
     assert "uniqueId" not in text and "verifiedBootKey" not in text and "chain" not in data
 

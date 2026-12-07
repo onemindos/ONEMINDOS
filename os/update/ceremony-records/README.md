@@ -15,4 +15,4 @@
 | `rauc-ca.pem`, `signer.pem` | The RAUC CA and that year's release signer certificate |
 | `SHEET.md` | The sheet's public lines: date, reviewed commit, YubiKey serials, root key IDs, the `root.json` sha256, the RAUC CA and signer fingerprints and expiry |
 
-`*-ykman.pub` may be added. **Never** a private key, a `.key` or `.age` file, a PIN, a PUK or a passphrase: the test refuses any file holding `PRIVATE KEY` and any `.key` or `.age` name.
+`*-ykman.pub` may be added. With the optional Secure Boot part of the guided ceremony, `sb-PK.cer`, `sb-KEK.cer`, `sb-db.cer`, `sb-KEK-append.auth`, `sb-db-append.auth` and `sb-owner-guid.txt` are added here too (the other Secure Boot public files go to `os/secureboot/trust/`). **Never** a private key, a `.key` or `.age` file, a PIN, a PUK or a passphrase: the test refuses any file holding `PRIVATE KEY` and any `.key` or `.age` name.

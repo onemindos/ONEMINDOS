@@ -67,6 +67,28 @@ def test_node_without_update_service_and_hostile_fields(box):
     assert n["rauc"] == {"present": False, "booted_slot": None, "slots": []}
 
 
+def test_status_reports_the_staged_rollout_and_the_owner_can_still_install(box):
+    """Founder 2026-12-06: a box in a later wave shows "rolling out" (not "update available") and the owner may
+    still request the install, which the approval then runs ahead of the rollout."""
+    box.report()
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] is None                      # open to every box, or an older onemindd
+    wave = {"version": "0.1.2", "percent": 10, "paused": False, "start": "2026-12-07T14:00:00Z", "waiting": True,
+            "reason": "rolling out in stages: 10% of boxes so far, and this box is in a later wave", "bucket": 37}
+    box.report(update={"staged_rollout": wave})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] == {k: v for k, v in wave.items() if k != "bucket"}   # nothing else is passed on
+    assert ask(box, {"node_id": "box0123456789", "version": "0.1.2"}).status_code == 201
+
+
+@pytest.mark.parametrize("bad", [{"version": "0.1.2", "percent": 101}, {"version": "0.1.2", "percent": True},
+                                 {"version": "0.1.2", "percent": "10"}, {"percent": 10}, "10%", [10]])
+def test_a_malformed_staged_rollout_is_dropped(box, bad):
+    box.report(update={"staged_rollout": bad})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["staged_rollout"] is None
+
+
 def test_install_files_an_owner_approval_and_never_installs(box):
     box.report()
     r = ask(box, {"node_id": "box0123456789", "version": "0.1.2"})
@@ -168,6 +190,10 @@ def test_rotating_node_ids_stay_bounded(box, monkeypatch):
 
 
 # ---- os.rollback (P-16): back to the previous version ---------------------------------------------------------
+NO_DATA_VIEW = {"available": False, "snapshot": None, "message": __import__("onemind_core.osupdate", fromlist=["NO_DATA"]).NO_DATA}
+PRE = "20261206T020000Z_pre-update_0.1.0_to_0.1.1"
+
+
 def ask_rollback(c, params, who=OWNER):
     c.n += 1
     return c.post("/v1/actions", headers=who, json={
@@ -190,7 +216,8 @@ def slots(other_status="good", other_version="0.1.0", booted="A"):
 def test_status_names_the_version_a_rollback_would_boot(box):
     box.report(rauc=slots())
     [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
-    assert n["rollback"] == {"available": True, "version": "0.1.0", "slot": "B", "reason": None, "message": None}
+    assert n["rollback"] == {"available": True, "version": "0.1.0", "slot": "B", "reason": None, "message": None,
+                            "data": NO_DATA_VIEW}
     box.report(rauc=slots(booted="B"))  # the other direction: B runs, A is the previous one
     [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
     assert n["rollback"]["available"] is True and n["rollback"]["slot"] == "A" and n["rollback"]["version"] == "0.1.0"
@@ -205,7 +232,8 @@ def test_a_slot_the_image_wrote_takes_its_version_from_the_engines_note(box):
     assert n["rollback"]["reason"] == "previous_unknown"
     box.report(rauc=bare, update={"previous_version": "0.1.0"})
     [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
-    assert n["rollback"] == {"available": True, "version": "0.1.0", "slot": "B", "reason": None, "message": None}
+    assert n["rollback"] == {"available": True, "version": "0.1.0", "slot": "B", "reason": None, "message": None,
+                            "data": NO_DATA_VIEW}
     box.report(rauc=bare, update={"previous_version": "0.1.1"})  # the same as the running version: nothing to go back to
     [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
     assert n["rollback"]["reason"] == "same_version"
@@ -249,3 +277,28 @@ def test_status_reports_the_rollback_engine_and_history_lists_requests(box):
     r = ask_rollback(box, {"node_id": "box0123456789", "version": "0.1.0"})
     [req] = box.get("/v1/os/updates/history", headers=OWNER).json()["requests"]
     assert req["type"] == "os.rollback" and req["version"] == "0.1.0" and req["action_id"] == r.json()["id"]
+
+
+# ---- worklist 59: going back may also put back the data from before the update ---------------------------------
+def test_going_back_offers_the_data_from_before_the_update_only_when_the_box_has_it(box):
+    box.report(rauc=slots())
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["rollback"]["available"] is True and n["rollback"]["data"]["available"] is False  # honest: no copy
+    no = ask_rollback(box, {"node_id": "box0123456789", "version": "0.1.0", "restore_data": True})
+    assert no.status_code == 409 and no.json()["reason"] == "no_data_snapshot"
+    # A copy for another update (the slot holds 0.1.0, the copy was taken before 0.0.9 -> 0.1.1) is not offered.
+    box.report(rauc=slots(), update={"previous_version": "0.0.9", "previous_data": PRE})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    assert n["rollback"]["data"]["available"] is False
+    box.report(rauc=slots(), update={"previous_version": "0.1.0", "previous_data": PRE})
+    [n] = box.get("/v1/os/updates", headers=OWNER).json()["nodes"]
+    data = n["rollback"]["data"]
+    assert data["available"] is True and data["snapshot"] == PRE
+    assert "nothing is deleted" in data["message"] and "read-only" in data["message"]
+    r = ask_rollback(box, {"node_id": "box0123456789", "version": "0.1.0", "restore_data": True})
+    assert r.status_code == 201, r.text
+    a = r.json()
+    assert a["params"]["restore_data"] is True and a["risk"] == "destructive"
+    assert "data from before the update comes back" in a["plan"]["summary"] and "not deleted" in a["plan"]["summary"]
+    plain = ask_rollback(box, {"node_id": "box0123456789", "version": "0.1.0"})
+    assert "Your data stays as it is now" in plain.json()["plan"]["summary"]

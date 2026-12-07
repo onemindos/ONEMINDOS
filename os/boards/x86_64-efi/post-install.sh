@@ -21,3 +21,26 @@ systemctl disable greetd.service >/dev/null
 systemctl enable greetd.service >/dev/null
 test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
 /usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
+# The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F44 checks the same on a booted box).
+test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
+test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
+/usr/bin/foot --check-config --config=/etc/xdg/onemind-foot/foot.ini
+grep -qx 'org.freedesktop.impl.portal.FileChooser=gtk' /etc/xdg/xdg-desktop-portal/labwc-portals.conf
+grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list
+desktop-file-validate /usr/local/share/applications/chromium.desktop /usr/local/share/applications/foot.desktop
+grep -q mdns4_minimal /etc/nsswitch.conf
+getent passwd onemind-kiosk | cut -d: -f6 | grep -qx /home/onemind-kiosk
+# Chromium's kiosk lockdown is bound only into the dashboard's units; the image-wide file is an empty placeholder.
+test "$(cat /etc/chromium/policies/managed/onemind-kiosk.json)" = '{}'
+# Worklist 60: the screen lock asks the gateway, never the kiosk account's (empty) Unix password; downloads go to quarantine.
+test -x /usr/bin/swaylock
+grep -q '^auth[[:space:]]*required[[:space:]]*pam_exec.so quiet expose_authtok /usr/lib/onemind/onemind-screen-unlock$' /etc/pam.d/swaylock
+if grep -v '^#' /etc/pam.d/swaylock | grep -q 'pam_unix\|include'; then echo 'swaylock PAM still asks Unix passwords' >&2; exit 1; fi
+grep -q '"DownloadDirectory": "/data/onemind/screen-downloads"' /etc/chromium/policies/managed/onemind-downloads.json
+grep -q '"URLBlocklist"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+# Passkeys on the box's own screen (F58): the kiosk opens localhost (WebAuthn refuses an IP address as the relying
+# party), and USB security keys reach its seat session through the rules Debian's udev and systemd ship: 60-fido-id.rules
+# marks any FIDO key ID_SECURITY_TOKEN=1 and 70-uaccess.rules gives it to the seat's active session.
+grep -q '"http://localhost:8080/\*"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+test -f /usr/lib/udev/rules.d/60-fido-id.rules && test -x /usr/lib/udev/fido_id
+grep -q 'ID_SECURITY_TOKEN.*uaccess' /usr/lib/udev/rules.d/70-uaccess.rules

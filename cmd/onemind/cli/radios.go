@@ -8,6 +8,7 @@ package cli
 // not give any app the radio (that is a separate approval).
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -82,5 +83,79 @@ func radiosCommands(a *App) []*cobra.Command {
 	}
 	confirm.Flags().StringVar(&profile, "profile", "", "what the radio is (default: what its card asks, for example meshcore-companion-usb)")
 	root.AddCommand(confirm)
-	return []*cobra.Command{root}
+	return []*cobra.Command{root, oneradioCommand(a)}
+}
+
+// oneradioCommand is `onemind oneradio` (GET /v1/oneradio): the radio tools the image carries from Debian with their
+// versions, the RTL-SDR receivers the machines report, and the OneRadio kits with what the image has. Read-only.
+func oneradioCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "oneradio",
+		Short: "OneRadio: ham radio and LoRa tools in the image, receivers and kits (GET /v1/oneradio); changes nothing",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return a.read("/v1/oneradio", func(w io.Writer, v any) error {
+				m := obj(v)
+				var tools [][]string
+				for _, t := range list(m["tools"]) {
+					tm := obj(t)
+					state := "not installed"
+					if tm["present"] == true {
+						state = str(tm["version"])
+					}
+					tools = append(tools, []string{str(tm["package"]), dash(str(tm["command"])), state})
+				}
+				if err := table(w, "PACKAGE\tCOMMAND\tINSTALLED", tools); err != nil {
+					return err
+				}
+				var rx [][]string
+				for _, r := range list(m["receivers"]) {
+					rm := obj(r)
+					rx = append(rx, []string{dash(str(rm["hostname"])), str(rm["node_status"]), dash(str(rm["model"])), str(rm["usb_id"])})
+				}
+				if len(rx) == 0 {
+					if _, err := io.WriteString(w, "\nNo SDR receiver found.\n\n"); err != nil {
+						return err
+					}
+				} else {
+					if _, err := io.WriteString(w, "\n"); err != nil {
+						return err
+					}
+					if err := table(w, "MACHINE\tSTATE\tRECEIVER\tUSB ID", rx); err != nil {
+						return err
+					}
+					if _, err := io.WriteString(w, "\n"); err != nil {
+						return err
+					}
+				}
+				var kits [][]string
+				for _, k := range list(m["kits"]) {
+					km := obj(k)
+					pk := list(km["packages"])
+					have := 0
+					for _, p := range pk {
+						if obj(p)["in_image"] == true {
+							have++
+						}
+					}
+					state := fmt.Sprintf("%d of %d in the image", have, len(pk))
+					if km["installed"] == true {
+						state = "installed"
+					}
+					kits = append(kits, []string{str(km["id"]), str(km["name"]), str(km["task"]), state})
+				}
+				if err := table(w, "KIT\tNAME\tDEBIAN TASK\tSTATE", kits); err != nil {
+					return err
+				}
+				for _, key := range []string{"kit_install", "messages"} {
+					if av := obj(m[key]); av["available"] != true && str(av["reason"]) != "" {
+						if _, err := io.WriteString(w, "\n"+str(av["reason"])+"\n"); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			})
+		},
+	}
 }

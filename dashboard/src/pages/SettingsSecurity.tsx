@@ -10,7 +10,9 @@ import { useShell } from '../shell/Shell';
 import { AccessGrants } from './AccessGrants';
 import { FamilyEditor } from './FamilyEditor';
 import { AgentInputsEditor, AppSharingEditor } from './PermissionEditors';
+import { FamilyAppRating } from './FamilyAppRating';
 import { useGateway } from '../lib/gateway';
+import { SystemServices } from './SystemServices';
 
 const account = '/settings/account';
 const object = (value: unknown): Record<string, unknown> =>
@@ -182,6 +184,7 @@ function PermissionList({ sdk, by }: { sdk: OneMind; by: By }) {
     {current && <PermissionDetail key={current.id} sdk={sdk} by={by} id={current.id} role={current.role} />}
     {/* Owner writer screens (#1214): the hub asks for the step-up in place when a change adds power. */}
     {current && owner && by === 'app' && <AppSharingEditor key={`share-${current.id}`} appId={current.id} appName={current.name} />}
+    {current && owner && by === 'app' && <FamilyAppRating key={`rating-${current.id}`} appId={current.id} appName={current.name} />}
     {current && owner && by === 'person' && current.role !== 'owner' && <FamilyEditor key={`family-${current.id}`} personId={current.id} />}
     {current && owner && by === 'agent' && <AgentInputsEditor key={`inputs-${current.id}`} agentId={current.id} />}
   </>;
@@ -281,6 +284,7 @@ export function SettingsActivityMonitor() {
       {!rows.length && <p>No measurements are available.</p>}
       <Link to="/usage">Usage history</Link>
     </Card>
+    <SystemServices />
     <Card title="Agents and sessions">
       <ul>{(activity.data ?? []).map((value, index) => <li key={index}>{value}</li>)}</ul>
       <div className="dash-actions"><Link to="/agents">Manage agents</Link><Link to="/activity">Audit activity</Link></div>

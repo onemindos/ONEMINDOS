@@ -93,6 +93,20 @@ class TipsService:
             "state": state[0] if state else "new", "state_updated_at": iso(state[1]) if state else None,
         }
 
+    def unavailable_reason(self) -> str | None:
+        """Why Tips are hidden: None while a good signed pack is loaded. Plain words, from the loader's own refusals."""
+        if self.loaded.pack is not None:
+            return None
+        refused = [why for _, why in self.loaded.refused]
+        if all(why in ("no_key", "missing", "unsigned") for why in refused):
+            return ("Tips are not available on this box yet, because this OneMind image does not ship its signed Tips "
+                    "pack yet. The pack is signed with the release key after the key ceremony.")
+        why = next(w for w in refused if w not in ("no_key", "missing", "unsigned"))
+        return ("Tips are hidden, because the Tips pack on this box did not pass its check ("
+                + {"bad_signature": "its signature does not match the release key", "too_new": "it is made for a newer OneMind",
+                   "too_old": "it is made for an older OneMind", "invalid": "its content is not in the expected format",
+                   "too_large": "it is too large", "unreadable": "it cannot be read"}.get(why, why) + ").")
+
     def pack_info(self) -> dict | None:
         pack = self.loaded.pack
         return None if pack is None else {"version": pack.version, "source": self.loaded.source}
@@ -100,7 +114,8 @@ class TipsService:
     def list(self, p: Principal, collection: str | None = None) -> dict:
         states = self.repo.states(p.id)
         tips = [t for t in self.visible(p) if collection is None or t.collection == collection]
-        return {"pack": self.pack_info(), "tips": [self._view(t, states.get(t.id)) for t in tips]}
+        return {"pack": self.pack_info(), "reason": self.unavailable_reason(),
+                "tips": [self._view(t, states.get(t.id)) for t in tips]}
 
     def get(self, p: Principal, tip_id: str) -> dict:
         t = self._tip(p, tip_id)

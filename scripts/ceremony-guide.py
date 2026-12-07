@@ -189,7 +189,13 @@ def stick_identity(p):
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    try:
+        r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        # The Debian live image has no git (checked on debian-live-13.8.0-amd64-gnome.iso.packages, 2026-12-06).
+        raise Stop("git is not installed on this computer, so the guide cannot check the reviewed commit. Install it "
+                   "while still online (`sudo apt-get install git`, or run scripts/ceremony-live-prepare.sh), then "
+                   "run this again.")
     if r.returncode:
         raise Stop(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -624,7 +630,23 @@ PUBLIC_FILES = (["out/root.json", "out/1.root.json"]
                 + [f"pubs/{x}{s}" for x in "abc" for s in (".pub", "-attest.pem", "-f9.pem", "-ykman.pub")]
                 + [f"online/{r}.pub" for r in ROLES] + ["rauc-ca/rauc-ca.pem", "rauc/signer.pem"])
 PRIVATE_FILES = [f"online/{r}.key" for r in ROLES] + ["rauc/signer.key"]      # never rauc-ca.key
-DRIVE_DIRS = ("out", "pubs", "online", "rauc", "rauc-ca")
+DRIVE_DIRS = ("out", "pubs", "online", "rauc", "rauc-ca", "sb")
+# The optional Secure Boot part of Y7c (KEYS.md "Secure Boot keys", Proposed, needs Zeus; D-043 "the one key ceremony
+# makes every key, Secure Boot keys included"). Generation only: enrolling the keys into a box's firmware is a later,
+# separate owner step (os/secureboot/README.md). Debian 13 tools only: openssl, efitools, uuid-runtime (sbctl is not
+# in trixie). PK and KEK are passphrase-protected files that live on the two LUKS CA sticks (option B); db signs every
+# UKI in CI with no person present, so it travels to the GitHub environment secureboot-signing like the online keys
+# (age-encrypted on the drive) and keeps one passphrase-protected backup on the sticks.
+SB_KEYS = ("PK", "KEK", "db")
+SB_AUTH = (("PK", "PK", "PK", False), ("KEK", "PK", "KEK", False), ("db", "KEK", "db", False),
+           ("KEK-append", "PK", "KEK", True), ("db-append", "KEK", "db", True))     # (file, signed by, list, append)
+SB_PUBLIC = ([f"sb/{k}{e}" for k in SB_KEYS for e in (".crt", ".cer", ".esl")]
+             + [f"sb/{a[0]}.auth" for a in SB_AUTH] + ["sb/owner-guid.txt"])
+SB_PRIVATE = ["sb/db.key"]
+SB_ON_STICKS = ("PK.key", "KEK.key", "db.key.enc", "PK.crt", "KEK.crt", "db.crt", "owner-guid.txt")
+SB_TRUST = ("db.crt", "PK.crt", "KEK.crt", "PK.esl", "KEK.esl", "db.esl", "PK.auth", "KEK.auth", "db.auth")
+SB_TOOLS = ("openssl", "uuidgen", "cert-to-efi-sig-list", "sign-efi-sig-list")
+SB_SECRETS = {"ONEMIND_SB_DB_KEY": ("age", "sb/db.key.age"), "ONEMIND_SB_DB_CERT": ("file", "sb/db.crt")}
 SECRET_ENVS = (PASSPHRASE_ENV, PIN_ENV, "ONEMIND_ATTEST_WITHOUT_CA", "ONEMIND_CEREMONY_ALLOW_NETWORK",
                "ONEMIND_RAUC_REHEARSAL_ONLINE")
 PROMPT_RE = re.compile(rb"(pass ?phrase|password)[^\n]*:\s*$", re.I)
@@ -656,6 +678,17 @@ TRIAL_TEXT = """\
   throwaway file keys are only used for a throwaway root that is deleted at once; then the YubiKey is RESET, which
   erases every PIV key and sets the default PIN, PUK and management key again. In Y2 it is prepared like the other
   two and in Y4 a NEW key is made on it. Nothing from the trial is kept anywhere."""
+
+SB_TEXT = """\
+  OPTIONAL: the Secure Boot owner keys (KEYS.md "Secure Boot keys", PROPOSED, not yet your decision).
+    Made now, here, while everything is set up: PK (owns the firmware's key lists), KEK (may change them) and db (signs
+    every OneMind kernel). PK and KEK go onto your two CA sticks, each locked with a Secure Boot passphrase you type;
+    db goes to GitHub (environment secureboot-signing, main only) for the nightly builds, plus a locked backup on the
+    sticks. Only public files go into the repo.
+    NOT done today: putting them into the Dell's (or any box's) firmware ("enrolment"). That is a separate, later step
+    once the box runs stable, because a mistake there can stop a computer from starting; making the keys cannot.
+  You type the Secure Boot passphrase about ten times (openssl and sign-efi-sig-list each ask). Use ONE passphrase
+  for all of them and keep it with your PINs, never with the sticks."""
 
 OPTION_B_TEXT = """\
   KEYS.md decision 1 (where the RAUC CA lives) is PROPOSED, not yet your decision:
@@ -804,11 +837,13 @@ def transfer_problems(t):
     file ONLY as a passphrase-encrypted age file; no plain .key and no plain private key anywhere on the drive; nothing
     else inside the ceremony's folders. Empty list = good."""
     problems = []
-    allowed = set(PUBLIC_FILES) | {p + ".age" for p in PRIVATE_FILES}
-    for rel in PUBLIC_FILES:
+    sb = os.path.isdir(os.path.join(t, "sb"))
+    public, private = PUBLIC_FILES + (SB_PUBLIC if sb else []), PRIVATE_FILES + (SB_PRIVATE if sb else [])
+    allowed = set(public) | {p + ".age" for p in private}
+    for rel in public:
         if not os.path.isfile(os.path.join(t, rel)):
             problems.append(f"missing public file {rel}")
-    for rel in PRIVATE_FILES:
+    for rel in private:
         p = os.path.join(t, rel + ".age")
         if not os.path.isfile(p):
             problems.append(f"missing {rel}.age")
@@ -845,9 +880,33 @@ def listing(t):
     return lines
 
 
+def media_mounts(kind):
+    """Folders under /media or /run/media where a stick is mounted now (Linux): kind "exfat" = an exFAT file system,
+    "crypt" = a file system on an unlocked LUKS device. Empty where findmnt is missing (macOS)."""
+    ok, out, _e = _probe(["findmnt", "-rn", "-o", "TARGET,SOURCE,FSTYPE"])
+    found = []
+    for line in out.splitlines() if ok else ():
+        parts = line.split(" ")
+        if len(parts) != 3:
+            continue
+        target, source, fstype = (x.replace("\\x20", " ") for x in parts)
+        if not target.startswith(("/media/", "/run/media/")):
+            continue
+        if target in found:
+            continue
+        if kind == "exfat" and fstype == "exfat":
+            found.append(target)
+        elif kind == "crypt":
+            ok2, t, _e2 = _probe(["lsblk", "-n", "-o", "TYPE", source])
+            if ok2 and t.split()[:1] == ["crypt"]:
+                found.append(target)
+    return found
+
+
 def _findmnt(field, p):
     ok, out, _e = _probe(["findmnt", "-n", "-o", field, "-T", p])
-    return out.strip() if ok else ""
+    lines = out.strip().splitlines() if ok else []
+    return lines[0].strip() if lines else ""            # one answer even when mounts are stacked on the folder
 
 
 def paper_sheet(v):
@@ -880,7 +939,11 @@ def paper_sheet(v):
              f"RAUC CA sha256 fingerprint: {g('rauc_ca_fp')}",
              f"Signer sha256 fingerprint:  {g('signer_fp')}",
              f"Signer expires: {g('signer_expiry')}      CA sticks: copy 1 {g('stick1')}  copy 2 {g('stick2')}",
-             f"Transfer drive (Y8): public files + 4 age files, no plain .key: {'checked' if v.get('drive_ok') else '____'}",
+             *([f"Secure Boot keys (Y7c, optional): owner GUID {v.get('sb_guid', '')}",
+                *[f"  {k:<4} sha256 fingerprint: {v.get('sb_fps', {}).get(k, '')}" for k in SB_KEYS],
+                "  NOT enrolled in any firmware yet (a later, separate step)"] if v.get("sb") == "yes" else
+               [f"Secure Boot keys (Y7c, optional): {v.get('sb') or 'not made'}"]),
+             f"Transfer drive (Y8): public files + age files only, no plain .key: {'checked' if v.get('drive_ok') else '____'}",
              "",
              "WRITTEN BY HAND (never type these into a computer):",
              "  Initials (Y7): ______     Transfer passphrase (only here; destroy this line at Y13): ____________________",
@@ -1018,7 +1081,7 @@ class _Walk:
         md = json.load(open(root_path))
         signed = md["signed"]
         exp = datetime.datetime.strptime(signed["expires"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-        days = (exp - datetime.datetime.now(datetime.timezone.utc)).days
+        days = round((exp - datetime.datetime.now(datetime.timezone.utc)).total_seconds() / 86400)
         return md, signed, days
 
     def ask_match(self, what, value, n, where="from your paper"):
@@ -1061,11 +1124,22 @@ class YubiKeyCeremony(_Walk):
         self.io.pause("  Press Enter when that is done")
 
     def plugged(self):
-        rc, out = self.capture(["ykman", "list", "--serials"])
-        if rc:
-            raise Stop(f"ykman could not list the YubiKeys: {out.strip()}. Check that pcscd is running "
+        # Serials come from stdout only: ykman prints its warnings on stderr and still exits 0 (Debian 13, ykman 5.6.1;
+        # the 2026-12-06 dress rehearsal read "WARNING: PC/SC not available" as two YubiKeys).
+        r = subprocess.run(["ykman", "list", "--serials"], env=self.env(), capture_output=True, text=True, timeout=120)
+        if re.search(r"PC/SC not available|Unable to list devices", r.stderr, re.I):
+            raise Stop("the smart-card service (pcscd) does not answer this terminal, so the YubiKeys' PIV part cannot be "
+                       "reached. Run the guide in a terminal on the laptop's own desktop (Debian's pcscd refuses remote "
+                       "and inactive sessions), and if that is already so: `sudo systemctl restart pcscd`, unplug and "
+                       f"replug the YubiKey, then run the guide again with the same --work. (ykman said: {r.stderr.strip()})")
+        if r.returncode:
+            raise Stop(f"ykman could not list the YubiKeys: {(r.stdout + r.stderr).strip()}. Check that pcscd is running "
                        "(sudo systemctl start pcscd), then run the guide again with the same --work.")
-        return [x.strip() for x in out.splitlines() if x.strip()]
+        serials = [x.strip() for x in r.stdout.splitlines() if x.strip()]
+        odd = [x for x in serials if not x.isdigit()]
+        if odd:
+            raise Stop(f"ykman listed something that is not a YubiKey serial: {' '.join(odd)}. Stop and ask.")
+        return serials
 
     def one_plugged(self):
         seen = self.plugged()
@@ -1376,7 +1450,8 @@ class YubiKeyCeremony(_Walk):
         out = self.p("out")
         if os.path.isdir(out) and not os.path.exists(os.path.join(out, "root.json")):
             shutil.rmtree(out)
-        io.say("  You type A's PIN, then B's (the prompt names each), and touch each YubiKey when it blinks.")
+        io.say(f"  You type A's PIN, then B's: each prompt shows the YubiKey's serial (A is {s['A']}, B is {s['B']}). "
+               "Touch each YubiKey when it blinks.")
         rc, _t = self.script("create", out, self.channel, "2", self.ref("A"), self.ref("B"), self.p("pubs", "c.pub"), "--",
                              *[self.p("online", f"{r}.pub") for r in ROLES])
         if rc or not os.path.isfile(os.path.join(out, "root.json")):
@@ -1421,7 +1496,8 @@ class YubiKeyCeremony(_Walk):
         self.expect_plugged([s["B"], s["C"]])
         scratch = self.p("test-sign")
         shutil.rmtree(scratch, ignore_errors=True)
-        io.say("  You type B's PIN, then C's, and touch each when it blinks.")
+        io.say(f"  You type B's PIN, then C's: each prompt shows the serial (B is {s['B']}, C is {s['C']}). Touch each "
+               "when it blinks.")
         rc, t = self.script("test-sign", self.p("out", "root.json"), scratch, self.ref("B"), self.ref("C"))
         if rc or "TEST-SIGN PASSED" not in t or os.path.exists(scratch):
             raise Stop("test-sign did not print TEST-SIGN PASSED (message above). C is not usable as the third key: stop "
@@ -1467,9 +1543,108 @@ class YubiKeyCeremony(_Walk):
         self.save()
         io.say(f"\n  Write on the checklist (Y7c):\n    RAUC CA SHA-256 fingerprint: {self.state['rauc_ca_fp']}\n"
                f"    Signer SHA-256 fingerprint:  {self.state['signer_fp']}\n    Signer expires: {self.state['signer_expiry']}")
+        if not self.state["sticks"]:                     # the SB keys ride on the same two sticks, so decide first
+            self.sb_offer()
+        if self.state.get("sb") == "yes":
+            self.sb_make()
         for i in (1, 2):
             if str(i) not in self.state["sticks"]:
                 self.ca_stick(i)
+
+    def drive_lists(self):
+        """What Y8 copies: the checklist's list, plus the Secure Boot files when that optional part was done."""
+        sb = self.state.get("sb") == "yes"
+        return PUBLIC_FILES + (SB_PUBLIC if sb else []), PRIVATE_FILES + (SB_PRIVATE if sb else [])
+
+    def sb_offer(self):
+        """Ask once whether the optional Secure Boot part runs; a rehearsal runs it whenever efitools is installed."""
+        io = self.io
+        if self.state.get("sb"):
+            return
+        missing = [t for t in SB_TOOLS if not self.which(t)]
+        io.say("\n" + SB_TEXT)
+        if self.rehearsal and missing:
+            self.state["sb"] = "skipped (rehearsal machine has no " + ", ".join(missing) + ")"
+            io.say(f"  note (rehearsal only): {', '.join(missing)} not installed (apt-get install efitools uuid-runtime); "
+                   "the Secure Boot part is skipped here.")
+            self.save()
+            return
+        a = io.ask("  Type SB to make the Secure Boot keys now as well, or SKIP to leave them for another day:", auto="SB")
+        if a not in ("SB", "SKIP"):
+            raise Stop("type SB or SKIP. Nothing was made; run the guide again with the same --work.")
+        if a == "SB" and missing:
+            raise Stop(f"the Secure Boot part needs {', '.join(missing)}, installed while online (`sudo apt-get install "
+                       "efitools uuid-runtime`, or scripts/ceremony-live-prepare.sh). Run the guide again with the same "
+                       "--work and type SKIP to go on without it.")
+        self.state["sb"] = "yes" if a == "SB" else "skipped at the table"
+        self.save()
+
+    def sb_make(self):
+        """PK, KEK, db with their .cer, .esl and the five signed .auth files (CEREMONY.md "Secure Boot keys", the real
+        run), then the db certificate checked by the release pipeline's own rule (os/assemble/sbrelease.py)."""
+        io, d = self.io, self.p("sb")
+        need = [d + "/" + f for f in ("PK.key", "KEK.key", "db.key", "db.key.enc")] + [self.p(*r.split("/")) for r in SB_PUBLIC]
+        if self.state.get("sb_fps") and all(os.path.isfile(f) for f in need):
+            return
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d, mode=0o700)
+        rc, guid = self.capture(["uuidgen"])
+        guid = guid.strip()
+        if rc or not re.fullmatch(r"[0-9a-f-]{36}", guid):
+            raise Stop("uuidgen did not give an owner GUID. Run the guide again with the same --work.")
+        with open(os.path.join(d, "owner-guid.txt"), "w") as f:
+            f.write(guid + "\n")
+        days, tag = ("1", " REHEARSAL (throwaway)") if self.rehearsal else ("3650", "")
+        io.say(f"\n  -- Secure Boot keys. Owner GUID (public): {guid}")
+        for k in SB_KEYS:
+            lock = k != "db"                  # db must sign in CI without a person: no passphrase on its working copy
+            io.say(f"  {k}: " + ("openssl asks for the Secure Boot passphrase twice." if lock else
+                                 "no passphrase (the nightly signs with it); it goes to GitHub age-encrypted."))
+            rc, _t = self.tty(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256", "-days", days,
+                               "-subj", f"/O=OneMind/CN=OneMind Secure Boot {k}{tag}", *([] if lock else ["-nodes"]),
+                               "-keyout", os.path.join(d, f"{k}.key"), "-out", os.path.join(d, f"{k}.crt")])
+            if rc:
+                raise Stop(f"openssl could not make the {k} key (message above). Run the guide again with the same --work.")
+            for argv in (["openssl", "x509", "-in", os.path.join(d, f"{k}.crt"), "-outform", "DER", "-out",
+                          os.path.join(d, f"{k}.cer")],
+                         ["cert-to-efi-sig-list", "-g", guid, os.path.join(d, f"{k}.crt"), os.path.join(d, f"{k}.esl")]):
+                rc, out = self.capture(argv)
+                if rc:
+                    raise Stop(f"`{argv[0]}` failed for {k}: {out.strip()}")
+        io.say("  Now the five signed lists: sign-efi-sig-list asks for the Secure Boot passphrase once each.")
+        for name, signer, var, append in SB_AUTH:
+            rc, _t = self.tty(["sign-efi-sig-list", *(["-a"] if append else []), "-g", guid,
+                               "-k", os.path.join(d, f"{signer}.key"), "-c", os.path.join(d, f"{signer}.crt"),
+                               var, os.path.join(d, f"{var}.esl"), os.path.join(d, f"{name}.auth")])
+            if rc or not os.path.isfile(os.path.join(d, f"{name}.auth")):
+                raise Stop(f"signing {name}.auth failed (usually a mistyped passphrase). Run the guide again with the same "
+                           "--work; the Secure Boot part starts over.")
+        io.say("  The locked backup of db for the CA sticks: openssl asks for the Secure Boot passphrase twice.")
+        rc, _t = self.tty(["openssl", "pkey", "-in", os.path.join(d, "db.key"), "-aes256", "-out", os.path.join(d, "db.key.enc")])
+        if rc:
+            raise Stop("openssl could not lock the db backup. Run the guide again with the same --work.")
+        for k in ("PK", "KEK"):
+            with open(os.path.join(d, f"{k}.key"), "rb") as f:
+                if b"ENCRYPTED PRIVATE KEY" not in f.read():
+                    raise Stop(f"{k}.key is not passphrase-protected. Stop and ask.")
+        with open(os.path.join(d, "db.key.enc"), "rb") as f:
+            if b"ENCRYPTED PRIVATE KEY" not in f.read():
+                raise Stop("the db backup is not passphrase-protected. Stop and ask.")
+        mode = "rehearsal" if self.rehearsal else "release"
+        rc, out = self.capture([self.python, "-I", os.path.join(self.repo, "os", "assemble", "sbrelease.py"), "check-cert",
+                                "--cert", os.path.join(d, "db.crt"), "--mode", mode,
+                                *(["--pin", os.path.join(d, "db.crt")] if mode == "release" else [])])   # it becomes the pin
+        if rc:
+            raise Stop(f"the release pipeline would refuse this db certificate: {out.strip()}. Stop and ask.")
+        fps = {k: pem_fingerprint(os.path.join(d, f"{k}.crt")) for k in SB_KEYS}
+        if len(set(fps.values())) != 3:
+            raise Stop("PK, KEK and db do not have three different fingerprints. Stop and ask.")
+        self.state.update(sb_guid=guid, sb_fps=fps)
+        self.save()
+        io.say("\n  Write on the checklist (Secure Boot, optional part of Y7c):\n    owner GUID: " + guid + "\n" +
+               "\n".join(f"    {k:<4} SHA-256 fingerprint: {fps[k]}" for k in SB_KEYS) +
+               "\nok: Secure Boot PK, KEK and db made; 17 files; the release pipeline accepts the db certificate. They "
+               "are NOT enrolled in any firmware.")
 
     def stick_checks(self, p, what):
         """A real stick: an existing, writable folder on a separate device, not on this computer's disk."""
@@ -1480,16 +1655,44 @@ class YubiKeyCeremony(_Walk):
             raise Stop(f"that folder is on this computer's disk, not on the {what}.")
         if os.stat(p).st_dev == os.stat(self.work).st_dev:
             raise Stop(f"that folder is on the same device as the work folder, so it is not the {what}.")
-        if not os.access(p, os.W_OK):
-            raise Stop(f"the {what} is read-only. Mount it writable and try again.")
         if not sys.platform.startswith("linux"):
             raise Stop(f"the {what} is checked on the Debian live laptop (Linux) only.")
+        if os.statvfs(p).f_flag & os.ST_RDONLY:
+            raise Stop(f"the {what} is mounted read-only. Eject it in the Files window, plug it in again, and run the "
+                       "guide again with the same --work.")
+        self.ensure_writable(p, what)
         return p
+
+    def ensure_writable(self, p, what):
+        """The stick folder p must be writable by this user; offer to take ownership when it is not."""
+        if not os.access(p, os.W_OK):
+            # A stick freshly formatted on this laptop (GNOME Disks, LUKS + Ext4) is mounted owned by root, so the live
+            # user cannot write to it (found in the 2026-12-06 dress rehearsal). The fix is to take ownership.
+            cmd = ["sudo", "chown", f"{os.getuid()}:{os.getgid()}", p]
+            self.io.say(f"  The {what} is mounted, but this user may not write to it yet (a stick just formatted on this "
+                        f"laptop belongs to the administrator). The fix is: {' '.join(cmd)}")
+            if self.io.ask("  Type FIX and the guide runs that command for you (anything else stops):") == "FIX":
+                subprocess.run(cmd)
+            if not os.access(p, os.W_OK):
+                raise Stop(f"this user still may not write to the {what}. Run `{' '.join(cmd)}` yourself, then run the "
+                           "guide again with the same --work.")
+
+    def ask_mount(self, what, kind):
+        """Ask where a stick is mounted, offering the one mounted stick of that kind when there is exactly one."""
+        found = media_mounts(kind)
+        if len(found) == 1:
+            a = self.io.ask(f"  The {what} seems to be mounted at {found[0]}. Press Enter to use it, or type another "
+                            "folder:")
+            return a or found[0]
+        if found:
+            self.io.say(f"  Sticks of that kind mounted now: {', '.join(found)}")
+        return self.io.ask(f"  Type the folder where the {what} is mounted:")
 
     def ca_stick(self, i):
         io = self.io
         io.say(f"\n  -- CA stick {i} of 2 (LUKS)")
         src = {f: self.p("rauc-ca", f) for f in ("rauc-ca.key", "rauc-ca.pem")}
+        sb_src = {f: self.p("sb", f) for f in SB_ON_STICKS} if self.state.get("sb") == "yes" else {}
         if self.rehearsal:
             p = os.path.join(self.rdir, f"ca-stick-{i}")
             io.say(f"  (rehearsal: CA stick {i} is the folder {p})")
@@ -1497,7 +1700,7 @@ class YubiKeyCeremony(_Walk):
         else:
             io.say(f"  Plug in CA stick {i} ONLY, unlock it (LUKS passphrase in the desktop's prompt or "
                    "`sudo cryptsetup open`), and mount it.")
-            p = self.stick_checks(io.ask(f"  Type the folder where CA stick {i} is mounted:"), f"CA stick {i}")
+            p = self.stick_checks(self.ask_mount(f"CA stick {i}", "crypt"), f"CA stick {i}")
             source = _findmnt("SOURCE", p)
             ok, out, _e = _probe(["lsblk", "-n", "-o", "TYPE", source]) if source else (False, "", "")
             if not ok or out.split()[:1] != ["crypt"]:
@@ -1509,25 +1712,29 @@ class YubiKeyCeremony(_Walk):
                 if v.get("id") and v["id"] == sid:
                     raise Stop(f"that is CA stick {k} again. The two copies go onto two different sticks.")
         dest = os.path.join(p, "onemind-rauc-ca")
-        os.makedirs(dest, mode=0o700, exist_ok=True)
-        for f, s in src.items():
-            d = os.path.join(dest, f)
+        sb_dest = os.path.join(p, "onemind-secureboot")
+        plan = [(os.path.join(dest, f), s) for f, s in src.items()] + [(os.path.join(sb_dest, f), s) for f, s in sb_src.items()]
+        for d, s in plan:
+            os.makedirs(os.path.dirname(d), mode=0o700, exist_ok=True)
             if os.path.exists(d) and sha256_file(d) != sha256_file(s):
-                raise Stop(f"{d} already holds a DIFFERENT file. Use an empty CA stick; never overwrite a CA key.")
+                raise Stop(f"{d} already holds a DIFFERENT file. Use an empty CA stick; never overwrite a key.")
             if not os.path.exists(d):
                 shutil.copyfile(s, d)
         os.sync()
-        for f, s in src.items():
-            a, b = sha256_file(s), sha256_file(os.path.join(dest, f))
-            io.say(f"  sha256 {f}: here {a}\n                      stick {b}")
+        for d, s in plan:
+            a, b = sha256_file(s), sha256_file(d)
+            io.say(f"  sha256 {os.path.relpath(d, p)}: here {a}\n      {' ' * len(os.path.relpath(d, p))}stick {b}")
             if a != b:
-                raise Stop(f"the copy of {f} on CA stick {i} differs from the original. Do not use that stick.")
-        io.say(f"ok: CA stick {i} holds rauc-ca.key and rauc-ca.pem, compared.")
+                raise Stop(f"the copy of {os.path.relpath(d, p)} on CA stick {i} differs from the original. Do not use that stick.")
+        io.say(f"ok: CA stick {i} holds rauc-ca.key and rauc-ca.pem" + (", and the Secure Boot PK, KEK and db backup"
+                                                                        if sb_src else "") + ", compared.")
         if not self.rehearsal:
-            io.say(f"  Now unmount and lock it: `sudo umount {mp}` and `sudo cryptsetup close <its mapper name>` (or "
-                   "Eject in the file manager). Then unplug it and put it aside.")
+            io.say(f"  Now eject it: in the Files window click the eject arrow next to the stick (that also locks it). "
+                   f"From a terminal instead: `udisksctl unmount -b <device>` then `udisksctl lock -b <LUKS device>`, "
+                   f"or `sudo umount {mp}` then `sudo cryptsetup close <its mapper name>`. Then unplug it and put it aside.")
             io.pause("  Press Enter when it is unmounted")
-            if os.path.ismount(mp) or os.path.exists(os.path.join(dest, "rauc-ca.key")):
+            if os.path.ismount(mp) or os.path.exists(os.path.join(dest, "rauc-ca.key")) or \
+                    os.path.exists(os.path.join(sb_dest, "PK.key")):
                 raise Stop(f"CA stick {i} is still mounted at {mp}. Unmount it, then run the guide again with the same "
                            "--work.")
         self.state["sticks"][str(i)] = {"id": sid}
@@ -1542,7 +1749,7 @@ class YubiKeyCeremony(_Walk):
             io.say(f"  (rehearsal: the transfer drive is the folder {t})")
         else:
             io.say("  Plug in the exFAT transfer drive and mount it.")
-            t = self.stick_checks(io.ask("  Type the folder where the transfer drive is mounted:"), "transfer drive")
+            t = self.stick_checks(self.ask_mount("transfer drive", "exfat"), "transfer drive")
             fstype = _findmnt("FSTYPE", t)
             if fstype != "exfat":
                 raise Stop(f"the transfer drive is {fstype or 'unknown'}, not exFAT (CEREMONY.md \"Before the day\"). Use "
@@ -1555,17 +1762,18 @@ class YubiKeyCeremony(_Walk):
                     raise Stop(f"the drive already has a folder '{d}'. Use the freshly erased exFAT transfer drive.")
         self.state["drive"] = t
         self.save()
-        for rel in PUBLIC_FILES:
+        public, private = self.drive_lists()
+        for rel in public:
             s = self.p(*rel.split("/"))
             if not os.path.isfile(s):
                 raise Stop(f"{rel} is missing in the work folder; an earlier step did not finish.")
             os.makedirs(os.path.dirname(os.path.join(t, rel)), exist_ok=True)
             shutil.copyfile(s, os.path.join(t, rel))
-        io.say("ok: public files copied: " + ", ".join(PUBLIC_FILES))
-        io.say("\n  Now the four PRIVATE files, each only as an age file. age asks for the TRANSFER passphrase twice per "
-               "file: use the SAME one for all four, and never leave it empty (age would invent one). Write it only on "
-               "the paper sheet; that line is destroyed at Y13.")
-        for rel in PRIVATE_FILES:
+        io.say("ok: public files copied: " + ", ".join(public))
+        io.say(f"\n  Now the {len(private)} PRIVATE files, each only as an age file. age asks for the TRANSFER passphrase "
+               f"twice per file: use the SAME one for all {len(private)}, and never leave it empty (age would invent one). "
+               "Write it only on the paper sheet; that line is destroyed at Y13.")
+        for rel in private:
             dst = os.path.join(t, rel + ".age")
             io.say(f"\n  -- age -p -o {rel}.age  ({rel})")
             rc, out = self.tty(["age", "-p", "-o", dst, self.p(*rel.split("/"))])
@@ -1588,15 +1796,18 @@ class YubiKeyCeremony(_Walk):
         if sha != self.state["root_sha256"]:
             raise Stop("root.json on the drive does not match Y7. Do not use the drive; run the guide again with the same --work.")
         self.state["drive_ok"] = True
-        io.say(f"ok: no plain .key on the drive; the four private files are age files; root.json sha256 {sha} matches Y7.")
+        io.say(f"ok: no plain .key on the drive; the {len(private)} private files are age files; root.json sha256 {sha} "
+               "matches Y7.")
         if not self.rehearsal:
-            io.say(f"  Unmount the drive now: `sudo umount {_findmnt('TARGET', t) or t}` (or Eject), then unplug it.")
+            io.say(f"  Eject the drive now: the eject arrow next to it in the Files window (or "
+                   f"`sudo umount {_findmnt('TARGET', t) or t}`), then unplug it.")
             io.pause("  Press Enter when it is unmounted")
 
     def y9_shred(self):
         io = self.io
         io.say("\nY9  SECURE DELETION on this machine")
-        files = [self.p(*r.split("/")) for r in PRIVATE_FILES] + [self.p("rauc-ca", "rauc-ca.key")]
+        files = [self.p(*r.split("/")) for r in PRIVATE_FILES] + [self.p("rauc-ca", "rauc-ca.key")] + \
+            [self.p("sb", f) for f in ("PK.key", "KEK.key", "db.key", "db.key.enc")]
         there = [f for f in files if os.path.exists(f)]
         if there:
             if shutil.which("shred"):
@@ -1614,7 +1825,7 @@ class YubiKeyCeremony(_Walk):
         left = [f for f in files if os.path.exists(f)]
         if left:
             raise Stop("still on this machine: " + ", ".join(left) + ". Run the guide again with the same --work.")
-        io.say("ok: shred -u online/*.key, rauc/signer.key, rauc-ca/rauc-ca.key: gone. (shred is not reliable on flash; "
+        io.say("ok: shred -u online/*.key, rauc/signer.key, rauc-ca/rauc-ca.key (and sb/*.key): gone. (shred is not reliable on flash; "
                "that is why the drive only ever held age files and the live system forgets its RAM at power-off.)")
 
     def sheet(self):
@@ -1663,7 +1874,9 @@ class YubiKeyCeremony(_Walk):
         else:
             io.say("\nOFFLINE PART COMPLETE (Y0 to Y9). Now power this machine off (`systemctl poweroff`): the live system "
                    "forgets everything. Then, on the online computer, with the transfer drive:\n"
-                   "  PYTHON=<venv>/bin/python python3 scripts/ceremony-guide.py --yubikey --online <drive folder>")
+                   "  PYTHON=<venv>/bin/python <venv>/bin/python scripts/ceremony-guide.py --yubikey --online <drive folder>\n"
+                   "  (on a Mac make the venv with uv and Python 3.12: macOS's own python3 is too old for the pinned "
+                   "tools; CEREMONY.md online step 1)")
 
 
 class OnlineHandoff(_Walk):
@@ -1677,6 +1890,14 @@ class OnlineHandoff(_Walk):
         self.records_root = records_root or repo
         self.date = date or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         self.state.update(secrets_set=[], drive=self.drive)
+
+    @property
+    def sb(self):
+        """The optional Secure Boot part came over on the drive."""
+        return os.path.isdir(self.d("sb"))
+
+    def envs(self):
+        return ("tuf-signing", "rauc-signing") + (("secureboot-signing",) if self.sb else ())
 
     def d(self, rel):
         return os.path.join(self.drive, *rel.split("/"))
@@ -1730,6 +1951,15 @@ class OnlineHandoff(_Walk):
         fp = pem_fingerprint(self.d("rauc-ca/rauc-ca.pem"))
         io.say(f"  RAUC CA SHA-256 fingerprint: {fp}")
         self.ask_match("RAUC CA fingerprint", fp.replace(":", ""), 8, "written at Y7c (colons do not matter)")
+        if self.sb:
+            dbfp = pem_fingerprint(self.d("sb/db.crt"))
+            io.say(f"  Secure Boot db SHA-256 fingerprint: {dbfp}")
+            self.ask_match("Secure Boot db fingerprint", dbfp.replace(":", ""), 8, "written at Y7c (colons do not matter)")
+            rc, t = self.capture([self.python, "-I", os.path.join(self.repo, "os", "assemble", "sbrelease.py"), "check-cert",
+                                  "--cert", self.d("sb/db.crt"),
+                                  *(["--mode", "rehearsal"] if self.rehearsal else ["--mode", "release", "--pin", self.d("sb/db.crt")])])
+            if rc:
+                raise Stop(f"the release pipeline would refuse this db certificate: {t.strip()}. Stop and ask.")
         self.state.update(root_sha256=sha, expires=signed["expires"])
 
     def o_records(self):
@@ -1750,6 +1980,11 @@ class OnlineHandoff(_Walk):
                 targets[os.path.join(rec, x + s)] = self.d(f"pubs/{x}{s}")
         targets[os.path.join(rec, "rauc-ca.pem")] = self.d("rauc-ca/rauc-ca.pem")
         targets[os.path.join(rec, "signer.pem")] = self.d("rauc/signer.pem")
+        if self.sb:          # os/secureboot/trust/README.md: db.crt pins the pipeline; the rest goes on the installer stick
+            for f in SB_TRUST:
+                targets[os.path.join(R, "os", "secureboot", "trust", f)] = self.d(f"sb/{f}")
+            for f in ("PK.cer", "KEK.cer", "db.cer", "KEK-append.auth", "db-append.auth", "owner-guid.txt"):
+                targets[os.path.join(rec, "sb-" + f)] = self.d(f"sb/{f}")
         for dst, src in targets.items():
             if os.path.exists(dst) and sha256_file(dst) != sha256_file(src):
                 raise Stop(f"{os.path.relpath(dst, R)} already exists with different content. Nothing was overwritten; "
@@ -1779,7 +2014,12 @@ class OnlineHandoff(_Walk):
                   "| Root threshold | 2 of 3 (signed by A and B; B and C test-signed) |",
                   *[f"| {r} key ID | `{v['online'][r]}` |" for r in ROLES],
                   f"| RAUC CA SHA-256 fingerprint | `{v['rauc_ca_fp']}` |", f"| Signer SHA-256 fingerprint | `{v['signer_fp']}` |",
-                  f"| Signer expires | {v['signer_expiry']} |", ""]
+                  f"| Signer expires | {v['signer_expiry']} |"]
+        if self.sb:
+            sheet += [f"| Secure Boot owner GUID | `{open(self.d('sb/owner-guid.txt')).read().strip()}` |",
+                      *[f"| Secure Boot {k} SHA-256 fingerprint | `{pem_fingerprint(self.d(f'sb/{k}.crt'))}` |" for k in SB_KEYS],
+                      "| Secure Boot enrolment | not done at the ceremony; a later owner step per box |"]
+        sheet += [""]
         with open(os.path.join(rec, "SHEET.md"), "w") as f:
             f.write("\n".join(sheet))
         need = [f"{h}{s}" for h in "abc" for s in (".pub", "-attest.pem", "-f9.pem")] + ["rauc-ca.pem", "signer.pem", "SHEET.md"]
@@ -1790,13 +2030,17 @@ class OnlineHandoff(_Walk):
             with open(os.path.join(rec, n), "rb") as f:
                 if n.endswith((".key", ".age")) or b"PRIVATE KEY" in f.read():
                     raise Stop(f"{n} must never be in the records folder. Stop and ask.")
+        if self.sb:
+            v.update(sb="yes", sb_guid=open(self.d("sb/owner-guid.txt")).read().strip(),
+                     sb_fps={k: pem_fingerprint(self.d(f"sb/{k}.crt")) for k in SB_KEYS})
         self.state["sheet"] = v
         rel = lambda p: os.path.relpath(p, R)                               # noqa: E731
         io.say("ok: written (all public):\n    " + "\n    ".join(sorted(rel(p) for p in targets) + [rel(os.path.join(rec, "SHEET.md"))]))
         io.say("\n  Open the root PR yourself when you are ready (the guide does not run these):\n"
                f"    git switch -c ceremony/{self.date}\n"
                f"    git add os/update/ceremony-records/{self.date} os/update/rauc-signer.pem os/update/rauc-ca.pem "
-               f"os/rootfs/layers/base/usr/lib/onemind/tuf/{self.channel}/root.json\n"
+               f"os/rootfs/layers/base/usr/lib/onemind/tuf/{self.channel}/root.json"
+               + (" os/secureboot/trust" if self.sb else "") + "\n"
                f"    git commit -s -m 'feat(update): {self.channel} root.json and ceremony records {self.date}'\n"
                f"    git push -u origin ceremony/{self.date} && gh pr create -R {GH_REPO} --fill")
 
@@ -1818,8 +2062,8 @@ class OnlineHandoff(_Walk):
 
     def o_envs(self):
         io = self.io
-        io.say("\nY11 / Y12b THE TWO GITHUB ENVIRONMENTS (your yes; the guide only checks them)")
-        for env in ("tuf-signing", "rauc-signing"):
+        io.say(f"\nY11 / Y12b THE {len(self.envs())} GITHUB ENVIRONMENTS (your yes; the guide only checks them)")
+        for env in self.envs():
             io.say(f"\n  {env}: GitHub -> onemindos/ONEMINDOS -> Settings -> Environments -> New environment (or open it): "
                    f"name exactly `{env}`.\n    Deployment branches and tags -> Selected branches and tags (NOT \"Protected "
                    "branches\") -> Add deployment branch rule -> `main`. Required reviewers: OFF (a reviewer would stop "
@@ -1828,8 +2072,8 @@ class OnlineHandoff(_Walk):
                    "    {\"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}\n"
                    "    EOF\n"
                    f"    gh api -X POST repos/{GH_REPO}/environments/{env}/deployment-branch-policies -f name=main -f type=branch")
-        io.confirm_word("\n  When BOTH environments are set up like that,", "DONE")
-        for env in ("tuf-signing", "rauc-signing"):
+        io.confirm_word(f"\n  When all {len(self.envs())} environments are set up like that,", "DONE")
+        for env in self.envs():
             self.verify_env(env)
 
     def secret_from_age(self, name, env, agefile):
@@ -1865,12 +2109,14 @@ class OnlineHandoff(_Walk):
             raise Stop("rauc-ca.pem and signer.pem are the same file: ONEMIND_RAUC_KEYRING_CERT must be the CA, never the "
                        "signer. Stop and ask.")
         if not self.state["secrets_set"]:
-            io.confirm_word(f"  This sets 3 secrets in tuf-signing and 3 in rauc-signing of {GH_REPO}. Your yes:", "SET")
+            io.confirm_word(f"  This sets 3 secrets in tuf-signing and 3 in rauc-signing" +
+                            (" and 2 in secureboot-signing" if self.sb else "") + f" of {GH_REPO}. Your yes:", "SET")
         done = self.state["secrets_set"]
         jobs = [(TUF_SECRETS[r], "tuf-signing", "age", f"online/{r}.key.age") for r in ROLES] + [
             ("ONEMIND_RAUC_SIGNING_KEY", "rauc-signing", "age", "rauc/signer.key.age"),
             ("ONEMIND_RAUC_SIGNING_CERT", "rauc-signing", "file", "rauc/signer.pem"),
-            ("ONEMIND_RAUC_KEYRING_CERT", "rauc-signing", "file", "rauc-ca/rauc-ca.pem")]
+            ("ONEMIND_RAUC_KEYRING_CERT", "rauc-signing", "file", "rauc-ca/rauc-ca.pem")] + (
+            [(n, "secureboot-signing", how, rel) for n, (how, rel) in SB_SECRETS.items()] if self.sb else [])
         for name, env, how, rel in jobs:
             if f"{env}/{name}" in done:
                 io.say(f"  {name}: already set."); continue
@@ -1880,7 +2126,8 @@ class OnlineHandoff(_Walk):
             self.save()
         for env, names in (("tuf-signing", list(TUF_SECRETS.values())),
                            ("rauc-signing", ["ONEMIND_RAUC_SIGNING_KEY", "ONEMIND_RAUC_SIGNING_CERT",
-                                             "ONEMIND_RAUC_KEYRING_CERT"])):
+                                             "ONEMIND_RAUC_KEYRING_CERT"])) + (
+                (("secureboot-signing", list(SB_SECRETS)),) if self.sb else ()):
             r = self.gh("secret", "list", "--env", env, "-R", GH_REPO, text=True)
             have = {l.split()[0] for l in r.stdout.splitlines() if l.strip()} if r.returncode == 0 else set()
             missing = [n for n in names if n not in have]
@@ -1891,10 +2138,12 @@ class OnlineHandoff(_Walk):
 
     def o_wipe(self):
         io = self.io
-        io.say("\nY13 THE WIPE, last (all six secrets are listed)")
-        io.confirm_word("  This deletes the four .age files from the transfer drive. After that the signer key exists only "
-                        "in GitHub.", "WIPE")
-        for rel in PRIVATE_FILES:
+        io.say("\nY13 THE WIPE, last (every secret is listed)")
+        private = PRIVATE_FILES + (SB_PRIVATE if self.sb else [])
+        io.confirm_word(f"  This deletes the {len(private)} .age files from the transfer drive. After that the signer key "
+                        "exists only in GitHub" + (" (and db in GitHub plus its locked backup on the CA sticks)" if self.sb
+                                                   else "") + ".", "WIPE")
+        for rel in private:
             p = self.d(rel + ".age")
             if os.path.exists(p):
                 os.remove(p)

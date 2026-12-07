@@ -9,6 +9,7 @@ import { href } from './routes';
 import { SpaceDisplayContext } from './spaceDisplay';
 import { routeFor } from './wm/ScreenRoutes';
 import { WORKSPACES } from './wm/store';
+import { QuickExtraContext } from './quick/quickExtra';
 import './preview-menu-bar.css';
 
 interface FrontWindow {
@@ -45,7 +46,6 @@ export function PreviewMenuBar({
   const showSpaces = () => setSheet('spaces');
   const spaceName = useContext(SpaceDisplayContext) ?? (workspace === 0 ? 'Home' : `Workspace ${workspace + 1}`);
   const modeName = useContext(ModeDisplay);
-  const modeContents = <><span className="dsk-preview-wide-text">{modeName ?? 'Mode'}</span><Icon name="gauge" size={14} /></>;
   const modeLabel = modeName ? `Mode: ${modeName}` : 'Mode';
   // Demo data has no saved spaces to open, so the bar keeps its own workspace chooser there.
   const spaces = !demo && routeFor('/spaces') ?'/spaces?chooser=1' : undefined;
@@ -54,6 +54,26 @@ export function PreviewMenuBar({
   const ask = routeFor('/ask') ? '/ask' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
 
+  // The bar keeps only what matters at a glance: you (the app menu), the network, alerts and approvals, the time,
+  // STOP and the person. Everything else lives in the quick-settings panel (Control centre).
+  const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
+    <h3 id="qs-places" className="qs-title">Go to</h3>
+    <ul className="dsk-quick-list">
+      <li>{modes
+        ? <a className="dsk-quick-link" href={modes}><Icon name="gauge" size={16} /><span>{modeLabel}</span></a>
+        : <button type="button" className="dsk-quick-link" onClick={() => setSheet('mode')} aria-haspopup="dialog"><Icon name="gauge" size={16} /><span>{modeLabel}</span></button>}</li>
+      <li>{spaces
+        ? <a className="dsk-quick-link" href={spaces}><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></a>
+        : <button type="button" className="dsk-quick-link" onClick={showSpaces} aria-haspopup="dialog"><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></button>}</li>
+      <li>{ask
+        ? <a className="dsk-quick-link" href={ask}><Icon name="agent" size={16} /><span>Ask</span></a>
+        : <button type="button" className="dsk-quick-link" onClick={onSearch} aria-haspopup="dialog"><Icon name="agent" size={16} /><span>Ask</span></button>}</li>
+      <li><button type="button" className="dsk-quick-link" onClick={onSearch} aria-haspopup="dialog"><Icon name="search" size={16} /><span>Search</span></button></li>
+      <li><button type="button" className="dsk-quick-link" onClick={() => setSheet('voice')} aria-haspopup="dialog"><Icon name="microphone" size={16} /><span>Voice</span></button></li>
+    </ul>
+    <MoreStatus demo={demo} />
+  </section>;
+
   return <>
     <div className="dsk-preview-group dsk-preview-you" role="group" aria-label="You">
       <a className="dsk-preview-control dsk-preview-brand" href={overview} aria-label="OneMind">
@@ -61,35 +81,19 @@ export function PreviewMenuBar({
         <span className="dsk-preview-wide-text">OneMind</span>
         {attention && <span className="dsk-preview-attention" aria-hidden="true" />}
       </a>
-      {modes
-        ? <a className="dsk-preview-control dsk-preview-chip" href={modes} aria-label={modeLabel}>{modeContents}</a>
-        : <button type="button" className="dsk-preview-control dsk-preview-chip" onClick={() => setSheet('mode')} aria-label={modeLabel} aria-haspopup="dialog">{modeContents}</button>}
-      {spaces
-        ? <a className="dsk-preview-control dsk-preview-current" href={spaces} aria-label={`Current space: ${spaceName}`}><span>{spaceName}</span><Icon className="dsk-preview-chevron" name="chevron" size={13} /></a>
-        : <button type="button" className="dsk-preview-control dsk-preview-current" onClick={showSpaces} aria-haspopup="dialog" aria-label={`Current space: ${spaceName}`}>
-            <span>{spaceName}</span><Icon className="dsk-preview-chevron" name="chevron" size={13} />
-          </button>}
       {front && <AppMenu key={front.title} {...front} />}
     </div>
     <PlaceStatus demo={demo} />
-    <div className="dsk-preview-group dsk-preview-tools" role="group" aria-label="Tools">
-      {spaces
-        ? <a className="dsk-preview-control" href={spaces} aria-label="Spaces" title="Spaces"><Icon name="apps" size={16} /></a>
-        : <button type="button" className="dsk-preview-control" onClick={showSpaces} aria-label="Spaces" title="Spaces" aria-haspopup="dialog"><Icon name="apps" size={16} /></button>}
-      {ask
-        ? <a className="dsk-preview-control" href={ask} aria-label="Ask" title="Ask"><Icon name="agent" size={16} /></a>
-        : <button type="button" className="dsk-preview-control" onClick={onSearch} aria-label="Ask" title="Ask" aria-haspopup="dialog"><Icon name="agent" size={16} /></button>}
-      <button type="button" className="dsk-preview-control" onClick={onSearch} aria-label="Search" title="Search" aria-haspopup="dialog"><Icon name="search" size={16} /></button>
-      <button type="button" className="dsk-preview-control dsk-preview-voice" onClick={() => setSheet('voice')} aria-label="Voice" title="Voice" aria-haspopup="dialog"><Icon name="microphone" size={16} /></button>
-      {controlCentre}
-      {account}
-    </div>
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Alerts">
       {notifications}
       {clock}
       {stop
         ? <a className="dsk-preview-control dsk-preview-stop" href={stop}>STOP</a>
         : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setSheet('stop')} aria-haspopup="dialog">STOP</button>}
+    </div>
+    <div className="dsk-preview-group dsk-preview-tools" role="group" aria-label="Tools">
+      <QuickExtraContext.Provider value={shortcuts}>{controlCentre}</QuickExtraContext.Provider>
+      {account}
     </div>
 
     <Dialog open={sheet !== undefined} onClose={close} title={sheet ? titles[sheet] : ''}>
@@ -111,27 +115,30 @@ export function PreviewMenuBar({
   </>;
 }
 
+/** The network: the one status that stays in the bar. */
 function PlaceStatus({ demo }: { demo?: boolean }) {
-  const { api } = useSignedIn();
   const { freshness } = useHub();
+  const online = demo ? 'Demo data' : { live: 'Online', stale: 'Stale', offline: 'Offline', unknown: 'Connecting' }[freshness];
+  return <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your place">
+    <span className="dsk-preview-fact" title={demo ? online : `Hub: ${online}`} data-live={!demo && freshness === 'live' || undefined}>
+      <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{online}</span>
+    </span>
+  </div>;
+}
+
+/** The mesh and power readings, moved out of the bar into the quick-settings panel. */
+function MoreStatus({ demo }: { demo?: boolean }) {
+  const { api } = useSignedIn();
   const mesh = usePoll(() => demo ? Promise.resolve(undefined) : api.meshView?.() ?? Promise.resolve(undefined), 30_000);
   const ups = usePoll(() => demo ? Promise.resolve(undefined) : api.ups?.() ?? Promise.resolve(undefined), 30_000);
   const meshState = !mesh.error && mesh.data ? mesh.data.control.state : undefined;
   const power = !ups.error && ups.data?.present ? ups.data : undefined;
   const powerLabel = power && ({ online: 'On mains power', on_battery: 'On battery', low_battery: 'Battery low', unknown: 'UPS status unknown', none: 'No UPS' }[power.state]);
-  const online = demo ? 'Demo data' : { live: 'Online', stale: 'Stale', offline: 'Offline', unknown: 'Connecting' }[freshness];
-  return <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your place">
-    {/* TODO(spaces): omit weather until the hub offers a weather reading for this place. */}
-    {meshState && <span className="dsk-preview-fact" title={`Mesh ${meshState}`}>
-      <Icon name="hub" size={16} /><span className="dsk-preview-wide-text">{meshState === 'up' ? 'Mesh up' : meshState === 'down' ? 'Mesh down' : 'Mesh off'}</span>
-    </span>}
-    {powerLabel && <span className="dsk-preview-fact" title={powerLabel}>
-      <Icon name="battery" size={16} label={powerLabel} />{power?.battery_percent != null && <span className="dsk-preview-wide-text">{power.battery_percent}%</span>}
-    </span>}
-    <span className="dsk-preview-fact" title={demo ? online : `Hub: ${online}`} data-live={!demo && freshness === 'live' || undefined}>
-      <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{online}</span>
-    </span>
-  </div>;
+  if (!meshState && !powerLabel) return null;
+  return <ul className="dsk-quick-list dsk-quick-facts" aria-label="Box status">
+    {meshState && <li className="dsk-quick-fact"><Icon name="hub" size={16} /><span>{meshState === 'up' ? 'Mesh up' : meshState === 'down' ? 'Mesh down' : 'Mesh off'}</span></li>}
+    {powerLabel && <li className="dsk-quick-fact"><Icon name="battery" size={16} /><span>{powerLabel}{power?.battery_percent != null ? `, ${power.battery_percent}%` : ''}</span></li>}
+  </ul>;
 }
 
 function AppMenu({ title, maximised, onMinimise, onMaximise, onClose }: FrontWindow) {

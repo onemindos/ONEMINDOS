@@ -43,7 +43,7 @@ from ..scan import MAX_AGE
 from ..netconf import FabricSettings
 from ..sections import config_section
 from .. import systemlist
-from . import appsettings, compose, deps, exposure, hostports
+from . import appsettings, deps, exposure, hostports
 from .boxscan import BoxScans
 from .bringany import BringAny
 from .channelindex import ChannelIndexCheck
@@ -455,23 +455,6 @@ class AppStore:
             app_id = a.params["app_id"]
             if self.repo.get_exposure(app_id)[1] is not None:
                 self.repo.set_exposure(app_id, "private", None, self.gw.clock())
-
-    # ---- Compose import (PD-13) --------------------------------------------------------------------
-    def convert_compose(self, p: Principal, app_id: str, name: str | None, text: str) -> dict:
-        if not p.is_owner:
-            raise self._deny(p, "convert a Compose file")
-        if self.gw.catalog.get(app_id) is not None:
-            raise _refuse(409, "conflict", f"app id {app_id!r} is already in the catalog; pick another")
-        try:
-            result = compose.convert(text, app_id, name)
-        except compose.ComposeError as exc:
-            raise _refuse(422, "conflict", f"compose: {exc}") from exc
-        self.gw.audit.append("deploy.compose.converted", p.as_dict(), None, {
-            "app_id": app_id, "ok": result.ok, "refusals": len(result.refusals), "warnings": len(result.warnings),
-            "compose_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-            "rules": sorted({r["rule"] for r in result.refusals}),
-        })
-        return result.to_json()
 
     # ---- community sources (PD-12) -----------------------------------------------------------------
     def _source_apps(self, src: Source) -> tuple[dict[str, SourceAppEntry], list[str]]:
