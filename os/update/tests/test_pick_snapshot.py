@@ -22,10 +22,32 @@ PKGS = {   # (timestamp, suite) -> Packages paragraphs (same for both arches her
 def fake_fetch(url):
     if url.endswith("/mr/timestamp/"):
         return json.dumps({"result": {"debian": ["20261101T000000Z", NEW], "debian-security": ["20261112T010000Z"]}}).encode()
+    if url.endswith("/InRelease") and any(f"/{ts}/dists/" in url for ts in (OLD, NEW)):
+        return b"signed index"
     for (ts, suite), text in PKGS.items():
         if f"/{ts}/dists/{suite}/main/" in url:
             return lzma.compress(text.encode())
     raise OSError("404 " + url)
+
+
+# A fresh import that /mr/timestamp/ already lists but that does not serve all its files yet (2026-12-07: three
+# debian-security imports in an hour; one had InRelease without Packages, one Packages without InRelease).
+HALF_A, HALF_B = "20261112T031500Z", "20261112T033000Z"
+
+
+def fetch_with_fresh_imports(url):
+    if url.endswith("/mr/timestamp/"):
+        return json.dumps({"result": {"debian": ["20261101T000000Z", NEW],
+                                      "debian-security": ["20261112T010000Z", HALF_A, HALF_B]}}).encode()
+    if f"/{HALF_A}/" in url:                       # InRelease answers, Packages is 404
+        if url.endswith("/InRelease"):
+            return b"signed index"
+        raise OSError("404 " + url)
+    if f"/{HALF_B}/" in url:                       # Packages answers, InRelease is 404
+        if url.endswith("/InRelease"):
+            raise OSError("404 " + url)
+        return lzma.compress(b"Package: x\nVersion: 1\n")
+    return fake_fetch(url)
 
 
 def report(*fixes):
@@ -35,6 +57,28 @@ def report(*fixes):
 class Pick(unittest.TestCase):
     def test_latest_timestamp(self):
         self.assertEqual(ps.latest_timestamp(json.loads(fake_fetch("x/mr/timestamp/"))), NEW)
+
+    def test_a_half_imported_snapshot_is_skipped_for_the_newest_servable_one(self):
+        r = ps.pick([report()], current=OLD, archs=["amd64", "arm64"], fetch=fetch_with_fresh_imports)
+        self.assertEqual(r["snapshot"], NEW)          # not HALF_B or HALF_A, the two newest imports
+        self.assertFalse(ps.servable(HALF_A, ["amd64"], fetch_with_fresh_imports))
+        self.assertFalse(ps.servable(HALF_B, ["amd64"], fetch_with_fresh_imports))
+        self.assertTrue(ps.servable(NEW, ["amd64", "arm64"], fetch_with_fresh_imports))
+
+    def test_servable_is_checked_even_when_no_fix_is_needed(self):
+        # force_rebuild with an empty fix list was the case that let a half-imported snapshot through.
+        r = ps.pick([report()], current=None, archs=["amd64"], fetch=fetch_with_fresh_imports)
+        self.assertEqual(r["snapshot"], NEW)
+
+    def test_nothing_servable_keeps_the_current_snapshot_or_fails_without_one(self):
+        def only_listing(url):
+            if url.endswith("/mr/timestamp/"):
+                return fetch_with_fresh_imports(url)
+            raise OSError("404 " + url)
+        r = ps.pick([report()], current=NEW, archs=["amd64"], fetch=only_listing)
+        self.assertEqual(r["snapshot"], NEW)
+        with self.assertRaises(RuntimeError):
+            ps.pick([report()], current=None, archs=["amd64"], fetch=only_listing)
 
     def test_source_versions(self):
         sv = ps.source_versions(PKGS[(OLD, "trixie")])
