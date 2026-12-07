@@ -209,6 +209,22 @@ func TestStatusReadsChronyReferenceAndKernelVerdict(t *testing.T) {
 		st.NTPSynchronized == nil || !*st.NTPSynchronized {
 		t.Fatalf("%+v", st)
 	}
+	// Offline time (CRITERIA-FIRSTBOOT.md section 54): chrony locked to the GPS refclock names it by its refid.
+	var gps TimeStatus
+	readChronyTracking([]byte("47505300,GPS,1,1765117200.5,0.000006523,-0.000006747,0.000035822,3.225,0.000,0.129,0.25,0.001100737,8.0,Normal\n"), &gps)
+	if gps.Server == nil || *gps.Server != "GPS" || gps.Stratum == nil || *gps.Stratum != 1 || gps.LastSyncAt == nil {
+		t.Fatalf("GPS reference clock not reported: %+v", gps)
+	}
+	for _, bad := range []string{
+		"47505300,PPS,1,1765117200.5,0,0,0,0,0,0,0,0,8.0,Normal\n",    // name does not match the hex reference ID
+		"47505300,gps rx,1,1765117200.5,0,0,0,0,0,0,0,0,8.0,Normal\n", // not a refid shape
+		"4750,GPS,1,1765117200.5,0,0,0,0,0,0,0,0,8.0,Normal\n",        // a short reference ID
+	} {
+		var st TimeStatus
+		if readChronyTracking([]byte(bad), &st); st.Server != nil || st.Stratum != nil {
+			t.Fatalf("accepted %q: %+v", bad, st)
+		}
+	}
 	var cold TimeStatus
 	readChronyTracking([]byte("00000000,0.0.0.0,0,0,0,0,0,0,0,0,0,0,0,Not synchronised\n"), &cold)
 	if cold.Server != nil || cold.Stratum != nil || cold.LastSyncAt != nil {

@@ -301,25 +301,51 @@ func (t *Timezone) Status(ctx context.Context) TimeStatus {
 	return st
 }
 
-// chronyc -c prints the reference ID, numerical address, stratum and reference sample time.
+// chronyc -c prints the reference ID, numerical address, stratum and reference sample time. For a reference clock
+// (the GPS refclock of /etc/chrony/conf.d/30-onemind-gps.conf) there is no address: chronyc prints the refid's text,
+// for example "GPS", which is reported as the source only when it matches the hex reference ID it is printed from.
 func readChronyTracking(out []byte, status *TimeStatus) {
 	fields, err := csv.NewReader(bytes.NewReader(out)).Read()
 	if err != nil || len(fields) != 14 || fields[13] == "Not synchronised" {
 		return
 	}
-	addr, err := netip.ParseAddr(fields[1])
 	stratum, stratumErr := strconv.Atoi(fields[2])
 	seconds, timeErr := strconv.ParseFloat(fields[3], 64)
-	if err != nil || addr.IsUnspecified() || stratumErr != nil || stratum < 1 || stratum > 15 {
+	if stratumErr != nil || stratum < 1 || stratum > 15 {
 		return
 	}
-	server := addr.String()
+	var server string
+	if addr, err := netip.ParseAddr(fields[1]); err == nil && !addr.IsUnspecified() {
+		server = addr.String()
+	} else if err != nil && refclockName.MatchString(fields[1]) && refidText(fields[0]) == fields[1] {
+		server = fields[1]
+	} else {
+		return
+	}
 	status.Server, status.Stratum = &server, &stratum
 	if timeErr == nil && seconds > 0 && seconds < 253402300800 {
 		whole, fraction := math.Modf(seconds)
 		at := time.Unix(int64(whole), int64(fraction*1e9)).UTC()
 		status.LastSyncAt = &at
 	}
+}
+
+// refclockName is the shape of a reference clock's refid as chronyc prints it (chrony refids are up to 4 characters).
+var refclockName = regexp.MustCompile(`^[A-Z0-9]{1,4}$`)
+
+// refidText is chronyc's text for a hex reference ID: its printable bytes, in order ("47505300" is "GPS").
+func refidText(hex string) string {
+	n, err := strconv.ParseUint(hex, 16, 32)
+	if err != nil || len(hex) != 8 {
+		return ""
+	}
+	var b strings.Builder
+	for shift := 24; shift >= 0; shift -= 8 {
+		if c := byte(n >> shift); c > 0x20 && c < 0x7f {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 func execOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
