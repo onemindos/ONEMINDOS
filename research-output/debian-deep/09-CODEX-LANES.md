@@ -297,3 +297,37 @@ You never merge, approve or touch branch protection. Claude reviews every PR and
 3. **A silent safety loosening.** The manifest loader, the overlay rule or the Files queue fold registers a permission one step weaker, or gives AI a plain tool for something physical, and every test still passes. **Guard:** these tasks run on Tier S; byte-for-byte differential tests and refusal fixtures are part of done; Claude reviews them line by line; never weaken a test; the drift ratchet may only shrink.
 
 Also watched: using a train as a debugger (single legs first; a PR that fails twice leaves the train); Codex agents with no access to the lab (Claude runs the R530 and phone checks from the steps they write); live bugs taking priority (the owning lane pauses).
+
+## Addendum (2026-12-07): the exact Codex models, from Codex's own list
+
+**Source:** the model list the Codex CLI (version 0.173.0) fetched for the founder's account on 2026-12-07. Names and descriptions are OpenAI's. Prices and allowance rates for the 6.2 models are **UNVERIFIED** (the only price table we have is the 2026-11-14 one for the 6.1 generation in `docs/leap/AGENT-QUEUE.md` section 11, where Astra cost about five times Sol).
+
+| Model (exact name) | OpenAI's description | Use it here for |
+|---|---|---|
+| `gpt-6.2-astra` | "Our most capable model for complex coding and professional work" | The few tasks where a mistake is expensive and tests cannot fully catch it (list below). Not a default. |
+| `gpt-6.2-sol` | "Fast, go-to model for coding and everyday work" | **The default for every lane.** |
+| `gpt-6-luna` | "Fast and affordable model for easier tasks" | Mechanical work: package lists, kit lists, docs, catalogue lines, change fragments, lint-only fixes. |
+| `gpt-6.1-terra` | "Efficient model that excels at visual understanding and computer use" | Optional: checking screens by driving a browser, comparing a screen with its design. |
+| `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-5.6-*` | previous or legacy generations | Do not use for new work. |
+
+Reasoning effort levels offered: low, medium, high, xhigh, max (and ultra on some). Higher effort uses more of the account's allowance per task.
+
+### Model and effort per lane
+
+| Lane | Default | Raise to | For which tasks |
+|---|---|---|---|
+| Atlas-Base | `gpt-6.2-sol`, high | `gpt-6.2-astra`, high | The size gate and anything that changes boot, the image layout or the update bundle |
+| Kit-Forge | `gpt-6.2-sol`, high (`gpt-6-luna`, medium for kit lists) | `gpt-6.2-astra`, high | Pack signing and verification, the version-match rule, the offline install path |
+| App-Spine | `gpt-6.2-astra`, high | — | The manifest loader, the overlay "may only add" rule, generated permissions and approvals: one bug here opens every app |
+| Guard | `gpt-6.2-sol`, high | `gpt-6.2-astra`, high | The licence gate, the vulnerability scan for built-in libraries, whole-box restore |
+| Files-Proof | `gpt-6.2-sol`, medium | `gpt-6.2-astra`, high | Folding Files' private approval queue into the main one |
+| Legacy-Local | `gpt-6.2-sol`, medium | `gpt-6.2-sol`, high | The model licence gate |
+| Map-Find | `gpt-6.2-sol`, medium | — | — |
+| Signal | `gpt-6.2-sol`, medium | `gpt-6.2-sol`, high | Rules that command devices (the approval path) |
+| Shell-Polish | `gpt-6.2-sol`, medium | `gpt-6.2-sol`, high | The rescue terminal and the plugin sandbox |
+
+Rules to stretch the allowance:
+- **Medium is the working default.** High only where the table says so. A worker goes one step up only on its second "changes requested" round for the same PR.
+- **Do not run workers at `max`.** The Codex config on the founder's Mac is currently `gpt-6.2-sol` at `max`; that is right for one hard interactive session, wasteful for nine lanes.
+- **Astra is for the listed tasks only.** If its allowance cost turns out close to Sol's (check the account's usage page after the first Astra task), widen its use in App-Spine, Kit-Forge and Guard first.
+- At most 7 lanes at once, one task per session.
