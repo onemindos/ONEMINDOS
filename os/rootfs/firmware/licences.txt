@@ -14,3 +14,6 @@ firmware-realtek|firmware|Realtek firmware licence (LICENCE.rtlwifi_firmware.txt
 firmware-intel-graphics|firmware|Intel firmware licence (LICENSE.i915, LICENSE.xe)|debian/copyright of firmware-nonfree
 firmware-amd-graphics|firmware|AMD firmware licence (LICENSE.amdgpu, LICENSE.radeon)|debian/copyright of firmware-nonfree
 firmware-misc-nonfree|firmware|Mixed vendor redistribution licences, one file per vendor in the package copyright|debian/copyright of firmware-nonfree
+firmware-mediatek|firmware|MediaTek and Ralink redistribution licences (binary-redist-MediaTek, binary-redist-Ralink)|debian/copyright of firmware-nonfree
+firmware-sof-signed|firmware|SOF Firmware Release licence (Intel-SOF-Firmware-Release-Licence or NXP-SOF-Firmware-Release-Licence; redistribution allowed)|debian/copyright of firmware-sof
+firmware-intel-sound|firmware|Intel firmware redistribution licences (binary-redist-Intel, -Intel-2, -Intel-3; AVS topology files Apache-2.0)|debian/copyright of firmware-nonfree

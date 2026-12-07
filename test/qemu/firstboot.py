@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -1776,6 +1776,51 @@ def f17(vm):
     record("F17", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
            + f" provider={get('CLOCK')} NTPSynchronized={sync} ntp_source_reached={reached}")
 
+# F74 (section 54, GPS time): chrony carries the GPS reference clock (SHM segment 0, made by chronyd as _chrony, 0660),
+# gpsd stays off without a receiver, and nothing failed. Not applicable (pass) on the Ubuntu CI hedge (timesyncd, no gpsd).
+F74_SHM_KEY = "1314148400"   # 0x4e545030, "NTP0", the key gpsd and chrony share for segment 0
+
+
+def f74_judge(out):
+    """F74's verdict from the guest's output (pure, so test/unit can feed it canned text). None: not applicable."""
+    g = lambda k: (re.findall(rf"^{re.escape(k)}=(.*?)\s*$", out, re.M) or [""])[-1]
+    if g("OSID") == "ubuntu":
+        return None
+    sources = [l.split(",") for l in re.findall(r"^SRC\|(.*)$", out, re.M)]
+    # /proc/sysvipc/shm: key shmid perms size cpid lpid nattch uid gid cuid cgid ...
+    shm = [l.split() for l in re.findall(r"^SHM\|(.*)$", out, re.M)]
+    seg = [f for f in shm if len(f) >= 11 and f[0] == F74_SHM_KEY]
+    uid = g("CHRONY_UID")
+    return {"chrony_active": g("ACTIVE") == "active" and g("NRESTARTS") == "0",
+            "gps_refclock": g("SOURCES_RC") == "0" and any(len(f) >= 3 and f[0] == "#" and f[2] == "GPS" for f in sources),
+            "shm_owned_by_chrony": uid.isdigit() and len(seg) == 1 and seg[0][2] == "660"
+            and seg[0][7] == uid and seg[0][9] == uid,
+            "gpsd_off": g("GPSD_ACTIVE") == "inactive" and g("PGREP") == "none",
+            "gpsd_group": "_chrony" in g("GPSD_GROUPS").split(),
+            "no_failed": g("FAILED_RC") == "0" and not g("FAILED")}
+
+
+def f74(vm):
+    """chrony carries the GPS reference clock, gpsd stays off without a receiver, and nothing failed."""
+    cmd = [". /etc/os-release; echo OSID=$ID",
+           "echo ACTIVE=$(systemctl is-active chrony.service)",
+           "echo NRESTARTS=$(systemctl show -p NRestarts --value chrony.service)",
+           "o=$(chronyc -n -c sources 2>&1); echo SOURCES_RC=$?; printf '%s\\n' \"$o\" | sed 's/^/SRC|/'",
+           "sed 1d /proc/sysvipc/shm | sed 's/^ *//; s/^/SHM|/'",
+           "echo CHRONY_UID=$(id -u _chrony)",
+           "echo GPSD_ACTIVE=$(systemctl is-active onemind-gpsd.service)",
+           # 'none' only when pgrep itself ran and found nothing (exit 1); written no''ne so the echoed line cannot match.
+           "pgrep -x gpsd >/dev/null; rc=$?; [ $rc -eq 1 ] && echo PGREP=no''ne || echo PGREP=found-$rc",
+           "echo GPSD_GROUPS=$(systemctl show -p SupplementaryGroups --value onemind-gpsd.service)",
+           "o=$(systemctl --failed --no-legend --plain 2>&1); echo FAILED_RC=$?; "
+           "echo FAILED=$(printf '%s\\n' \"$o\" | grep -E 'chrony|onemind-gpsd' | tr '\\n' ' ')"]
+    _, out = vm.run("; ".join(cmd), 60)
+    c = f74_judge(out)
+    if c is None:
+        record("F74", True, "not applicable: the Ubuntu CI hedge runs timesyncd and carries no gpsd")
+        return
+    record("F74", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()))
+
 HOSTSOCK = "curl -s --max-time 10 --unix-socket /run/onemind/host.sock"
 
 
@@ -3294,6 +3339,7 @@ def main():
         vm.mark("F14 onemind completion and man pages (#882)"); f14(vm)
         # round-2 integration: the checks of the skipped OS PRs, in ID order (F20 reboots the box, so it is last)
         vm.mark("F17 network time, DNS, mail and locale"); f17(vm)
+        vm.mark("F74 chrony carries the GPS reference clock; gpsd is off without a receiver (section 54)"); f74(vm)
         vm.mark("F18 the host applies a time zone (P-04)"); f18(vm)
         vm.mark("F21 renaming the box: hostnamed, the data partition and avahi (P-05)"); f21(vm)
         # the host restarts the gateway a few seconds after a rename (P-05): the next checks need it answering again

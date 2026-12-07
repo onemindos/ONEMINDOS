@@ -6,9 +6,16 @@
 intel-microcode amd64-microcode
 # Wi-Fi and Bluetooth: Intel (iwlwifi), Qualcomm Atheros (ath10k and older), Broadcom (brcmfmac)
 firmware-iwlwifi firmware-atheros firmware-brcm80211
+# Wi-Fi and Bluetooth: MediaTek and Ralink (mt76: MT7921/MT7922 and newer, common in 2022+ laptops, mini PCs and USB
+# dongles). A box that cannot see its Wi-Fi cannot fetch the missing firmware later, so it ships on the image.
+firmware-mediatek
 # Ethernet and Wi-Fi: Realtek (RTL8111/8168 wired, RTL88xx Wi-Fi)
 firmware-realtek
 # Graphics: Intel GuC/HuC (i915), AMD (amdgpu)
 firmware-intel-graphics firmware-amd-graphics
+# Sound: Intel laptops and all-in-ones from about 2018 on need Sound Open Firmware for speakers and microphone
+# (firmware-sof-signed); older Intel DSPs (SST, catpt, AVS) are in firmware-intel-sound, which trixie split out
+# of firmware-misc-nonfree.
+firmware-sof-signed firmware-intel-sound
 # Everything else the kernel loads (sound DSPs, media, storage, sensors)
 firmware-misc-nonfree

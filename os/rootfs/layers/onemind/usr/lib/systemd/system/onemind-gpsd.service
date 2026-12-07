@@ -5,14 +5,19 @@
 # unit may use no other address. -N stays in the foreground, -n polls the receiver without waiting for a client, -F is
 # the control socket gpsdctl adds devices through. gpsd starts as root only to make that socket, then drops to the
 # gpsd user and the group of the tty (Debian's own behaviour), so the three capabilities below are all it needs.
+# Time (CRITERIA-FIRSTBOOT.md section 54): gpsd also writes the receiver's time into shared-memory segment 0 for chrony
+# (/etc/chrony/conf.d/30-onemind-gps.conf). chronyd creates that segment as _chrony with mode 0660, so gpsd starts after
+# chrony (a segment gpsd made first would be root's, and chronyd would stop on it) and joins the _chrony group to write it.
 [Unit]
-Description=OneMind gpsd: the box's GNSS position, on loopback only
+Description=OneMind gpsd: the box's GNSS position and time, on loopback only
+After=chrony.service
 
 [Service]
 Type=simple
 ExecStart=/usr/sbin/gpsd -N -n -S 2947 -F /run/gpsd.sock
 Restart=on-failure
 RestartSec=10s
+SupplementaryGroups=_chrony
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_CHOWN
 ProtectSystem=strict
