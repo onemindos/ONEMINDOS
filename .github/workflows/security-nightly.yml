@@ -778,7 +778,10 @@ jobs:
             rm -rf "$K"
           fi
           $T verify --repo repo --root "$root" --allow-absent
-          mkdir -p meta; cp repo/*.json meta/
+          # Only the TUF metadata: repo/ also holds the targets, and the SBOM and CVE report end in .json too. publish
+          # passes meta/*.json next to rel/*.spdx.json and rel/*.cve-report.json, and GitHub refuses a second asset of
+          # the same name (422 already_exists), after the tag was pushed (release preflight, 2026-12-07).
+          mkdir -p meta; cp repo/[0-9]*.root.json repo/root.json repo/targets.json repo/snapshot.json repo/timestamp.json meta/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tuf-${{ env.CHANNEL }}-metadata
