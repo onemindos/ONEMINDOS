@@ -5,7 +5,7 @@ Area study for the native-packages research. Written 2026-12-07. Package names, 
 ## (a) Answer first: what Debian 13 gives us here
 
 1. Almost the whole classic Linux defence toolbox is in Debian 13 `main` (free software): audit logging, USB device blocking, brute-force banning, file-integrity checks, rootkit scans, antivirus, a vulnerability checker.
-2. Everything for owner-held keys is there too: FIDO2/YubiKey tools, smart cards, `age`, GnuPG, Sequoia (`sq`), `pass`, KeePassXC, Shamir secret sharing, TPM2 tools and Clevis/Tang for sealing a disk key.
+2. Everything for the owner's own hardware keys is there too (FIDO2 and YubiKey tools), smart cards, `age`, GnuPG, Sequoia (`sq`), `pass`, KeePassXC, Shamir secret sharing, TPM2 tools and Clevis/Tang for sealing a disk key.
 3. Secure Boot signing tools (`sbsigntool`, `efitools`, `mokutil`, `systemd-ukify`) are native, so "sovereign mode" (D-019) needs no outside tool.
 4. Our image already carries only 7 of these (`apparmor`, `nftables`, `cryptsetup-bin`, `systemd-cryptsetup`, `tpm2-tools`, `fido2-tools`, `openssh-server`). The gaps that matter are auditd, usbguard, debsums, debsecan and `libpam-u2f`, about 2 MB in total.
 5. Missing from Debian 13: secret managers and platforms people expect (SOPS, Vault/OpenBao, Vaultwarden, Wazuh, osquery, Falco, Trivy, VeraCrypt, `sbctl`, step-ca). Each has a native stand-in or a vendor path in (e).
