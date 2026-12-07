@@ -30,7 +30,17 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 # go install checks the module against go.sum's checksum database (sum.golang.org).
 GOBIN="$T/bin" GOFLAGS=-mod=mod CGO_ENABLED=0 "$GO" install "$PMTILES_MODULE"
-"$T/bin/go-pmtiles" extract "$BUILD_URL" "$T/world.pmtiles" --maxzoom="$MAXZOOM"
+# The extract reads byte ranges from a far CDN and has no retry of its own: a reset connection failed three image
+# builds on 2026-12-06/07 (one stopped the first signed release). Try up to 5 times; the sha256 below is still
+# the only thing that decides whether the file is right.
+n=0
+until "$T/bin/go-pmtiles" extract "$BUILD_URL" "$T/world.pmtiles" --maxzoom="$MAXZOOM"; do
+  n=$((n + 1))
+  [ "$n" -lt 5 ] || { echo "fetch-basemap: the world map extract failed 5 times" >&2; exit 1; }
+  echo "fetch-basemap: extract failed (try $n of 5), retrying in $((n * 15)) s" >&2
+  rm -f "$T/world.pmtiles"
+  sleep $((n * 15))
+done
 echo "$WORLD_SHA  $T/world.pmtiles" | sha256sum -c -
 [ "$(wc -c < "$T/world.pmtiles")" -eq "$WORLD_BYTES" ]
 
