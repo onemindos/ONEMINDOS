@@ -33,7 +33,7 @@
 **The split:**
 
 ```
-OneMind BOX (server)  = Ubuntu 24.04 LTS + read-only A/B image + k3s   ← runs everything
+OneMind BOX (server)  = Debian 13 + read-only A/B image + k3s      ← runs everything
 OneMind DESKTOP       = Omarchy (Arch + Hyprland) + OneMind plugins    ← one of many clients
 Other clients         = phone app, web, Mac/Windows, XR glasses
 ```
