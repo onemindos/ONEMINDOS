@@ -362,6 +362,8 @@ jobs:
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "$rec"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
+          # GitHub refuses a release asset of 2 GiB or more; publish uploads the bundle only after the tag is pushed.
+          [ "$BOARD" = x86_64-efi ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
           ls -la rel; cat "rel/onemind-$BOARD-$VERSION.gate.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove release keys
         if: always()
@@ -530,6 +532,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
+          scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
           ls -la rel
       - name: Remove release keys
         if: always()
@@ -718,6 +721,9 @@ jobs:
             out/test-installer-x86_64/
           retention-days: 14
           compression-level: 0
+      # installer-attach puts the stick on the release after publishing; GitHub refuses an asset of 2 GiB or more.
+      - name: The stick fits a GitHub release asset (under 2 GiB)
+        run: scripts/release/asset-size.sh out/installer-x86_64/onemind-installer-*.img.xz
 
   tuf:
     needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
