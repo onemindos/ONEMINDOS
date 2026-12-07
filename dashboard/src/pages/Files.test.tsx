@@ -31,6 +31,13 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
     calls.push(c);
     const custom = handler(c);
     if (custom) return custom;
+    const one = c.method === 'GET' ? /^\/v1\/files\/requests\/([^/]+)$/.exec(c.path) : null;
+    if (one) { // GET /v1/files/requests/{id}: the request as the list this test serves holds it
+      const listed = handler({ ...c, path: '/v1/files/requests' });
+      const rows = (listed ? await (await listed).json() : [request]) as { id: string }[];
+      const found = rows.find((r) => r.id === decodeURIComponent(one[1]!));
+      return found ? json(found) : json({ error: 'not_found', message: 'no such request' }, 404);
+    }
     if (c.path === '/v1/files/roots') return json(roots);
     if (c.path === '/v1/files/list') return json(c.search.get('path') === '/Docs' ? [] : entries);
     if (c.path === '/v1/files/preview') return json({ mime: 'text/plain', kind: 'text', size: 12, inline_safe: true, text: { excerpt: 'hello notes', truncated: false } });
@@ -194,6 +201,7 @@ it('lets an owner review and approve a request they filed themselves', async () 
 it('sends a file to an app that accepts files: a pointer, keyed once, never the content', async () => {
   const calls = mount((c) => {
     if (c.path === '/v1/share/targets') return json({ type: 'file', targets: [{ app_id: 'photos', name: 'Photos', verbs: ['open', 'add'] }] });
+    if (c.path === '/v1/share/types') return json({ types: [{ name: 'file', title: 'A file', data_class: 'files', ref: 'file' }, { name: 'note', title: 'A note', data_class: 'notes', ref: 'note' }] });
     if (c.path === '/v1/share' && c.method === 'POST') return json({ id: 'evt1', to: 'photos', verb: 'add', object: { type: 'file', ref: 'home:owner:/notes.txt' }, link: 'onemind://photos/file/x', sent_at: '2026-11-26T12:00:00Z' }, 201);
     return undefined;
   });
@@ -201,8 +209,14 @@ it('sends a file to an app that accepts files: a pointer, keyed once, never the 
   await u.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
   expect(calls.find((c) => c.path === '/v1/share/targets')!.search.get('type')).toBe('file');
   const dialog = within(await screen.findByRole('dialog'));
+  // What apps can hand to each other, from GET /v1/share/types, in words (no internal type ids).
+  await u.click(await dialog.findByText('What apps can hand to each other'));
+  expect(await dialog.findByText('A note')).toBeInTheDocument();
+  expect(dialog.getByText(/the receiving app needs access to your notes/)).toBeInTheDocument();
   await u.click(dialog.getByRole('button', { name: 'Add to Photos' }));
-  expect(await dialog.findByText(/Sent to Photos\. notes\.txt was added to Photos/)).toBeInTheDocument();
+  // No app on a box picks up a share by itself yet (nothing consumes share.sent), so the screen must not claim it did.
+  expect(await dialog.findByText(/Photos does not pick up shared files by itself yet, so nothing was added to it/)).toBeInTheDocument();
+  expect(dialog.queryByText(/was added to Photos/)).not.toBeInTheDocument();
   const post = calls.find((c) => c.path === '/v1/share' && c.method === 'POST')!;
   expect(JSON.parse(post.body)).toEqual({ to: 'photos', verb: 'add', object: { type: 'file', ref: 'home:owner:/notes.txt' } });
   expect(post.headers.get('Idempotency-Key')).toBeTruthy();
@@ -228,7 +242,7 @@ it('shows a retry as the same share: the second press reuses the key', async () 
   await u.click(dialog.getByRole('button', { name: 'Open in Photos' }));
   expect(await dialog.findByText(/retries this one share/)).toBeInTheDocument();
   await u.click(dialog.getByRole('button', { name: 'Open in Photos' }));
-  expect(await dialog.findByText(/Photos can now open notes\.txt/)).toBeInTheDocument();
+  expect(await dialog.findByText(/Photos does not pick up shared files by itself yet, so it has not opened it/)).toBeInTheDocument();
   const keys = calls.filter((c) => c.path === '/v1/share' && c.method === 'POST').map((c) => c.headers.get('Idempotency-Key'));
   expect(keys).toHaveLength(2);
   expect(keys[0]).toBe(keys[1]);
@@ -735,4 +749,82 @@ it('does not ask for photo details when previewing a text file', async () => {
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Preview notes.txt' }));
   expect(await screen.findByText('hello notes')).toBeInTheDocument();
   expect(calls.some((c) => c.path === '/v1/files/details')).toBe(false);
+});
+
+it('shows upload progress and cancels part way: stops sending and deletes what arrived', async () => {
+  let release!: () => void;
+  const firstChunk = new Promise<void>((resolve) => { release = resolve; });
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/uploads' && c.method === 'POST') return new Response('{}', { status: 201, headers: { Location: '/v1/files/uploads/upl_7', 'Upload-Offset': '0' } });
+    if (c.path === '/v1/files/uploads/upl_7' && c.method === 'PATCH') return firstChunk.then(() => new Response(null, { status: 204, headers: { 'Upload-Offset': String(256 * 1024) } }));
+    if (c.path === '/v1/files/uploads/upl_7' && c.method === 'DELETE') return new Response(null, { status: 204 });
+  });
+  const u = userEvent.setup();
+  await u.upload(await screen.findByLabelText('Choose files to upload'), new File([new Uint8Array(256 * 1024 + 10)], 'big.bin'));
+  expect(await screen.findByRole('meter', { name: 'Upload of big.bin' })).toBeInTheDocument();
+  await u.click(screen.getByRole('button', { name: 'Cancel upload' }));
+  release();
+  expect(await screen.findByText('Upload of big.bin cancelled. Nothing was saved.')).toBeInTheDocument();
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+  const del = calls.find((c) => c.method === 'DELETE' && c.path === '/v1/files/uploads/upl_7')!;
+  expect(del.headers.get('Tus-Resumable')).toBe('1.0.0');
+  expect(screen.queryByRole('meter', { name: 'Upload of big.bin' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
+it('reviews a request as the box holds it now and approves the current plan', async () => {
+  const now = { ...request, plan: { summary: 'app photos gets read and write access to shared:/' }, plan_sha256: 'sha256:new' };
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/requests/frq_1' && c.method === 'GET') return json(now);
+    if (c.path.endsWith('/approve')) return json({ ...now, state: 'executed' });
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Sharing' }));
+  await u.click(await screen.findByRole('button', { name: 'Review request frq_1' }));
+  const dialog = within(screen.getByRole('alertdialog'));
+  expect(await dialog.findByText('This request changed since the list loaded. You are seeing the current plan.')).toBeInTheDocument();
+  expect(dialog.getByText(/read and write access/)).toBeInTheDocument();
+  expect(dialog.getByText('Waiting for a decision')).toBeInTheDocument();
+  await u.click(dialog.getByRole('button', { name: 'Approve this plan' }));
+  await waitFor(() => expect(calls.find((c) => c.path === '/v1/files/requests/frq_1/approve')).toBeDefined());
+  expect(JSON.parse(calls.find((c) => c.path.endsWith('/approve'))!.body)).toEqual({ plan_sha256: 'sha256:new' });
+});
+
+it('says so when the request cannot be re-read, and still binds the listed plan', async () => {
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/requests/frq_1' && c.method === 'GET') return json({ error: 'internal', message: 'boom' }, 500);
+    if (c.path.endsWith('/approve')) return json({ ...request, state: 'executed' });
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Sharing' }));
+  await u.click(await screen.findByRole('button', { name: 'Review request frq_1' }));
+  expect(await screen.findByText('Could not re-read this request from the box. Showing it as listed.')).toBeInTheDocument();
+  await u.click(screen.getByRole('button', { name: 'Approve this plan' }));
+  await waitFor(() => expect(calls.find((c) => c.path === '/v1/files/requests/frq_1/approve')).toBeDefined());
+  expect(JSON.parse(calls.find((c) => c.path.endsWith('/approve'))!.body)).toEqual({ plan_sha256: 'sha256:abc' });
+});
+
+it('shows a person the details of their own request, in plain words, and lets them withdraw it', async () => {
+  const mine = { ...request, requested_by: { id: 'alex', kind: 'person' }, reason: 'for the holiday photos' };
+  const calls = mount((c) => {
+    if (c.path === '/v1/files/roots') return json([{ ...roots[0]!, root: 'home:alex' }]);
+    if (c.path === '/v1/files/requests') return json([mine, { ...request, id: 'frq_old', state: 'denied', deny_reason: 'not this folder' }]);
+    if (c.path === '/v1/files/requests/frq_1/cancel') return json({ ...mine, state: 'cancelled' });
+  }, 'adult-demo');
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Sharing' }));
+  expect(await screen.findByText('Turned down')).toBeInTheDocument();
+  await u.click(screen.getByRole('button', { name: 'Details of request frq_old' }));
+  let dialog = within(screen.getByRole('alertdialog', { name: 'Request details' }));
+  expect(await dialog.findByText('not this folder')).toBeInTheDocument();
+  expect(dialog.queryByRole('button', { name: 'Approve this plan' })).not.toBeInTheDocument();
+  expect(dialog.queryByRole('button', { name: 'Withdraw request' })).not.toBeInTheDocument();
+  await u.click(dialog.getByRole('button', { name: 'Close' }));
+  await u.click(screen.getByRole('button', { name: 'Details of request frq_1' }));
+  dialog = within(screen.getByRole('alertdialog', { name: 'Request details' }));
+  expect(await dialog.findByText('for the holiday photos')).toBeInTheDocument();
+  expect(dialog.queryByText(/frq_1/)).not.toBeInTheDocument();
+  await u.click(dialog.getByRole('button', { name: 'Withdraw request' }));
+  await waitFor(() => expect(calls.find((c) => c.path === '/v1/files/requests/frq_1/cancel')).toBeDefined());
+  expect(calls.some((c) => c.path.endsWith('/approve'))).toBe(false);
 });

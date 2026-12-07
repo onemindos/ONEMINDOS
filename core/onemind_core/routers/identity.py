@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import error_responses
+from ..errors import ApiError, error_responses
 from ..identity import IdentityService, ctx_of
 from ..identity import email as account_email
 from ..identity import remote_recovery
@@ -27,6 +27,8 @@ from ..permissions.remember import RememberChoice
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
 ProofMethod = Literal["passkey", "password+totp"]
+# D-045: approve-options also offers "password" (the account password alone, L1 tiers, at home; approvals only).
+ApprovalMethod = Literal["passkey", "password+totp", "password"]
 IdemHeader = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 
 
@@ -36,8 +38,15 @@ class PasswordTotpProof(BaseModel):
     totp: str = Field(max_length=12)
 
 
+class PasswordProof(BaseModel):
+    """D-045: the account password typed again for one approval, over approve-options' challenge."""
+
+    challenge: str = Field(max_length=128)
+    password: str = Field(max_length=1024)
+
+
 class ApprovalOptionsBody(JsonBody):
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = "passkey"
     at_box: bool = False
     # Gateway permissions PR 12: ask for an "Approve and remember" challenge; the rule's hash is bound into it.
     remember: RememberChoice | None = None
@@ -62,6 +71,9 @@ class ApprovalChallenge(BaseModel):
                                     "the code the box's own screen now shows; send it as box_code")
     box_available: bool = Field(default=False, description="this home-network request can use the box's screen for L2")
     password_totp_available: bool = Field(default=False, description="this request can use a password and authenticator code")
+    password_available: bool = Field(default=False, description="D-045: this request can be approved with the "
+                                     "account password alone (no passkey or authenticator on the account, an L1 "
+                                     "tier, on the home network); ask approve-options with method=password")
     decided_by: str = Field(description="the verification-table row that set the level")
 
 
@@ -100,7 +112,7 @@ class StepUpOptionsBody(JsonBody):
                                  description="the request body with every field (defaults filled in)")
     at_box: bool = Field(default=False, description="when the step-up allows it (details box: alt, e.g. revoking a "
                          "lost last proven key): confirm with L1 plus the code on the box's own screen")
-    method: ProofMethod = "passkey"
+    method: ApprovalMethod = Field(default="passkey", description="D-046: password (owner under password_bootstrap)")
 
 
 class StepUpOptions(BaseModel):
@@ -117,6 +129,7 @@ class StepUpOptions(BaseModel):
 class StepUpBody(BaseModel):
     credential: dict[str, Any] | None = None
     password_totp: PasswordTotpProof | None = None
+    password: PasswordProof | None = None  # D-046: an owner under password_bootstrap
     box_code: str | None = Field(default=None, max_length=12, description="the code on the box's own screen")
 
 
@@ -181,6 +194,21 @@ class LoginBody(BaseModel):
     install_id: str | None = Field(default=None, pattern=INSTALL_ID)
 
 
+class ScreenUnlockBody(BaseModel):
+    password: str = Field(min_length=1, max_length=1024, description="the password of an owner, or of the person whose box screen session is locked")
+
+
+class ScreenLockResult(BaseModel):
+    locked_sessions: int = Field(description="screen sessions this locked (ones already locked are not counted)")
+    lock_screen: bool = Field(description="false before anyone has a password: the screen then stays open, since nobody could unlock it")
+    locked_at: str
+
+
+class ScreenUnlockResult(BaseModel):
+    unlocked_sessions: int
+    person: str = Field(description="whose password unlocked the screen")
+
+
 class SetupBody(BaseModel):
     username: str = Field(max_length=64)
     display_name: str | None = Field(default=None, max_length=100)
@@ -209,6 +237,10 @@ class PasskeyRegisterOptions(BoxChallenge):
 class SetupKit(BaseModel):
     recovery_code: str
     disk_recovery_key: str | None
+    # The owner recovery key (backups/kit.py: 13 groups and dashes, the restic password) and its check group, when
+    # setup minted the box's emergency kit; null when the box already had one. Shown once, on this page only.
+    owner_key: str | None = None
+    owner_key_check: str | None = None
 
 
 class SetupFinishBody(JsonBody):
@@ -327,6 +359,11 @@ class RescueKitBody(BaseModel):
     kit_key: str = Field(min_length=8, max_length=256, json_schema_extra={"writeOnly": True})
 
 
+class RescuePasswordBody(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024, json_schema_extra={"writeOnly": True})
+
+
 class RescueVerifyBody(BaseModel):
     credential: dict[str, Any]
 
@@ -338,6 +375,16 @@ class PasswordBody(BaseModel):
 
 class CodeBody(BaseModel):
     code: str = Field(max_length=12)
+
+
+class TotpConfirmBody(CodeBody):
+    recovery_codes: bool = Field(default=False, strict=True, description="#1735: answer 200 with a first set of single-use "
+                                 "recovery codes, shown once (without it the answer stays 204, as before)")
+
+
+class TotpRecoveryCodes(BaseModel):
+    recovery_codes: list[str] = Field(description="Ten single-use codes, each standing in for one authenticator code "
+                                      "when the phone with the app is lost. Shown once; a new set replaces the old.")
 
 
 class EmailCodeBody(CodeBody):
@@ -383,6 +430,8 @@ class Me(BaseModel):
     email: str | None
     email_verified: bool
     totp: bool
+    totp_recovery_codes_left: int | None = Field(default=None, description="#1735: authenticator recovery codes left "
+                                                 "(null without an authenticator)")
     setup_pending: bool
     token: dict[str, Any] | None
     session: dict[str, Any] | None
@@ -483,6 +532,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     gw.app_filters.append(svc.app_filter)
     gw.people_sources.append(svc.people)
     app.state.identity = svc
+    svc.onboarding.backups = getattr(app.state, "backups", None)  # registered earlier (ORDER 200)
     svc.levels.register()
     invites = FamilyInvites(svc)
     principal = gw.principal
@@ -616,6 +666,30 @@ def register(app: FastAPI, gw: Gateway) -> None:
             resp.delete_cookie(name, path="/", secure=cfg.cookie_secure, samesite="strict")
         return resp
 
+    # ---- the box screen's lock (worklist 60, identity/screenlock.py) ----------------------------------------
+    @app.post("/v1/auth/screen/lock", operation_id="auth.screen.lock", tags=["auth"], response_model=ScreenLockResult,
+              responses=R(401, 403))
+    def screen_lock(request: Request) -> dict:
+        """Lock the box's screen and every session signed in on it. The screen's own idle timer calls this over
+        loopback with no credential (locking only ever takes access away); from anywhere else only an owner may."""
+        at_box = svc._from_this_box(request)
+        try:
+            p: Principal | None = principal(request)
+        except ApiError:
+            if not at_box:
+                raise
+            p = None
+        if not at_box and (p is None or not p.is_owner):
+            raise svc.deny(p, "lock the box's screen")
+        return svc.screen.lock(p, "screen" if at_box and p is None else "owner" if p is not None and p.is_owner else "person")
+
+    @app.post("/v1/auth/screen/unlock", operation_id="auth.screen.unlock", tags=["auth"], response_model=ScreenUnlockResult,
+              responses=R(401, 403, 422, 429))
+    def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
+        """At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's
+        password unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited."""
+        return svc.screen.unlock(request, body.password)
+
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))
     def sessions(request: Request, p: Principal = Depends(principal)):
         return svc.list_sessions(ctx_of(request), p)
@@ -653,7 +727,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/step-up", operation_id="auth.step_up.verify", tags=["auth"], response_model=StepUpGrant, responses=R(401, 403, 422), openapi_extra={"security": [{"bearer": ["*"]}]})
     def step_up_verify(body: StepUpBody, request: Request, _: Principal = Depends(principal)):
         return svc.step_up_verify(request, ctx_of(request), body.credential, body.box_code,
-                                  body.password_totp.model_dump() if body.password_totp else None)
+                                  body.password_totp.model_dump() if body.password_totp else None,
+                                  body.password.model_dump() if body.password else None)
 
     @app.get("/v1/verification-requirements", operation_id="verification.requirements.get", tags=["auth"], response_model=VerificationTable, responses=R(401, 403), openapi_extra={"security": [{"bearer": ["actions:approve"]}]})
     def verification_requirements(p: Principal = Depends(principal)):
@@ -714,10 +789,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
         response.headers["Cache-Control"] = "no-store"
         return svc.totp_setup(request, ctx_of(request), body.password if body else None)
 
-    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204, responses=R(401, 403, 409, 422))
-    def totp_confirm(body: CodeBody, request: Request, _: Principal = Depends(principal)):
-        svc.totp_confirm(ctx_of(request), body.code)
-        return Response(status_code=204)
+    @app.post("/v1/auth/totp/confirm", operation_id="auth.totp.confirm", tags=["auth"], status_code=204,
+              responses={**R(401, 403, 409, 422), 200: {"model": TotpRecoveryCodes,
+                                                         "description": "with recovery_codes: the codes, shown once"}})
+    def totp_confirm(body: TotpConfirmBody, request: Request, _: Principal = Depends(principal)):
+        """Turn the authenticator on with the code it shows now. D-046: for an owner this ends password_bootstrap."""
+        out = svc.totp_confirm(ctx_of(request), body.code, body.recovery_codes)
+        if out is None:
+            return Response(status_code=204)
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/totp/recovery-codes", operation_id="auth.totp.recovery_codes", tags=["auth"],
+              response_model=TotpRecoveryCodes, dependencies=SIGNED_IN, responses=R(401, 403, 409, 429))
+    def totp_recovery_codes(body: PasswordOnlyBody, request: Request, response: Response,
+                            _: Principal = Depends(principal)):
+        """#1735: a new set of authenticator recovery codes (the old set stops working). Home network, password."""
+        response.headers["Cache-Control"] = "no-store"
+        return svc.totp_recovery_codes(request, ctx_of(request), body.password)
 
     @app.post("/v1/auth/totp/disable", operation_id="auth.totp.disable", tags=["auth"], status_code=204, responses=R(401, 403, 429))
     def totp_disable(body: PasswordOnlyBody, request: Request, _: Principal = Depends(principal)):
@@ -818,6 +906,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/rescue/kit", include_in_schema=False)
     def rescue_kit(body: RescueKitBody, request: Request, p: Principal = Depends(principal)):
         return JSONResponse(svc.rescue_kit(request, p, body.kit_key), headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/rescue/password", include_in_schema=False)
+    def rescue_password(body: RescuePasswordBody, request: Request, p: Principal = Depends(principal)):
+        return JSONResponse(svc.rescue_password(request, p, body.username, body.password),
+                            headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/rescue/verify", include_in_schema=False)
     def rescue_verify(body: RescueVerifyBody, request: Request, p: Principal = Depends(principal)):

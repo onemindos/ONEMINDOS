@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# onemind-data-repart.service: grow the data partition with systemd-repart (data_repart.py checks the plan first), with
+# the gateway venv's pinned Python (the image has no system Python, like onemind-data-encrypt and onemind-data-extend).
+exec /usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/data_repart.py "$@"

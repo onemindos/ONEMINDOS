@@ -7,13 +7,13 @@ feeding brief 30's BM0 developer tooling and BM1 image builds. It changes no
 
 ## Native tests: no Docker or VM needed
 
-Prerequisites: Git, Go at least the version in [`go.mod`](../../go.mod), Python 3.12
-and `uv`. `uv` can supply Python 3.12 if it is not already available. For lint and
+Prerequisites: Git, Go at least the version in [`go.mod`](../../go.mod), Python 3.13
+and `uv`. `uv` can supply Python 3.13 if it is not already available. For lint and
 secret scanning, also provide `shellcheck` and `gitleaks`. Do not install packages
 into the system Python. From the root of your isolated issue worktree:
 
 ```sh
-uv venv --python 3.12 work/dev-venv
+uv venv --python 3.13 work/dev-venv
 uv pip install --python work/dev-venv/bin/python -r requirements-dev.txt
 source work/dev-venv/bin/activate
 make test

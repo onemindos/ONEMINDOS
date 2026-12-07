@@ -147,3 +147,38 @@ it('edits a saved schedule and retains the draft when the gateway refuses the up
   expect(cron).toHaveValue('not a schedule');
   expect(patch).toMatchObject({ trigger: { schedule: { cron: 'not a schedule', tz: 'box' } } });
 });
+
+it('lets an owner pause all automation with a reason and resume it', async () => {
+  let paused = false;
+  const sent: Array<[string, unknown]> = [];
+  mount((path, init) => {
+    if (init?.method === 'POST' && (path === '/v1/automation/pause' || path === '/v1/automation/resume')) {
+      paused = path === '/v1/automation/pause';
+      sent.push([path, JSON.parse(String(init.body ?? '{}'))]);
+      return response({ paused });
+    }
+    return response(path === '/v1/automation/state' ? { paused, reason: paused ? 'away' : null, changed_at: 'x', changed_by: null } : data[path]);
+  });
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText(/Reason/), 'away');
+  await user.click(screen.getByRole('button', { name: 'Pause all automation' }));
+  expect(await screen.findByText(/All automation is paused/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Resume automation' }));
+  expect(await screen.findByText(/^Automation is running\./)).toBeInTheDocument();
+  expect(sent).toEqual([['/v1/automation/pause', { reason: 'away' }], ['/v1/automation/resume', {}]]);
+});
+
+it('deletes a rule only after the owner confirms', async () => {
+  let gone = false;
+  const deletes: string[] = [];
+  mount((path, init) => {
+    if (init?.method === 'DELETE') { deletes.push(path); gone = true; return new Response(null, { status: 204 }); }
+    return response(path === '/v1/automation/rules' && gone ? [] : data[path]);
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Delete Nightly backup check' }));
+  expect(deletes).toEqual([]);
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete rule' }));
+  await waitFor(() => expect(deletes).toEqual(['/v1/automation/rules/rule_1']));
+  expect(await screen.findByText('No automation rules yet.')).toBeInTheDocument();
+});

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { hubEnv, type HubEnv } from '../lib/env';
 import { skipUnlessExpected } from '../lib/expected';
+import { paced } from '../lib/hub';
 import { signIn } from '../lib/session';
 
 const env = hubEnv();
@@ -11,9 +12,9 @@ skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'E2E_DISPOSABLE_HUB is not 1: requires a disposable agent and owner from the test harness');
 test.use({ screenshot: 'off', video: 'off', trace: 'off' });
 
-const nodeAccess = (token: string) => fetch(new URL('/v1/nodes', E.url), {
+const nodeAccess = (token: string) => paced(() => fetch(new URL('/v1/nodes', E.url), {
   headers: { Authorization: `Bearer ${token}` },
-});
+}));
 
 test('owner creates a reader agent token and revoking it immediately removes access', async ({ page, request }) => {
   const name = `e2e-${randomUUID()}`;
@@ -42,9 +43,9 @@ test('owner creates a reader agent token and revoking it immediately removes acc
     await expect(page.getByRole('row').filter({ hasText: name })).toHaveCount(0);
     expect((await nodeAccess(one_time.token)).status).toBe(401);
   } finally {
-    const cleanup = await request.delete(`${E.url}/v1/tokens/${id}`, {
+    const cleanup = await paced(() => request.delete(`${E.url}/v1/tokens/${id}`, {
       headers: { Authorization: `Bearer ${E.ownerToken}` },
-    });
+    }));
     expect([204, 404]).toContain(cleanup.status());
   }
 });
@@ -70,9 +71,9 @@ test('owner stops and resumes live agent requests without losing owner access', 
     await expect(card).toContainText('Agents running');
     expect((await nodeAccess(agent)).status).toBe(200);
   } finally {
-    const restored = await request.put(`${E.url}/v1/agents/kill-switch`, {
+    const restored = await paced(() => request.put(`${E.url}/v1/agents/kill-switch`, {
       headers: { Authorization: `Bearer ${E.ownerToken}` }, data: { on: false, reason: 'Disposable E2E cleanup' },
-    });
+    }));
     expect(restored.status()).toBe(200);
   }
 });

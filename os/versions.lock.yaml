@@ -143,6 +143,14 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     amd64: {archive: f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c, binary: 20d4142678d0d95ec11a4759def1b73fd9190abc9ca19e4b62d067c0b387e639}
     arm64: {archive: a5f64aaab53d51e311fa3829124c5b703f2d14cf187d8640b6be3b2b49376465, binary: 2fb45ac6f9071b6f20eb883953a188f9e7c7cb6bbe43c67a2e47ada4e85ee7f0}
     source: restic_0.19.1_linux_<arch>.bz2 from the v0.19.1 release; same values as deploy/pins.env and internal/backup/pins.go (IMG-BACKUP-01)
+    not_debian: >-   # Debian-native check (founder rule 2026-12-06, audit row 82), kept upstream 0.19.1 over trixie's restic 0.18.0-1+b4:
+      the agent relies on restic 0.19.0's exit code 3 when a backup source path is missing (restic #4467);
+      0.18 exits 0 and makes a snapshot without it, and internal/backup marks a run incomplete only on code 3
+      (restic.go exitIncomplete, agent.go) with no path check of its own, so an app whose folder is gone would
+      back up as succeeded. 0.19.0 also fixes duplicate index entries and packs missing from the index
+      (#21820) and 0.19.1 aborts when no source path is readable (#5667). One version everywhere: the agent pins
+      the binary's sha256 (internal/backup/pins.go) and deploy/install.sh boxes get the same 0.19.1. Repository
+      format (v2) and every flag the agent uses exist in 0.18; revisit when Debian ships 0.19 or newer.
   map_assets:       # offline map glyphs and sprites, served at /map-assets/ by the dashboard (I3, MAP-2; fetch-onemind.sh map-assets)
     commit: 028c18f713baecad011301ff7a69acc39bcc2ae7   # protomaps/basemaps-assets: fonts/ (Noto Sans, SIL OFL 1.1) and sprites/ (MIT)
     sha256: 57e40e8c512bd8042d0a3a251f19d0d1c8523ad963c666c3c6643bada4dc92d0   # the codeload tarball, same digest the Offline Maps app pins
@@ -162,11 +170,13 @@ onemind_layer:      # the OneMind layer of the image (os/rootfs/fetch-onemind.sh
     amd64: 061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
     arm64: 261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8
     source: https://nodejs.org/dist/v24.22.3/SHASUMS256.txt, read 2026-11-12
-  uv:               # installs the gateway from core/uv.lock (--frozen) with a uv-managed Python 3.12
+  uv:               # exports core/uv.lock with hashes and builds the gateway wheel; build machine only
     version: 0.13.7
     amd64: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
     arm64: 71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc
-    python: cpython-3.12.16 (uv python install, for the target arch; uv pins and hash-checks the download)
+    # The gateway runs on Debian 13's own python3 (3.13, from the snapshot above; DEBIAN-NATIVE-AUDIT row 83).
+    # Only the Ubuntu 26.04 CI hedge (Python 3.14, never published) installs this uv-managed one for the target arch.
+    python_ubuntu_hedge: cpython-3.13.18 (uv python install; uv pins and hash-checks the download)
     source: release .sha256 files, read 2026-11-12 (same version as core/Dockerfile)
 
 firmware:
@@ -270,6 +280,22 @@ identity:             # BD-03 / D-015: Kanidm as a host service on the hub. Not 
     licence: MPL-2.0                 # LICENSE.md and Cargo.toml read at the tag, 2026-11-25
     release_assets: none             # the GitHub release ships no binaries; the lab built the .deb files from the tag (UMB-ACCT-1)
     source: GitHub tag ref and release v1.12.1 (published 2026-11-13), read 2026-11-25; archive hashed from a fresh clone of the tag
+builtin_map:          # the world map and place index inside the image (os/rootfs/fetch-basemap.sh), same for every arch
+  world:
+    source: https://build.protomaps.com/20260811.pmtiles   # Protomaps basemap v4.15.1, last build of its version (kept)
+    maxzoom: 6
+    tool: github.com/protomaps/go-pmtiles@v1.31.2           # pmtiles extract; same bytes on two runs, 2026-12-06
+    sha256: de38ee3e52e2c7785cc191e8b9e24a0833ac7b6ca9e3ae193f231345636162ee
+    bytes: 44759579
+    licence: ODbL-1.0 (OpenStreetMap contributors), Natural Earth public domain
+  places:
+    cities_url: https://web.archive.org/web/20261101130822id_/http://download.geonames.org/export/dump/cities1000.zip
+    cities_sha256: b147460ad1e6d31e2f887fa4472fce5c9fc933c22319b9627b2d7834a0b1ebfc
+    admin1_url: https://web.archive.org/web/20261103104743id_/https://download.geonames.org/export/dump/admin1CodesASCII.txt
+    admin1_sha256: 2e4867f5397acb056ea26377601b57af37cb4c81399770225018e9e439e91ad3
+    licence: CC-BY-4.0 (GeoNames)
+    built_bytes: 13504512   # the SQLite index build-gazetteer.py makes from these two files
+
 map_builder:          # offline map builder kit: tools/maps/ (MAP-3, I4). Runs on the R530 or a droplet only.
   go_pmtiles:
     version: v1.31.2

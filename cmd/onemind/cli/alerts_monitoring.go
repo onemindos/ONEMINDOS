@@ -63,13 +63,13 @@ func alertsCommands(a *App) []*cobra.Command {
 			})
 		},
 	})
-	post := func(use, short, suffix, done string) *cobra.Command {
+	post := func(method, use, short, route, done string) *cobra.Command {
 		return &cobra.Command{
 			Use:   use + " ALERT_ID",
 			Short: short,
 			Args:  cobra.ExactArgs(1),
 			RunE: func(_ *cobra.Command, args []string) error {
-				v, err := a.gwDo(http.MethodPost, "/v1/alerts/"+pathID(args[0])+suffix, nil)
+				v, err := a.gwDo(method, idPath(route, args[0]), nil)
 				if err != nil {
 					return err
 				}
@@ -91,8 +91,8 @@ func alertsCommands(a *App) []*cobra.Command {
 		},
 	}
 	fix.Flags().StringVar(&reason, "reason", "", "why, shown to the owner")
-	root.AddCommand(post("ack", "Say you have seen it (POST /v1/alerts/ID/ack); owners and adults", "/ack", "Acknowledged %s."),
-		post("resolve", "Close an alert that does not clear by itself (POST /v1/alerts/ID/resolve); owner only", "/resolve", "Resolved %s."), fix)
+	root.AddCommand(post(http.MethodPost, "ack", "Say you have seen it (POST /v1/alerts/ID/ack), owners and adults", "/v1/alerts/{alert_id}/ack", "Acknowledged %s."),
+		post(http.MethodPost, "resolve", "Close an alert that does not clear by itself (POST /v1/alerts/ID/resolve), owner only", "/v1/alerts/{alert_id}/resolve", "Resolved %s."), fix)
 	return []*cobra.Command{root}
 }
 

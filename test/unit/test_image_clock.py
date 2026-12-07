@@ -106,5 +106,19 @@ class Clock(unittest.TestCase):
         self.assertIn("NTPSynchronized", rd("deploy/verify/node-check.sh"))
 
 
+
+class ResolvedLeavesNamesToAvahi(unittest.TestCase):
+    """Debian-native audit row 6: systemd-resolved answers neither LLMNR nor mDNS, so Avahi is the only responder
+    (onemind.local) on both legs. A global "no" also wins over any per-link setting from networkd or NetworkManager."""
+
+    def test_llmnr_and_mdns_are_off_in_resolved_on_both_legs(self):
+        conf = rd("os/rootfs/layers/onemind/usr/lib/systemd/resolved.conf.d/10-onemind-names.conf")
+        lines = [l.strip() for l in conf.splitlines() if l.strip() and not l.startswith("#")]
+        self.assertEqual(lines, ["[Resolve]", "LLMNR=no", "MulticastDNS=no"])
+        # The Debian-only unbound drop-in must not turn either back on.
+        unbound = rd("os/rootfs/layers/debian-services/etc/systemd/resolved.conf.d/20-onemind-unbound.conf")
+        self.assertNotRegex(unbound, r"(?m)^(LLMNR|MulticastDNS)=")
+
+
 if __name__ == "__main__":
     unittest.main()

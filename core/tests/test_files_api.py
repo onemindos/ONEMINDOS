@@ -57,6 +57,8 @@ def test_browse_stat_preview_download_and_ranges(fc):
     assert [(i["name"], i["type"]) for i in items] == [("Docs", "dir")]
     items = ok(fc.get("/v1/files/list", params={"root": "home:owner", "path": "/Docs"}, headers=OWNER))
     assert [i["name"] for i in items] == ["notes.txt", "pic.png"]
+    # The kernel's change time travels with every entry (the Files per-file backup copy count); unlike mtime it cannot be set back.
+    assert all(i["changed_at"].endswith("Z") or "+" in i["changed_at"] for i in items)
     st = ok(fc.get("/v1/files/stat", params={"root": "home:owner", "path": "/Docs/notes.txt"}, headers=OWNER))
     assert st["size"] == 12 and st["type"] == "file" and st["mime"] == "text/plain" and st["path"] == "/Docs/notes.txt"
     pv = ok(fc.get("/v1/files/preview", params={"root": "home:owner", "path": "Docs/notes.txt"}, headers=OWNER))

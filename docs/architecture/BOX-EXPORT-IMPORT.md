@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Box export and import
 
-**Status:** draft design with founder decisions recorded in §12. The manifest, box-config layer and first config-as-code export are implemented. Phased plan: [#1285](https://github.com/onemindos/ONEMINDOS/issues/1285). Refs [#234](https://github.com/onemindos/ONEMINDOS/issues/234) (M-LIVE).
+**Status:** draft design with founder decisions recorded in §12. The manifest, the box-config layer, config as code (export, diff, approved apply), sovereign copies, the .omb envelope and, for layer a, the download export and approved import are implemented (`core/onemind_core/boxbundle/recovery.py`, `routers/box.py`, `onemind box export|download|inspect|import`). As built, the download export is the action type `box.export.download` (operation `box.exports.request`), because `box.export` is the sovereign copy to a destination. Phased plan: [#1285](https://github.com/onemindos/ONEMINDOS/issues/1285). Refs [#234](https://github.com/onemindos/ONEMINDOS/issues/234) (M-LIVE).
 
 > **In plain words.** A *box bundle* is one file that says how your OneMind box is set up: its name and time zone, the people on it and their roles, the rules for what agents may do, which apps are installed with their settings and secrets, which machines have joined it, and the box's own keys. Your printed emergency kit can unlock it. You can also choose a passphrase recipient for a manual download. It is also signed, so a new box can tell the bundle really came from your box. It does not hold your photos or app files: those stay in your backups, and the bundle says exactly which backup to pull them from.
 >

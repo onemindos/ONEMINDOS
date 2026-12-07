@@ -1155,7 +1155,7 @@ gateway_runtime_from_bundle() {
   local stamp="$PREFIX/.gateway-runtime-sha256" sum new="$PREFIX/.runtime.new"
   if [ "$DRY_RUN" = 1 ]; then
     step "Gateway runtime from the bundle"
-    plan "unpack ${GATEWAY_RUNTIME##*/} (Python 3.12 + venv, built for $PREFIX) -> $PREFIX/python, $PREFIX/venv"
+    plan "unpack ${GATEWAY_RUNTIME##*/} (Python 3.13 + venv, built for $PREFIX) -> $PREFIX/python, $PREFIX/venv"
     plan "copy sdk/schema and sdk/policy -> $PREFIX/sdk and apps/ -> $PREFIX/apps"
     return 0
   fi
@@ -1203,8 +1203,8 @@ gateway_python() {
   if [ "$DRY_RUN" = 1 ]; then
     step "Gateway (core/) into $PREFIX/venv"
     uv_toolchain
-    plan "copy core/ -> $PREFIX/core; uv sync --frozen --no-dev --no-editable --managed-python --python 3.12"
-    plan "  (uv.lock hash-checks every wheel; uv downloads Python 3.12 into $PREFIX/python and checks its hash)"
+    plan "copy core/ -> $PREFIX/core; uv sync --frozen --no-dev --no-editable --managed-python --python 3.13"
+    plan "  (uv.lock hash-checks every wheel; uv downloads Python 3.13 into $PREFIX/python and checks its hash)"
     plan "  python -m compileall on $PREFIX/python's standard library (it ships without bytecode)"
     plan "copy sdk/schema and sdk/policy -> $PREFIX/sdk and apps/ -> $PREFIX/apps"
     return 0
@@ -1214,7 +1214,7 @@ gateway_python() {
   copy_tree "$SRC/core" "$PREFIX/core"
   (cd "$PREFIX/core" && env UV_CACHE_DIR="$CACHE/uv" UV_PYTHON_INSTALL_DIR="$PREFIX/python" \
      UV_PROJECT_ENVIRONMENT="$PREFIX/venv" UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
-     "$UV" sync --frozen --no-dev --no-editable --managed-python --python 3.12 --quiet)
+     "$UV" sync --frozen --no-dev --no-editable --managed-python --python 3.13 --quiet)
   compile_gateway_stdlib "$PREFIX/venv/bin/python"
   install -d -m0755 "$PREFIX/sdk"
   copy_tree "$SRC/sdk/schema" "$PREFIX/sdk/schema"

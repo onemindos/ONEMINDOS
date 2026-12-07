@@ -93,7 +93,7 @@ def test_approval_opens_one_alert_for_owners_and_resolves_on_decision(nclient, c
     assert nclient.post(f"/v1/actions/{action_id}/approve", headers=OWNER).json()["state"] == "succeeded"
     assert open_alerts(nclient) == []
     titles = [n["title"] for n in inbox(nclient, OWNER)]
-    assert titles[0] == "Done: app.install uptime-kuma"
+    assert titles[0] == "Done: install Uptime Kuma 2.0.2"
 
 
 def test_failed_action_notifies_owners_and_person_requester(nclient, clock, executor):
@@ -101,7 +101,7 @@ def test_failed_action_notifies_owners_and_person_requester(nclient, clock, exec
     a = nclient.post("/v1/actions", headers=OWNER, json=action_body(clock)).json()
     nclient.post(f"/v1/actions/{a['id']}/approve", headers=OWNER)
     first = inbox(nclient, OWNER)[0]
-    assert first["title"] == "Failed: app.install uptime-kuma" and first["severity"] == "warning"
+    assert first["title"] == "Failed: install Uptime Kuma 2.0.2" and first["severity"] == "warning"
 
 
 def test_outcome_unknown_opens_critical_alert_only_an_owner_resolves(nclient, clock, executor):

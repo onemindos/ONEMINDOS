@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Hidden: OneMind Desktop has one terminal entry (foot.desktop).
+[Desktop Entry]
+Type=Application
+Name=footclient
+Exec=/usr/bin/true
+NoDisplay=true
+Hidden=true

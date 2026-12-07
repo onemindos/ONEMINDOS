@@ -8,6 +8,8 @@ export interface BasemapPin {
   id: string;
   kind: 'box' | 'space' | 'phone';
   label: string;
+  /** Its own position (a phone that shared one, with permission). Without it the pin sits at the saved place. */
+  at?: { lat: number; lon: number };
 }
 
 export interface BasemapProps {
@@ -15,7 +17,7 @@ export interface BasemapProps {
   location?: { lat: number; lon: number };
   pins: BasemapPin[];
   reduced: boolean;
-  /** The drawn map, to show when this box has no map tiles (a temporary stand-in). */
+  /** What to show while the map loads, and in place of it when the tiles cannot be read (then an "Add map data" card). */
   fallback: ReactNode;
   /** Say which one is showing: the box's real tiles, or the drawn stand-in. */
   onStatus: (status: 'real' | 'stand-in') => void;

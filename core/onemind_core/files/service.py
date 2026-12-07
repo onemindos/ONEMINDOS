@@ -331,6 +331,9 @@ class FilesService:
             "type": kind,
             "size": st.st_size if kind == "file" else None,
             "mtime": iso(datetime.fromtimestamp(st.st_mtime, tz=UTC)),
+            # ctime is stamped by the kernel on every write, chmod or utime and cannot be set back like mtime
+            # (core filesig.py), so a backup run that started after it holds this version: the per-file copy count.
+            "changed_at": iso(datetime.fromtimestamp(st.st_ctime, tz=UTC)),
         }
         if kind == "file":
             out["mime"] = guess_mime(name)

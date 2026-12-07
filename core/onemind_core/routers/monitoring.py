@@ -120,10 +120,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
             roles, shared = ["owner", "adult"], p.kind == "person" and p.role in ("owner", "adult")
         else:
             roles, shared = identity.shared_roles(app_id), p.kind == "person" and identity.can_open(p, app_id)
-        return {
-            **row, "node_id": None, "current_revision": None, "health": health, "components": components,
-            "backup": None, "access": {"roles": roles, "shared_with_me": shared},
-        }
+        # node_id, current_revision and backup were answered as null on every box: nothing fills them yet, so they
+        # are left out instead of looking like real, empty state (alpha truth batch).
+        return {**row, "health": health, "components": components, "access": {"roles": roles, "shared_with_me": shared}}
 
     @app.get("/v1/apps/{app_id}/logs", operation_id="apps.logs", tags=["apps"], response_class=PlainTextResponse,
              responses={200: {"content": {"text/plain": {}, "text/event-stream": {}}},

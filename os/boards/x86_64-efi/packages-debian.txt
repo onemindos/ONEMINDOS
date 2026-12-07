@@ -9,6 +9,18 @@ intel-media-va-driver mesa-va-drivers vainfo
 cage chromium libegl-mesa0 libgl1-mesa-dri xkb-data
 # OneMind Desktop on the PC image. PipeWire and WirePlumber are in the audio line below, which stays last and sorted.
 labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier greetd tuigreet wayvnc squeekboard lisgd xwayland
+# The desktop's everyday apps (founder, 2026-12-06; research FILE-MANAGER-SCOUT): Thunar, the GTK3 file manager (GTK3 is
+# already here for waybar), with archives (thunar-archive-plugin, xarchiver, zip, unzip, 7zip), thumbnails (tumbler,
+# ffmpegthumbnailer) and its settings daemon (xfconf). gvfs, gvfs-daemons and gvfs-backends give it the WebDAV
+# (davs://) side-bar entry for OneMind Files plus SFTP and SMB; gvfs-fuse shows those mounts as paths to Chromium;
+# glib-networking is GIO's TLS; libnss-mdns resolves the box's own <name>.local, which WebDAV needs (it refuses
+# loopback). xdg-desktop-portal-gtk answers the file chooser portal; foot is the terminal. thunar-volman is left out
+# on purpose: plugged-in drives are never opened by themselves (60-onemind-udisks-noautomount.rules).
+# Measured from the trixie package index (dependency closure on top of this image's lists, Recommends off):
+# 68 packages, about 63 MiB installed. The image build re-checks the binaries (post-install.sh).
+thunar thunar-archive-plugin tumbler ffmpegthumbnailer xarchiver xfconf gvfs gvfs-backends gvfs-daemons gvfs-fuse
+glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils xdg-utils xdg-desktop-portal-gtk
+adwaita-icon-theme unzip zip 7zip foot
 # I17: the screen that blanks, wakes and remembers monitors. All seven are small Wayland tools (measured 1.9 MB with
 # --no-install-recommends; Recommends turned that into 425 MB, and the image's apt config keeps Recommends off,
 # os/rootfs/sources/configure-apt.sh): kanshi (monitor profiles on hot-plug), wlr-randr (modes and rotation, and the
@@ -16,6 +28,10 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 # wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
 # /v1/system/display; the session runs them (onemind-display.service).
 brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# Worklist 60: the screen lock. swaylock (Debian, MIT) draws the lock over labwc (ext-session-lock-v1) when swayidle's
+# timer fires or an owner locks the screen; its PAM file (etc/pam.d/swaylock) checks the typed password with the
+# gateway (pam_exec, libpam-modules, already on the image), so the owner's own OneMind password unlocks it.
+swaylock
 # I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.

@@ -20,6 +20,10 @@ CONFINED = {"onemind-gateway": "onemind-gateway.service", "onemindd": "onemindd.
 # The one exec from a writable folder, and why: `k3s kubectl` extracts its binaries under the caller's HOME
 # (k3s cmd/k3s stageAndRun; the gateway's HOME is /data/onemind/gateway). A read-only kubectl is the follow-up.
 WRITABLE_EXEC = {("onemind-gateway", "/data/onemind/gateway/.rancher/k3s/data/*/bin/*")}
+# The only profile flag allowed, and why: attach_disconnected changes how a disconnected path is named, never what is
+# allowed or the mode. The gateway's unit has PrivateDevices=yes, so its stdin (/dev/null, opened by systemd on the
+# host's /dev) is a disconnected path inside its namespace (train alpha-4: 6 getattr refusals of "dev/null").
+FLAGS = {"onemind-gateway": "attach_disconnected"}
 RULE = re.compile(r"^(?P<deny>deny\s+)?(?:owner\s+)?(?P<path>[/@]\S*)\s+(?P<perms>[rwaklmixuUpPcC]+)\s*,$")
 
 
@@ -102,7 +106,8 @@ class Syntax(unittest.TestCase):
             lines = body(name)
             self.assertEqual(lines[0], "abi <abi/4.0>,", name)
             self.assertEqual(lines[1], "include <tunables/global>", name)
-            self.assertEqual(lines[2], "profile %s {" % name, name)   # named after its file, attached by name only
+            flags = f" flags=({FLAGS[name]})" if name in FLAGS else ""
+            self.assertEqual(lines[2], "profile %s%s {" % (name, flags), name)   # named after its file, attached by name only
             self.assertEqual(lines[-1], "}", name)
             for l in lines[3:-1]:
                 self.assertTrue(l.endswith(",") or l.startswith("include <abstractions/"), f"{name}: {l!r}")
@@ -110,7 +115,9 @@ class Syntax(unittest.TestCase):
 
     def test_enforce_mode_only(self):
         for name in CONFINED:
-            self.assertNotRegex(rd(PROFILES, name), r"flags\s*=", name)   # no complain, no unconfined, no kill
+            # no complain, no unconfined, no kill: the one flag allowed (FLAGS) only names disconnected paths
+            self.assertEqual(re.findall(r"flags\s*=\s*\(([^)]*)\)", rd(PROFILES, name)), [FLAGS[name]] if name in FLAGS else [], name)
+            self.assertEqual(len(re.findall(r"flags\s*=", rd(PROFILES, name))), 1 if name in FLAGS else 0, name)
             # nothing that would let it leave the profile or change what the box sees
             self.assertNotRegex("\n".join(body(name)), r"\b(change_profile|pivot_root|mount|umount|remount)\b", name)
 
@@ -119,7 +126,9 @@ class Confinement(unittest.TestCase):
     def test_children_stay_under_the_profile(self):
         for name in CONFINED:
             for r in file_rules(name):
-                if "x" in r["perms"]:
+                if "x" in r["perms"] and r["deny"]:
+                    self.assertEqual(r["perms"], "x", f"{name}: {r}")       # a deny runs nothing; plain x only
+                elif "x" in r["perms"]:
                     self.assertIn("ix", r["perms"], f"{name}: {r}")
                     self.assertFalse(set(r["perms"]) & set("uUpPcC"), f"{name}: {r}")
 
@@ -169,6 +178,83 @@ class MatchesTheUnit(unittest.TestCase):
                 self.assertTrue(inside or connect, f"{name}: {r['path']} is writable but not in {unit}")
 
 
+# k3s's own data folder for a root caller (k3s pkg/datadir: DefaultDataDir). `k3s kubectl` re-executes its extracted
+# binary from <data dir>/data/<hash>/bin/; a caller that is not root uses $HOME/.rancher/k3s, unless the root folder
+# already holds that release (the alpha lab box: onemindd's `k3s kubectl` runs as root and extracts it there first).
+K3S_ROOT_DATA_DIR = "/var/lib/rancher/k3s"
+FIRSTBOOT = os.path.join(LAYER, "usr", "lib", "onemind", "onemind_firstboot.py")
+
+
+def execs(name, path):
+    """True when the profile lets `name` run `path` (an allow rule with x, and no deny rule for it)."""
+    rules = file_rules(name)
+    deny = any(r["deny"] and to_regex(r["path"]).match(path) for r in rules)
+    return not deny and any(not r["deny"] and "x" in r["perms"] and to_regex(r["path"]).match(path) for r in rules)
+
+
+class GatewayKubectl(unittest.TestCase):
+    """Every program the gateway's kubectl runs is allowed by onemind-gateway (alpha live bug: 433 denials of
+    /var/lib/rancher/k3s/data/<hash>/bin/k3s, so no app could ever install). F41 in CRITERIA-FIRSTBOOT.md section 38
+    is the booted proof."""
+
+    def chain(self):
+        kubectl = re.search(r"ONEMIND_KUBECTL=(/\S+?)\\n", rd(FIRSTBOOT)).group(1)        # what gateway.env names
+        wrapper = rd(LAYER + kubectl)
+        k3s = re.search(r"^exec (/\S+) kubectl \"\$@\"$", wrapper, re.M).group(1)          # what the wrapper runs
+        home = re.search(r"^Environment=HOME=(\S+)", rd(UNITS, "onemind-gateway.service"), re.M).group(1)
+        out = [kubectl, k3s]
+        for data_dir in (home + "/.rancher/k3s", K3S_ROOT_DATA_DIR):
+            out += [f"{data_dir}/data/{'a' * 64}/bin/k3s", f"{data_dir}/data/{'a' * 64}/bin/kubectl"]
+        return out
+
+    def test_the_profile_lets_the_gateway_run_each_program_of_its_kubectl(self):
+        chain = self.chain()
+        self.assertEqual(chain[:2], ["/usr/lib/onemind/bin/kubectl", "/usr/local/bin/k3s"])
+        for path in chain:
+            self.assertTrue(execs("onemind-gateway", path), path)
+
+    def test_the_wrapper_runs_the_k3s_the_image_installs(self):
+        self.assertIn('install -D -m 755 "$T/$BIN" "$R%s"' % self.chain()[1], rd(ROOT, "os", "rootfs", "fetch-k3s.sh"))
+
+    def test_the_gateway_never_runs_iptables_and_the_refusal_is_quiet(self):
+        # Train alpha-4: 3x exec of /usr/sbin/xtables-nft-multi by comm=kubectl (k3s kubectl), refused, and kubectl
+        # still answered. Never granted; denied explicitly, which AppArmor does not log unless the rule says audit.
+        for prog in ("/usr/sbin/xtables-nft-multi", "/usr/sbin/xtables-legacy-multi"):
+            self.assertFalse(execs("onemind-gateway", prog), prog)
+            denies = [r for r in file_rules("onemind-gateway") if r["deny"] and to_regex(r["path"]).match(prog)]
+            self.assertEqual([r["perms"] for r in denies], ["x"], prog)
+        self.assertNotRegex("\n".join(body("onemind-gateway")), r"^audit\s+deny", "a logged deny would fail F41 again")
+
+    def test_disconnected_dev_null_is_named_and_allowed(self):
+        unit = rd(UNITS, "onemind-gateway.service")
+        self.assertRegex(unit, r"(?m)^PrivateDevices=yes$")             # the cause: a private /dev
+        self.assertNotRegex(unit, r"(?m)^StandardInput=")               # stdin is systemd's default, /dev/null
+        self.assertEqual(FLAGS["onemind-gateway"], "attach_disconnected")
+        rules = [r for r in file_rules("onemind-gateway") if not r["deny"] and to_regex(r["path"]).match("/dev/null")]
+        self.assertTrue(any(set("rw") <= set(r["perms"]) for r in rules), rules)
+
+    def test_the_gateway_may_connect_to_every_socket_its_unit_wants(self):
+        # Train alpha-4: media.sock was in the gateway's unit but not in its profile, so its connect() would have been
+        # refused (and logged, failing F41 (b)).
+        unit = rd(UNITS, "onemind-gateway.service")
+        sockets = sorted(set(re.findall(r"\b(onemind-[a-z-]+\.socket)\b", unit)))
+        self.assertIn("onemind-media.socket", sockets)
+        writes = [to_regex(r["path"]) for r in file_rules("onemind-gateway") if not r["deny"] and "w" in r["perms"]]
+        for sock in sockets:
+            paths = [p for d in glob.glob(os.path.join(ROOT, "os", "rootfs", "layers", "*", "usr", "lib", "systemd",
+                                                         "system", sock))
+                     for p in re.findall(r"(?m)^ListenStream=(/\S+)$", rd(d))]
+            self.assertTrue(paths, sock)
+            for path in paths:
+                self.assertTrue(any(w.match(path) for w in writes), f"{sock}: {path}")
+
+    def test_only_k3s_itself_runs_from_the_root_data_folder(self):
+        # containerd, runc and the CNI plugins sit next to it; the gateway never runs them.
+        for other in ("containerd", "runc", "cni", "containerd-shim-runc-v2"):
+            self.assertFalse(execs("onemind-gateway", f"{K3S_ROOT_DATA_DIR}/data/{'a' * 64}/bin/{other}"), other)
+        self.assertFalse(execs("onemind-gateway", f"{K3S_ROOT_DATA_DIR}/server/x"))
+
+
 def load_firstboot():
     spec = importlib.util.spec_from_file_location("firstboot", os.path.join(ROOT, "test", "qemu", "firstboot.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -208,6 +294,149 @@ class F37(unittest.TestCase):
 
     def test_denials_are_information_not_a_verdict(self):
         self.assertTrue(all(self.fb.f37_judge(GOOD.replace("DENIED=0", "DENIED=7")).values()))
+
+
+
+F41_GOOD = 'KRC=0\nVERSION={ "major": "1", "gitVersion": "v1.37.2+k3s1", "platform": "linux/amd64" }\nGWDENIED=0\n'
+
+
+class F41(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_preregistered_and_wired(self):
+        crit = rd(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")
+        self.assertIn("| F41 |", crit)
+        self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md", rd(ROOT, "test", "qemu", "PREREGISTRATION.sha256"))
+        self.assertIn("f41(vm)", rd(ROOT, "test", "qemu", "firstboot.py"))
+
+    def test_the_check_runs_the_gateway_kubectl_with_the_gateway_identity_and_profile(self):
+        unit = rd(UNITS, "onemind-gateway.service")
+        run = self.fb.F41_RUN
+        for setting in ("User", "Group", "AppArmorProfile", "EnvironmentFile"):
+            value = re.search(rf"^{setting}=(\S+)$", unit, re.M).group(1)
+            self.assertIn(f"-p {setting}={value} ", run)
+        self.assertIn("-p Environment=HOME=%s " % re.search(r"^Environment=HOME=(\S+)", unit, re.M).group(1), run)
+        self.assertIn('"$ONEMIND_KUBECTL" get --raw /version', run)
+
+    def test_the_check_hands_the_unit_no_terminal(self):
+        # Train alpha-4 (run 47637790291): F41 failed with kubectl_runs_confined=True no_gateway_denials=False. With
+        # --pipe the unit inherits the caller's descriptors; the harness types into a shell on the serial console, so
+        # stdin was /dev/ttyS0, which onemind-gateway does not allow: the check made its own file_inherit denial.
+        self.assertTrue(self.fb.F41_RUN.endswith(" </dev/null"), self.fb.F41_RUN)
+        self.assertIn("--pipe", self.fb.F41_RUN)
+        line = next(l for l in rd(ROOT, "test", "qemu", "firstboot.py").splitlines() if "V=$({F41_RUN}" in l)
+        self.assertIn("{F41_RUN} 2>/dev/null)", line)                  # stdout a pipe, stderr /dev/null
+        # /dev/null is what the profile lets every program inherit (abstractions/base); a terminal is not
+        self.assertFalse(any(to_regex(r["path"]).match("/dev/ttyS0") for r in file_rules("onemind-gateway") if not r["deny"]))
+
+    def test_the_detail_names_each_kind_of_denial(self):
+        out = F41_GOOD.replace("GWDENIED=0", "GWDENIED=3") + (
+            'GWDENY 2 apparmor="DENIED" operation="file_inherit" class="file" namespace="root" profile="onemind-gateway" '
+            'name="/dev/ttyS0" comm="sh" requested_mask="wr" denied_mask="wr"\n'
+            'GWDENY 1 apparmor="DENIED" operation="capable" class="cap" profile="onemind-gateway" comm="python3" '
+            'capability=2 capname="dac_read_search"\n'
+            'GWDENY 6 apparmor="DENIED" operation="getattr" class="file" info="Failed name lookup - disconnected path" '
+            'error=-13 profile="onemind-gateway" name="dev/null" comm="python3" requested_mask="r" denied_mask="r"\n')
+        self.assertEqual(self.fb.f41_denials(out), [
+            "2x operation=file_inherit class=file name=/dev/ttyS0 requested_mask=wr denied_mask=wr comm=sh",
+            "1x operation=capable class=cap capname=dac_read_search comm=python3",
+            "6x operation=getattr class=file info=Failed name lookup - disconnected path name=dev/null requested_mask=r "
+            "denied_mask=r comm=python3"])
+        self.assertEqual(self.fb.f41_denials(F41_GOOD), [])
+        self.assertIn("F41_DENIALS]", rd(ROOT, "test", "qemu", "firstboot.py"))   # collected after the kubectl run
+
+    def test_a_confined_kubectl_and_no_denials_passes(self):
+        c = self.fb.f41_judge(F41_GOOD)
+        self.assertTrue(all(c.values()), c)
+
+    def test_each_missing_fact_fails(self):
+        for bad in (F41_GOOD.replace("GWDENIED=0", "GWDENIED=433"),      # the alpha lab box
+                    F41_GOOD.replace("GWDENIED=0", "GWDENIED="),
+                    F41_GOOD.replace("KRC=0", "KRC=1"),
+                    F41_GOOD.replace("KRC=0", "KRC=64"),                  # ONEMIND_KUBECTL unset
+                    F41_GOOD.replace("v1.37.2+k3s1", "v1.37.2"),
+                    F41_GOOD.replace('{ "major"', '"major"'),
+                    "KRC=0\nVERSION=\nGWDENIED=0\n"):
+            self.assertFalse(all(self.fb.f41_judge(bad).values()), bad)
+
+
+def allows(name, path, perm):
+    """True when the profile grants `perm` on `path` (an allow rule with it, and no deny rule for it)."""
+    rules = file_rules(name)
+    deny = any(r["deny"] and to_regex(r["path"]).match(path) for r in rules)
+    return not deny and any(not r["deny"] and perm in r["perms"] and to_regex(r["path"]).match(path) for r in rules)
+
+
+class LiveReviewE3(unittest.TestCase):
+    """The two smaller refusals of the alpha live review (E3), derived from the code that made them: neither access can
+    be granted usefully, so the code stopped trying (F43 in CRITERIA-FIRSTBOOT.md section 40 is the booted proof)."""
+
+    def test_the_host_helper_cannot_reach_chronyd_so_it_does_not_run_chronyc(self):
+        chrony = rd(ROOT, "os", "rootfs", "layers", "debian-services", "usr", "lib", "systemd", "system", "chrony.service")
+        self.assertRegex(chrony, r"(?m)^User=_chrony$")
+        self.assertRegex(chrony, r"(?m)^RuntimeDirectory=chrony$")
+        self.assertRegex(chrony, r"(?m)^RuntimeDirectoryMode=0700$")
+        conf = rd(ROOT, "os", "rootfs", "layers", "debian-services", "etc", "chrony", "conf.d", "20-onemind-lan.conf")
+        self.assertRegex(conf, r"(?m)^cmdport 0$")       # no UDP command port: chronyc has only the socket folder
+        caps, rw, _ = unit_settings("onemind-host.service")
+        self.assertNotIn("dac_override", caps)           # root without it cannot write into a 0700 _chrony folder
+        self.assertFalse(any(p.startswith("/run") for p in rw))
+        self.assertFalse(allows("onemind-host", "/run/chrony/chronyc.123.sock", "w"))
+        go = rd(ROOT, "internal", "host", "timezone.go")
+        self.assertIn('DefaultChronyDir = "/run/chrony"', go)
+        gate, call = go.index("if t.chronyReachable() {"), go.index('run(ctx, "chronyc"')
+        self.assertLess(gate, call)
+        self.assertEqual(go.count('run(ctx, "chronyc"'), 1)
+
+    def test_onemindd_runs_no_login_shell_as_root(self):
+        _, _, profiles = unit_settings("onemindd.service")
+        self.assertEqual(profiles, ["onemindd"])
+        self.assertRegex(rd(UNITS, "onemindd.service"), r"(?m)^User=root$")
+        self.assertFalse(allows("onemindd", "/dev/tty", "r"))
+        self.assertFalse(allows("onemindd", "/dev/tty", "w"))
+        detect = rd(ROOT, "internal", "detect", "detect.go")
+        self.assertIn('Shell: personShell(os.Geteuid(), os.Getenv("SHELL"))', detect)
+        self.assertNotIn('Shell: os.Getenv("SHELL")', detect)
+        self.assertRegex(rd(ROOT, "internal", "detect", "agents_probe.go"), r"if euid == 0 \{\n\t\treturn \"\"")
+
+
+F43_GOOD = "ACTIVE=active\nUP=842\nTIME=200\nDENIED=0\n"
+
+
+class F43(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_preregistered_and_wired_right_after_f41(self):
+        crit = rd(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")
+        self.assertIn("| F43 |", crit)
+        self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md", rd(ROOT, "test", "qemu", "PREREGISTRATION.sha256"))
+        src = rd(ROOT, "test", "qemu", "firstboot.py")
+        self.assertIn("f41(vm)\n        vm.mark(\"F43", src)
+        self.assertEqual(set(self.fb.F43_PROFILES), {"onemindd", "onemind-host"})
+
+    def test_the_check_reads_the_host_time_route_and_both_profiles(self):
+        import inspect
+        code = inspect.getsource(self.fb.f43)
+        self.assertIn("http://host/v1/time", code)
+        self.assertIn("journalctl -k -b", code)
+        self.assertIn("onemindd.service", code)
+
+    def test_nothing_refused_passes(self):
+        c = self.fb.f43_judge(F43_GOOD)
+        self.assertTrue(all(c.values()), c)
+
+    def test_each_missing_fact_fails(self):
+        for bad in (F43_GOOD.replace("DENIED=0", "DENIED=8"),            # the alpha lab box: onemindd on /dev/tty
+                    F43_GOOD.replace("DENIED=0", "DENIED=1"),            # onemind-host on chronyc's socket
+                    F43_GOOD.replace("DENIED=0", "DENIED="),
+                    F43_GOOD.replace("TIME=200", "TIME=404"),
+                    F43_GOOD.replace("TIME=200", "TIME=000"),
+                    F43_GOOD.replace("UP=842", "UP=12"),
+                    F43_GOOD.replace("UP=842\n", ""),
+                    F43_GOOD.replace("ACTIVE=active", "ACTIVE=failed")):
+            self.assertFalse(all(self.fb.f43_judge(bad).values()), bad)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ Built by `os/rootfs/Containerfile` in builder stages; every download is pinned (
 |---|---|---|
 | `/usr/bin/onemindd`, `/usr/bin/onemind` | node agent (+ `onemindd update`) and CLI, static | `cmd/`, `internal/` with Go 1.26.11 (`go mod verify`, `-trimpath`) |
 | `/usr/bin/nats-server` | NATS v2.15.2 | release tarball, tarball **and** binary sha256 checked |
-| `/usr/lib/onemind/gateway/{python,venv}` | gateway (`onemind_core`) in a venv on Python 3.12.16 (python-build-standalone, fetched and hash-checked by uv 0.13.7) | `core/uv.lock` exported with hashes by uv on the build machine, installed by the target's own pip with `--require-hashes --only-binary :all:` (uv crashes under qemu-user, so it never runs emulated) |
+| `/usr/lib/onemind/gateway/venv` | gateway (`onemind_core`) in a venv on Debian 13's own `python3` (3.13, from the pinned snapshot; the venv's `bin/python3` links to `/usr/bin/python3`). Only the Ubuntu 26.04 CI hedge, whose Python is 3.14, adds `gateway/python` with a uv-managed CPython 3.13.18 | `core/uv.lock` exported with hashes by uv on the build machine, installed by the target's own pip with `--require-hashes --only-binary :all:` (uv crashes under qemu-user, so it never runs emulated) |
 | `/usr/lib/onemind/dashboard/` | built dashboard, served by the gateway at `/` | `dashboard/` with Node v24.22.3, `npm ci` from `package-lock.json` |
 | `/usr/lib/onemind/apps/`, `/usr/lib/onemind/sdk/schema/` | Market seed catalog and app manifest schema | `apps/`, `sdk/schema/` |
 | `/usr/lib/onemind/tuf/<channel>/root.json` | the update channel's trust root (os/update/CHANNEL.md §2) | placed by the release pipeline; **empty in dev images**, so the updater stays inert |

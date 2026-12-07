@@ -28,6 +28,16 @@ Also: one session at a time (409), input of at most 4 KiB per request, a 10 minu
 5. The gateway routes are not in the OpenAPI document, the SDK or the MCP tools, and open nothing: they only check and record an assertion.
 Trade-off, chosen on purpose: the passkey store is in the gateway, so with the gateway down the terminal cannot open (the rest of the console still works). A shell that opens without the passkey would be the plain-token door D-014 forbids.
 
+## D-046: the password stands in until a stronger factor exists (2026-12-06)
+Founder decision D-046 ("password bootstrap"): while an owner account has no passkey, authenticator or phone approval
+key, its password, typed again, meets every verification level. Gate 3 follows it: the page offers a user name and
+password form when the gateway's options list `password`, the console forwards it to `POST /v1/auth/rescue/password`
+(loopback only, not in the OpenAPI document), and the gateway checks it with sign-in's failure count and lockout,
+accepts it only from the console on the box (which is LAN-only: the home network), and audits it with
+`factor: password` and `policy: password_bootstrap`. It flips back on its own: once that account enrols a stronger
+factor, the route answers 409 and the passkey (or the kit at the box) is needed again. With the policy switched off
+(`ONEMIND_IDENTITY_PASSWORD_BOOTSTRAP=false`) the gate is the passkey or the kit, as before.
+
 ## Not reachable by agents, the SDK or AI tools
 The terminal exists only in the rescue process. It is not a gateway route, so it is not in `sdk/openapi/onemind-v1.json`, the generated SDKs, the MCP catalogue or the capability gateway's tools. A test greps the OpenAPI document and the gateway code for it. An agent that holds the owner's token is outside this model (the token is the owner's); gate 3 is what protects against that: a token alone, stolen or leaked, still cannot open a shell.
 

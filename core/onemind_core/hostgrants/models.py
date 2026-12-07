@@ -15,6 +15,15 @@ from ..store import FeatureSchema, SqlRepository
 SCHEMA = FeatureSchema("hostgrants")
 
 
+@SCHEMA.step(2, "a revocation records when the app stopped running with the grant (enforced_at)")
+def _v2(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    if "enforced_at" not in {c["name"] for c in inspect(conn).get_columns("hostgrants_grants")}:
+        timestamp_type = DateTime(timezone=True).compile(dialect=conn.dialect)
+        conn.execute(text(f"ALTER TABLE hostgrants_grants ADD COLUMN enforced_at {timestamp_type}"))
+
+
 class HostGrantRow(Base):
     __tablename__ = "hostgrants_grants"
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
@@ -29,6 +38,10 @@ class HostGrantRow(Base):
     action_id: Mapped[str] = mapped_column(String(36))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_by: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # After a revocation: when the app stopped running a render that used the grant (redeployed without it,
+    # stopped, removed or never running). None while a revoked grant may still be in force (a stopped app's
+    # old render): the app is not started or restarted until it is rendered again.
+    enforced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 def grant_id(app_id: str, kind: str, device_class: str | None, path: str | None) -> str:
@@ -58,6 +71,20 @@ class HostGrantRepository(SqlRepository):
                 index_elements=[HostGrantRow.id], set_=values, where=HostGrantRow.active.is_(False),
             ).returning(HostGrantRow.id)).first()
         return changed is not None
+
+    def due(self, app_id: str) -> list[HostGrantRow]:
+        """Revoked grants the app may still be running with (its last render predates the revocation)."""
+        q = select(HostGrantRow).where(HostGrantRow.app_id == app_id, HostGrantRow.active.is_(False),
+                                       HostGrantRow.revoked_at.is_not(None), HostGrantRow.enforced_at.is_(None))
+        with self.db.session() as s:
+            return list(s.scalars(q.order_by(HostGrantRow.id)))
+
+    def mark_enforced(self, app_id: str, now: datetime) -> list[str]:
+        with self.db.session.begin() as s:
+            rows = s.execute(update(HostGrantRow).where(
+                HostGrantRow.app_id == app_id, HostGrantRow.active.is_(False), HostGrantRow.revoked_at.is_not(None),
+                HostGrantRow.enforced_at.is_(None)).values(enforced_at=now).returning(HostGrantRow.id)).all()
+        return [r[0] for r in rows]
 
     def revoke(self, gid: str, by: str, now: datetime) -> bool:
         with self.db.session.begin() as s:

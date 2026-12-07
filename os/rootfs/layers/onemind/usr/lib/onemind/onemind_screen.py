@@ -3,202 +3,64 @@
 
 Setup address and a QR code of it, the role, and whether OneMind is ready. An owner can temporarily
 show a one-use phone pairing QR from the console. The phone still signs into its own account after pairing.
-The owner token is shown once on the setup page (onemind_setup.py), never here. Read-only: it only reads
-files and asks the local gateway or the setup wizard for /healthz. Run by onemind-screen.service on tty1.
+The owner token is shown once on the setup page (onemind_setup.py), never here. It changes no file: it reads
+files, asks the local gateway or the setup wizard for /healthz and writes only to terminals. Run by onemind-screen.service on tty1.
 
 It also shows the box confirmation code (D-028, N-1 b): a 6-digit code the gateway writes to
 /data/onemind/gateway/box-code.json when an L2 approval needs a person standing at the box. It is good
-once, for 2 minutes, and no network API ever returns it; reading it here is the proof of presence.
+once, for 2 minutes, and no network API ever returns it; reading it here is the proof of presence. A box whose
+console is a serial port (a VM with no display, #1724) also gets the code there, one line when it appears and one
+when it is gone, but only where first boot allows it (onemind_firstboot.presence_serials: the owner's opt-in, as
+for the owner token). Never on standard output, which is the journal.
 
-The QR encoder is here too (byte mode, error level L or M, versions 1–7: up to 154 bytes), so the image
-needs no QR package. It follows ISO/IEC 18004; test/unit/test_screen.py pins its output and the PR notes
-how it was checked with a real decoder.
+The QR codes come from Debian's qrencode (founder rule "Debian native first", 2026-12-06; Debian-native audit
+row 60): byte mode, error level L or M, versions 1-7 (up to 154 bytes). It prints the module matrix and this file
+draws it with terminal blocks; the setup wizard draws the same matrix as SVG (onemind_setup.qr_svg). Without
+qrencode the screen shows the address as text only. test/unit/test_screen.py pins what qrencode prints.
 """
 import json, os, socket, subprocess, sys, time, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
 
 PORT = 8080
 PHONE_PAIR = ("run", "onemind-phone-pair", "display.json")
 BOX_CODE = ("data", "onemind", "gateway", "box-code.json")  # written by the gateway (identity/presence.py)
 
 # ------------------------------------------------------------------ QR code
-# version -> (data codewords total, ec codewords per block, blocks) for levels L and M.
-_EC = {
-    "L": {1: (19, 7, 1), 2: (34, 10, 1), 3: (55, 15, 1), 4: (80, 20, 1), 5: (108, 26, 1), 6: (136, 18, 2), 7: (156, 20, 2)},
-    "M": {1: (16, 10, 1), 2: (28, 16, 1), 3: (44, 26, 1), 4: (64, 18, 2), 5: (86, 24, 2), 6: (112, 16, 4), 7: (124, 18, 4)},
-}
-_ALIGN = {1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38]}
-_LEVEL_BITS = {"L": 1, "M": 0}
-_EXP, _LOG = [0] * 512, [0] * 256
-_x = 1
-for _i in range(255):
-    _EXP[_i], _LOG[_x] = _x, _i
-    _x <<= 1
-    if _x & 0x100:
-        _x ^= 0x11D
-for _i in range(255, 512):
-    _EXP[_i] = _EXP[_i - 255]
-
-
-def _gmul(a, b):
-    return 0 if a == 0 or b == 0 else _EXP[_LOG[a] + _LOG[b]]
-
-
-def _rs(data, n):
-    """Reed-Solomon remainder: n error-correction codewords for `data`."""
-    gen = [1]
-    for i in range(n):
-        nxt = [0] * (len(gen) + 1)
-        for j, c in enumerate(gen):
-            nxt[j] ^= c
-            nxt[j + 1] ^= _gmul(c, _EXP[i])
-        gen = nxt
-    rem = [0] * n
-    for b in data:
-        f = b ^ rem[0]
-        rem = rem[1:] + [0]
-        for i in range(n):
-            rem[i] ^= _gmul(gen[i + 1], f)
-    return rem
-
-
-def _codewords(payload, version, level):
-    total, ecn, blocks = _EC[level][version]
-    bits = "0100" + format(len(payload), "08b") + "".join(format(b, "08b") for b in payload)
-    bits += "0" * min(4, total * 8 - len(bits))
-    bits += "0" * (-len(bits) % 8)
-    cw = [int(bits[i:i + 8], 2) for i in range(0, len(bits), 8)]
-    pad = [0xEC, 0x11]
-    while len(cw) < total:
-        cw.append(pad[(len(cw) - len(bits) // 8) % 2])
-    size = total // blocks
-    data = [cw[i * size:(i + 1) * size] for i in range(blocks)]
-    ec = [_rs(d, ecn) for d in data]
-    out = [d[i] for i in range(size) for d in data] + [e[i] for i in range(ecn) for e in ec]
-    return out
-
-
-def _bch(value, poly, bits_total, shift):
-    v = value << shift
-    for i in range(bits_total - 1, shift - 1, -1):
-        if v >> i & 1:
-            v ^= poly << (i - shift)
-    return (value << shift) | v
-
-
-_MASKS = [lambda r, c: (r + c) % 2 == 0, lambda r, c: r % 2 == 0, lambda r, c: c % 3 == 0,
-          lambda r, c: (r + c) % 3 == 0, lambda r, c: (r // 2 + c // 3) % 2 == 0,
-          lambda r, c: r * c % 2 + r * c % 3 == 0, lambda r, c: (r * c % 2 + r * c % 3) % 2 == 0,
-          lambda r, c: ((r + c) % 2 + r * c % 3) % 2 == 0]
-
-
-def _penalty(m):
-    n, score = len(m), 0
-    for grid in (m, [list(col) for col in zip(*m)]):
-        for row in grid:
-            run = 1
-            for i in range(1, n):
-                if row[i] == row[i - 1]:
-                    run += 1
-                    continue
-                score += run - 2 if run >= 5 else 0
-                run = 1
-            score += run - 2 if run >= 5 else 0
-            s = "".join("1" if x else "0" for x in row)
-            score += 40 * (s.count("10111010000") + s.count("00001011101"))
-    for r in range(n - 1):
-        for c in range(n - 1):
-            if m[r][c] == m[r][c + 1] == m[r + 1][c] == m[r + 1][c + 1]:
-                score += 3
-    dark = sum(map(sum, m))
-    score += 10 * (abs(dark * 20 - n * n * 10) // (n * n))
-    return score
+QRENCODE = "/usr/bin/qrencode"   # Debian's qrencode package (os/rootfs/packages/*-common.txt)
+QR_MAX_BYTES = 154               # version 7 at level L: the largest code the 80x25 console has room for
+_run = subprocess.run            # the tests swap in what qrencode printed for known payloads
 
 
 def qr_matrix(text, level="M"):
-    """The QR code of `text` as a list of rows of 0/1 (1 = dark), without the quiet zone."""
-    payload = text.encode("utf-8")
-    for version in range(1, 8):
-        if len(payload) <= _EC[level][version][0] - 2:
-            break
-    else:
-        raise ValueError("text too long for the screen's QR code")
-    n = 17 + 4 * version
-    mod = [[0] * n for _ in range(n)]
-    fn = [[False] * n for _ in range(n)]
+    """The QR code of `text` as rows of 0/1 (1 = dark), no quiet zone; None when qrencode is missing or fails.
 
-    def put(r, c, v, func=True):
-        mod[r][c] = int(v)
-        if func:
-            fn[r][c] = True
-
-    for r0, c0 in ((0, 0), (0, n - 7), (n - 7, 0)):                     # finder patterns and separators
-        for dr in range(-1, 8):
-            for dc in range(-1, 8):
-                r, c = r0 + dr, c0 + dc
-                if 0 <= r < n and 0 <= c < n:
-                    ring = max(abs(dr - 3), abs(dc - 3))
-                    put(r, c, 0 <= dr <= 6 and 0 <= dc <= 6 and ring != 2)
-    for i in range(8, n - 8):                                            # timing
-        put(6, i, i % 2 == 0)
-        put(i, 6, i % 2 == 0)
-    pos = _ALIGN[version]
-    for r in pos:                                                        # alignment
-        for c in pos:
-            if (r, c) in {(6, 6), (6, n - 7), (n - 7, 6)}:
-                continue
-            for dr in range(-2, 3):
-                for dc in range(-2, 3):
-                    put(r + dr, c + dc, max(abs(dr), abs(dc)) != 1)
-    for i in range(9):                                                   # reserve the format areas
-        fn[8][i] = fn[i][8] = True                                       # first copy: 9 + 9 cells around the top-left finder
-        if i < 8:
-            fn[8][n - 1 - i] = fn[n - 1 - i][8] = True                   # second copy: 8 + 8 cells (the dark module is one)
-    put(n - 8, 8, 1)                                                     # the always-dark module
-    if version >= 7:
-        # Two copies of the 18-bit BCH-protected version field at the other finder corners.
-        bits = _bch(version, 0x1F25, 18, 12)
-        for i in range(18):
-            r, c = i // 3, n - 11 + i % 3
-            put(r, c, bits >> i & 1)
-            put(c, r, bits >> i & 1)
-    cw = _codewords(payload, version, level)
-    bits = [b >> (7 - i) & 1 for b in cw for i in range(8)]
-    k, up = 0, True
-    right = n - 1
-    while right >= 1:                                                    # data, zigzag in column pairs
-        if right == 6:                                                   # skip the vertical timing column
-            right = 5
-        for v in range(n):
-            r = n - 1 - v if up else v
-            for c in (right, right - 1):
-                if not fn[r][c] and k < len(bits):
-                    mod[r][c] = bits[k]
-                    k += 1
-        up = not up
-        right -= 2
-    best = None
-    for mask in range(8):
-        m = [row[:] for row in mod]
-        for r in range(n):
-            for c in range(n):
-                if not fn[r][c] and _MASKS[mask](r, c):
-                    m[r][c] ^= 1
-        fmt = _bch(_LEVEL_BITS[level] << 3 | mask, 0x537, 15, 10) ^ 0x5412
-        for i in range(15):                                              # format bits, both copies (row, column)
-            b = fmt >> i & 1
-            r1, c1 = (i, 8) if i < 6 else (7, 8) if i == 6 else (8, 8) if i == 7 else (8, 7) if i == 8 else (8, 14 - i)
-            r2, c2 = (8, n - 1 - i) if i < 8 else (n - 15 + i, 8)
-            m[r1][c1] = m[r2][c2] = b
-        m[n - 8][8] = 1                                                  # the always-dark module
-        score = _penalty(m)
-        if best is None or score < best[0]:
-            best = (score, m)
-    return best[1]
+    qrencode prints the matrix as ASCII ('##' dark, two spaces light per module). The payload goes in on standard
+    input, never on the command line, where other processes could read a pairing code."""
+    data = text.encode("utf-8")
+    if level not in ("L", "M"):
+        raise ValueError(f"QR error level {level!r}: L or M only")
+    if len(data) > QR_MAX_BYTES:
+        raise ValueError(f"{len(data)} bytes: too long for a version 1-7 QR code")
+    try:
+        out = _run([QRENCODE, "-t", "ASCII", "-m", "0", "-l", level, "-8"], input=data,
+                   capture_output=True, timeout=5, check=True).stdout.decode("ascii")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    rows = out.splitlines()
+    n = len(rows)
+    if not 21 <= n <= 45 or (n - 17) % 4 or any(len(r) != 2 * n or set(r) - {"#", " "} for r in rows):
+        return None
+    return [[1 if r[i] == "#" else 0 for i in range(0, 2 * n, 2)] for r in rows]
 
 
 def qr_lines(text, level="M", quiet=2):
-    """The code as terminal lines: black modules on a white background, two rows of modules per line."""
+    """The code as terminal lines: black modules on a white background, two rows of modules per line.
+    Empty when there is no code (qrencode missing)."""
     m = qr_matrix(text, level)
+    if m is None:
+        return []
     n = len(m) + 2 * quiet
     g = [[0] * n for _ in range(n)]
     for r, row in enumerate(m):
@@ -335,17 +197,37 @@ def render(info, width=80, height=None):
     head, lines, url = view(info)
     if head == "PAIR A PHONE":
         rows = qr_lines(url, level="L", quiet=4)
-        if height is not None and height < len(rows) + 2:
+        if not rows or (height is not None and height < len(rows) + 2):
             head, lines, url = view({**info, "phone_pair": None})
             lines.append("Open Phone in Add a machine for the pairing QR.")
         else:
             return "\x1b[2J\x1b[H" + "\n".join([f"  {head}", *rows, *lines])
     out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{head}\x1b[0m   ({info['name'] or info['host']})", ""]
     out += ["  " + line for line in lines]
-    if url:
-        out += [""] + ["  " + row for row in qr_lines(url)]
+    rows = qr_lines(url) if url else []
+    if rows:
+        out += [""] + ["  " + row for row in rows]
     out += ["", "  OneMind OS. Development build screens may differ."]
     return "\n".join(out) + "\n"
+
+
+def serial_notice(shown, info):
+    """(line or None, code now shown) for the serial consoles: a line when a new box code appears, one when the code
+    on show is used or expired, nothing otherwise. A pure function: the tests call it."""
+    box = info.get("box_code")
+    code = box["code"] if box else None
+    if code == shown:
+        return None, shown
+    if code:
+        what = "".join(ch for ch in box.get("what") or "" if ch.isprintable())   # no terminal escapes from a request
+        return (f"ONEMIND BOX CODE: {code[:3]} {code[3:]}" + (f" for: {what}" if what else "")
+                + " (type it where OneMind asks; it works once, for 2 minutes)"), code
+    return "ONEMIND BOX CODE: used or expired, nothing to type now", None
+
+
+def to_serials(line, root="/"):
+    """Show one line on the serial consoles first boot allows; the screen's own terminal is drawn by main()."""
+    return fb.write_terminals(fb.presence_serials(fb.Paths(root)), line)
 
 
 def console():
@@ -360,7 +242,7 @@ def console():
 
 
 def main():
-    last = None
+    last, shown = None, None
     with console() as tty:
         while True:
             try:
@@ -368,7 +250,11 @@ def main():
                 height = size.lines or None
             except OSError:
                 height = None
-            text = render(gather(), height=height)
+            info = gather()
+            line, shown = serial_notice(shown, info)
+            if line:
+                to_serials(line)
+            text = render(info, height=height)
             if text != last:
                 tty.write(text)
                 tty.flush()

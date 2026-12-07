@@ -219,12 +219,31 @@ type Update struct {
 	// gate committed that update: the version the other A/B slot still holds and can boot ("go back",
 	// P-16). Empty when unknown, and cleared when a new install starts or the gate rolled one back.
 	PreviousVersion string `json:"previous_version,omitempty"`
+	// PreviousData is the local btrfs snapshot of the data taken before the update to CurrentVersion
+	// (internal/datasnap), set with PreviousVersion: an owner going back may ask for that data too
+	// (worklist 59). Empty when there is none (ext4 data, a locked disk, a compose install, or pruned).
+	PreviousData string `json:"previous_data,omitempty"`
 	// Policy and Window are the update policy and maintenance window in force (REL-02, #154), and
 	// SettingsSource says whose they are: "image" (the read-only update.conf, BD-09 default) or
 	// "owner" (approved through the gateway). Empty from an updater that predates them.
 	Policy         string `json:"policy,omitempty"`
 	Window         string `json:"window,omitempty"`
 	SettingsSource string `json:"settings_source,omitempty"`
+	// StagedRollout is set while the newest available version is rolling out in stages (its signed
+	// percent is below 100, it is paused, or it has not started): nil when it is open to every box.
+	StagedRollout *StagedRollout `json:"staged_rollout,omitempty"`
+}
+
+// StagedRollout is the publisher's signed rollout of one release, as this box sees it (founder,
+// 2026-12-06; internal/update/rollout.go). Waiting says this box is not in the current wave; the owner
+// can still install it now. The box's own place in line is not reported.
+type StagedRollout struct {
+	Version string `json:"version"`
+	Percent int    `json:"percent"`
+	Paused  bool   `json:"paused"`
+	Start   string `json:"start,omitempty"`
+	Waiting bool   `json:"waiting"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // OS is parsed from /etc/os-release.

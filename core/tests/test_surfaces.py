@@ -148,8 +148,6 @@ AWAITING_TOOL_SNAPSHOT = frozenset({
     "GET /v1/backups/snapshots/{snapshot_id}/tree",
     "GET /v1/backups/status",
     "GET /v1/backups/verifications",
-    "GET /v1/builtins",
-    "GET /v1/databases",
     "GET /v1/domains",
     "GET /v1/fabric",
     "GET /v1/family/apps/{app_id}",

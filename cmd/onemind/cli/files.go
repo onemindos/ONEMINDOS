@@ -97,7 +97,11 @@ func filesCommands(a *App) []*cobra.Command {
 			if tReason != "" {
 				body["reason"] = tReason
 			}
-			return a.requestFiles("emptying the "+which+" trash", "/v1/files/trash/empty", body)
+			v, err := a.gwDoKeyed(http.MethodPost, "/v1/files/trash/empty", filesKey("/v1/files/trash/empty", body), body)
+			if err != nil {
+				return err
+			}
+			return a.printFileRequest("emptying the "+which+" trash", v)
 		},
 	}
 	empty.Flags().StringVar(&tReason, "reason", "", "why, shown to the owner")
@@ -174,7 +178,8 @@ func filesCommands(a *App) []*cobra.Command {
 	}
 	rename.Flags().StringVar(&rnRoot, "root", "", "the space the path is in")
 
-	root.AddCommand(ls, stat, rename, trash, quotas, filesGrantsCmd(a), filesRequestsCmd(a), filesShareCmd(a))
+	root.AddCommand(ls, stat, rename, trash, quotas, filesGrantsCmd(a), filesRequestsCmd(a), filesShareCmd(a),
+		filesUploadCmd(a), filesUploadsCmd(a), filesDownloadsCmd(a), filesAppPasswordsCmd(a))
 	return []*cobra.Command{root}
 }
 
@@ -315,7 +320,11 @@ func filesGrantsCmd(a *App) *cobra.Command {
 			if reason != "" {
 				body["reason"] = reason
 			}
-			return a.requestFiles("folder access for "+subject, "/v1/files/grants", body)
+			v, err := a.gwDoKeyed(http.MethodPost, "/v1/files/grants", filesKey("/v1/files/grants", body), body)
+			if err != nil {
+				return err
+			}
+			return a.printFileRequest("folder access for "+subject, v)
 		},
 	}
 	req.Flags().StringVar(&subject, "for", "", "an app id, or agent:NAME")
@@ -370,24 +379,27 @@ func filesRequestsCmd(a *App) *cobra.Command {
 					{"requested by", dash(str(m["requested_by"]))}, {"reason", dash(str(m["reason"]))}, {"expires", dash(str(m["expires_at"]))}}); err != nil {
 					return err
 				}
-				fmt.Fprintln(w, "\nAn owner decides this in the dashboard (Files, Requests).")
+				if items := list(obj(m["plan"])["items"]); len(items) > 0 {
+					fmt.Fprintln(w, "\nWhat it covers:")
+					for _, it := range items {
+						fmt.Fprintf(w, "  %s\n", sanitize(planItem(obj(it))))
+					}
+				}
+				fmt.Fprintf(w, "\nAn owner decides this in the dashboard (Files, Sharing, Requests) or with `onemind files requests approve %s`.\n", sanitize(str(m["id"])))
 				return nil
 			})
 		},
 	})
+	g.AddCommand(filesDecideCmd(a, "approve"), filesDecideCmd(a, "deny"), filesDecideCmd(a, "cancel"))
 	return g
 }
 
-// requestFiles files a request that lives in the Files area (not the action queue): an owner decides it
-// in the dashboard's Files requests, so the hint names that place and not `onemind actions`. The key is
+// filesKey is the Idempotency-Key for a request that lives in the Files area (not the action queue):
+// an owner decides it in Files requests (dashboard or `onemind files requests approve`). The key is
 // stable for the same ask on the same day, so asking twice replays the waiting request.
-func (a *App) requestFiles(what, path string, body map[string]any) error {
+func filesKey(path string, body map[string]any) string {
 	raw, _ := json.Marshal(body)
-	v, err := a.gwDoKeyed(http.MethodPost, path, idemKey("cli-files-", path, string(raw)), body)
-	if err != nil {
-		return err
-	}
-	return a.printFileRequest(what, v)
+	return idemKey("cli-files-", path, string(raw))
 }
 
 func (a *App) printFileRequest(what string, v any) error {
@@ -407,7 +419,7 @@ func (a *App) printFileRequest(what string, v any) error {
 	if a.G.JSON || a.G.Quiet {
 		return nil
 	}
-	fmt.Fprintf(a.Stdout, "Requested %s (%s, %s). An owner decides it in the dashboard (Files → Sharing → Requests); see it with: onemind files requests show %s\n",
+	fmt.Fprintf(a.Stdout, "Requested %s (%s, %s). An owner decides it in the dashboard (Files → Sharing → Requests) or with `onemind files requests approve`; see it with: onemind files requests show %s\n",
 		what, id, dash(state), id)
 	return nil
 }

@@ -159,10 +159,19 @@ ServiceResolver = Callable[[str, int], str | None]
 """(namespace, port) -> the address of the Service in that namespace exposing that port."""
 
 
-def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: str) -> str:
+def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: str, app_sessions=None) -> str:
+    """The OneMind credential of an app request: a bearer header (scripts, the CLI), else the app-session cookie.
+
+    With `app_sessions` (appsession.py, the gateway) the cookie must be an `om_app_` credential the box sealed; the
+    sign-in credential it stands for is returned, and a raw token in the cookie is refused."""
     scheme, _, token = headers.get("authorization", "").partition(" ")
     token = token.strip() if scheme.lower() == "bearer" else ""
-    return token or cookies.get(cookie, "").strip()
+    if token:
+        return token
+    value = cookies.get(cookie, "").strip()
+    if app_sessions is None or not value:
+        return value
+    return app_sessions.credential(value) or ""
 
 
 def token_session_resolver(tokens: TokenStore, cookie: str = SESSION_COOKIE) -> SessionResolver:
@@ -205,12 +214,14 @@ def _probe(token: str, authenticators: list, path: NetPath) -> tuple[Request, Pr
     return request, None
 
 
-def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: str = SESSION_COOKIE) -> PathSessionResolver:
+def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: str = SESSION_COOKIE,
+                             app_sessions=None) -> PathSessionResolver:
     """token_session_resolver plus the gateway's authenticators, so a household member's session
-    token (the one the dashboard sends to POST /v1/auth/app-session) opens apps too."""
+    token (the one the dashboard sends to POST /v1/auth/app-session) opens apps too. With
+    `app_sessions` the cookie is the sealed app-session credential (appsession.py), never a raw token."""
 
     def resolve(headers: dict[str, str], cookies: dict[str, str], path: NetPath = "unknown") -> Principal | None:
-        token = _bearer_or_cookie(headers, cookies, cookie)
+        token = _bearer_or_cookie(headers, cookies, cookie, app_sessions)
         if not token:
             return None
         return tokens.lookup(token) or _probe(token, authenticators, path)[1]
@@ -218,14 +229,14 @@ def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: s
     return resolve
 
 
-def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE) -> PathSharingCheck:
+def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE, app_sessions=None) -> PathSharingCheck:
     """AppProxy(shared=...): the gateway's `app_filters` (per-app sharing, §12.6) for this request.
 
     Both lists are the gateway's live ones, so a feature that registers later still counts.
     """
 
     def shared(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath = "unknown") -> bool:
-        token = _bearer_or_cookie(headers, parse_cookies(headers.get("cookie", "")), cookie)
+        token = _bearer_or_cookie(headers, parse_cookies(headers.get("cookie", "")), cookie, app_sessions)
         request, resolved = _probe(token, authenticators, path)
         if token.startswith("om_ses_") and (resolved is None or resolved.id != principal.id):
             return False

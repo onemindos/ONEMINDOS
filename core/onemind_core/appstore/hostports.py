@@ -30,7 +30,7 @@ _IMAGE_FILE = Path("/opt/onemind/sdk/policy/host-ports.yaml")
 # not shipped next to the gateway.
 BUILTIN_RESERVED: dict[tuple[int, str], str] = {
     (22, "tcp"): "ssh", (80, "tcp"): "edge-http", (443, "tcp"): "edge-https",
-    (2379, "tcp"): "k3s-datastore", (2380, "tcp"): "k3s-datastore-peer", (3478, "udp"): "derp-stun",
+    (2379, "tcp"): "k3s-datastore", (2380, "tcp"): "k3s-datastore-peer", (3478, "udp"): "derp-stun", (3479, "udp"): "calls-turn", (3479, "tcp"): "calls-turn",
     (4222, "tcp"): "nats", (5353, "udp"): "mdns", (6443, "tcp"): "k3s-api", (6444, "tcp"): "k3s-supervisor",
     (7422, "tcp"): "nats-leaf", (7480, "tcp"): "onemindd", (8080, "tcp"): "gateway",
     (8443, "tcp"): "gateway-https", (8472, "udp"): "flannel-vxlan", (10250, "tcp"): "kubelet",

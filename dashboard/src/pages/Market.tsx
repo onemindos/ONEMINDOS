@@ -45,7 +45,7 @@ export function loadState<T>(p: Polled<T>, hub: Pick<Hub, 'freshness' | 'asOf'>)
 /** Explains the v0 placement rule wherever a node would be chosen. */
 export const PLACEMENT_NOTE = 'The hub picks the node (Kubernetes places it). A per-node preview comes with §12 plans.';
 
-function StoreTabs({ current }: { current: 'discover' | 'installed' | 'builtin' | 'sources' | 'compose' | 'custom' | 'bring' | 'kits' }) {
+function StoreTabs({ current }: { current: 'discover' | 'installed' | 'builtin' | 'sources' | 'custom' | 'bring' | 'kits' }) {
   // Community sources and Compose import are owner-only: other roles do not see the tabs.
   const { canDecide } = useSignedIn();
   const owner = canDecide !== 'no';
@@ -78,11 +78,6 @@ function StoreTabs({ current }: { current: 'discover' | 'installed' | 'builtin' 
       <a href={href.kits} aria-current={current === 'kits' ? 'page' : undefined}>
         Kits
       </a>
-      {owner && (
-        <a href={href.compose} aria-current={current === 'compose' ? 'page' : undefined}>
-          Import Compose
-        </a>
-      )}
     </nav>
   );
 }

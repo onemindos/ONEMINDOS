@@ -46,7 +46,8 @@ const PHONE = [
 ] as const;
 
 // WK-1 (docs/testing/CI-MATRIX.md §1.5): WebKit on the Linux runner never completes a screenshot of
-// these screens. They are skipped in WebKit only; flows.spec.ts "WK-1 ratchet" turns red when fixed.
+// these screens. They are skipped in WebKit only; the @wk1 tests (flows.spec.ts "WK-1 ratchet", frames.spec.ts)
+// report in CI's informational WebKit step whether the stall reproduced.
 const WK1 = new Set(['ui-home', 'ui-appearance', 'ui-store']);
 const wk1 = (browserName: string, name: string) =>
   test.skip(browserName === 'webkit' && WK1.has(name), 'WK-1: WebKit stops producing frames on this screen');

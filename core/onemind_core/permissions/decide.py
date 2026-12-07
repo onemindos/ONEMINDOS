@@ -61,6 +61,8 @@ class Facts:
     floor_settings_on: bool = True
     owner_passkey: bool = True
     rule: str | None = None  # "policy:<id>@<rev>" of a live rule that would cover it
+    # A live rule with accept_injection_risk covers this exact request (floor.py item 3, D-028).
+    accepted: bool = False
 
 
 @dataclass(frozen=True)
@@ -97,7 +99,7 @@ def decide(f: Facts) -> Decision:
         return Decision("refuse", "unknown_risk", 5)
     items = floor_items(action_type=f.action_type, kind=f.kind, risk=f.risk, physical=f.physical, tainted=f.tainted,
                         exposed=f.exposed, network_paths=f.network_paths, sealed=f.sealed,
-                        licence_green=f.licence_green)
+                        licence_green=f.licence_green, accepted=f.accepted)
     if items:
         if f.mode == "headless":
             return Decision("refuse", f"floor:{items[0]}", 6, floor=items)

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract §12.22 app store depth: settings, dependencies, host ports, exposure, Compose
-conversion and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
-only read, except POST /v1/deploy/compose, which converts and writes nothing, and the plan routes (custom apps,
-Compose and Helm plans), which record a revision and install nothing."""
+plans and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
+only read, except the plan routes (custom apps, Compose and Helm plans), which record a revision and install nothing.
+The old convert-only POST /v1/deploy/compose is folded into POST /v1/deploy/compose/plan (alpha truth batch)."""
 
 from __future__ import annotations
 
@@ -29,13 +29,6 @@ from ..jsonbody import JsonBody
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
 from .apps import app_visible
-
-
-class ComposeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
-    name: str | None = Field(default=None, min_length=1, max_length=80)
-    compose: str = Field(min_length=1, max_length=MAX_COMPOSE_BYTES)
 
 
 class CustomPlanBody(JsonBody):
@@ -113,6 +106,15 @@ class ComposePlanBody(JsonBody):
     compose: str = Field(min_length=1, max_length=MAX_COMPOSE_BYTES)
 
 
+class ImagePlanBody(JsonBody):
+    model_config = ConfigDict(extra="forbid")
+    image: str = Field(min_length=1, max_length=300, description="An image name such as nginx:1.27 or ghcr.io/owner/app:1.2; pinned to its digest on this box")
+    app_id: str | None = Field(default=None, min_length=1, max_length=59, pattern=APP_ID_RE.pattern,
+                               description="The new app's id; by default made from the image name")
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    port: int | None = Field(default=None, ge=1, le=65535, description="The port the app's web page listens on, if any")
+
+
 class HelmPlanBody(JsonBody):
     model_config = ConfigDict(extra="forbid")
     app_id: str = Field(min_length=1, max_length=59, pattern=APP_ID_RE.pattern)
@@ -159,7 +161,7 @@ class PlanFacts(BaseModel):
 class DeployPlanResult(CustomPlanResult):
     """A Compose or Helm plan (Market 2.0 task 7): the custom app plan, plus what the conversion said."""
 
-    source: Literal["compose", "helm"]
+    source: Literal["compose", "helm", "image"]
     refusals: list[ComposeRefusal] = []
     warnings: list[str] = []
     facts: PlanFacts = PlanFacts()
@@ -257,8 +259,9 @@ register_route_scope("GET,HEAD", r"/v1/system-apps", ("apps:read",))
 register_route_scope("GET,HEAD", r"/v1/custom-apps(/.*)?", ("actions:approve",))  # repository URLs: the owner's
 register_route_scope("POST", r"/v1/custom-apps/plan", ("actions:approve",))
 register_route_scope("POST", r"/v1/custom-apps/[^/]+/rollback", ("actions:approve",))
-# Market 2.0 task 7: a Compose or Helm plan pins images and renders a chart on the box, then records a revision.
-register_route_scope("POST", r"/v1/deploy/(compose|helm)/plan", ("actions:approve",))
+# Market 2.0 task 7: a Compose or Helm plan pins images and renders a chart on the box, then records a revision;
+# the one-step image install (#1782) pins one image the same way.
+register_route_scope("POST", r"/v1/deploy/(compose|helm|image)/plan", ("actions:approve",))
 
 _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gateway token or a signed-in session (contract §3)")
 CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
@@ -402,10 +405,6 @@ def register(app: FastAPI, gw: Gateway) -> None:
         app_visible(gw, app_id, request, p)
         return store.exposure_view(app_id)
 
-    @app.post("/v1/deploy/compose", operation_id="deploy.compose", tags=["deploy"], responses=error_responses(401, 403, 409, 422))
-    def deploy_compose(body: ComposeBody, p: Principal = Depends(principal)):
-        return store.convert_compose(p, body.app_id, body.name, body.compose)
-
     def not_builtin(p: Principal, app_id: str) -> None:
         if not p.is_owner:
             raise store._deny(p, "plan an app")
@@ -420,6 +419,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
         like a Git repo. Nothing is installed: an owner approves the app.install the plan names."""
         not_builtin(p, body.app_id)
         return store.bring.plan_compose(p, body.app_id, body.name, body.compose)
+
+    @app.post("/v1/deploy/image/plan", operation_id="deploy.image_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
+              response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))
+    def plan_image(body: ImagePlanBody, p: Principal = Depends(principal)):
+        """One-step image install: paste an image name. The box pins it to the digest it finds, checks and scans it
+        like any app and returns the plan. Nothing is installed: an owner approves the app.install the plan names."""
+        from ..appstore.bringany import image_app_id
+        not_builtin(p, body.app_id or image_app_id(body.image.strip()))
+        return store.bring.plan_image(p, body.image, body.app_id, body.name, body.port)
 
     @app.post("/v1/deploy/helm/plan", operation_id="deploy.helm_plan", tags=["deploy"], dependencies=CUSTOM_WRITE,
               response_model=DeployPlanResult, responses=error_responses(401, 403, 409, 422))

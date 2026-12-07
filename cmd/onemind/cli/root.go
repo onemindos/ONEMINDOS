@@ -67,6 +67,7 @@ var groups = []func(a *App) []*cobra.Command{
 	fabricCommands,
 	deviceCommands,
 	appsCommands,
+	kitsCommands,
 	fitCommands,
 	actionsCommands,
 	auditCommands,
@@ -98,6 +99,7 @@ var groups = []func(a *App) []*cobra.Command{
 	machinesCommands,
 	syncCommands,
 	mcpCommands,
+	fleetGroupCommands, // OneFleet (onefleet.go)
 	migrateCommands,
 	kioskCommands,
 	sayCommands,
@@ -110,6 +112,7 @@ var groups = []func(a *App) []*cobra.Command{
 	appCommands,
 	studioCommands,
 	vaultCommands,
+	aiCommands,
 	gatewayAdminCommands,
 	keysCommands,
 	usersCommands,
@@ -122,8 +125,10 @@ var groups = []func(a *App) []*cobra.Command{
 	sshCommands,
 	extCommands,
 	tipsCommands,
+	remindersCommands,
 	agentBrowserCommands,
 	boxRestoreCommands,
+	boxBundleCommands,
 	shareCommands,
 	mapCommands,
 	subjectsCommands,
@@ -192,6 +197,7 @@ func NewRoot(env Env) (*cobra.Command, *App) {
 	for _, g := range groups {
 		root.AddCommand(g(a)...)
 	}
+	applyExtensions(root, a)
 	addBuiltinAppCommands(root, a)
 	root.AddCommand(messagesCommand(a))
 	root.AddCommand(callsCommand(a))

@@ -53,6 +53,20 @@ describe('first-run settings section', () => {
     expect(save).toHaveBeenCalledWith({ box_name: 'home', time_zone: 'Europe/Berlin', backup_choice: 'usb', backup_destination_id: USB.id });
   });
 
+  it.each([
+    [{ state: 'awaiting_approval', action_id: 'act_1', message: null }, /waits in Approvals/],
+    [{ state: 'in_use', action_id: null, message: null }, /already runs in this time zone/],
+    [{ state: 'not_filed', action_id: null, message: 'the host service is not reachable' }, /keeps its old time zone: the host service is not reachable/],
+  ])('says what saving did to the box clock (%o)', async (request, text) => {
+    // Saving the zone never changes the clock by itself; the hub files system.set_timezone for the owner to approve.
+    const save = jest.fn(async (b) => ({ ...b, saved: true, time_zone_request: request }));
+    await mount({ onboardingSettings: async () => ({ ...FRESH, box_name: 'home', time_zone: 'UTC' }), saveOnboardingSettings: save });
+    await screen.findByTestId('box-settings');
+    await fireEvent.changeText(screen.getByTestId('time-zone'), 'Europe/Berlin');
+    await fireEvent.press(screen.getByTestId('save-box-settings'));
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
   it('says so in the card that backups are not started by saving', async () => {
     await mount({ onboardingSettings: async () => FRESH });
     expect(await screen.findByText(/does not start backups, add a destination or issue a recovery kit/)).toBeTruthy();

@@ -180,6 +180,28 @@ describe('Map', () => {
     expect(screen.getByText('hub · online · 12 s')).toBeVisible();
     expect(await screen.findByText(/Offline maps are not set up/, {}, { timeout: 4000 })).toBeVisible();
   });
+  it('keeps the Map data button and offers to try again when the pack list fails', async () => {
+    // Alpha lab box: GET /v1/map/packs answered 500 and the failed list hid "Map data", the only way to a map.
+    let packsFail = true;
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (new URL(url).pathname === '/v1/map/packs' && packsFail) {
+        return Response.json({ error: 'unavailable', message: 'The map packs volume could not be read', reason: 'map_storage_unavailable' }, { status: 503 });
+      }
+      return base(url, init);
+    }));
+    const u = userEvent.setup();
+    show();
+    const toggle = await screen.findByRole('button', { name: 'Map data' });
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'true'));   // opens by itself, as with no packs
+    const panel = document.getElementById('map-data')!;
+    expect(await within(panel).findByText(/Could not read the map packs on this box/)).toBeVisible();
+    packsFail = false;
+    await u.click(within(panel).getByRole('button', { name: 'Try again' }));
+    expect(await within(panel).findByText('No map pack is installed yet.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Map data' })).toBeVisible();
+  });
+
   it('says the hub\'s asset values are pending, and never claims nothing has reported', async () => {
     state.snapshotState = 'pending';
     show();

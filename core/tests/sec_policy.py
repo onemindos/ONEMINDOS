@@ -158,6 +158,13 @@ POLICY |= {
                                            node=NOT_2XX | {409}), w.p_static("/v1/auth/logout"),
                                      "§12.6 the session; a token is not a session (409 not_a_session)", ID),
     ("GET", "/v1/auth/sessions"): Row(SIGNED_IN, w.p_static("/v1/auth/sessions"), "§12.6 own; owner all", ID),
+    # Worklist 60: the box screen's lock. The probes come from the LAN, not the box: locking takes an owner there
+    # (the screen's own idle timer locks over loopback with no credential), and unlocking is refused away from the box
+    # whoever asks (the password in the body is the only credential, and only at the box).
+    ("POST", "/v1/auth/screen/lock"): Row(cells(403, **GONE, owner=200, plugin=DENIED, automation=DENIED, node=DENIED),
+                                          w.p_static("/v1/auth/screen/lock"), "worklist 60: an owner, or the box itself", ID),
+    ("POST", "/v1/auth/screen/unlock"): Row(cells(403), lambda world: w.Req("/v1/auth/screen/unlock", json={"password": "probe"}),
+                                            "worklist 60: at the box only, by password", ID),
     ("DELETE", "/v1/auth/sessions/{session_id}"): Row(others_objects(owner=204), w.p_session_delete, "§12.6 own; owner all", ID),
     ("POST", "/v1/auth/passkeys/register/options"): Row(own_credentials(200), w.p_static("/v1/auth/passkeys/register/options"),
                                                         "§12.6 a signed-in person", ID, UNAUDITED),
@@ -196,6 +203,7 @@ POLICY |= {
     ("POST", "/v1/auth/totp/setup"): Row(own_credentials(200), w.p_totp_setup, "§12.6 own credentials", ID, UNAUDITED),
     ("POST", "/v1/auth/totp/confirm"): Row(own_credentials(409), w.p_totp_confirm, "§12.6 own credentials (no setup started: 409)", ID, UNAUDITED),
     ("POST", "/v1/auth/totp/disable"): Row(own_credentials(204), w.p_totp_disable, "§12.6 own credentials", ID, UNAUDITED),
+    ("POST", "/v1/auth/totp/recovery-codes"): Row(own_credentials(409), w.p_totp_recovery_codes, "§12.6 own credentials (#1735; no authenticator yet: 409)", ID, UNAUDITED),
     ("GET", "/v1/me"): Row(SIGNED_IN, w.p_static("/v1/me"), "§12.6 any principal", ID),
     ("GET", "/v1/users"): Row(ACCOUNT_ADMIN, w.p_static("/v1/users"), "§12.6 users:read is owner only", ID),
     ("POST", "/v1/users"): Row(cells(403, **GONE, **PENDING_DENY), w.p_user_create,
@@ -232,6 +240,25 @@ POLICY |= {
     ("POST", "/v1/auth/rescue/kit"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_kit,
                                           "D-028 3.13: accepted from the box itself only; the matrix probe is a network source, "
                                           "so even the owner is refused before the key is looked at", ID),
+    ("POST", "/v1/auth/rescue/password"): Row({**OWNER_ONLY, "owner": 403}, w.p_rescue_password,
+                                               "D-046 password stand-in for the rescue terminal: accepted from the rescue "
+                                               "console on the box only; the matrix probe is a network source", ID),
+    # Design 25c: owner recovery with the kit at the box. Only the box's own console (loopback plus the console key)
+    # gets past the gate, so every bearer token, the owner's included, gets 403; the console is tested in
+    # test_recovery_kit_console.py. The redeem route takes a one-time code made at the console: 401 without one.
+    ("POST", "/v1/auth/recovery/kit"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                           "25c console only", ID),
+    ("GET", "/v1/auth/recovery/kit/owners"): Row(cells(403), w.p_static("/v1/auth/recovery/kit/owners"), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/password"): Row(cells(403), w.p_missing("/v1/auth/recovery/kit/password",
+                                                    json={"user_id": "usr_x", "password": "a long password"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/authenticator/clear"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/authenticator/clear", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/passkeys/remove"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/passkeys/remove", json={"user_id": "usr_x", "credential_id": "c"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/sign-in-code"): Row(cells(403), w.p_missing(
+        "/v1/auth/recovery/kit/sign-in-code", json={"user_id": "usr_x"}), "25c console only", ID),
+    ("POST", "/v1/auth/recovery/kit/redeem"): Row(cells(401), w.p_missing("/v1/auth/recovery/kit/redeem",
+                                                  json={"code": "AAAA-BBBB-CCCC"}), "25c a code made at the console", ID),
     ("GET", "/signin"): Row(OPEN, w.p_static("/signin"), "the sign-in page is public", ID),
     # 25d recovery contacts (D-028): an owner's signed-in session only (a static token holds no session), the
     # invitee's own list, the box-signed invite as the only credential to accept, and the contact principal alone
@@ -429,6 +456,9 @@ POLICY |= {
     ("GET", "/v1/map/regions"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
                                     w.p_static("/v1/map/regions"),
                                     "Map uses nodes:read; the security fixture has no catalogue, so the state is not_configured"),
+    ("GET", "/v1/map/places"): Row(cells(200, **GONE, child=403, plugin=DECIDE, automation=DECIDE, node=DECIDE),
+                                   w.p_static("/v1/map/places?q=Springfield"),
+                                   "Map uses nodes:read: the offline place search (GeoNames index in the image), read only"),
     ("GET", "/v1/map/imports"): Row(cells(403, **GONE, owner=409, **PENDING_DENY), w.p_static("/v1/map/imports"),
                                     "Only an owner sees the files waiting to be imported; the fixture has no pack volume (409)"),
     ("GET", "/v1/map/packs/{pack_id}/archive"): Row(
@@ -614,11 +644,12 @@ POLICY |= {
                                                       f"{_AUTOMATION}: revoking narrows"),
     ("POST", "/v1/approval-policies/{policy_id}/keep"): Row(OWNER_ONLY_404, w.p_missing("/v1/approval-policies/{policy}/keep"),
                                                             f"{_AUTOMATION}: only the owner keeps a forever rule"),
-    ("GET", "/v1/automation/rules"): Row(READ_ANY, w.p_static("/v1/automation/rules"), f"{_AUTOMATION}: any reader"),
+    ("GET", "/v1/automation/rules"): Row(OWNER_ADULT, w.p_static("/v1/automation/rules"),
+                                         f"{_AUTOMATION}: the owner and adults; an agent could shape requests to fit a rule (endpoint audit 2026-12-06)"),
     ("POST", "/v1/automation/rules"): Row(grid(201, 403, 403, 403, 403), w.p_rule_create,
                                           f"{_AUTOMATION}: only the owner writes rules (an agent is refused)"),
-    ("GET", "/v1/automation/rules/{rule_id}"): Row(READ_ANY_404, w.p_missing("/v1/automation/rules/{rule}"),
-                                                   f"{_AUTOMATION}: any reader"),
+    ("GET", "/v1/automation/rules/{rule_id}"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/automation/rules/{rule}"),
+                                                   f"{_AUTOMATION}: the owner and adults (endpoint audit 2026-12-06)"),
     ("PATCH", "/v1/automation/rules/{rule_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/automation/rules/{rule}", json={"name": "x"}),
                                                      f"{_AUTOMATION}: owner only"),
     ("POST", "/v1/automation/rules/{rule_id}/enable"): Row(OWNER_ONLY_404, w.p_missing("/v1/automation/rules/{rule}/enable"),
@@ -629,8 +660,10 @@ POLICY |= {
                                                       f"{_AUTOMATION}: owner only"),
     ("POST", "/v1/automation/rules/{rule_id}/dry-run"): Row(grid(404, 403, 403, 403, 404), w.p_missing("/v1/automation/rules/{rule}/dry-run", json={}),
                                                             f"{_AUTOMATION}: owner or agent; no side effects"),
-    ("GET", "/v1/automation/runs"): Row(READ_ANY, w.p_static("/v1/automation/runs"), f"{_AUTOMATION}: any reader"),
-    ("GET", "/v1/automation/schedules"): Row(READ_ANY, w.p_static("/v1/automation/schedules"), f"{_AUTOMATION}: any reader"),
+    ("GET", "/v1/automation/runs"): Row(grid(200, 200, 403, 403, 200), w.p_static("/v1/automation/runs"),
+                                        f"{_AUTOMATION}: the owner and adults see every run; an agent only its own rules' runs (endpoint audit 2026-12-06)"),
+    ("GET", "/v1/automation/schedules"): Row(OWNER_ADULT, w.p_static("/v1/automation/schedules"),
+                                             f"{_AUTOMATION}: the owner and adults (endpoint audit 2026-12-06)"),
     ("GET", "/v1/automation/state"): Row(READ_ANY, w.p_static("/v1/automation/state"), f"{_AUTOMATION}: any reader"),
     ("POST", "/v1/automation/pause"): Row(ONLY_OWNER, w.p_missing("/v1/automation/pause", json={}),
                                           "§12.5: agents never change the kill switch"),
@@ -687,6 +720,12 @@ POLICY |= {
                                               "NMD-07: any reader sees what would update; it files nothing"),
     ("POST", "/v1/update-policy/resume"): Row(ONLY_OWNER, w.p_missing("/v1/update-policy/resume", json={"app_id": "whoami"}),
                                               "NMD-07: only the owner lifts a back-off"),
+    ("GET", "/v1/update-policy/auto-update"): Row(READ_ANY, w.p_static("/v1/update-policy/auto-update"),
+                                                  "App pipeline step 4: any reader sees whether apps update by themselves"),
+    ("PUT", "/v1/update-policy/auto-update"): Row(ONLY_OWNER, w.p_missing("/v1/update-policy/auto-update", json={"on": False},
+                                                                          headers={"Idempotency-Key": "sec-autoupdate"}),
+                                                  "App pipeline step 4: only the owner turns automatic app updates on "
+                                                  "or off; agents never"),
     # ---- backups and restores (an agent may request, never approve; reads are household only) ---------------
     ("GET", "/v1/care/checkup"): Row(OWNER_ONLY, w.p_static("/v1/care/checkup"), "FD-08 owner-only box check-up"),
     ("GET", "/v1/status"): Row(HOUSEHOLD, w.p_static("/v1/status"),
@@ -734,6 +773,8 @@ POLICY |= {
                                              f"{_BACKUPS}: only the owner files a kit request"),
     ("POST", "/v1/backups/kit/{action_id}/claim"): Row(OWNER_ONLY_404, w.p_static("/v1/backups/kit/act_missing/claim"),
                                                        f"{_BACKUPS}: only the approving owner session claims the key"),
+    ("POST", "/v1/backups/kit/attach"): Row(OFF_OWNER_ONLY, w.p_missing("/v1/backups/kit/attach", json={"groups": ["AAAA"] * 13, "check": "AAAA"}),
+                                            f"{_BACKUPS}: the emergency kit is owner only (25a: attach it to newer destinations)"),
     ("POST", "/v1/backups/kit/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/backups/kit/confirm", json={"answers": {}}),
                                              f"{_BACKUPS}: the emergency kit is owner only"),
     # ---- first-run settings (contract 12.41) ----------------------------------------------------------------
@@ -743,6 +784,17 @@ POLICY |= {
         "files": {"settings.yaml": "schema: unsupported"}}), "config-as-code: owner-only dry run validates the version"),
     ("POST", "/v1/config/apply"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/config/apply", json={
         "files": {"settings.yaml": "schema: unsupported"}, "revision": "a" * 64}), "config-as-code: owner-only filing"),
+    # ---- recovery bundles (BOX-EXPORT-IMPORT §8, §9): the owner's alone, never an agent's ------------------
+    ("GET", "/v1/box/bundle/preview"): Row(ONLY_OWNER, w.p_static("/v1/box/bundle/preview"),
+                                           "box bundle: owner-only export preview"),
+    ("POST", "/v1/box/exports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/exports", json={
+        "recovery_key": "not a key"}), "box bundle: owner-only export request; the owner approves"),
+    ("GET", "/v1/box/exports/{export_id}/file"): Row(grid(404, 403, 403, 403, 403), w.p_static("/v1/box/exports/missing/file"),
+                                                     "box bundle: only an owner downloads a sealed export"),
+    ("POST", "/v1/box/imports/inspect"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports/inspect", json={
+        "bundle": "not base64!"}), "box bundle: owner-only inspection, writes nothing"),
+    ("POST", "/v1/box/imports"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/box/imports", json={
+        "bundle": "not base64!"}), "box bundle: owner-only import request; the owner approves"),
     ("GET", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_static("/v1/onboarding/settings"), "contract 12.41: owner only, audited"),
     ("PUT", "/v1/onboarding/settings"): Row(ONLY_OWNER, w.p_missing("/v1/onboarding/settings", json={
         "box_name": "home-hub", "time_zone": "UTC", "backup_choice": "later"}), "contract 12.41: owner only, audited"),
@@ -817,7 +869,6 @@ POLICY |= {
         "/v1/find/devices/mdv_000000000000000000000000/ring", headers={"Idempotency-Key": "test-find-ring"}),
         "#889: owners can request a sound for their own device", ID),
     # ---- apps, plans, databases -----------------------------------------------------------------------------
-    ("GET", "/v1/databases"): Row(OWNER_ADULT, w.p_static("/v1/databases"), "owner and adult list databases; never a password"),
     ("GET", "/v1/apps/{app_id}/credentials"): Row(OWNER_ONLY_404, w.p_static(f"/v1/apps/{w.TARGET_APP}/credentials"),
                                                   "contract 12.40: the generated login is owner only"),
     # ---- app secrets and the F-7 override (docs/leap/core/SECRETS.md) ---------------------------------------
@@ -833,6 +884,8 @@ POLICY |= {
                                            "the app's risk level: any reader; a child sees only shared apps (404)"),
     ("GET", "/v1/apps/{app_id}/plan"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/plan"),
                                            "a preview of an install: any reader; a child sees only shared apps (404)"),
+    ("GET", "/v1/apps/{app_id}/releases"): Row(grid(200, 200, 200, 404, 200), w.p_static(f"/v1/apps/{w.TARGET_APP}/releases"),
+                                               "app rollback: the kept releases of an app; any reader, a child sees only shared apps (404)"),
     ("POST", "/v1/plans"): Row(grid(200, 403, 403, 403, 200), w.p_missing("/v1/plans", json={"type": "app.install", "params": {"app_id": w.TARGET_APP}}),
                                "an owner or agent may preview an action; a plan changes nothing"),
     # ---- app store depth (contract 12.22) ---------------------------------------------------------------------
@@ -849,8 +902,6 @@ POLICY |= {
                                           "Photos visibility follows /v1/system-apps; only owners with approval scope see pending IDs"),
     ("PUT", "/v1/settings/photos"): Row(grid(202, 403, 403, 403, 403), w.p_missing("/v1/settings/photos", json={"enabled": False}),
                                           "only an owner may ask to switch Photos; it files app.disable/app.enable for approval"),
-    ("GET", "/v1/builtins"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/builtins"),
-                                 "#603 built-in descriptors: any reader; a child or agent sees only the apps shared with them"),
     # ---- share (Send to, #612; core/tests/test_share.py) -------------------------------------------------------
     ("GET", "/v1/share/types"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/share/types"), "#612 share type registry: any reader"),
     ("GET", "/v1/share/targets"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/share/targets?type=file"),
@@ -873,12 +924,12 @@ POLICY |= {
                                           "PLG-GIT-01: planning fetches a repository, so owner only; the probe's http URL is refused (422) before any fetch"),
     ("POST", "/v1/custom-apps/{app_id}/rollback"): Row(OWNER_ONLY_404, w.p_missing("/v1/custom-apps/no-such-app/rollback", json={}),
                                                        "PLG-GIT-01: owner only; a missing custom app is 404"),
-    ("POST", "/v1/deploy/compose"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose", json={"app_id": "imp", "compose": "x"}),
-                                        "12.22: Compose import is owner only; the probe's text is not Compose (422)"),
     ("POST", "/v1/deploy/compose/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/compose/plan", json={"app_id": "imp", "compose": "x"}),
                                              "Market 2.0 task 7: a Compose plan pins images on the box, so owner only like /v1/custom-apps/plan; the probe's text is not Compose (422)"),
     ("POST", "/v1/deploy/helm/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/helm/plan", json={"app_id": "imp", "chart": "x", "version": "1.2.3"}),
                                           "Market 2.0 task 7: a Helm plan renders a chart on the box, so owner only like /v1/custom-apps/plan; a bare chart name with no repo is refused (422) before any render"),
+    ("POST", "/v1/deploy/image/plan"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/deploy/image/plan", json={"image": "https://x"}),
+                                           "one-step image install (founder 2026-12-06): pins an image on the box, so owner only like /v1/deploy/compose/plan; a URL is not an image name (422)"),
     ("GET", "/v1/market/catalogue"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/catalogue"),
                                          "Market catalogue read: apps:read like /v1/apps; each caller sees only the apps shared with them"),
     ("GET", "/v1/market/updates"): Row(ANY_PRINCIPAL, w.p_static("/v1/market/updates"),
@@ -890,6 +941,11 @@ POLICY |= {
     ("GET", "/v1/kits"): Row(ANY_PRINCIPAL, w.p_static("/v1/kits"), "Market 3.0 task 13: kits are catalogue reads, apps:read like /v1/apps; members a caller cannot see are filtered"),
     ("GET", "/v1/kits/{kit_id}"): Row(cells(404, **GONE, plugin=DECIDE, automation=DECIDE, node=DECIDE), w.p_static("/v1/kits/no-such-kit"),
                                       "Market 3.0 task 13: apps:read like /v1/apps/{app_id}; a missing kit is 404 for every reader"),
+    ("POST", "/v1/kits/{kit_id}/install"): Row(cells(403, **GONE, owner=404, agent=404, app_agent=404, plugin=DENIED,
+                                                     automation=DENIED, node=DENIED),
+                                               w.p_missing("/v1/kits/no-such-kit/install"),
+                                               "kit.install: whoever may request app.install (owner or agent) files it and a missing kit "
+                                               "is 404; people below owner, plugins, automations and nodes are refused before the kit is read"),
     # ---- files ----------------------------------------------------------------------------------------------
     ("GET", "/v1/files/roots"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/roots"), f"{_FILES}: people list their spaces"),
     ("GET", "/v1/files/list"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/list?root=shared&path=/"),
@@ -920,6 +976,14 @@ POLICY |= {
         "/v1/sync/locks/lck_00000000000000000000000000"), f"{_FILES}: the holder or an owner releases (none here)"),
     ("GET", "/v1/sync/versions"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/sync/versions?root=shared&path=/a"),
                                       f"{_FILES}: versions (#699) follow read access; the probe's file is missing"),
+    # OneMind Sync for app records (D-033, docs/design/SYNC.md): each person syncs only their own items; the "*" route
+    # scope keeps a child's narrow token out (as on file sync) and the handler refuses every non-person.
+    ("GET", "/v1/sync/reminders/changes"): Row(grid(200, 200, 200, 403, 403), w.p_static("/v1/sync/reminders/changes"),
+                                               "docs/design/SYNC.md; core/tests/test_sync_reminders.py: your own items only"),
+    ("POST", "/v1/sync/reminders/push"): Row(grid(200, 200, 200, 403, 403), w.p_missing("/v1/sync/reminders/push", json={
+        "ops": [{"key": "probe-0001", "item_id": "00000000-0000-4000-8000-000000000001", "op": "upsert", "base_version": None,
+                 "data": {"title": "probe"}}]}),
+        "docs/design/SYNC.md; core/tests/test_sync_reminders.py: a person pushes their own items; an agent never writes them"),
     ("GET", "/v1/files/preview"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/preview?root=shared&path=/a"),
                                       f"{_FILES}: people browse; an agent needs a grant"),
     ("GET", "/v1/files/thumbnail"): Row(grid(404, 404, 404, 404, 403), w.p_static("/v1/files/thumbnail?root=shared&path=/a"),
@@ -1218,6 +1282,21 @@ POLICY |= {
                                                          f"{_ROLL}: only the owner cancels a rollout"),
 }
 
+# ---- OneFleet and OneMCP (founder app list 2026-12-06: routers/fleet.py, routers/mcp.py + mcp/manage.py) ------
+POLICY |= {
+    # The fleet joins what /v1/nodes and /v1/os/fleet show: owner, adult and agents; not guests or children.
+    ("GET", "/v1/fleet"): Row(HOUSEHOLD, w.p_static("/v1/fleet"), "routers/fleet.py: every joined machine and device, "
+                              "the household rule of /v1/os/fleet"),
+    # The owner's controls over agents (§12.5): which tools they see, the switches and the call log.
+    ("GET", "/v1/mcp/overview"): Row(ONLY_OWNER, w.p_static("/v1/mcp/overview"), "mcp/manage.py: only the owner reads "
+                                     "which tools each agent sees"),
+    ("GET", "/v1/mcp/calls"): Row(ONLY_OWNER, w.p_static("/v1/mcp/calls"), "mcp/manage.py: only the owner reads the MCP call log"),
+    ("POST", "/v1/mcp/tools/{tool}/disable"): Row(OWNER_ONLY_404, w.p_missing("/v1/mcp/tools/no_such_tool/disable"),
+                                                  "mcp/manage.py: only the owner switches a tool off; this one does not exist"),
+    ("POST", "/v1/mcp/tools/{tool}/enable"): Row(OWNER_ONLY_404, w.p_missing("/v1/mcp/tools/no_such_tool/enable"),
+                                                 "mcp/manage.py: only the owner asks to switch a tool on; this one does not exist"),
+}
+
 # ---- family controls (FAM-01, #204) -------------------------------------------------------
 # The owner passes authorization and gets 404 for these deliberately missing targets.
 # Other people and service identities are refused before target lookup.
@@ -1276,6 +1355,28 @@ POLICY |= {
                                              f"{_SSH}: only an owner asks to remove a key; the one probed does not exist"),
     ("PUT", "/v1/ssh"): Row(grid(409, 403, 403, 403, 403), lambda _w: w.Req("/v1/ssh", json={"enabled": False}),
                             f"{_SSH}: only an owner asks to switch SSH on or off (409: no host service here); never an agent"),
+}
+
+# ---- The TAK Server link (D-032: core/onemind_core/routers/tak.py) ---------------------------------------------------
+# Owner only, except the marker list (map data, the box position's scope). This world has no client certificate, so the
+# owner's connect request answers 409 (nothing filed); the probed certificate and enrollment bodies are incomplete (422).
+_TAK = "core/onemind_core/routers/tak.py"
+POLICY |= {
+    ("GET", "/v1/tak/bridge"): Row(ONLY_OWNER, w.p_static("/v1/tak/bridge"), f"{_TAK}: the TAK link's state, settings and certificate; owner only"),
+    ("PUT", "/v1/tak/bridge"): Row(grid(409, 403, 403, 403, 403),
+                                   lambda _w: w.Req("/v1/tak/bridge", json={"host": "tak.example.org", "server_ca_pem": "x"}),
+                                   f"{_TAK}: only an owner asks to send positions to a TAK Server (409: no client certificate); never an agent"),
+    ("DELETE", "/v1/tak/bridge"): Row(ONLY_OWNER, w.p_static("/v1/tak/bridge"),
+                                      f"{_TAK}: only an owner switches the TAK link off; it takes sharing away, so no approval"),
+    ("POST", "/v1/tak/bridge/certificate"): Row(grid(422, 403, 403, 403, 403),
+                                                lambda _w: w.Req("/v1/tak/bridge/certificate", json={"source": "p12"}),
+                                                f"{_TAK}: only an owner sets the link's client certificate (422: no .p12 given)"),
+    ("POST", "/v1/tak/bridge/enroll"): Row(grid(422, 403, 403, 403, 403),
+                                           lambda _w: w.Req("/v1/tak/bridge/enroll", json={
+                                               "host": "tak.example.org", "username": "u", "password": "p", "server_ca_pem": "x"}),
+                                           f"{_TAK}: only an owner asks a TAK Server to sign a certificate (422: not a CA)"),
+    ("GET", "/v1/tak/markers"): Row(CHILD_CANNOT, w.p_static("/v1/tak/markers"),
+                                    f"{_TAK}: TAK markers on the map; the box position's scope, so no child or teen"),
 }
 
 # ---- WebDAV app passwords (files-webdav, #722: core/onemind_core/routers/webdav.py) --------------------------
@@ -1511,6 +1612,10 @@ POLICY |= {
     # enabled=false only removes a flag file that is not there on a test box, so the probe changes nothing.
     ("PUT", "/v1/instance/kiosk"): Row(ONLY_OWNER, w.p_kiosk_put,
                                        f"{_KIOSK}: only the owner changes the screen; an agent can never switch it"),
+    # The box code reaches only the box screen's account over loopback (screenpeer.py); every principal, token or
+    # not, is 404 from anywhere else, so the route is no oracle.
+    ("GET", "/v1/instance/kiosk/screen"): Row(cells(404), w.p_static("/v1/instance/kiosk/screen"),
+                                              f"{_KIOSK}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
@@ -1600,7 +1705,13 @@ POLICY |= {
         f"{_IDEV}: only an owner posts telemetry; a device nobody registered is a 404"),
     ("GET", "/v1/integration-devices/{device_id}/commands"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands"),
-        f"{_IDEV}: only an owner (the adapter's token) polls approved commands"),
+        f"{_IDEV}: only an owner (the adapter's token) reads pending commands"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/claim"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/claim"),
+        f"{_IDEV}: only an owner (the adapter's token) collects approved commands, each exactly once"),
+    ("POST", "/v1/integration-devices/{device_id}/commands/{action_id}/ack"): Row(
+        {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV + "/commands/act_x/ack", json={"result": "done"}),
+        f"{_IDEV}: only an owner (the adapter's token) acknowledges a delivered command"),
     ("DELETE", "/v1/integration-devices/{device_id}"): Row(
         {**IDEV_WRITE, "owner": 404}, w.p_missing(_NODEV), f"{_IDEV}: only an owner removes a device"),
 }
@@ -1614,6 +1725,13 @@ POLICY |= {
     ("POST", "/v1/radios/{radio_id}/confirm"): Row(OWNER_ONLY_404, w.p_missing("/v1/radios/nosuchnode.lora0/confirm", json={
         "profile": "meshcore-companion-usb"}),
         f"{_RADIO}: only the owner says what a radio is; an agent never confirms one, and nothing is probed or sent"),
+}
+
+# ---- OneRadio (founder 2026-12-06: core/onemind_core/routers/oneradio.py) ------------------------------------------
+POLICY |= {
+    ("GET", "/v1/oneradio"): Row(CHILD_CANNOT, w.p_static("/v1/oneradio"),
+                                 "core/onemind_core/routers/oneradio.py: the image's radio tools and kits with the receivers and "
+                                 "radio cards of the hardware profile /v1/nodes shows; a child has no nodes:read"),
 }
 
 # ---- motion lockout (#723: core/onemind_core/routers/physical.py) ----------------------------------------------
@@ -1658,6 +1776,19 @@ POLICY |= {
     ("GET", "/v1/sites"): Row(CHILD_CANNOT, w.p_static("/v1/sites"), "Site inventory, nodes:read"),
     ("POST", "/v1/sites"): Row({**OWNER_ONLY, "owner": 422}, w.p_missing("/v1/sites", json={}),
                                "Only an owner may create a site; probe has no anchors"),
+    ("PUT", "/v1/assets/{id}/position"): Row({**OWNER_ONLY, "owner": 422},
+        w.p_missing("/v1/assets/probe/position", json={}), "Only an owner may place an asset; probe has no body"),
+    ("GET", "/v1/assets/{id}/position"): Row({k: (404 if v == 200 else v) for k, v in CHILD_CANNOT.items()},
+        w.p_static("/v1/assets/probe/position"), "Read asset position with nodes:read; probe has no observation"),
+    ("GET", "/v1/map/twin"): Row(CHILD_CANNOT, w.p_static("/v1/map/twin"), "Map twin: where the owner placed the box and joined machines, nodes:read"),
+    ("PUT", "/v1/map/twin/places/{key}"): Row({**OWNER_ONLY, "owner": 422}, w.p_missing("/v1/map/twin/places/box", json={}),
+                                              "Only an owner places the box or a machine; the probe sends no position"),
+    ("DELETE", "/v1/map/twin/places/{key}"): Row({**OWNER_ONLY, "owner": 404}, w.p_missing("/v1/map/twin/places/box"),
+                                                 "Only an owner removes a placement; nothing is placed in the probe"),
+    ("GET", "/v1/me/map-scenes"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/me/map-scenes"),
+                                      "Map scenes: a person reads only their own; agents have none"),
+    ("PUT", "/v1/me/map-scenes"): Row(grid(200, 200, 200, 200, 403), w.p_missing("/v1/me/map-scenes", json={"scenes": []}),
+                                      "Map scenes: a person replaces only their own"),
 }
 
 # ---- the agent browser (#694: core/onemind_core/routers/agentbrowser.py) --------------------------------------
@@ -1673,6 +1804,8 @@ POLICY |= {
                                              f"{_AB}: owner or agent files agentbrowser.site.allow (an app's agent may not ask for hermes); only an owner's approval adds it"),
     ("DELETE", "/v1/agent-browser/sites/{site_id}"): Row(OWNER_ONLY_404, w.p_missing("/v1/agent-browser/sites/abs_missing"),
                                                          f"{_AB}: only the owner takes a site away; the one probed does not exist"),
+    ("GET", "/v1/agent-browser"): Row(AB_USERS, w.p_static("/v1/agent-browser"),
+                                      "agent browser status: the same callers as the session list (owner, agent)"),
     ("GET", "/v1/agent-browser/sessions"): Row(AB_USERS, w.p_static("/v1/agent-browser/sessions"),
                                                f"{_AB}: owner sees all sessions, an agent its own"),
     ("POST", "/v1/agent-browser/sessions"): Row(grid(409, 403, 403, 403, 409), w.p_missing("/v1/agent-browser/sessions", json={}),
@@ -1760,6 +1893,14 @@ POLICY |= {
                                                          "connectors: the GitHub Issues backup status is the owner's"),
     ("PUT", "/v1/connectors/github/offline-backup"): Row(grid(200, 403, 403, 403, 403), w.p_missing(
         "/v1/connectors/github/offline-backup", json={"enabled": False}, headers=_KEY), "connectors: only the owner schedules the GitHub backup"),
+    # Settings > AI (routers/ai.py, #33/#34): the provider key and the built-in AI's rule are the owner's alone.
+    ("GET", "/v1/ai"): Row(ONLY_OWNER, w.p_static("/v1/ai"), "AI settings: only the owner sees the provider set-up"),
+    ("POST", "/v1/ai/settings"): Row(grid(422, 403, 403, 403, 403), w.p_missing("/v1/ai/settings", json={}, headers=_KEY),
+                                     "AI settings: only the owner files a key or model change (422: empty probe body)"),
+    ("POST", "/v1/ai/test"): Row(ONLY_OWNER, w.p_missing("/v1/ai/test", json={"provider": "anthropic"}, headers=_KEY),
+                                 "AI settings: only the owner tries a key (none stored: answered without a call)"),
+    ("PUT", "/v1/ai/rules"): Row(ONLY_OWNER, w.p_missing("/v1/ai/rules", json={"app_start": False}, headers=_KEY),
+                                 "AI settings: only the owner sets the built-in AI's rule (off is a tightening)"),
     # Vault (routers/vault.py): sealed credentials are the owner's, always (actions:approve plus an owner check).
     ("GET", "/v1/vault/credentials"): Row(ONLY_OWNER, w.p_static("/v1/vault/credentials"),
                                           "Vault: only the owner lists credential names and versions"),

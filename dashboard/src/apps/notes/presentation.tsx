@@ -7,6 +7,7 @@ import { usePoll } from '../../lib/hooks';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import { recordingNoteAttachment } from '../recorder/attachment';
 import { useBuiltinClient, type BuiltinRecord } from '../registry';
+import { previewLine } from '../preview';
 import { Markdown } from './Markdown';
 import { Attachments } from './Attachments';
 import './notes.css';
@@ -69,6 +70,9 @@ function NoteBodyField({ id, record }: { id: string; record?: BuiltinRecord }) {
 
 const presentation: BuiltinRecordPresentation = {
   label: 'note',
+  subtitle: (record) => previewLine(record.body),
+  badge: (record) => record.tags?.includes('recording') ? 'Recording' : undefined,
+  empty: { icon: 'apps', title: 'No notes yet', hint: 'Notes are written in Markdown and kept on this box. Link one to a place or add tags to find it later.', action: 'Write your first note' },
   Body: NoteBody,
   BodyField: NoteBodyField,
   Place: NotePlace,

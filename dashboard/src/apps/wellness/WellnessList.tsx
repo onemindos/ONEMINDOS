@@ -4,9 +4,11 @@ import { encodeWellnessBody, parseWellnessDay } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useBusy, useRun } from '../../pages/parts';
 import { useSignedIn } from '../../session';
-import { BuiltinRecordList } from '../BuiltinAppScreen';
+import { BuiltinRecordList, type BuiltinRecordPresentation } from '../BuiltinAppScreen';
+import { dayLine, EMPTY } from './summary';
 import { createRecord, useBuiltinClient, type BuiltinApp } from '../registry';
 
+const listPresentation: BuiltinRecordPresentation = { subtitle: dayLine, empty: EMPTY };
 const MAX_BYTES = 256 * 1024;
 const MAX_DAYS = 100;
 
@@ -36,7 +38,7 @@ async function readDays(file: File) {
   });
 }
 
-export function WellnessList({ app }: { app: BuiltinApp }) {
+export function WellnessList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
   const { account, principal } = useSignedIn();
   const who = account ?? principal;
   const canImport = who?.kind === 'person' && who.role !== 'guest';
@@ -86,6 +88,6 @@ export function WellnessList({ app }: { app: BuiltinApp }) {
         {result && <p role="status">{result}</p>}
       </form>
     </Card>}
-    <BuiltinRecordList key={revision} app={app} label="daily record" />
+    <BuiltinRecordList key={revision} app={app} label="daily record" presentation={listPresentation} onNew={onNew} />
   </>;
 }

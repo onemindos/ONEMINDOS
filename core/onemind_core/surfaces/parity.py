@@ -203,6 +203,12 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/agents/discovered": OVERSIGHT,
     "GET /v1/agents/{name}/runs": OVERSIGHT,
     "PUT /v1/agents/kill-switch": OVERSIGHT,
+    # OneMCP (mcp/manage.py): which tools agents see, the per-tool switches and the call log are the owner's controls
+    # over agents; an agent never reads or changes its own grants.
+    "GET /v1/mcp/overview": OVERSIGHT,
+    "GET /v1/mcp/calls": OVERSIGHT,
+    "POST /v1/mcp/tools/{tool}/disable": OVERSIGHT,
+    "POST /v1/mcp/tools/{tool}/enable": OVERSIGHT,
     "PUT /v1/agents/{name}/budget": OVERSIGHT,
     "GET /v1/agents/{name}/inputs": OVERSIGHT,
     "PUT /v1/agents/{name}/inputs": OVERSIGHT,
@@ -253,6 +259,11 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/apps/{app_id}/credentials": CREDENTIAL,
     "GET /v1/apps/{app_id}/secrets": CREDENTIAL,
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
+    # Settings > AI (#33, #34): the provider key and the built-in AI's own rule are the owner's alone.
+    "GET /v1/ai": CREDENTIAL,
+    "POST /v1/ai/settings": CREDENTIAL,
+    "POST /v1/ai/test": CREDENTIAL,
+    "PUT /v1/ai/rules": OVERSIGHT,
     "GET /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/credentials": CREDENTIAL,
     "POST /v1/vault/imports": CREDENTIAL,
@@ -326,19 +337,33 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/refresh": CREDENTIAL,
     "POST /v1/auth/rescue/kit": CREDENTIAL,
     "POST /v1/auth/rescue/options": CREDENTIAL,
+    "POST /v1/auth/rescue/password": CREDENTIAL,  # D-046: the password stands in for a passkey until a factor exists
     "POST /v1/auth/rescue/verify": CREDENTIAL,
+    "POST /v1/auth/recovery/kit": CREDENTIAL,
+    "GET /v1/auth/recovery/kit/owners": CREDENTIAL,
+    "POST /v1/auth/recovery/kit/password": CREDENTIAL,
+    "POST /v1/auth/recovery/kit/authenticator/clear": CREDENTIAL,
+    "POST /v1/auth/recovery/kit/passkeys/remove": CREDENTIAL,
+    "POST /v1/auth/recovery/kit/sign-in-code": CREDENTIAL,
+    "POST /v1/auth/recovery/kit/redeem": CREDENTIAL,
     "GET /v1/auth/sessions": CREDENTIAL,
     "DELETE /v1/auth/sessions/{session_id}": CREDENTIAL,
     "POST /v1/auth/setup": CREDENTIAL,
     "GET /v1/auth/setup/status": CREDENTIAL,
+    "GET /v1/instance/kiosk/screen": CREDENTIAL,
+    # #1769 box-screen lock: the screen itself locks, and only a person typing a password at the box unlocks it.
+    "POST /v1/auth/screen/lock": CREDENTIAL,
+    "POST /v1/auth/screen/unlock": CREDENTIAL,
     "POST /v1/auth/setup/options": CREDENTIAL,
     "POST /v1/auth/setup/kit": CREDENTIAL,
     "POST /v1/auth/setup/finish": CREDENTIAL,
     "POST /v1/auth/totp/confirm": CREDENTIAL,
     "POST /v1/auth/totp/disable": CREDENTIAL,
+    "POST /v1/auth/totp/recovery-codes": CREDENTIAL,  # #1735
     "POST /v1/auth/totp/setup": CREDENTIAL,
     "GET /v1/backups/kit": CREDENTIAL,
     "POST /v1/backups/kit": CREDENTIAL,
+    "POST /v1/backups/kit/attach": CREDENTIAL,
     "POST /v1/backups/kit/confirm": CREDENTIAL,
     "POST /v1/backups/kit/request": CREDENTIAL,
     "POST /v1/backups/kit/{action_id}/claim": CREDENTIAL,
@@ -368,6 +393,15 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/ssh/keys": CREDENTIAL,
     "DELETE /v1/ssh/keys/{key_id}": CREDENTIAL,
     "PUT /v1/ssh": CREDENTIAL,
+    # D-032: the TAK Server link. Its client certificate and the switch that sends positions off the box are the
+    # owner's alone (tak.* types have an empty requesters set); the status is the owner's console. Agents read the
+    # markers it brings in as `tak` assets through the data commons doors (/v1/events), like any map data.
+    "GET /v1/tak/bridge": CONSOLE,
+    "PUT /v1/tak/bridge": CREDENTIAL,
+    "DELETE /v1/tak/bridge": CREDENTIAL,
+    "POST /v1/tak/bridge/certificate": CREDENTIAL,
+    "POST /v1/tak/bridge/enroll": CREDENTIAL,
+    "GET /v1/tak/markers": CONSOLE,
     "POST /v1/storage/recovery-key": CREDENTIAL,
     "GET /v1/tls/ca.crt": CREDENTIAL,
     "GET /v1/tls/onemind.mobileconfig": CREDENTIAL,
@@ -396,6 +430,8 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/me/home": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
+    "GET /v1/me/map-scenes": PERSON,
+    "PUT /v1/me/map-scenes": PERSON,
     "GET /v1/me/continuity": PERSON,
     "PUT /v1/me/continuity": PERSON,
     "DELETE /v1/me/continuity": PERSON,
@@ -418,8 +454,14 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/tips/whats-new": PERSON,
     "GET /v1/tips/{tip_id}": PERSON,
     "POST /v1/tips/{tip_id}/state": PERSON,
+    # OneMind Sync for app records (D-033, docs/design/SYNC.md): a person's own devices; an agent is refused and
+    # gets each app's REST read tools and request-only tools instead
+    "GET /v1/sync/reminders/changes": PERSON,
+    "POST /v1/sync/reminders/push": PERSON,
     # ---- shared map configuration
     "GET /v1/sites": SITE_MAP,
+    "GET /v1/assets/{id}/position": SITE_MAP,  # a surveyed position; agents read assets through the asset feed
+    "GET /v1/map/twin": SITE_MAP,
     "GET /v1/instance/mode": PERSON,
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
@@ -442,6 +484,11 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/config/export": OVERSIGHT,  # owner-only export for private Git
     "POST /v1/config/diff": OVERSIGHT,
     "POST /v1/config/apply": OVERSIGHT,
+    "GET /v1/box/bundle/preview": OVERSIGHT,  # recovery bundles are the owner's alone (BOX-EXPORT-IMPORT §8.3)
+    "POST /v1/box/exports": OVERSIGHT,
+    "GET /v1/box/exports/{export_id}/file": OVERSIGHT,
+    "POST /v1/box/imports/inspect": OVERSIGHT,
+    "POST /v1/box/imports": OVERSIGHT,
     "GET /v1/metrics": BYTES,
     "POST /v1/migrate/repo/{plan_id}": BYTES,
     "POST /v1/migrate/repo/{plan_id}/": BYTES,
@@ -495,7 +542,6 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/browsers/{app_id}/profile/reset": WRITE,
     "POST /v1/browsers/{app_id}/session": WRITE,
     "POST /v1/browsers/{app_id}/session/close": WRITE,
-    "POST /v1/deploy/compose": WRITE,
     "GET /v1/connectors/{provider}": OVERSIGHT,
     "POST /v1/connectors/{provider}/start": OVERSIGHT,
     "POST /v1/connectors/{provider}/sync": OVERSIGHT,
@@ -505,12 +551,14 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/custom-apps": OVERSIGHT,  # repository URLs and deploy history are the owner's; an agent requests app.install
     "GET /v1/custom-apps/{app_id}": OVERSIGHT,
     "GET /v1/apps/{app_id}/risk": OVERSIGHT,  # the approver's risk card (Market 3.0 task 4); an agent only asks, never approves
-    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level; each install is its own approved request
+    "GET /v1/kits": OVERSIGHT,  # Market 3.0 task 13: kits list member apps with their risk level
     "GET /v1/kits/{kit_id}": OVERSIGHT,
+    "POST /v1/kits/{kit_id}/install": WRITE,  # files kit.install; an agent files the same with request_action (type kit.install)
     "POST /v1/custom-apps/plan": OVERSIGHT,  # fetches a repository: an owner act, an agent only requests the install
     "POST /v1/custom-apps/{app_id}/rollback": OVERSIGHT,
     "POST /v1/deploy/compose/plan": OVERSIGHT,  # Market 2.0: pins images and records a revision; an owner act
     "POST /v1/deploy/helm/plan": OVERSIGHT,  # renders a chart in a Job and records a revision; an owner act
+    "POST /v1/deploy/image/plan": OVERSIGHT,  # one-step image install: pins the image and records a revision; an owner act
     "POST /v1/market/updates/propose": OVERSIGHT,  # files app.update requests now; the box does it on a timer anyway
     "POST /v1/studio/plan": OVERSIGHT,  # preparing and scanning an install candidate is an owner action
     "POST /v1/domains": WRITE,
@@ -562,6 +610,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/share": WRITE,
     "POST /v1/shares/smb/{share_id}/stop": WRITE,
     "POST /v1/sites": WRITE,
+    "PUT /v1/assets/{id}/position": WRITE,
+    "PUT /v1/map/twin/places/{key}": WRITE,
+    "DELETE /v1/map/twin/places/{key}": WRITE,
     "POST /v1/storage/actions": WRITE,
     "POST /v1/storage/plans": WRITE,
     "POST /v1/storage/removable/{name}/eject": WRITE,
@@ -569,6 +620,10 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/os/settings": WRITE,
     "PUT /v1/update-policy": WRITE,
     "POST /v1/update-policy/resume": WRITE,
+    # App pipeline step 4: the switch makes a standing approval for two box automations (approval policies are a
+    # person's alone); its view lists that rule, so it stays with the switch.
+    "GET /v1/update-policy/auto-update": OVERSIGHT,
+    "PUT /v1/update-policy/auto-update": OVERSIGHT,
     "POST /v1/users": WRITE,
     "POST /v1/users/invites": WRITE,
     "POST /v1/users/{user_id}/invite": WRITE,
@@ -602,6 +657,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/integration-devices/{device_id}/telemetry": WRITE,
     "DELETE /v1/integration-devices/{device_id}": WRITE,
     "GET /v1/integration-devices/{device_id}/commands": DOOR,
+    "POST /v1/integration-devices/{device_id}/commands/claim": DOOR,
+    "POST /v1/integration-devices/{device_id}/commands/{action_id}/ack": DOOR,
     "GET /v1/engine": CONSOLE,
     "GET /v1/system/services/{unit}/logs": CONSOLE,
     "GET /v1/system/keyboard": CONSOLE,
@@ -667,6 +724,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/agent-browser/sites": DOOR,
     "POST /v1/agent-browser/sites": DOOR,
     "DELETE /v1/agent-browser/sites/{site_id}": OVERSIGHT,
+    "GET /v1/agent-browser": DOOR,
     "GET /v1/agent-browser/sessions": DOOR,
     "POST /v1/agent-browser/sessions": DOOR,
     "DELETE /v1/agent-browser/sessions/{session_id}": DOOR,
@@ -701,8 +759,6 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/backups/snapshots/{snapshot_id}",
     "GET /v1/backups/snapshots/{snapshot_id}/tree",
     "GET /v1/backups/verifications",
-    "GET /v1/builtins",
-    "GET /v1/databases",
     "GET /v1/domains",
     "GET /v1/fabric",
     "GET /v1/family/apps/{app_id}",

@@ -37,7 +37,7 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onemind_firstboot as fb  # noqa: E402
-import onemind_screen as screen  # noqa: E402  (the QR encoder the text screen uses)
+import onemind_screen as screen  # noqa: E402  (the QR matrix the text screen draws, from qrencode)
 from onemind_setup_helper import ALPHABET, CODE_LEN  # noqa: E402,F401  (one definition of the code)
 
 MAX_BODY = 8192
@@ -124,8 +124,11 @@ def lan_address() -> str | None:
 
 
 def qr_svg(text: str) -> str:
-    """The QR code of `text` as an inline SVG (dark modules on white, two-module quiet zone)."""
+    """The QR code of `text` as an inline SVG (dark modules on white, two-module quiet zone). Empty when there is
+    no code (Debian's qrencode missing): the page still gives the address as text."""
     m = screen.qr_matrix(text)
+    if m is None:
+        return ""
     n = len(m) + 4
     cells = "".join(f'<rect x="{c + 2}" y="{r + 2}" width="1" height="1"/>'
                     for r, row in enumerate(m) for c, v in enumerate(row) if v)

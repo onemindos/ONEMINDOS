@@ -7,7 +7,7 @@ import type { ApproveOptions, OneMindApi } from '../api/client';
 import { ApiError, type Action, type ApproveBody } from '../api/types';
 import { getPasskey, webauthnSupported } from './webauthn';
 import { askBoxCode } from './boxcode';
-import { chooseVerification } from './verification';
+import { askApprovalPassword, chooseVerification } from './verification';
 
 /** ApiError.reason when the gateway asked for a passkey and the browser did not produce one (none, cancelled, or no tap). */
 export const PASSKEY_NOT_USED = 'passkey_not_used';
@@ -24,6 +24,8 @@ export interface ApproveOpts {
   sealed?: ApproveBody['sealed'];
   /** #173: the app id the owner typed to accept a licence that is not green (blocked or unknown). */
   acceptLicence?: string;
+  /** Alpha item 9: the app id the owner typed to install a preloaded app with the scan its OS release shipped. */
+  acceptScan?: string;
   /** The fingerprint rendered on the selected approval card. */
   planSha256?: string;
   /** Hold-to-approve: the measured hold, and the plan fingerprint the owner read (absent when the action has no plan). */
@@ -33,6 +35,8 @@ export interface ApproveOpts {
   /** Test seam; defaults to the dialog asking for the code the box's own screen shows (N-1 b). */
   boxCode?: (what: string) => Promise<string>;
   verification?: StepUpVerification;
+  /** Test seam; defaults to the dialog asking for the account password (D-045: password-only approvals for now). */
+  password?: (request: Parameters<StepUpVerification>[0]) => Promise<string>;
 }
 
 /** The level a verification_level_unmet refusal names (D-028), L2 when it names none. */
@@ -51,7 +55,7 @@ export function plainLevelError(e: unknown): unknown {
 
 type ApprovalApi<Result> = Pick<OneMindApi, 'approveOptions'> & { approve(id: string, body?: ApproveBody): Promise<Result> };
 
-type Rule = Pick<ApproveOptions, 'required_level' | 'box_available' | 'password_totp_available'>;
+type Rule = Pick<ApproveOptions, 'required_level' | 'box_available' | 'password_totp_available' | 'password_available'>;
 
 function approvalRule(error: unknown): Rule | undefined {
   if (!(error instanceof ApiError)) return undefined;
@@ -64,6 +68,7 @@ function approvalRule(error: unknown): Rule | undefined {
       required_level: rule.required_level as Rule['required_level'],
       box_available: 'box_available' in rule && rule.box_available === true,
       password_totp_available: 'password_totp_available' in rule && rule.password_totp_available === true,
+      password_available: 'password_available' in rule && rule.password_available === true,
     };
   }
 }
@@ -77,6 +82,7 @@ export const DATA_ACCESS_TYPES: ReadonlySet<string> = new Set(['backup.restore.c
 export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'> & { type?: string }, opts: ApproveOpts = {}): Promise<Result> {
   const reviewed = opts.planSha256 ?? action.plan_sha256;
   const extra: ApproveBody = { ...(opts.sealed ? { sealed: opts.sealed } : {}), ...(opts.acceptLicence ? { accept_licence: opts.acceptLicence } : {}),
+    ...(opts.acceptScan ? { accept_scan: opts.acceptScan } : {}),
     ...(opts.planSha256 ? { plan_sha256: opts.planSha256 } : {}),
     ...(opts.hold ? { hold_ms: opts.hold.ms } : {}) };
   // The hold is bound to the plan only when the action has one; many destructive actions have none.
@@ -115,6 +121,14 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
   const proof = async (rule: Rule, initial?: ApproveOptions, refusal?: unknown) => {
     const request = { op: `approve ${action.id}`, target: action.id, body: extra,
       required_level: rule.required_level ?? 'L1', box: rule.box_available ? 'alt' as const : null };
+    if (rule.password_available) {
+      // D-045: no passkey or authenticator on the account, an L1 tier, at home: the password, typed for this approval.
+      const password = await (opts.password ?? askApprovalPassword)(request);
+      const challenge = await options(action.id, { method: 'password' });
+      const body = checkedBody(challenge);
+      body.password = { challenge: challenge.challenge, password };
+      return api.approve(action.id, body);
+    }
     const selected = opts.verification ? await opts.verification(request)
       : rule.password_totp_available || rule.box_available ? await chooseVerification(request, !!rule.password_totp_available)
         : { method: 'passkey' as const };
@@ -131,7 +145,7 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
   try { challenge = await options(action.id); }
   catch (error) {
     const rule = approvalRule(error);
-    if (rule && (rule.password_totp_available || rule.box_available)) return proof(rule, undefined, error);
+    if (rule && (rule.password_totp_available || rule.box_available || rule.password_available)) return proof(rule, undefined, error);
     throw plainLevelError(error);
   }
   const body = checkedBody(challenge);

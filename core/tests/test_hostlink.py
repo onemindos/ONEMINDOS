@@ -373,3 +373,15 @@ def test_a_rollback_the_host_would_refuse_is_not_filed(box, host):
     assert r.status_code == 409 and r.json()["reason"] == "unavailable" and "os-rollback is off here" in r.json()["message"]
     host.available["os-rollback"] = True
     assert ask_rollback(box).status_code == 201
+
+
+def test_a_rollback_with_the_data_tells_the_host_and_a_plain_one_does_not(box, host):
+    """Worklist 59: the owner's choice to put back the data from before the update reaches the host (which checks
+    again that the copy is there); a plain go-back never sends it."""
+    from types import SimpleNamespace
+    for n, choice in enumerate((True, False)):
+        params = {"node_id": NODE, "version": "0.1.0", **({"restore_data": True} if choice else {})}
+        box.link._submit(SimpleNamespace(id=f"act_rb{n}", type="os.rollback", params=params))
+        sent = host.posts[-1]
+        assert sent["kind"] == "os-rollback" and sent["version"] == "0.1.0"
+        assert sent.get("restore_data") is (True if choice else None)

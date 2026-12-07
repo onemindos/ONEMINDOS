@@ -75,18 +75,35 @@ func addRequestFlags(cmd *cobra.Command) {
 }
 
 // deployInput turns the flags into the plan route and its body: exactly one of a Git repository, a Compose
-// file or a Helm chart (Market 2.0 task 7). All three answer with the same plan.
-func deployInput(gitURL, ref, composePath, chart, version, repo, appID, name string) (string, map[string]any, error) {
+// file, a Helm chart (Market 2.0 task 7) or an image name (one-step image install). All four answer with the same plan.
+func deployInput(gitURL, ref, composePath, chart, version, repo, appID, name, image string, port int) (string, map[string]any, error) {
 	given := 0
-	for _, v := range []string{gitURL, composePath, chart} {
+	for _, v := range []string{gitURL, composePath, chart, image} {
 		if v != "" {
 			given++
 		}
 	}
 	if given != 1 {
-		return "", nil, exitWith(ExitUsage, "usage", "give exactly one of --git, --compose or --helm-chart")
+		return "", nil, exitWith(ExitUsage, "usage", "give exactly one of --git, --compose, --helm-chart or --image")
+	}
+	if port != 0 && image == "" {
+		return "", nil, exitWith(ExitUsage, "usage", "--port goes with --image")
 	}
 	switch {
+	case image != "":
+		if port < 0 || port > 65535 {
+			return "", nil, exitWith(ExitUsage, "usage", "--port must be 1-65535")
+		}
+		body := map[string]any{"image": image}
+		for k, v := range map[string]string{"app_id": appID, "name": name} {
+			if v != "" {
+				body[k] = v
+			}
+		}
+		if port != 0 {
+			body["port"] = port
+		}
+		return "/v1/deploy/image/plan", body, nil
 	case gitURL != "":
 		if u, err := url.Parse(gitURL); err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Host == "" {
 			return "", nil, exitWith(ExitUsage, "usage", "--git must be an https:// URL with no user name, password or query")
@@ -123,16 +140,18 @@ func deployInput(gitURL, ref, composePath, chart, version, repo, appID, name str
 }
 
 func appDeployCommand(a *App) *cobra.Command {
-	var gitURL, ref, composePath, chart, version, repo, appID, name string
+	var gitURL, ref, composePath, chart, version, repo, appID, name, image string
+	var port int
 	cmd := &cobra.Command{
-		Use:   "deploy (--git URL --ref REF | --compose FILE --app-id ID | --helm-chart CHART --helm-version V [--helm-repo URL] --app-id ID)",
-		Short: "Deploy a custom app from a Git repository, a Compose file or a Helm chart (checks it, then waits for an owner's approval)",
-		Long: "The box fetches the repository, converts the Compose file (pinning tag-only images to the digests it finds) or renders " +
-			"the Helm chart in a sandboxed job, then checks the result like a Market app, scans its images and records a revision. " +
+		Use:   "deploy (--git URL --ref REF | --compose FILE --app-id ID | --helm-chart CHART --helm-version V [--helm-repo URL] --app-id ID | --image NAME [--port N])",
+		Short: "Deploy a custom app from a Git repository, a Compose file, a Helm chart or an image name (checks it, then waits for an owner's approval)",
+		Long: "The box fetches the repository, converts the Compose file (pinning tag-only images to the digests it finds), renders " +
+			"the Helm chart in a sandboxed job, or turns an image name into a one-service app pinned to its digest (one-step image install), " +
+			"then checks the result like a Market app, scans its images and records a revision. " +
 			"Nothing is installed until an owner approves the install or update request this files.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			path, body, err := deployInput(gitURL, ref, composePath, chart, version, repo, appID, name)
+			path, body, err := deployInput(gitURL, ref, composePath, chart, version, repo, appID, name, image, port)
 			if err != nil {
 				return err
 			}
@@ -183,8 +202,10 @@ func appDeployCommand(a *App) *cobra.Command {
 	cmd.Flags().StringVar(&chart, "helm-chart", "", "a chart name in --helm-repo, or an oci:// chart reference")
 	cmd.Flags().StringVar(&version, "helm-version", "", "with --helm-chart: one exact chart version")
 	cmd.Flags().StringVar(&repo, "helm-repo", "", "with --helm-chart: https URL of the chart repository")
-	cmd.Flags().StringVar(&appID, "app-id", "", "with --compose or --helm-chart: the new app's id")
-	cmd.Flags().StringVar(&name, "name", "", "with --compose or --helm-chart: the app's display name")
+	cmd.Flags().StringVar(&image, "image", "", "an image name such as nginx:1.27 (one-step install: pinned to its digest, checked, scanned)")
+	cmd.Flags().IntVar(&port, "port", 0, "with --image: the port its web page listens on")
+	cmd.Flags().StringVar(&appID, "app-id", "", "with --compose or --helm-chart: the new app's id (with --image: optional, made from the image name)")
+	cmd.Flags().StringVar(&name, "name", "", "with --compose, --helm-chart or --image: the app's display name")
 	addRequestFlags(cmd)
 	return cmd
 }
@@ -195,6 +216,8 @@ func sourceLabel(p customPlan) string {
 		return "from Compose"
 	case "helm":
 		return "from Helm chart " + p.Ref
+	case "image":
+		return "from an image name"
 	}
 	return "commit " + shortCommit(p.Commit)
 }

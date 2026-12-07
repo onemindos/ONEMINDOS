@@ -1,0 +1,5 @@
+---
+pr: 1771
+branch: alpha/oneradio
+---
+OneRadio: ham radio and LoRa on the box, from Debian 13. The image now carries a small headless core from Debian's own archive (hamlib's rigctl, rigctld and rotctl; the Dire Wolf APRS and packet modem; RTL-SDR tools; the kernel AX.25 tools; SoapySDR with its RTL-SDR driver), about 19 MB together, with Debian's direwolf.service masked so nothing keys or listens to a radio by itself. A new OneRadio screen, `onemind oneradio` and the `get_oneradio` agent tool (all `GET /v1/oneradio`) show those tools with their installed versions, RTL-SDR receivers plugged into any machine, the USB radio cards, and twelve OneRadio kits: the Debian Hamradio blend tasks (packet and APRS, digital modes, rig control, SDR, satellites, digital voice, logging, Morse, antennas, listening, training) plus Meshtastic, each with the packages the image already has. Kits are listed, not yet installable: they will be signed system extensions built from the same Debian packages, after the key ceremony, and the screen says so. APRS and LoRa positions on OneMap are a follow-up. First-boot checks F60 and F61 prove the tools run on the booted image.

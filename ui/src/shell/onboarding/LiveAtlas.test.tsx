@@ -9,8 +9,8 @@ import { Onboarding } from '../Onboarding';
 import { emptyDraft, type StarterApp } from '../firstRun';
 import { FeaturesStep } from './FeaturesStep';
 import { SetupDesktop } from './SetupDesktop';
-import { SetupMap } from './SetupMap';
-import type { SetupBasemap } from './live';
+import { PHONE_AT_BOX, SetupMap } from './SetupMap';
+import type { BasemapPin, SetupBasemap } from './live';
 
 /** A host basemap reports its status from an effect, as the dashboard's does. */
 function Report({ status, onStatus, children }: { status: 'real' | 'stand-in'; onStatus: (s: 'real' | 'stand-in') => void; children: ReactNode }) {
@@ -34,15 +34,31 @@ const reduce = () => vi.stubGlobal('matchMedia', () => ({ matches: true, addEven
 const app = (id: string, name: string): StarterApp => ({ id, name, tagline: name, category: 'files', deployClass: 'market-verified', minMemoryMb: 256 });
 const where = { lat: 51.5, lon: -0.12, source: 'typed' as const };
 
-it('hands the real map the place and the pins, and says honestly when it is the drawn stand-in', () => {
+it('hands the real map the place and the pins, and when the tiles cannot be read shows an "Add map data" card, never a faint drawing', () => {
   const seen: Array<{ location?: unknown; pins: string[] }> = [];
   const standIn: SetupBasemap = (p) => { seen.push({ location: p.location, pins: p.pins.map((x) => x.kind) }); return <Report status="stand-in" onStatus={p.onStatus}>{p.fallback}</Report>; };
-  const { container } = render(<SetupMap boxName="hill-hub" timeZone="UTC" drawn location={where} space="Family" phone basemap={standIn} />);
-  expect(screen.getByText('Drawn stand-in: this box has no map tiles installed yet')).toBeInTheDocument();
-  expect(container.querySelector('svg [data-map-pin]')).not.toBeNull();
-  expect(container.querySelector('[data-map-phone]')).not.toBeNull();
+  const { container } = render(<SetupMap boxName="hill-hub" timeZone="UTC" drawn location={where} space="Family" phone basemap={standIn} mapDataHref="/map?data=1" />);
+  expect(screen.getByText('No map: this box could not read its map tiles')).toBeInTheDocument();
+  expect(screen.getByText('The map could not load')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Add map data' })).toHaveAttribute('href', '/map?data=1');
+  // The drawn grid and contours are gone: nothing on screen pretends to be a map.
+  expect(container.querySelector('svg [data-map-grid]')).toBeNull();
   expect(seen.at(-1)).toMatchObject({ location: { lat: 51.5, lon: -0.12 }, pins: ['box', 'space', 'phone'] });
   expect(screen.getByRole('list', { name: 'On your map' })).toHaveTextContent('Your phone paired with this box');
+});
+
+it('puts the phone where it shared its position, else at the box with a label that says so', () => {
+  const seen: BasemapPin[][] = [];
+  const real: SetupBasemap = (p) => { seen.push(p.pins); return <Report status="real" onStatus={p.onStatus}><div /></Report>; };
+  const { rerender } = render(<SetupMap boxName="hill-hub" timeZone="UTC" drawn location={where} phone basemap={real} />);
+  expect(seen.at(-1)!.find((p) => p.kind === 'phone')).toEqual({ id: 'phone', kind: 'phone', label: PHONE_AT_BOX });
+  expect(screen.getByRole('list', { name: 'On your map' })).toHaveTextContent('It has not shared its position, so it is shown at the box');
+  rerender(<SetupMap boxName="hill-hub" timeZone="UTC" drawn location={where} phone phoneAt={{ lat: 51.52, lon: -0.1 }} basemap={real} />);
+  expect(seen.at(-1)!.find((p) => p.kind === 'phone')).toMatchObject({ at: { lat: 51.52, lon: -0.1 } });
+  expect(screen.getByRole('list', { name: 'On your map' })).toHaveTextContent('the position it shared');
+  // A phone that shared its position shows even before the owner gave the place one.
+  rerender(<SetupMap boxName="hill-hub" timeZone="UTC" drawn phone phoneAt={{ lat: 51.52, lon: -0.1 }} basemap={real} />);
+  expect(seen.at(-1)!.map((p) => p.kind)).toEqual(['phone']);
 });
 
 it('shows the real map when the host reports tiles, and no pin before a place is given', () => {

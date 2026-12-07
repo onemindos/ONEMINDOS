@@ -82,6 +82,39 @@ class WorkflowContract(unittest.TestCase):
             cond = d["jobs"][job]["if"]
             self.assertNotIn("event_name == 'pull_request'", cond, job)  # still runs on push
 
+    def test_wk1_ratchets_are_informational_in_webkit_only(self):
+        """Founder 2026-12-06 (CI-MATRIX 1.5): the WK-1 ratchets no longer decide the webkit job, in either
+        direction; every other WebKit test, and the @wk1 tests in Chromium and Firefox, still gate."""
+        d, _ = workflow()
+        steps = d["jobs"]["browsers"]["steps"]
+        axe = next(s for s in steps if "--grep-invert @visual" in str(s.get("run", "")))
+        run = axe["run"]
+        self.assertNotIn("continue-on-error", axe)
+        # WebKit leaves out @wk1 and nothing else; the other engines run everything but @visual.
+        self.assertIn('if [ "$BROWSER" = webkit ]; then', run)
+        self.assertIn("--grep-invert '@visual|@wk1'", run)
+        self.assertEqual(run.count("--grep-invert"), 2)
+        info = [s for s in steps if "--grep @wk1" in str(s.get("run", ""))]
+        self.assertEqual(len(info), 1)
+        self.assertIn("matrix.browser == 'webkit'", info[0]["if"])
+        # The step itself always exits 0: the outcome is a notice or a warning, never the job's verdict.
+        self.assertRegex(info[0]["run"], r"if npx playwright test [^\n]*--grep @wk1; then")
+        self.assertIn("::notice", info[0]["run"])
+        self.assertIn("::warning", info[0]["run"])
+        self.assertNotIn("exit 1", info[0]["run"])
+        self.assertEqual(info[0]["env"]["PW_GITHUB"], "0")  # no error annotations from the informational run
+        self.assertNotEqual(info[0]["env"]["PW_REPORT"], "playwright-report")  # the gating report is kept
+        # Only the WK-1 tests carry the tag, and no WebKit expected-failure marker is left behind.
+        e2e = ROOT / "ui" / "test" / "e2e"
+        tagged = sorted(f.name for f in e2e.glob("*.spec.ts") if "tag: '@wk1'" in f.read_text())
+        self.assertEqual(tagged, ["flows.spec.ts", "frames.spec.ts"])
+        for f in e2e.glob("*.spec.ts"):
+            self.assertNotIn("test.fail(", f.read_text(), f.name)
+        flows = (e2e / "flows.spec.ts").read_text()
+        self.assertEqual(flows.count("'@wk1'"), 1)
+        self.assertIn("test('WK-1 ratchet: a click on Home works', { tag: '@wk1' }", flows)
+        self.assertIn("test.describe('frame liveness', { tag: '@wk1' }", (e2e / "frames.spec.ts").read_text())
+
     def test_visual_steps_compare_only_on_pull_requests(self):
         d, _ = workflow()
         self.assertIn("github.event_name == 'pull_request'", d["env"]["COMPARE"])

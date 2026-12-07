@@ -71,15 +71,13 @@ def test_compose_size_limit():
 
 
 def test_compose_route_answers_422_for_hostile_yaml_and_writes_nothing(client, settings):
+    # The Compose door is POST /v1/deploy/compose/plan (the convert-only route was folded into it, alpha truth batch).
     before = sorted(p.name for p in settings.apps_dir.iterdir()) if settings.apps_dir.is_dir() else []
     for text in ("services:\n  a: " + "[" * 3000 + "]" * 3000, "services: !!python/name:os.system"):
-        r = client.post("/v1/deploy/compose", headers=OWNER, json={"app_id": "imp", "compose": text})
+        r = client.post("/v1/deploy/compose/plan", headers=OWNER, json={"app_id": "imp", "compose": text})
         assert r.status_code == 422 and r.json()["error"] == "conflict", r.text
-    ok = client.post("/v1/deploy/compose", headers=OWNER, json={
-        "app_id": "imp", "compose": yaml.safe_dump({"services": {"a": {"image": f"x/a:1@{DIGEST}", "user": "1000"}}})})
-    assert ok.status_code == 200 and ok.json()["ok"] is True
     after = sorted(p.name for p in settings.apps_dir.iterdir()) if settings.apps_dir.is_dir() else []
-    assert before == after  # a conversion has no side effects: nothing is written to the catalog
+    assert before == after  # a refused plan writes nothing to the catalog
     assert client.get("/v1/apps/imp", headers=OWNER).status_code == 404  # and nothing is installed
 
 
@@ -154,10 +152,8 @@ def test_import_cannot_smuggle_unknown_keys_or_variables():
 def test_import_is_owner_only_and_audited(client, settings):
     body = {"app_id": "imp", "compose": yaml.safe_dump({"services": {"a": {"image": "x"}}})}
     for who in (ADULT, GUEST, AGENT):
-        assert client.post("/v1/deploy/compose", headers=who, json=body).status_code == 403
-    assert client.post("/v1/deploy/compose", headers=OWNER, json=body).status_code == 200
+        assert client.post("/v1/deploy/compose/plan", headers=who, json=body).status_code == 403
     events = [json.loads(x) for x in settings.audit_path.read_text().splitlines()]
-    assert any(e["event"] == "deploy.compose.converted" for e in events)
     assert any(e["event"] == "authz.denied" for e in events)
 
 
@@ -251,7 +247,7 @@ def test_an_agent_cannot_name_a_feature_type_through_mcp(client):
 def test_source_routes_need_a_credential(client):
     assert client.get("/v1/sources").status_code == 401
     assert client.get("/v1/sources/src_x").status_code == 401
-    assert client.post("/v1/deploy/compose", json={}).status_code == 401
+    assert client.post("/v1/deploy/compose/plan", json={}).status_code == 401
 
 
 # ---- Host ports: declared, owner-approved, never OneMind's own, never bound by the manifests --------

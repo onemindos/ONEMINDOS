@@ -233,7 +233,8 @@ def test_a_bad_or_too_new_pack_is_ignored(settings, clock, box, make):
     make(box["dir"])
     with make_client(with_tips(settings, box), clock) as c:
         r = c.get("/v1/tips", headers=OWNER)
-        assert r.status_code == 200 and r.json() == {"pack": None, "tips": []}
+        assert r.status_code == 200 and r.json()["pack"] is None and r.json()["tips"] == []
+        assert r.json()["reason"].startswith("Tips are hidden, because") or "does not ship its signed Tips pack" in r.json()["reason"]
         assert c.get("/v1/tips/collections", headers=OWNER).json() == {"collections": [], "checklist": []}
         assert c.get("/v1/tips/start-on-home", headers=OWNER).status_code == 404
 
@@ -242,9 +243,11 @@ def test_no_key_or_no_pack_serves_no_tips(settings, clock, box):
     write_pack(box["dir"], PACK)
     box["key_file"].unlink()
     with make_client(with_tips(settings, box), clock) as c:
-        assert c.get("/v1/tips", headers=OWNER).json() == {"pack": None, "tips": []}
+        got = c.get("/v1/tips", headers=OWNER).json()
+        assert got["pack"] is None and got["tips"] == [] and "does not ship its signed Tips pack" in got["reason"]
     with make_client(settings, clock) as c:  # the image default path, absent on a test machine
-        assert c.get("/v1/tips", headers=OWNER).json() == {"pack": None, "tips": []}
+        got = c.get("/v1/tips", headers=OWNER).json()
+        assert got["pack"] is None and got["tips"] == [] and "after the key ceremony" in got["reason"]
 
 
 def test_the_loader_falls_back_to_the_next_good_pack(tmp_path, box):
@@ -281,8 +284,36 @@ def test_a_switched_off_tips_app_answers_409(tc, clock):
 
 
 def test_the_descriptor_backs_up_the_dismiss_state(tc):
-    out = tc.get("/v1/builtins", headers=OWNER).json()
+    out = tc.get("/v1/surfaces", headers=OWNER).json()
     assert "tips" in {a["id"] for a in out["apps"]}
     assert {"app_id": "tips", "kind": "table", "name": "tips_state"} in out["backup_units"]
     assert "tips" in {s.feature for s in registered_schemas()}
     assert [t for t in Base.metadata.tables if t.startswith("tips")] == ["tips_state"]
+
+
+def test_a_tampered_pack_says_its_signature_failed_and_a_good_one_has_no_reason(settings, clock, box):
+    tampered(box["dir"])
+    with make_client(with_tips(settings, box), clock) as c:
+        assert "signature does not match the release key" in c.get("/v1/tips", headers=OWNER).json()["reason"]
+    write_pack(box["dir"], PACK)
+    with make_client(with_tips(settings, box), clock) as c:
+        assert c.get("/v1/tips", headers=OWNER).json()["reason"] is None
+
+
+def test_the_authoring_tool_builds_and_signs_a_pack_the_gateway_accepts(settings, clock, box, tmp_path):
+    """tips/author build + sign turn the repo's seed tips into the pack the box verifies (release pipeline path)."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[2]
+    tool = root / "cmd/onemind/cli/tips_author.py"
+    key_file = tmp_path / "release.pem"
+    key_file.write_bytes(KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+    out = tmp_path / "built"
+    for args in (("build", "--out", out), ("sign", "--out", out, "--key", key_file)):
+        done = subprocess.run([sys.executable, tool, *args, "--root", root], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+    got = tips.load_first([("image", out)], tips.load_key(box["key_file"]), (0, 2, 0))
+    assert got.pack is not None and len(got.pack.tips) >= 12 and got.pack.checklist
+    wrong = tips.load_first([("image", out)], tips.load_key(write_key(tmp_path / "other.pub", OTHER_KEY)), (0, 2, 0))
+    assert wrong.pack is None and wrong.refused == [("image", "bad_signature")]

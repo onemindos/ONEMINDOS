@@ -11,7 +11,7 @@ import { useSignedIn } from '../session';
 import { Card, H1, H2, P, Screen, s } from '../ui/bits';
 import { font, touchTarget, useTheme } from '../ui/theme';
 
-type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'BuiltinApp' | 'PhotoAlbums' | 'You' | 'Activity' | 'Files'>;
+type Target = Exclude<keyof RootParams, 'Tabs' | 'AppDetail' | 'BuiltinApp' | 'PhotoAlbums' | 'PhotoLibrary' | 'You' | 'Activity' | 'Files' | 'FilesManage'>;
 
 function Item({ label, detail, to }: { label: string; detail: string; to: Target }) {
   const t = useTheme();

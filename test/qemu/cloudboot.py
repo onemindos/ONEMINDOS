@@ -62,7 +62,7 @@ for c in 'cat /proc/uptime' 'systemctl list-jobs --no-pager' 'systemctl --failed
   'systemctl status --no-pager -l rauc.service cloud-init-local.service cloud-init-main.service onemind-firstboot.service onemind-data-layout.service onemind-data-check.service var-lib-cloud.mount data.mount boot-efi.mount' \
   'journalctl -b -p warning --no-pager -n 80' 'journalctl -b --no-pager -u rauc.service -u cloud-init-local.service -n 60' \
   'lsblk -o NAME,PARTUUID,PARTLABEL,LABEL,FSTYPE,MOUNTPOINT' 'ls -l /dev/disk/by-partlabel' \
-  'journalctl -b --no-pager -u onemind-data-extend.service -u data.mount -u cloud-init-main.service -u cloud-init-network.service -u systemd-udevd.service -n 80' \
+  'journalctl -b --no-pager -u onemind-data-repart.service -u onemind-data-extend.service -u data.mount -u cloud-init-main.service -u cloud-init-network.service -u systemd-udevd.service -n 80' \
   'journalctl -b --no-pager -n 600 | grep -aE data.mount\|nmount\|growpart\|partx\|resize2fs | tail -60' \
   'cat /etc/rauc/system.conf' 'findmnt --real' 'dmesg --level=err,warn | tail -40'; do
   echo "--- $c"; sh -c "$c" 2>&1 | tail -90

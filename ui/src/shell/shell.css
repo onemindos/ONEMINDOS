@@ -230,6 +230,10 @@
 .oms-setup-pin { display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--om-color-accent); border: 2px solid var(--om-color-surface); }
 .oms-setup-pin-space { width: 44px; height: 44px; background: transparent; border: 2px dashed var(--om-color-accent); }
 .oms-setup-pin-phone { width: 10px; height: 10px; background: var(--om-color-agent-fg); }
+.oms-setup-pin-label { position: absolute; left: 14px; top: -4px; white-space: nowrap; font-size: 12px; padding: 1px 6px; border-radius: var(--om-radius-sm); background: var(--om-color-surface); color: var(--om-color-text); border: 1px solid var(--om-color-border); }
+.oms-setup-map-unavailable { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 16px; text-align: center; background: var(--om-color-surface-raised, var(--om-color-surface)); color: var(--om-color-text); }
+.oms-setup-map-unavailable span { max-width: 32ch; color: var(--om-color-text-muted, var(--om-color-text)); }
+.oms-place-matches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .oms-setup-map-phone { fill: var(--om-color-agent-fg); stroke: var(--om-color-surface); stroke-width: 1.5; }
 .oms-feature-paired { display: flex; gap: var(--om-space-2); align-items: center; margin: 0; color: var(--om-color-ok-fg); }
 .oms-setup-map-space { fill: none; stroke: var(--om-color-accent); stroke-width: 1.2; stroke-dasharray: 6 4; }

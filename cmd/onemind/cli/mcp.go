@@ -111,6 +111,7 @@ func mcpCommands(a *App) []*cobra.Command {
 		},
 	}
 	mcp.AddCommand(login, doctor, config)
+	mcp.AddCommand(mcpManageCommands(a)...) // OneMCP: the owner's console (mcp_manage.go)
 	return []*cobra.Command{mcp}
 }
 

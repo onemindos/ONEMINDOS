@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Worklist 60: swaylock's PAM helper (etc/pam.d/swaylock, pam_exec expose_authtok). The typed password arrives on stdin;
+# onemind_display.py posts it to the gateway on loopback. Exit 0 only when the gateway accepted it.
+exec /usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py unlock

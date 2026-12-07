@@ -10,7 +10,9 @@ paths); those checks stay where they are as asserts, and this module names them 
 2. destructive and actuate effective risk (T3, T4)
 3. tainted or exposed requesters (AIG-04, F-11 = a). The design lets an exposed agent hold T0
    rules; that stays closed here, because the AIG-04 guard still refuses every tainted
-   automatic approval. Opening it is a separate, deliberate loosening.
+   automatic approval. The one opening (D-028: "the owner may accept the risk per action type"):
+   a live rule with accept_injection_risk, made with a proven key, for a type in
+   taint.ACCEPTABLE_RISK_TYPES (app.start) at read or write risk (`accepted`).
 4. anything that grants access: data and host grants, plugin keys, agent resume, joining a
    machine, roles, certificates, update settings, the recovery kit, agent browser sites, every
    `automation.rule.*`, and a plan that opens network paths between apps (§12.22)
@@ -26,9 +28,11 @@ paths); those checks stay where they are as asserts, and this module names them 
 
 from __future__ import annotations
 
+from ..taint import ACCEPTABLE_RISK_TYPES
+
 GRANTS_ACCESS = frozenset({
     "data.grant", "host.grant", "plugin.key.enroll", "agent.resume", "node.join", "node.set_role",
-    "tls.acme.set", "backup.kit.issue", "os.update.settings", "agentbrowser.site.allow",
+    "tls.acme.set", "backup.kit.issue", "backup.kit.attach", "os.update.settings", "agentbrowser.site.allow",
     "automation.rule.create", "automation.rule.update", "automation.rule.enable",
 })
 SMB_TYPES = frozenset({"files.share.create"})
@@ -41,16 +45,18 @@ def radio_transmit(action_type: str) -> bool:
 
 def floor_items(*, action_type: str, kind: str, risk: str | None, physical: bool = False, tainted: bool = False,
                 exposed: bool = False, network_paths: bool = False, sealed: bool = False,
-                licence_green: bool = True) -> tuple[str, ...]:
+                licence_green: bool = True, accepted: bool = False) -> tuple[str, ...]:
     """Every floor item this request hits, in the §3.4 order. Empty: a mode or rule may decide it."""
     out = []
     if physical:
         out.append("physical")
     if risk in ("destructive", "actuate"):
         out.append(risk)
-    if exposed:
+    # accepted: a live owner rule accepts the injection risk for exactly this type (see item 3).
+    risk_accepted = accepted and action_type in ACCEPTABLE_RISK_TYPES and risk in ("read", "write") and not physical
+    if exposed and not risk_accepted:
         out.append("exposed")
-    elif tainted:
+    elif tainted and not risk_accepted:
         out.append("tainted")
     if action_type in GRANTS_ACCESS or network_paths:
         out.append("grants_access")

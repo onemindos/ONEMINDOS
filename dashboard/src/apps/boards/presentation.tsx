@@ -49,5 +49,11 @@ function BoardRevision({ record }: { record: BuiltinRecord }) {
   return <p>{elements === undefined ? 'This version could not be read.' : `${elements} drawing element(s)`}</p>;
 }
 
-export default { label: 'board', titleLabel: 'Board name', Body: BoardBody, BodyField: BoardField, encodeBody,
+function boardLine(record: BuiltinRecord) {
+  const n = decodeScene(record.body)?.elements?.length;
+  return n === undefined ? 'This board could not be read' : n === 0 ? 'Empty board' : `${n} drawing element${n === 1 ? '' : 's'}`;
+}
+
+export default { label: 'board', titleLabel: 'Board name', layout: 'grid', subtitle: boardLine,
+  empty: { icon: 'apps', title: 'No boards yet', hint: 'A board is a whiteboard for sketches, diagrams and plans. Every save keeps an earlier version you can look back at.', action: 'Start your first board' }, Body: BoardBody, BodyField: BoardField, encodeBody,
   HistoryBody: BoardRevision } satisfies BuiltinRecordPresentation;

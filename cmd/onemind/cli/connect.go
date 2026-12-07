@@ -219,6 +219,12 @@ func (a *App) connectorKey(pipe bool, provider, credential string) (string, erro
 
 // The existing onemind/app-secrets sealed input protocol (appsecrets/crypto.py).
 func sealConnectorKey(public map[string]any, provider, key string) (map[string]string, error) {
+	return sealSecret(public, "connector:"+provider, "connector", key)
+}
+
+// sealSecret seals {"values": {secret: {"api_key": key}}} to the box for the context
+// onemind/app-secrets/<target>, so only this box can open it and only for that target.
+func sealSecret(public map[string]any, target, secret, key string) (map[string]string, error) {
 	base64url := base64.RawURLEncoding
 	data, err := base64url.DecodeString(str(public["key"]))
 	if err != nil {
@@ -254,12 +260,12 @@ func sealConnectorKey(public map[string]any, provider, key string) (map[string]s
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	cleartext, err := json.Marshal(map[string]any{"values": map[string]any{"connector": map[string]string{"api_key": key}}})
+	cleartext, err := json.Marshal(map[string]any{"values": map[string]any{secret: map[string]string{"api_key": key}}})
 	if err != nil {
 		return nil, err
 	}
 	defer clear(cleartext)
-	ct := gcm.Seal(nonce, nonce, cleartext, []byte("onemind/app-secrets/connector:"+provider))
+	ct := gcm.Seal(nonce, nonce, cleartext, []byte("onemind/app-secrets/"+target))
 	return map[string]string{"alg": "X25519-AES256GCM", "epk": base64url.EncodeToString(epk),
 		"ct": base64url.EncodeToString(ct), "kid": str(public["key_id"])}, nil
 }

@@ -5,7 +5,8 @@
 // Debian 13 packages flatpak, so OneMind builds none of it. This package only drives the `flatpak` program against
 // one system installation that lives on /data (so the root can stay read-only and the apps survive a reboot and an
 // A/B OS update). It never decides anything: the gateway calls it after an owner approved the install, update or
-// removal. The first approved install also configures Flathub. Every app is installed with the same sandbox overrides:
+// removal. Flathub is a trusted source only after its own owner-approved request (TrustSource): an install never adds
+// a remote, and is refused while Flathub is not trusted. Every app is installed with the same sandbox overrides:
 // no host files, no home folder, no door back out to the host, and one folder of its own (the "granted folder") that
 // the owner can see in Files.
 package flatpak
@@ -33,8 +34,13 @@ const (
 	Remote = "flathub"
 	// RemoteURL is the .flatpakrepo file, which carries the repository's signing key (flatpak verifies it).
 	RemoteURL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
-	// DesktopUID is the user of the desktop streaming runtime (apps/_bases/desktop): it must own the granted folder.
+	// DesktopUID is the user of the desktop streaming runtime (apps/_bases/desktop): it owns the granted folder.
 	DesktopUID = 1000
+	// ScreenGID is the group of the box screen's account (onemind-kiosk, sysusers.d/onemind-kiosk.conf): the granted
+	// folder is group-writable and set-group-id for it, so an app opened on the box's own screen can save there too.
+	ScreenGID = 965
+	// ScreenLaunch is the file in SessionDir the box screen's session watches (onemind-desktop-launch.path).
+	ScreenLaunch = "screen-launch"
 
 	maxResults = 50
 )
@@ -71,7 +77,7 @@ type App struct {
 type Runner interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
 	// Prepare makes <appDir> (root, 0755, so the runtime and the Files service can walk through it) and <folder> in
-	// it (the runtime's user, 0755). It follows no symbolic link.
+	// it (the runtime's user and the screen account's group, 2775). It follows no symbolic link.
 	Prepare(ctx context.Context, appDir, folder string) error
 }
 
@@ -85,7 +91,7 @@ type SystemdRunner struct{ Dir, FilesDir string }
 const prepareScript = `set -eu
 if [ -L "$1" ] || [ -L "$2" ]; then echo "refusing a symbolic link" >&2; exit 1; fi
 install -d -o 0 -g 0 -m 0755 "$1"
-install -d -o ` + "1000 -g 1000" + ` -m 0755 "$2"`
+install -d -o ` + "1000 -g 965" + ` -m 2775 "$2"`
 
 func (s SystemdRunner) common() []string {
 	return []string{"--quiet", "--wait", "--pipe", "--collect", "--service-type=exec",
@@ -229,8 +235,45 @@ func fail(what string, out []byte, err error) error {
 	return fmt.Errorf("flatpak %s: %w: %s", what, err, tail)
 }
 
-// ensureRemote adds the Flathub remote during an approved install, never from a read.
-func (m *Manager) ensureRemote(ctx context.Context) error {
+// Sources lists the remotes configured in the box's installation (the trusted sources). A read: it adds nothing.
+func (m *Manager) Sources(ctx context.Context) ([]string, error) {
+	out, err := m.fp(ctx, "remotes", "--show-disabled", "--columns=name")
+	if err != nil {
+		return nil, fail("remotes", out, err)
+	}
+	names := []string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if n := strings.TrimSpace(line); n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names, nil
+}
+
+func (m *Manager) trusted(ctx context.Context) (bool, error) {
+	names, err := m.Sources(ctx)
+	return slices.Contains(names, Remote), err
+}
+
+func (m *Manager) sourceReady(name string) error {
+	if why := m.Unavailable(); why != "" {
+		return &Refusal{"flatpak_not_installed", why}
+	}
+	if name != Remote {
+		return &Refusal{"unknown_source", "the only source this box can trust is " + Remote}
+	}
+	return nil
+}
+
+// TrustSource adds the Flathub remote: the owner-approved trusted-source rule (desktop.source.trust). It is the only
+// call that adds a remote, and the URL is fixed here (its .flatpakrepo carries Flathub's signing key).
+func (m *Manager) TrustSource(ctx context.Context, name string) error {
+	if err := m.sourceReady(name); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer m.forgetUpdates()
 	url := m.URL
 	if url == "" {
 		url = RemoteURL
@@ -238,7 +281,39 @@ func (m *Manager) ensureRemote(ctx context.Context) error {
 	if out, err := m.fp(ctx, "remote-add", "--if-not-exists", Remote, url); err != nil {
 		return fail("remote-add", out, err)
 	}
+	m.seedAppStream(ctx)
 	return nil
+}
+
+// UntrustSource removes the Flathub remote (desktop.source.untrust). It is refused while an app is installed: the
+// app could no longer be updated, and its security fixes come from that remote.
+func (m *Manager) UntrustSource(ctx context.Context, name string) error {
+	if err := m.sourceReady(name); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	defer m.forgetUpdates()
+	if ok, err := m.trusted(ctx); err != nil {
+		return err
+	} else if !ok {
+		return &Refusal{"source_not_trusted", Remote + " is not a trusted source on this box"}
+	}
+	if apps, err := m.Installed(ctx); err != nil {
+		return err
+	} else if len(apps) > 0 {
+		return &Refusal{"source_in_use", "remove the desktop apps installed from " + Remote + " first"}
+	}
+	if out, err := m.fp(ctx, "remote-delete", Remote); err != nil {
+		return fail("remote-delete", out, err)
+	}
+	return nil
+}
+
+// notTrusted is the refusal for an install, update or search while Flathub is not a trusted source.
+func notTrusted() error {
+	return &Refusal{"source_not_trusted", "Flathub is not a trusted source on this box yet. Ask to trust it in Desktop Apps " +
+		"or with onemind desktop-app trust flathub; an owner approves it, then installs can be requested."}
 }
 
 // Search lists apps of the remote whose id, name or summary contains q (at least two characters).
@@ -250,12 +325,10 @@ func (m *Manager) Search(ctx context.Context, q string) ([]App, error) {
 	if why := m.Unavailable(); why != "" {
 		return nil, &Refusal{"flatpak_not_installed", why}
 	}
-	remotes, err := m.fp(ctx, "remotes", "--show-disabled", "--columns=name")
-	if err != nil {
-		return nil, fail("remotes", remotes, err)
-	}
-	if !slices.ContainsFunc(strings.Split(string(remotes), "\n"), func(line string) bool { return strings.TrimSpace(line) == Remote }) {
-		return nil, &Refusal{"flathub_not_configured", "The first approved desktop app install enables Flathub. Request it by app ID in Desktop Apps or with onemind desktop-app install APP_ID."}
+	if ok, err := m.trusted(ctx); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, notTrusted()
 	}
 	out, err := m.fp(ctx, "remote-ls", "--app", "--columns=application,name,description,version", Remote)
 	if err != nil {
@@ -399,8 +472,9 @@ func (m *Manager) sandbox(ctx context.Context, id string) error {
 	return nil
 }
 
-// Install installs id from the remote and sandboxes it. An app whose sandbox could not be written is removed again:
-// an app is never left installed with the permissions its own manifest asked for.
+// Install installs id from the remote and sandboxes it. It never adds a remote: Flathub must be a trusted source
+// already (TrustSource). An app whose sandbox could not be written is removed again: an app is never left installed
+// with the permissions its own manifest asked for.
 func (m *Manager) Install(ctx context.Context, id string) error {
 	if err := m.ready(id); err != nil {
 		return err
@@ -408,8 +482,10 @@ func (m *Manager) Install(ctx context.Context, id string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer m.forgetUpdates()
-	if err := m.ensureRemote(ctx); err != nil {
+	if ok, err := m.trusted(ctx); err != nil {
 		return err
+	} else if !ok {
+		return notTrusted()
 	}
 	if out, err := m.fp(ctx, "install", "--noninteractive", "--assumeyes", Remote, id); err != nil {
 		return fail("install", out, err)
@@ -459,11 +535,26 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	return nil
 }
 
-// Launch tells the streaming runtime which app to run: onemind-desktop-session (apps/_bases/desktop) reads this
-// file, and runs `flatpak run` for it on the session's own screen. The write is atomic.
-func (m *Manager) Launch(ctx context.Context, id string) error {
+// Where an approved launch opens the app.
+const (
+	OnScreen = "screen" // the box's own screen: the desktop session's onemind-desktop-launch.path reads ScreenLaunch
+	InStream = "stream" // the streaming runtime (apps/_bases/desktop) reads "launch" and shows it in a browser tab
+)
+
+// Launch hands an installed app to the box's screen session or to the streaming runtime. The file is written
+// atomically by root into SessionDir (root, 0755): the session can read it, never write one. The screen file carries
+// a fresh nonce so the session opens each approved launch once, and never again on a re-read.
+func (m *Manager) Launch(ctx context.Context, id, where string) error {
 	if err := m.ready(id); err != nil {
 		return err
+	}
+	name, line := "launch", id+"\n"
+	switch where {
+	case OnScreen, "":
+		name, line = ScreenLaunch, fmt.Sprintf("%s\t%d\n", id, m.now().UnixNano())
+	case InStream:
+	default:
+		return &Refusal{"bad_target", "an app opens on the box's screen or in the stream"}
 	}
 	if ok, _ := m.isInstalled(ctx, id); !ok {
 		return &Refusal{"not_installed", id + " is not installed"}
@@ -476,7 +567,7 @@ func (m *Manager) Launch(ctx context.Context, id string) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.WriteString(id + "\n"); err != nil {
+	if _, err := tmp.WriteString(line); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -486,7 +577,7 @@ func (m *Manager) Launch(ctx context.Context, id string) error {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(m.SessionDir, "launch"))
+	return os.Rename(tmp.Name(), filepath.Join(m.SessionDir, name))
 }
 
 // IsRefusal unwraps a *Refusal.

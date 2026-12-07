@@ -38,7 +38,7 @@ def destructive_step_up(gw: Gateway):
         spec = TYPES.get(action.get("type"))
         if spec is None or spec[1] != "destructive":
             return
-        if not (body.get("webauthn") or body.get("password_totp")) or not _identity_guard_present(gw):
+        if not (body.get("webauthn") or body.get("password_totp") or body.get("password")) or not _identity_guard_present(gw):
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": action.get("type"), "reason": "destructive_storage_needs_passkey"},

@@ -10,6 +10,8 @@ vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'owner-session', signIn: vi.fn(), api: { logout: vi.fn() }, anon: {} }),
 }));
 vi.mock('../../lib/webauthn', () => ({ webauthnSupported: () => true, getPasskey: vi.fn() }));
+vi.mock('../../lib/verification', async (orig) => ({ ...(await orig<typeof import('../../lib/verification')>()),
+  askApprovalPassword: vi.fn(async () => 'a test passphrase') }));
 
 const action: ActionSummary = { id: 'act_1', type: 'notes.read', params: { vault: 'home', folder: 'inbox' }, state: 'awaiting_approval',
   expires_at: '2099-01-01T00:00:00Z', requested_by: { id: 'agent:reader', kind: 'agent' } };
@@ -19,17 +21,22 @@ let calls: Call[] = [];
 let refuse: string | undefined;
 let level = 'L1';
 let approveRefusal: { status: number; reason: string } | undefined;
+let passwordOnly = false;
 
 beforeEach(() => {
   calls = [];
   refuse = undefined;
   level = 'L1';
   approveRefusal = undefined;
+  passwordOnly = false;
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const call = { path: new URL(url).pathname, body: JSON.parse(String(init.body ?? '{}')) };
     calls.push(call);
     if (call.path.endsWith('/approve-options')) {
       if (refuse) return Response.json({ error: 'conflict', message: 'no', reason: refuse }, { status: 409 });
+      if (passwordOnly && call.body.method !== 'password')
+        return Response.json({ error: 'conflict', message: 'this needs your proven key (L2)', reason: 'verification_level_unmet',
+          details: [{ approval_verification: { required_level: 'L2', box_available: false, password_totp_available: false, password_available: true } }] }, { status: 409 });
       return Response.json({ challenge: 'c1', action_sha256: 'a', plan_sha256: 'sha256:plan', expires_at: '2099-01-01T00:00:00Z', device_payload: '',
         publicKey: { challenge: 'abc' }, remember: { rule, rule_sha256: 'sha256:rule', summary: 'agent:reader may notes.read for vault = home, up to 10 a day, until 2026-12-26.', required_level: level }, required_level: level, grace: false, decided_by: 'x' });
     }
@@ -126,4 +133,19 @@ it('sends every unticked detail as an explicit open key and none when all stay t
   await user.click(screen.getByRole('button', { name: 'Show the rule' }));
   await screen.findByRole('button', { name: 'Approve and remember with passkey' });
   expect(calls.at(-1)!.body).toEqual({ remember: expect.objectContaining({ open: ['folder'] }) });
+});
+
+it('D-046: an owner with no passkey or authenticator remembers the rule with the password', async () => {
+  passwordOnly = true;
+  const sign = vi.fn();
+  const onDone = vi.fn();
+  render(<RememberSheet action={action} onClose={vi.fn()} onDone={onDone} sign={sign} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Show the rule' }));
+  await user.click(await screen.findByRole('button', { name: 'Approve and remember with password' }));
+  expect(onDone).toHaveBeenCalledWith('pol_new');
+  expect(sign).not.toHaveBeenCalled();
+  expect(calls[1]?.body).toMatchObject({ method: 'password' });
+  expect(calls[2]).toEqual({ path: '/v1/actions/act_1/approve', body: { password: { challenge: 'c1', password: 'a test passphrase' },
+    remember: { rule }, plan_sha256: 'sha256:plan' } });
 });

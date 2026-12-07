@@ -13,6 +13,8 @@ import { useSignedIn } from '../session';
 import { useHub } from '../data/hub';
 import { useShell } from '../shell/Shell';
 import { Load } from './parts';
+import { PluginDetail } from './PluginDetail';
+import { AppRollback } from './AppRollback';
 
 type Slot = NonNullable<PluginInfo['slots']>[number];
 
@@ -34,7 +36,7 @@ export function Plugins() {
   return <Connected api={api as OneMindApi & Required<Pick<OneMindApi, 'plugins'>>} />;
 }
 
-function Connected({ api }: { api: Required<Pick<OneMindApi, 'plugins'>> }) {
+function Connected({ api }: { api: OneMindApi & Required<Pick<OneMindApi, 'plugins'>> }) {
   const hub = useHub();
   const res = usePoll(() => api.plugins(), 10_000);
   void hub.now; // re-render on the hub clock so the age keeps counting
@@ -46,11 +48,11 @@ function Connected({ api }: { api: Required<Pick<OneMindApi, 'plugins'>> }) {
       ? <EmptyState icon="apps" title="No plugins installed" command="onemind plugins list">
         A plugin adds a tile, a Map layer, a settings panel, commands or a dock item. Install one from the Market or with <code>onemind app</code>, and it shows up here with the places it uses.
       </EmptyState>
-      : <Master list={list} />}</Load>
+      : <Master list={list} api={api} />}</Load>
   </div>;
 }
 
-function Master({ list }: { list: PluginInfo[] }) {
+function Master({ list, api }: { list: PluginInfo[]; api: OneMindApi }) {
   const shell = useShell();
   const hub = useHub();
   const [pick, setPick] = useState<string>();
@@ -86,7 +88,9 @@ function Master({ list }: { list: PluginInfo[] }) {
           </tr>;
         })}</tbody>
       </table>
-      <p className="om-hint">Version {sel.installed_version ?? 'unknown'}. An update is kept only if it comes up healthy; otherwise the previous revision returns by itself. Rolling back to an older version is not offered for plugins yet.</p>
+      <p className="om-hint">Version {sel.installed_version ?? 'unknown'}. An update is kept only if it comes up healthy; otherwise the previous revision returns by itself. Roll back below if a new version misbehaves.</p>
+      <AppRollback key={`rb-${sel.id}`} appId={sel.id} disabled={hub.canRequest === 'no'} />
+      <PluginDetail key={sel.id} api={api} id={sel.id} name={sel.name} />
     </section>
     <aside aria-label="When a plugin misbehaves" className="dash-plugins-side">
       <Card title="When a plugin misbehaves" variant="sunken">

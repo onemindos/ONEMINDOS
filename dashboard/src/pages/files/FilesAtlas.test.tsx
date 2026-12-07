@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Atlas Files (07): the sidebar of spaces, disks and backup destinations, facts about backup runs read from
-// backups/status and /runs (facts about runs only, never a per-file copy count), the footer and the drop zone.
+// backups/status and /runs, the footer, the drop zone and the per-file copy count (by the box's own change time, never mtime).
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -10,7 +10,7 @@ import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
 import { seriousViolations } from '../../test/helpers';
-import { toBackupState, EXPORT_FILE } from './backupFacts';
+import { toBackupState, copiesOf, EXPORT_FILE } from './backupFacts';
 import { primaryFact } from './FilesAtlas';
 
 const LAST = '2026-11-21T02:10:00Z';
@@ -130,5 +130,40 @@ describe('Atlas Files', () => {
     const zone = await screen.findByRole('region', { name: /Drop files here/ });
     fireEvent.drop(zone, { dataTransfer: { files: [new File(['abc'], 'drop.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.path === '/v1/files/uploads/upl_1')).toBe(true));
+  });
+});
+
+describe('per-file copy count (ctime, never mtime)', () => {
+  const changed = (iso: string) => ({ changed_at: iso });
+  const state = toBackupState(status(), [run('d1', '2026-11-21T02:10:00Z'), run('d2', '2026-11-20T02:10:00Z')]);
+  it('counts the destinations whose newest Files run started after the file last changed', () => {
+    expect(copiesOf(state, '2026-11-19T10:00:00Z')).toEqual({ have: 2, of: 2, holding: ['black-usb', 'rosa-box'], missing: [] });
+    expect(copiesOf(state, '2026-11-20T12:00:00Z')).toMatchObject({ have: 1, holding: ['black-usb'], missing: ['rosa-box'] });
+    expect(copiesOf(state, '2026-11-21T09:00:00Z')).toMatchObject({ have: 0, of: 2 });
+  });
+  it('says nothing without ctime or a destination, and a failed run does not count', () => {
+    expect(copiesOf(state, undefined)).toBeUndefined();
+    expect(copiesOf(state, 'not a date')).toBeUndefined();
+    expect(copiesOf(toBackupState(status({ destinations: [] }), []), '2026-11-19T10:00:00Z')).toBeUndefined();
+    expect(copiesOf(toBackupState(status(), [run('d1', LAST, { system: 'failed', state: 'failed' })]), '2026-11-19T10:00:00Z')).toMatchObject({ have: 0 });
+  });
+  it('the Files table shows how many backups hold each file, from the box\'s own change time', async () => {
+    const withCtime = [
+      { name: 'plan.pdf', path: '/plan.pdf', type: 'file', size: 480_000, mtime: '2020-01-01T00:00:00Z', ...changed('2026-11-19T10:00:00Z') },
+      { name: 'new.txt', path: '/new.txt', type: 'file', size: 10, mtime: '2020-01-01T00:00:00Z', ...changed('2026-11-21T09:00:00Z') }];
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+      const path = new URL(String(url), 'http://hub.test').pathname;
+      if (path === '/v1/files/roots') return json(roots);
+      if (path === '/v1/files/list') return json(withCtime);
+      if (path === '/v1/backups/runs') return json([run('d1', LAST), run('d2', '2026-11-20T02:10:00Z')]);
+      if (path === '/v1/backups/status') return json(status());
+      return json([]);
+    }));
+    window.sessionStorage.setItem('onemind.token', 'owner-demo');
+    render(<MemoryRouter initialEntries={['/files']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
+    const table = await screen.findByRole('table');
+    expect(await within(table).findByText('2 of 2 copies of this version')).toBeInTheDocument();
+    expect(within(table).getByText('Not backed up since it changed')).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Backed up' })).toBeInTheDocument();
   });
 });

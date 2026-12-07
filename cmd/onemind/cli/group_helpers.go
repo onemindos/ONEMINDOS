@@ -206,3 +206,18 @@ func jbytes(v any) string {
 	}
 	return fmt.Sprintf("%.1f %s", f, units[i])
 }
+
+// idPath fills the {...} places of a route template with escaped ids, in order. The templates are
+// written in full in the command code (so each command shows its route), and the ids come from the
+// command line.
+func idPath(tmpl string, ids ...string) string {
+	for _, id := range ids {
+		i := strings.Index(tmpl, "{")
+		j := strings.Index(tmpl, "}")
+		if i < 0 || j < i {
+			break
+		}
+		tmpl = tmpl[:i] + pathID(id) + tmpl[j+1:]
+	}
+	return tmpl
+}

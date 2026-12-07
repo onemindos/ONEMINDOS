@@ -37,7 +37,8 @@ func zoneBox(t *testing.T) *Timezone {
 	if err := os.Symlink(filepath.Join(dir, "UTC"), link); err != nil {
 		t.Fatal(err)
 	}
-	return &Timezone{ZoneDir: dir, Link: link, SyncStamp: filepath.Join(root, "synchronized")}
+	// ChronyDir: a folder this test may write, as chrony's run folder is for a process that can reach chronyd.
+	return &Timezone{ZoneDir: dir, Link: link, SyncStamp: filepath.Join(root, "synchronized"), ChronyDir: root}
 }
 
 func TestZoneNameIsAShapeCheck(t *testing.T) {
@@ -212,6 +213,50 @@ func TestStatusReadsChronyReferenceAndKernelVerdict(t *testing.T) {
 	readChronyTracking([]byte("00000000,0.0.0.0,0,0,0,0,0,0,0,0,0,0,0,Not synchronised\n"), &cold)
 	if cold.Server != nil || cold.Stratum != nil || cold.LastSyncAt != nil {
 		t.Fatalf("invented an NTP sample: %+v", cold)
+	}
+}
+
+// Alpha live review E3: the host helper (root with only CAP_DAC_READ_SEARCH) cannot make chronyc's socket in chrony's
+// 0700 _chrony run folder, so it must not run chronyc there: the call only failed and left an AppArmor denial.
+func TestStatusDoesNotRunChronycWhereItCannotMakeItsSocket(t *testing.T) {
+	z := zoneBox(t)
+	asked := ""
+	z.MayCreateIn = func(dir string) bool { asked = dir; return false }
+	z.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "chronyc":
+			t.Fatalf("ran chronyc %v where it cannot make its socket", args)
+		case name == "timedatectl" && args[0] == "show":
+			return []byte(showOut), nil
+		}
+		return nil, errors.New("exit status 1")
+	}
+	st := z.Status(context.Background())
+	if asked != z.ChronyDir {
+		t.Fatalf("asked about %q, want chrony's run folder %q", asked, z.ChronyDir)
+	}
+	if st.NTPSynchronized == nil || !*st.NTPSynchronized || st.Problem != nil || st.Server != nil {
+		t.Fatalf("the kernel's verdict must still be reported alone: %+v", st)
+	}
+	if (&Timezone{}).chronyDir() != "/run/chrony" {
+		t.Fatal("chrony's run folder on the box is /run/chrony")
+	}
+}
+
+func TestMayCreateInAsksTheKernel(t *testing.T) {
+	dir := t.TempDir()
+	if !mayCreateIn(dir) {
+		t.Fatal("a folder this test owns must be writable")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root passes the mode bits; the refusal below needs an ordinary user")
+	}
+	locked := filepath.Join(dir, "locked")
+	if err := os.Mkdir(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if mayCreateIn(locked) || mayCreateIn(filepath.Join(dir, "missing")) {
+		t.Fatal("a read-only or missing folder must not count as writable")
 	}
 }
 

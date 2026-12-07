@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: onefleet
+name: OneFleet
+icon: DesktopTower
+color: '#2E6F8E'
+route: /onefleet
+panels: [fleet]
+cli_group: fleet
+state: existing
+kinds: []
+roles: [owner, adult]
+description: Every machine and device that joined this OneMind, with health, OS version, rollouts and location.
+mcp_tools: [get_fleet]

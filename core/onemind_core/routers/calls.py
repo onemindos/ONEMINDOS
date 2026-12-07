@@ -29,7 +29,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def get(request: Request, response: Response, p: Principal = principal, summary: bool = False):
         """Read the configured relay and current signed-in participant's call."""
         response.headers["Cache-Control"] = "no-store"
-        return calls.view(calls.session(request, p), summary)
+        return calls.view(calls.session(request, p), summary, request.url.hostname)
 
     @app.post(PATH, operation_id="calls.signal", tags=["calls"], response_model=CallsView,
               responses=errors, openapi_extra=SECURITY)
@@ -37,4 +37,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
                request: Request, response: Response, p: Principal = principal):
         """Send a private call invitation, offer, answer or hang-up from your own session."""
         response.headers["Cache-Control"] = "no-store"
-        return calls.signal(calls.session(request, p), body, key)
+        return calls.signal(calls.session(request, p), body, key, request.url.hostname)

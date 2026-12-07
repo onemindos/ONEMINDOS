@@ -11,7 +11,6 @@ const screen: ScreenDef = {
   hue: ['#8f99a6', '#3e4652'],
   load: () => import('../../pages/Settings').then((m) => ({ default: m.Settings })),
   extra: [
-    { path: '/settings/plugin-keys', load: () => import('../../pages/PluginKeys').then((m) => ({ default: m.PluginKeys })) },
     { path: '/settings/:section' },
     // A tab and an item inside a section (Settings > Permissions > Rules > one rule): notification links open them.
     { path: '/settings/:section/:tab' },

@@ -36,8 +36,8 @@ owner / agent ──REST──▶ gateway ── kubectl exec (hooks, pg_dump, p
 | `GET /v1/restores`, `/restores/{id}` | read | state, plan, steps, `pre_restore_snapshot_id`, `health_gate` |
 | `GET /v1/backups/kit` | owner | `{state: missing\|issued\|confirmed, positions}` |
 | `POST /v1/backups/kit` | owner | issues the emergency kit; `201` with `one_time: {owner_key, groups, check, text, qr_payload}`, shown once |
+| `POST /v1/backups/kit/attach` | owner | `{groups, check}`: the printed key typed back; adds it to the `uncovered_destinations` (destinations added after the kit) through `backup.kit.attach`, so a new destination needs no new kit (design 25a). The key is held in memory for the approval only |
 | `POST /v1/backups/kit/confirm` | owner | `{answers: {"<pos>": "<group>"}}`: two key groups typed back |
-| `GET /v1/databases` | owner, adult | apps' databases on the shared PostgreSQL (no passwords) |
 
 Each `destinations` entry in backup status carries its own `status` and `last_success_at`. The status reflects the latest completed agent backup, with a failed verification taking precedence. A failure in a repository check or scratch restore opens a Critical alert for that destination and check. A passing retry clears that alert.
 
@@ -58,6 +58,8 @@ The manifest marks the files with `spec.backup.content` patterns. Until the owne
 ## The emergency kit cannot be skipped
 
 The owner key is 256 random bits, printed as 13 groups of four letters plus a check group. The restic password is the 13 groups with dashes, exactly as printed, so plain restic opens the backup without OneMind (the kit text lists the commands). The box keeps only a fingerprint and two salted group hashes. `status.setup.blocking` holds `emergency_kit` until the owner types those two groups back; onboarding (and `ui/src/backups/EmergencyKit`) does not offer "finish" before that.
+
+First-run setup (D-034) mints this owner key and prints it on the setup kit, beside the account recovery code and the disk key, while the box has no kit and no destination yet; finishing setup with that page confirms the kit (`BackupService.setup_owner_key`, `confirm_setup_owner_key`). A box that already has a kit keeps it. The same key opens the box's recovery menu on tty3 (design 25c, `identity/kit_recovery.py`).
 
 ## The shared PostgreSQL (`../databases.py`)
 

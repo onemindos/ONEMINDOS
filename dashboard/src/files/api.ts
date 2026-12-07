@@ -28,13 +28,11 @@ const P = {
   deny: '/v1/files/requests/{request_id}/deny',
   cancel: '/v1/files/requests/{request_id}/cancel',
   uploads: '/v1/files/uploads',
-  quotas: '/v1/files/quotas',
-  quota: '/v1/files/quotas/{person_id}',
   shares: '/v1/files/shares',
   share: '/v1/files/shares/{share_id}',
 } as const satisfies Record<string, keyof paths>;
 
-const SHARE = { targets: '/v1/share/targets', send: '/v1/share' } as const satisfies Record<string, keyof paths>;
+const SHARE = { targets: '/v1/share/targets', send: '/v1/share', types: '/v1/share/types' } as const satisfies Record<string, keyof paths>;
 
 type Json = Record<string, unknown>;
 export type GrantBody = components['schemas']['GrantBody'];
@@ -42,11 +40,12 @@ export type GrantBody = components['schemas']['GrantBody'];
 export type ShareTarget = components['schemas']['ShareTarget'];
 export type HeldDownload = components['schemas']['HeldDownload'];
 export type ShareTargets = components['schemas']['ShareTargetsOut'];
+export type ShareType = components['schemas']['ShareTypeOut'];
 export type ShareBody = components['schemas']['ShareIn'];
 export type ShareResult = components['schemas']['ShareOut'];
 
 export interface FileRoot { root: string; kind: string; name: string; path: string; access: string; writable: boolean; used_bytes: number | null; quota_bytes: number | null; free_bytes: number | null }
-export interface Entry { name: string; path: string; type: 'file' | 'dir' | string; size: number | null; mtime: string; mime?: string }
+export interface Entry { name: string; path: string; type: 'file' | 'dir' | string; size: number | null; mtime: string; /** ctime from the box, for the backup copy count; absent on an older gateway. */ changed_at?: string; mime?: string }
 export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
 export interface Grant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
 export interface FileRequest { id: string; type: string; plan: { summary?: string; password?: boolean; items?: { root?: string; path?: string; hash?: string; kind?: string }[] }; risk: string; state: string; reason: string | null; requested_by: { id: string; kind: string }; expires_at: string; plan_sha256: string; deny_reason: string | null }
@@ -101,6 +100,17 @@ function uploadOffset(header: string | null, min: number, max: number): number {
   return value;
 }
 
+/** Thrown by upload() when its signal is aborted: the person cancelled it. */
+export class UploadCancelled extends Error {
+  constructor() { super('The upload was cancelled.'); this.name = 'UploadCancelled'; }
+}
+export interface UploadOptions {
+  /** Abort to stop sending; the caller then deletes what arrived with cancelUpload. */
+  signal?: AbortSignal;
+  /** The upload's id once the box has made it, so a cancel can delete the partial file. */
+  onStarted?: (uploadId: string) => void;
+}
+
 export class FilesApi {
   private readonly sdk: OneMind;
   // The shared transport by default (lib/gateway.ts): a list read refused only for pace (429 with a short
@@ -153,11 +163,15 @@ export class FilesApi {
   }
   /** What the box read from a photo (date, camera, place) or video (length, codecs); checked by the caller (GET /v1/files/details). */
   async details(root: string, path: string): Promise<unknown> { return this.get(P.details + q({ root, path })); }
-  /** Owner only: every space's limit and use. */
-  async quotas() { return list<Quota>(await this.get(P.quotas), 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number'); }
-  /** Owner only: set a person's limit in bytes, or null for no limit. */
+  /** Owner only: every space's limit and use (GET /v1/files/quotas). */
+  async quotas() {
+    let out: unknown;
+    try { out = await this.sdk.call<unknown>({ method: 'GET', path: '/v1/files/quotas' satisfies keyof paths }); } catch (e) { throw toApiError(e); }
+    return list<Quota>(out, 'quota', (j) => str(j.root) && typeof j.used_bytes === 'number');
+  }
+  /** Owner only: set a person's limit in bytes, or null for no limit (PUT /v1/files/quotas/{person_id}). */
   async setQuota(personId: string, limitBytes: number | null) {
-    try { return obj(await this.sdk.call<unknown>({ method: 'PUT', path: fill(P.quota, 'person_id', personId), body: { limit_bytes: limitBytes } }), 'quota') as unknown as Quota; } catch (e) { throw toApiError(e); }
+    try { return obj(await this.sdk.call<unknown>({ method: 'PUT', path: `/v1/files/quotas/${encodeURIComponent(personId)}`, body: { limit_bytes: limitBytes } }), 'quota') as unknown as Quota; } catch (e) { throw toApiError(e); }
   }
   /** Browser downloads held in quarantine: a person sees their own, an owner all (GET /v1/files/downloads). */
   async heldDownloads() {
@@ -215,6 +229,11 @@ export class FilesApi {
     const v = obj(await this.get(SHARE.targets + q({ type })), 'share targets') as unknown as ShareTargets;
     return list<ShareTarget>(v.targets, 'share target', (j) => str(j.app_id) && str(j.name) && Array.isArray(j.verbs));
   }
+  /** What one app can hand another (note, task, file, ...) and the kind of data each needs the receiving app to be allowed. */
+  async shareTypes() {
+    const v = obj(await this.get(SHARE.types), 'share types');
+    return list<ShareType>(v.types, 'share type', (j) => str(j.name) && str(j.title) && str(j.data_class));
+  }
   /** Hand one object to one app: a reference, never the content. A repeated key replays the first share. */
   async shareSend(body: ShareBody, key: string) {
     return obj(await this.post(SHARE.send, body, key), 'share') as unknown as ShareResult;
@@ -222,6 +241,14 @@ export class FilesApi {
   async trashList(which: 'home' | 'shared') { return list<TrashItem>(await this.get(P.trash + q({ trash: which, limit: '500' })), 'trash item', (j) => str(j.id) && str(j.name)); }
   async grants() { return list<Grant>(await this.get(P.grants), 'grant', (j) => str(j.id) && str(j.root)); }
   async requests() { return list<FileRequest>(await this.get(P.requests), 'request', (j) => str(j.id) && str(j.state) && str(j.plan_sha256)); }
+  /** One request as the box holds it now (GET /v1/files/requests/{request_id}): the plan an owner reviews is never a stale copy. */
+  async request(id: string): Promise<FileRequest> {
+    let out: unknown;
+    try { out = await this.sdk.call<unknown>({ method: 'GET', path: `/v1/files/requests/${encodeURIComponent(id)}` }); } catch (e) { throw toApiError(e); }
+    const r = obj(out, 'request');
+    if (!str(r.id) || !str(r.state) || !str(r.plan_sha256) || !str(r.type) || !r.plan || typeof r.plan !== 'object') throw new Error('The hub returned an invalid request.');
+    return r as unknown as FileRequest;
+  }
   /** Files an approval request (approve stays false: a person decides it in the list). One key per logical request. */
   async requestGrant(body: Omit<GrantBody, 'approve'>, key: string) { return this.post(P.grants, { ...body, approve: false }, key); }
   async requestTrashEmpty(which: 'home' | 'shared', key: string) { return this.post(P.trashEmpty, { trash: which, approve: false }, key); }
@@ -253,7 +280,9 @@ export class FilesApi {
   }
 
   /** Resumable upload (tus 1.0.0): create, then PATCH in chunks; a dropped chunk asks the hub for its offset and goes on. */
-  async upload(file: File, root: string, dir: string, onProgress: (done: number) => void, overwrite = false): Promise<string> {
+  async upload(file: File, root: string, dir: string, onProgress: (done: number) => void, overwrite = false, opts: UploadOptions = {}): Promise<string> {
+    const { signal, onStarted } = opts;
+    const stop = () => { if (signal?.aborted) throw new UploadCancelled(); };
     const tus = { 'Tus-Resumable': '1.0.0' };
     const meta = [`filename ${b64(file.name)}`, `root ${b64(root)}`, `path ${b64(dir)}`, ...(overwrite ? [`overwrite ${b64('1')}`] : [])].join(',');
     // The gateway refuses a request over the pace limit before it does any work, so asking again creates nothing twice.
@@ -269,13 +298,16 @@ export class FilesApi {
     if (!made.ok) throw await failure(made);
     const location = new URL(made.headers.get('Location') ?? '', window.location.origin);
     if (location.origin !== window.location.origin || !/^\/v1\/files\/uploads\/upl_[0-9A-Z]+$/.test(location.pathname)) throw new Error('The hub returned an invalid upload location.');
+    const id = location.pathname.slice('/v1/files/uploads'.length + 1);
     const where = location.pathname;
+    onStarted?.(id);
     let offset = uploadOffset(made.headers.get('Upload-Offset') ?? '0', 0, file.size);
     let failures = 0;
     while (offset < file.size) {
+      stop();
       const end = Math.min(offset + CHUNK, file.size);
       try {
-        const res = await this.fetchImpl(where, { method: 'PATCH', headers: this.auth({ ...tus, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' }), body: file.slice(offset, end) });
+        const res = await this.fetchImpl(`/v1/files/uploads/${id}`, { method: 'PATCH', signal, headers: this.auth({ ...tus, 'Upload-Offset': String(offset), 'Content-Type': 'application/offset+octet-stream' }), body: file.slice(offset, end) });
         if (res.status === 429 && failures++ < 3) {
           const seconds = Math.max(1, Math.min(60, Number(res.headers.get('Retry-After')) || 1));
           await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
@@ -286,6 +318,7 @@ export class FilesApi {
         failures = 0;
         onProgress(offset);
       } catch (e) {
+        stop();
         if (e instanceof ApiError || ++failures > 3) throw e;
         const head = await this.fetchImpl(where, { method: 'HEAD', headers: this.auth(tus) });
         if (head.ok) offset = uploadOffset(head.headers.get('Upload-Offset'), offset, end);
@@ -294,9 +327,19 @@ export class FilesApi {
     return where;
   }
 
+  /** Stop an unfinished upload and delete what arrived (DELETE /v1/files/uploads/{upload_id}). One already gone is fine. */
+  async cancelUpload(id: string) {
+    if (!/^upl_[0-9A-Z]+$/.test(id)) throw new Error('Invalid upload.');
+    const res = await this.fetchImpl(`/v1/files/uploads/${id}`, { method: 'DELETE', headers: this.auth({ 'Tus-Resumable': '1.0.0' }) });
+    if (!res.ok && res.status !== 404) throw await failure(res);
+  }
+
   async completedUpload(location: string) {
-    if (!/^\/v1\/files\/uploads\/upl_[0-9A-Z]+$/.test(location)) throw new Error('Invalid upload location.');
-    const row = obj(await this.get(location), 'upload');
+    const id = /^\/v1\/files\/uploads\/(upl_[0-9A-Z]+)$/.exec(location)?.[1];
+    if (!id) throw new Error('Invalid upload location.');
+    let out: unknown;
+    try { out = await this.sdk.call<unknown>({ method: 'GET', path: `/v1/files/uploads/${id}` }); } catch (e) { throw toApiError(e); }
+    const row = obj(out, 'upload');
     if (row.state !== 'done' || typeof row.id !== 'string' || location !== `/v1/files/uploads/${row.id}`
       || typeof row.length !== 'number' || !Number.isSafeInteger(row.length) || row.length < 1 || typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256)) {
       throw new Error('The hub has not verified the whole file.');

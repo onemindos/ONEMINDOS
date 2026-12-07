@@ -100,7 +100,7 @@ func policiesCommand(a *App) *cobra.Command {
 				body["window_id"] = window
 			}
 			var out any
-			if err := c.Do(bg(), http.MethodPost, policiesPath, body, &out); err != nil {
+			if err := c.Do(bg(), http.MethodPost, "/v1/approval-policies", body, &out); err != nil {
 				return stepUpHint(err, "creating a standing approval")
 			}
 			return a.withJSONOrText(out, func(w io.Writer, v any) error {

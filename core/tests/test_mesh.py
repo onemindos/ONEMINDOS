@@ -388,13 +388,59 @@ def mesh_box(settings, tmp_path, hs, monkeypatch):
     return build
 
 
+def put_settings(c, body: dict, headers=OWNER):
+    """PUT /v1/mesh/settings as an owner does it: a change that adds reach files mesh.settings.set (202), which the
+    owner then approves; turning the mesh off answers at once (200). Returns the settings view."""
+    r = c.put("/v1/mesh/settings", json=body, headers=headers)
+    if r.status_code == 202:
+        a = r.json()
+        assert a["type"] == "mesh.settings.set" and a["state"] == "awaiting_approval", r.text
+        ok = c.post(f"/v1/actions/{a['id']}/approve", headers=OWNER)
+        assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
+        r = c.get("/v1/mesh", headers=OWNER)
+    return r
+
+
+def test_turning_the_mesh_on_or_repointing_it_waits_for_an_owner_approval(mesh_box, hs):
+    """Endpoint audit QUALITY-m-z #5: like mesh.reach_set and mesh.device_add, a change that adds reach (on, a new
+    provider, a new control URL) is an approval, so a stolen owner session cannot repoint the coordinator at once."""
+    hs.users["9"] = {"id": "9", "name": "onemind-machines"}
+    s, c = mesh_box(installed=True, enabled=False)
+    for body in ({"enabled": True}, {"control_url": "https://evil.example:8444"}, {"provider": "none"}):
+        r = c.put("/v1/mesh/settings", json=body, headers=OWNER)
+        assert r.status_code == 202, r.text
+        a = r.json()
+        assert a["type"] == "mesh.settings.set" and a["state"] == "awaiting_approval" and a["params"] == body
+        assert a["plan"]["summary"]
+    assert not _events(s, "mesh.settings.changed") and c.app.state.mesh is None
+    view = c.get("/v1/mesh", headers=OWNER).json()
+    assert view["settings"]["enabled"] is False and view["settings"]["control_url"].startswith("https://control.")
+    pending = [a for a in c.get("/v1/actions", headers=OWNER).json() if a["type"] == "mesh.settings.set"]
+    turn_on = next(a for a in pending if a["params"] == {"enabled": True})
+    for who in (ADULT, AGENT):
+        assert c.post(f"/v1/actions/{turn_on['id']}/approve", headers=who).status_code == 403
+    ok = c.post(f"/v1/actions/{turn_on['id']}/approve", headers=OWNER)
+    assert ok.status_code == 200 and ok.json()["state"] == "succeeded", ok.text
+    assert c.app.state.mesh is not None
+    (ev,) = _events(s, "mesh.settings.changed")
+    assert ev["action_id"] == turn_on["id"] and ev["data"]["after"]["enabled"] is True
+    # Off only takes reach away: at once, audited, no approval.
+    off = c.put("/v1/mesh/settings", json={"enabled": False}, headers=OWNER)
+    assert off.status_code == 200 and off.json()["settings"]["enabled"] is False and c.app.state.mesh is None
+    # An approval decided after the state moved on applies the change it names on top of the state at that time.
+    repoint = next(a for a in pending if "control_url" in a["params"])
+    assert c.post(f"/v1/actions/{repoint['id']}/approve", headers=OWNER).json()["state"] == "succeeded"
+    assert c.get("/v1/mesh", headers=OWNER).json()["settings"]["control_url"] == "https://evil.example:8444"
+    assert c.app.state.mesh is None  # still off: repointing never turns it on
+
+
 def test_mesh_routes_are_mounted_and_documented(mesh_box):
     _, c = mesh_box(installed=False)
     routes = {(m, r.path) for r in c.app.routes for m in getattr(r, "methods", ())}
     assert {("GET", "/v1/mesh"), ("PUT", "/v1/mesh/settings")} <= routes
     op = c.get("/openapi.json").json()["paths"]["/v1/mesh/settings"]["put"]
     assert op["operationId"] == "mesh.settings_update" and op["tags"] == ["mesh"]
-    assert {"200", "401", "403", "409", "422"} <= set(op["responses"])
+    assert {"200", "202", "401", "403", "409", "422"} <= set(op["responses"])
 
 
 def test_no_provider_answers_not_set_up_with_a_next_step(mesh_box):
@@ -421,8 +467,9 @@ def test_mesh_state_change_is_owner_only_and_audited(mesh_box):
     assert c.put("/v1/mesh/settings", json={"provider": "headscale"}).status_code == 401
     r = c.put("/v1/mesh/settings", json={"provider": "headscale", "enabled": True,
                                          "control_url": "https://control.onemind.internal:9444"}, headers=OWNER)
-    assert r.status_code == 200, r.text
-    out = r.json()
+    assert r.status_code == 202 and not _events(s, "mesh.settings.changed"), r.text  # waits for the owner's approval
+    assert c.post(f"/v1/actions/{r.json()['id']}/approve", headers=OWNER).json()["state"] == "succeeded"
+    out = c.get("/v1/mesh", headers=OWNER).json()
     assert out["settings"]["enabled"] is True and out["settings"]["provider"] == "headscale" and out["settings"]["saved"]
     # chosen but not installed on this box: still 'not set up', and the next step says how to install it
     assert out["setup"]["state"] == "not_set_up" and out["setup"]["reason"] == "provider_not_installed"
@@ -460,7 +507,7 @@ def test_owner_turns_the_installed_mesh_off_and_on_live(mesh_box, hs):
     assert c.app.state.mesh is None  # GET /v1/status reads this: the mesh is not enabled
     view = c.get("/v1/mesh", headers=OWNER).json()
     assert view["mode"] == "off" and view["control"]["state"] == "off" and view["names"]["mesh"] == []
-    on = c.put("/v1/mesh/settings", json={"enabled": True}, headers=OWNER).json()
+    on = put_settings(c, {"enabled": True}).json()
     assert on["setup"]["state"] == "ready" and c.app.state.mesh is not None
     assert c.get("/v1/mesh", headers=OWNER).json()["control"]["state"] == "up"
     assert [e["data"]["after"]["enabled"] for e in _events(s, "mesh.settings.changed")] == [False, True]
@@ -471,7 +518,7 @@ def test_box_ca_starts_only_when_the_mesh_is_enabled(mesh_box, tmp_path):
     view = c.get("/v1/mesh", headers=OWNER).json()
     assert view["setup"]["state"] == "off" and view["ca_sha256"] == ""
     assert not (tmp_path / "tls" / "ca.crt").exists()  # reading the mesh view does not create a CA
-    c.put("/v1/mesh/settings", json={"enabled": True}, headers=OWNER)
+    put_settings(c, {"enabled": True})
     assert (tmp_path / "tls" / "ca.crt").exists()
     fp = c.get("/v1/mesh", headers=OWNER).json()["ca_sha256"]
     assert len(fp) == 64 and fp == c.get("/v1/tls", headers=OWNER).json()["ca_sha256"]
@@ -546,7 +593,7 @@ def test_turning_the_mesh_off_fails_a_join_awaiting_its_mesh_check(mesh_box, hs)
     # the heartbeat that arrives afterwards changes nothing, and neither does turning the mesh back on
     heartbeat(c, req["node_id"])
     fab.tick()
-    assert c.put("/v1/mesh/settings", json={"enabled": True}, headers=OWNER).status_code == 200
+    assert put_settings(c, {"enabled": True}).status_code == 200
     fab.tick()
     assert _action(c, req["action_id"])["state"] == "failed"
     assert not _events(s, "mesh.node.bound")

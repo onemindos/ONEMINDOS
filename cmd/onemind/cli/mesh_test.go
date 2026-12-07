@@ -66,6 +66,12 @@ func TestMeshStatus(t *testing.T) {
 type fakeMeshHub struct {
 	settings map[string]any
 	puts     []map[string]any
+	pending  []map[string]any // changes filed as mesh.settings.set, applied by approve()
+}
+
+// approve applies the oldest filed change, as an owner's approval of mesh.settings.set does.
+func (h *fakeMeshHub) approve() {
+	h.settings, h.pending = h.pending[0], h.pending[1:]
 }
 
 func (h *fakeMeshHub) view() map[string]any {
@@ -114,6 +120,12 @@ func (h *fakeMeshHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next["saved"] = true
+		if len(b) != 1 || b["enabled"] != false { // anything that adds reach waits for an owner's approval
+			h.pending = append(h.pending, next)
+			jsonOut(w, 202, map[string]any{"id": "act_m1", "type": "mesh.settings.set", "state": "awaiting_approval",
+				"params": b, "plan": map[string]any{"summary": "Change this box's mesh: Turn the mesh on."}})
+			return
+		}
 		h.settings = next
 		jsonOut(w, 200, h.view())
 	default:
@@ -138,7 +150,13 @@ func TestMeshSettingsShowsAndChangesTheHubsMesh(t *testing.T) {
 	if r := run(t, "", false, "mesh", "settings", "--enable"); r.code == 0 || !strings.Contains(r.errOut, "provider") {
 		t.Fatalf("enable with no provider: %+v", r)
 	}
-	r = run(t, "", false, "mesh", "settings", "--provider", "headscale", "--enable", "--json")
+	r = run(t, "", false, "mesh", "settings", "--provider", "headscale", "--enable")
+	if r.code != 0 || !strings.Contains(r.out, "request act_m1: awaiting_approval") ||
+		!strings.Contains(r.out, "onemind actions approve act_m1") || len(h.pending) != 1 {
+		t.Fatalf("enable files an approval: %+v", r)
+	}
+	h.approve()
+	r = run(t, "", false, "mesh", "settings", "--json")
 	var v meshView
 	if r.code != 0 || json.Unmarshal([]byte(r.out), &v) != nil || v.Setup.State != "ready" || !v.Settings.Enabled ||
 		v.Settings.Provider == nil || *v.Settings.Provider != "headscale" {

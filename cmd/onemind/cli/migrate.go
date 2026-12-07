@@ -505,7 +505,20 @@ func migrateStep(a *App, step, planArg string, o stepOpts) error {
 	if step == "cutover" {
 		body["stop_old"] = o.stopOld
 	}
-	raw, _, err := send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/"+step, body)
+	// One literal route per step, so the route list can see which command makes which call.
+	var raw []byte
+	switch step {
+	case "copy":
+		raw, _, err = send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/copy", body)
+	case "cutover":
+		raw, _, err = send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/cutover", body)
+	case "import":
+		raw, _, err = send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/import", body)
+	case "revert":
+		raw, _, err = send(c, http.MethodPost, "/v1/migrate/plans/"+id+"/revert", body)
+	default:
+		return fmt.Errorf("unknown migration step %q", step)
+	}
 	if err != nil {
 		return err
 	}

@@ -74,7 +74,7 @@ export function useShell(): ShellApi {
 }
 
 /** The contract's action types; anything else is shown as "coming", never sent. */
-const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update']);
+const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update', 'app.rollback']);
 
 export function Shell({ children }: { children: ReactNode }) {
   const { person } = useSignedIn();

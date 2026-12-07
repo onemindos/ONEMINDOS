@@ -6,7 +6,7 @@ import { Linking, Share } from 'react-native';
 import type { UnifiedPushNative } from '../../modules/onemind-unifiedpush';
 import { Features, OP } from '../api/client';
 import type { Action, CatalogApp, PushRegistration } from '../api/types';
-import { NTFY_FDROID, unifiedPushTransport } from '../lib/push';
+import { apnsTransport, NTFY_FDROID, type PushTransport, unifiedPushTransport } from '../lib/push';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import { deleteSecret, type Connection } from '../storage';
 import { v0Api } from '../test/fakes';
@@ -65,7 +65,7 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-async function mount(o: { apps?: CatalogApp[]; actions?: Action[]; up?: ReturnType<typeof fakeUp>; conn?: Connection; regs?: PushRegistration[] } = {}) {
+async function mount(o: { apps?: CatalogApp[]; actions?: Action[]; up?: ReturnType<typeof fakeUp>; conn?: Connection; regs?: PushRegistration[]; os?: string; transport?: PushTransport } = {}) {
   const up = o.up ?? fakeUp();
   const regs: PushRegistration[] = o.regs ?? [];
   const api = v0Api({
@@ -86,7 +86,7 @@ async function mount(o: { apps?: CatalogApp[]; actions?: Action[]; up?: ReturnTy
   await render(
     <SessionProvider deps={deps}>
       <Gate>
-        <PushSection deviceApproved phone={{ name: 'Pixel 9', installId: 'inst_pixel_9_000000000' }} os="android" transport={unifiedPushTransport(up)} />
+        <PushSection deviceApproved phone={{ name: 'Pixel 9', installId: 'inst_pixel_9_000000000' }} os={o.os ?? 'android'} transport={o.transport ?? unifiedPushTransport(up)} />
       </Gate>
     </SessionProvider>,
   );
@@ -157,5 +157,24 @@ describe('Android push guide', () => {
     await fireEvent.press(on);
     expect(await screen.findByText(/endpoint uses notify\.example/)).toBeTruthy();
     expect(screen.queryByText(/local ntfy address requires OneMind sign-in/)).toBeNull();
+  });
+});
+
+describe('iPhone push', () => {
+  beforeEach(() => deleteSecret('onemind.push.v1'));
+
+  it('says push is not available on iPhone yet and never registers (no relay on the box)', async () => {
+    const getDevicePushTokenAsync = jest.fn(async () => ({ type: 'ios', data: 'a1b2c3' }));
+    const N = {
+      getPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+      requestPermissionsAsync: async () => ({ granted: true, canAskAgain: true }),
+      getDevicePushTokenAsync,
+      unregisterForNotificationsAsync: async () => undefined,
+    } as never;
+    const { api } = await mount({ os: 'ios', transport: apnsTransport(N, true) });
+    expect(await screen.findByText(/not available on iPhone yet, because your box has no relay/)).toBeTruthy();
+    expect(screen.getByTestId('push-on')).toBeDisabled();
+    expect(api.pushRegister).not.toHaveBeenCalled();
+    expect(getDevicePushTokenAsync).not.toHaveBeenCalled();
   });
 });
