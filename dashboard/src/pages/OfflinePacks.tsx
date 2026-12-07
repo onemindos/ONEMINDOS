@@ -2,6 +2,7 @@
 // Offline packs (offline first boot, founder 2026-12-07): the signed packs of models, books, maps and app images
 // on this box's data disk, and whether each is genuine. Reads GET /v1/packs; "Check every file" runs the full
 // check (GET /v1/packs/{folder}), which hashes each file. Read only: adopting a pack comes in a later step.
+// The list is read only when the owner opens the card, so the Storage page itself asks the hub for nothing more.
 import { useState } from 'react';
 import { OneMind, OneMindError } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
@@ -31,6 +32,17 @@ export function parsePacks(raw: unknown): Rec {
 }
 
 export function OfflinePacks({ client }: { client: OneMind }) {
+  const [open, setOpen] = useState(false);
+  if (!open) {
+    return <Card title="Offline packs">
+      <p>Packs hold big content the system image leaves out (AI models, offline books, region maps, app images), so the box works with no internet.</p>
+      <Button onClick={() => setOpen(true)}>Show offline packs</Button>
+    </Card>;
+  }
+  return <PackList client={client} />;
+}
+
+function PackList({ client }: { client: OneMind }) {
   const res = usePoll(async () => parsePacks(await client.call<unknown>({ method: 'GET', path: '/v1/packs' })), 60_000);
   const [full, setFull] = useState<Record<string, { busy?: boolean; v?: Rec; error?: string }>>({});
   async function checkAll(folder: string) {

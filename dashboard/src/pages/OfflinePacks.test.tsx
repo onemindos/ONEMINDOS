@@ -27,10 +27,13 @@ function mount(packs: () => Response, check?: () => Response) {
   render(<MemoryRouter initialEntries={['/storage']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return gets;
 }
+async function open() { await userEvent.setup().click(await screen.findByRole('button', { name: 'Show offline packs' })); }
 afterEach(() => vi.unstubAllGlobals());
 
 it('lists the packs on the box with their state, and the full check verifies every file', async () => {
   const gets = mount(() => response(list), () => response({ ...pack, state: 'verified', message: 'Signed by a trusted key, and every file matches.', files: [] }));
+  expect(gets).toEqual([]); // nothing is read until the owner opens the card
+  await open();
   expect(await screen.findByText('Survival books')).toBeInTheDocument();
   expect(screen.getByText(/Signed, files not fully checked/)).toBeInTheDocument();
   expect(screen.getByText(/Pack-signing keys this OS trusts: 1/)).toBeInTheDocument();
@@ -42,6 +45,7 @@ it('lists the packs on the box with their state, and the full check verifies eve
 it('says honestly that no pack can be trusted before the key ceremony, and offers no check', async () => {
   mount(() => response({ ...list, trusted_keys: 0, message: 'This OS has no pack-signing key yet (it comes with the release key ceremony), so no pack can be trusted.',
     packs: [{ folder: 'books', state: 'untrusted', message: 'This OS has no pack-signing key yet, so the pack cannot be checked.' }] }));
+  await open();
   expect(await screen.findByText(/no pack-signing key yet \(it comes with the release key ceremony\)/)).toBeInTheDocument();
   expect(screen.getByText(/Cannot be checked yet/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Check every file' })).not.toBeInTheDocument();
@@ -49,11 +53,13 @@ it('says honestly that no pack can be trusted before the key ceremony, and offer
 
 it('shows the empty state when no packs folder exists', async () => {
   mount(() => response({ ...list, dir_exists: false, packs: [], message: 'No offline packs on this box yet: the packs folder has not been made.' }));
+  await open();
   expect(await screen.findByText(/No offline packs on this box yet/)).toBeInTheDocument();
 });
 
 it('refuses a malformed answer instead of showing packs', async () => {
   mount(() => response({ packs: 'all good' }));
+  await open();
   await waitFor(() => expect(screen.getByText(/invalid offline packs answer/)).toBeInTheDocument());
   expect(screen.queryByRole('button', { name: 'Check every file' })).not.toBeInTheDocument();
 });

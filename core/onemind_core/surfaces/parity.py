@@ -670,6 +670,10 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/system/ups": CONSOLE,
     "GET /v1/system/position": CONSOLE,  # I2: the box's own GNSS position, read only
     "GET /v1/storage/housekeeping": CONSOLE,
+    # offline packs (founder 2026-12-07): owner-only, read-only check of the signed packs on /data; an agent tool waits
+    # for the adopt step, when a pack can be offered to the owner as an approval
+    "GET /v1/packs": CONSOLE,
+    "GET /v1/packs/{folder}": CONSOLE,
     "GET /v1/system/time": CONSOLE,  # P-04: the hub's zone and clock sync state, owner only
     "GET /v1/system/hardware-keys": CONSOLE,  # I27: the TPM's PCR 7, security keys and NVMe sanitize support; owner only, read only
     "POST /v1/network/check": CONSOLE,  # I26: ten probes from the box to a target; owner only, audited, changes nothing
