@@ -186,7 +186,7 @@ install -m 0644 "$K/ca.pem" "$OUTDIR/$B.keyring.pem"   # public; readable by the
 if [ "$BOOT" = efi ]; then
   # Read the UKIs back out of the finished bundle: each must verify against the db certificate boxes enrol.
   $SBR verify-bundle --bundle "$OUTDIR/$B.raucb" --cert "$SBCERT" || { rm -f "$OUTDIR/$B.raucb"; die "the bundle's UKIs do not verify; bundle removed"; }
-  cp "$SBCERT" "$OUTDIR/$B.db.crt"
+  install -m 0644 "$SBCERT" "$OUTDIR/$B.db.crt"   # public; SBCERT may be SBDIR/db.crt (umask 077, see above)
 fi
 cp "$W/tree/usr/lib/onemind/packages.txt" "$OUTDIR/$B.packages.txt"
 # The compatible and boot route come from the tree the bundle's root was made from, not from board.yaml: one board can
