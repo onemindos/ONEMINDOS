@@ -13502,6 +13502,42 @@
         "title": "FeatureActionRequest",
         "type": "object"
       },
+      "FileCheck": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "spdx": {
+            "title": "Spdx",
+            "type": "string"
+          },
+          "state": {
+            "description": "ok: size and sha256 match; not_hashed: size matches, contents not hashed in this check",
+            "enum": [
+              "ok",
+              "not_hashed",
+              "missing",
+              "size_differs",
+              "hash_differs"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "size",
+          "spdx",
+          "state"
+        ],
+        "title": "FileCheck",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -24923,6 +24959,208 @@
           "in_library"
         ],
         "title": "PackBook",
+        "type": "object"
+      },
+      "PackCheck": {
+        "properties": {
+          "arch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arch"
+          },
+          "built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the pack was built: its content is as fresh as this, never newer",
+            "title": "Built At"
+          },
+          "file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Count"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FileCheck"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Per-file results; only in the full check",
+            "title": "Files"
+          },
+          "folder": {
+            "description": "The pack's folder name in the packs directory (the id in /v1/packs/{folder})",
+            "title": "Folder",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "key_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "sha256 of the raw public key that signed it",
+            "title": "Key Sha256"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "message": {
+            "description": "One plain sentence for the owner",
+            "title": "Message",
+            "type": "string"
+          },
+          "state": {
+            "description": "verified, or the first check that failed (see the module docs)",
+            "enum": [
+              "verified",
+              "signed",
+              "unsigned",
+              "untrusted",
+              "bad_signature",
+              "bad_manifest",
+              "wrong_arch",
+              "file_missing",
+              "file_mismatch"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "total_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Bytes"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "folder",
+          "state",
+          "message"
+        ],
+        "title": "PackCheck",
+        "type": "object"
+      },
+      "PackList": {
+        "properties": {
+          "arch": {
+            "title": "Arch",
+            "type": "string"
+          },
+          "dir": {
+            "title": "Dir",
+            "type": "string"
+          },
+          "dir_exists": {
+            "title": "Dir Exists",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "packs": {
+            "items": {
+              "$ref": "#/components/schemas/PackCheck"
+            },
+            "title": "Packs",
+            "type": "array"
+          },
+          "trusted_keys": {
+            "description": "How many pack-signing keys this OS image trusts; 0 until the key ceremony",
+            "title": "Trusted Keys",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dir",
+          "dir_exists",
+          "trusted_keys",
+          "arch",
+          "packs"
+        ],
+        "title": "PackList",
         "type": "object"
       },
       "Packs": {
@@ -79515,6 +79753,135 @@
         "summary": "Os Updates History",
         "tags": [
           "os"
+        ]
+      }
+    },
+    "/v1/packs": {
+      "get": {
+        "description": "The offline packs on this box and the state of each (signature, format, CPU, sizes). Files are not\nhashed here; GET /v1/packs/{folder} does the full check. Owner only.",
+        "operationId": "packs.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Packs List",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/v1/packs/{folder}": {
+      "get": {
+        "description": "The full check of one pack: the signature, the format, and the size and sha256 of every file, with a\nresult per file. A large pack takes as long as reading it once; unchanged files are not hashed again. Owner only.",
+        "operationId": "packs.check",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "folder",
+            "required": true,
+            "schema": {
+              "title": "Folder",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "system:admin"
+            ]
+          }
+        ],
+        "summary": "Packs Check",
+        "tags": [
+          "storage"
         ]
       }
     },
