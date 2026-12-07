@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/onemindos/onemindos/internal/datasnap"
@@ -70,7 +71,7 @@ func runDataSnapshot(args []string) int {
 	case "boot":
 		booted, err := datasnap.BootedVersion(*osRelease)
 		if err != nil {
-			fmt.Println("ONEMIND-DATA-ROLLBACK: skipped: " + err.Error())
+			toConsoles("ONEMIND-DATA-ROLLBACK: skipped: " + err.Error())
 			return 0
 		}
 		res, err := m.Boot(ctx, booted)
@@ -82,7 +83,7 @@ func runDataSnapshot(args []string) int {
 		if err != nil {
 			line += " (error: " + err.Error() + ")"
 		}
-		fmt.Println(line)
+		toConsoles(line)
 		if err != nil {
 			return 1
 		}
@@ -90,4 +91,56 @@ func runDataSnapshot(args []string) int {
 	}
 	fmt.Fprint(os.Stderr, dataSnapshotUsage)
 	return 2
+}
+
+// activeConsoles lists the terminals the kernel console runs on ("tty0 ttyS0"),
+// found in consoleDir; consoleFallback is used when none of them takes the
+// line. Variables so the tests point them at temporary files.
+var (
+	activeConsoles  = "/sys/class/tty/console/active"
+	consoleDir      = "/dev"
+	consoleFallback = "/dev/console"
+)
+
+// toConsoles prints one line to stdout (the journal) and writes it to every
+// terminal the kernel console runs on, or to /dev/console when none takes it.
+// Why not StandardOutput=journal+console alone: this unit runs before
+// local-fs.target, while the boot splash (plymouth) has redirected
+// /dev/console into its own log, so the line reached neither the serial port
+// nor the screen (QEMU battery T4d, train #1785). The terminals themselves are
+// not redirected; os/rootfs/layers/base/usr/lib/onemind/data_encrypt.py
+// to_consoles does the same. Never blocks (O_NONBLOCK: a serial port nobody
+// listens on), never takes a terminal for itself (O_NOCTTY), never fails the
+// boot. Returns how many terminals took the line.
+func toConsoles(line string) int {
+	fmt.Println(line)
+	var devs []string
+	if b, err := os.ReadFile(activeConsoles); err == nil {
+		for _, n := range strings.Fields(string(b)) {
+			if n != "" && !strings.ContainsAny(n, "/.") {
+				devs = append(devs, consoleDir+"/"+n)
+			}
+		}
+	}
+	n := writeTerminals(devs, line)
+	if n == 0 {
+		n = writeTerminals([]string{consoleFallback}, line)
+	}
+	return n
+}
+
+func writeTerminals(devs []string, line string) int {
+	n := 0
+	for _, d := range devs {
+		// Raw syscalls, not os.OpenFile: a full serial buffer gives up (EAGAIN) instead of parking in Go's poller.
+		fd, err := syscall.Open(d, syscall.O_WRONLY|syscall.O_NOCTTY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			continue
+		}
+		if _, err := syscall.Write(fd, []byte(line+"\r\n")); err == nil {
+			n++
+		}
+		_ = syscall.Close(fd)
+	}
+	return n
 }
