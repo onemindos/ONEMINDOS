@@ -16,7 +16,7 @@ Run inside the tools container (os/rootfs/Containerfile target "tools"), as root
   assemble.py ukis   --board B --work W --out-dir D   (the efi tree's UKIs, unsigned; signed by sbrelease.py sign-ukis)
   assemble.py image  (tree + ext4 + disk + bundle in one go; see --help)
 """
-import argparse, glob, hashlib, os, re, shutil, struct, subprocess, sys, tempfile, uuid
+import argparse, errno, glob, hashlib, os, re, shutil, struct, subprocess, sys, tempfile, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uki  # noqa: E402  (Secure Boot: signed unified kernel images, S-13)
@@ -707,7 +707,7 @@ def cmd_bundle(a):
                      f"{'signed-UKI' if efi else 'GRUB'}-route bundle (give --sb-key/--sb-cert exactly for an efi tree)")
     d = tempfile.mkdtemp(prefix="bundle-", dir=os.path.dirname(os.path.abspath(a.out)))
     try:
-        os.link(a.system, os.path.join(d, "rootfs.ext4")) if same_fs(a.system, d) else shutil.copyfile(a.system, os.path.join(d, "rootfs.ext4"))
+        link_or_copy(a.system, os.path.join(d, "rootfs.ext4"))
         if efi:
             # Signed at build time, never on the box (the box does not hold the key; os/secureboot/README.md).
             # --uki-dir: signed in the secureboot-sign job of the security nightly (sbrelease.py sign-ukis).
@@ -728,6 +728,19 @@ def cmd_bundle(a):
 
 def same_fs(p, d):
     return os.stat(p).st_dev == os.stat(d).st_dev
+
+
+def link_or_copy(src, dst):
+    """Hard-link src to dst when the kernel allows it, else copy. st_dev can match across a container's bind
+    mounts while link(2) still answers EXDEV (security nightly bundle job, 2026-12-07), so try, don't predict."""
+    if same_fs(src, os.path.dirname(dst) or "."):
+        try:
+            os.link(src, dst)
+            return
+        except OSError as e:
+            if e.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
+                raise
+    shutil.copyfile(src, dst)
 
 
 # ------------------------------------------------------------------ image

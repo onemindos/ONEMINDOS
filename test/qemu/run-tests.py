@@ -85,6 +85,7 @@ def accel_for(cfg):
 class VM:
     def __init__(self, board, fx, log, workdir):
         self.cfg, self.fx, self.logf = dict(BOARDS[board]), fx, log
+        self.board = board
         for k in ("code", "vars"):                 # local debugging only: firmware outside the container
             if os.environ.get(f"ONEMIND_FW_{k.upper()}"):
                 self.cfg[k] = os.environ[f"ONEMIND_FW_{k.upper()}"]
@@ -236,10 +237,21 @@ class VM:
 RESULTS = []
 
 
-def record(tid, ok, detail):
+def record(tid, ok, detail, reported_only=None):
+    """reported_only: why this BLOCKED is reported without failing the exit status (CRITERIA.md section 7, T4d only)."""
     verdict = ok if isinstance(ok, str) else ("PASS" if ok else "FAIL")
-    RESULTS.append({"test": tid, "verdict": verdict, "detail": detail})
-    print(f"===> {tid}: {verdict} {detail}", flush=True)
+    r = {"test": tid, "verdict": verdict, "detail": detail}
+    if reported_only:
+        assert verdict == "BLOCKED", "only a BLOCKED verdict can be reported without failing the battery"
+        r["reported_only"] = reported_only
+    RESULTS.append(r)
+    print(f"===> {tid}: {verdict} {detail}" + (f" [reported only: {reported_only}]" if reported_only else ""), flush=True)
+
+
+def exit_ok(results):
+    """The battery's exit status (CRITERIA.md section 7): every verdict PASS or OBSERVED, or a BLOCKED marked reported-only."""
+    return bool(results) and all(r["verdict"] in ("PASS", "OBSERVED") or (r["verdict"] == "BLOCKED" and r.get("reported_only"))
+                                 for r in results)
 
 
 def state(vm, tag):
@@ -276,6 +288,10 @@ def update_and_reboot(vm, bundle):
 
 
 # T4d (CRITERIA.md section 6): the data comes back with T4's automatic rollback (internal/datasnap).
+# Section 7: on a board whose shipped layout formats the data partition as ext4, the product keeps no local snapshot
+# (internal/datasnap's skip reason below), so T4d is BLOCKED and reported there without failing the battery.
+T4D_EXT4_SKIP = "the data disk is ext4, not btrfs"
+REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 T4D_REQ = "/data/onemind/update/local-snapshot-request.json"
 T4D_RES = "/data/onemind/update/local-snapshot-result.json"
 
@@ -304,6 +320,27 @@ def t4d_trial(vm, ver, d):
     d["m3"] = t4d_marker(vm, "/data/onemind/t4d-old", "M3")
 
 
+def board_data_fs(board, repo=REPO):
+    """The fs the board's shipped layout gives onemind-data (os/boards/<board>/board.yaml -> layout), or None if unknown."""
+    bdir = os.path.join(repo, "os", "boards", board)
+    try:
+        m = re.search(r"^layout:\s*(\S+)", open(os.path.join(bdir, "board.yaml")).read(), re.M)
+        layout = open(os.path.join(bdir, m.group(1) if m else "layout.yaml")).read()
+    except OSError:
+        return None
+    m = re.search(r"label:\s*onemind-data\s*,[^}\n]*\bfs:\s*([\w-]+)", layout)
+    return m.group(1) if m else None
+
+
+def t4d_reported_only(board_fs, d):
+    """Why a T4d BLOCKED is reported only (CRITERIA.md section 7), or None: then BLOCKED fails the battery as before.
+    All of: the board ships an ext4 data partition, the snapshot service exited 0, named no snapshot, and skipped
+    with internal/datasnap's ext4 reason."""
+    if board_fs == "ext4" and d["rc"] == "0" and not d["snap"] and d["skip"].startswith(T4D_EXT4_SKIP):
+        return "this board ships an ext4 data disk (its layout.yaml): no local snapshot by design, T4d does not apply"
+    return None
+
+
 def t4d_after(vm, back, frm, to, d):
     """After the rollback, on B: judge T4d. back = the console from the mark-bad line on."""
     i_restore = back.find("ONEMIND-DATA-ROLLBACK: restored")
@@ -320,7 +357,8 @@ def t4d_after(vm, back, frm, to, d):
                   "echo \"POLD=$(sha256sum \"$P/onemind/t4d-old\" 2>/dev/null | cut -c1-64)\"; "
                   "umount /run/t4d")
     if d["rc"] == "0" and not d["snap"] and d["skip"]:
-        record("T4d", "BLOCKED", f"no local snapshot on this fixture: {d['skip']}")
+        record("T4d", "BLOCKED", f"no local snapshot on this fixture: {d['skip']}",
+               reported_only=t4d_reported_only(board_data_fs(vm.board), d))
         return
     old, newgone, bad, default = tag(o, "OLD"), tag(o, "NEWGONE"), tag(o, "BAD"), tag(o, "DEF")
     npost, ro, pnew, pold = tag(o, "NPOST"), tag(o, "RO"), tag(o, "PNEW"), tag(o, "POLD")
@@ -720,11 +758,11 @@ def finish(vm, a, env_info, t0, logf, alive):
     total = (time.time() - t0) / 60
     print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env_info["accel"]))
     for r in RESULTS:
-        print(" | ".join((r["test"], r["verdict"], r["detail"])))
+        print(" | ".join((r["test"], r["verdict"] + (" (reported only)" if r.get("reported_only") else ""), r["detail"])))
     logf.close()
     if a.results:
         json.dump({"env": env_info, "minutes": round(total, 1), "results": RESULTS}, open(a.results, "w"), indent=2)
-    return 0 if RESULTS and all(r["verdict"] in ("PASS", "OBSERVED") for r in RESULTS) else 1
+    return 0 if exit_ok(RESULTS) else 1
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ def header(r):
 def render(r):
     out = [header(r), "| Test | Verdict | Detail |\n|---|---|---|"]
     for t in r.get("results", []):
-        out.append(f"| {t.get('test', '?')} | **{t.get('verdict', '?')}** | {str(t.get('detail', '')).replace('|', '/')[:300]} |")
+        out.append(f"| {t.get('test', '?')} | **{t.get('verdict', '?')}**{' (reported only: ' + str(t['reported_only']).replace('|', '/') + ')' if t.get('reported_only') else ''} | {str(t.get('detail', '')).replace('|', '/')[:300]} |")
     return "\n".join(out)
 
 
