@@ -21,6 +21,17 @@ for f in $(git ls-files -co --exclude-standard $OURS | grep -vE '(\.keep|\.json|
   case "$f" in (os/rootfs/layers/desktop-pc/usr/share/onemind/icons/*)
     [ "${f##*/}" = LICENSE ] && continue
     head -n 5 "$f" | grep -q 'SPDX-License-Identifier: MIT' && continue;; esac
+  # Public key material from the key ceremony (D-031) cannot carry a header: a comment line would change the bytes
+  # firmware, RAUC and the TUF client verify. Exempt only in the listed places, only by its key-material extension,
+  # and only when it is public: a PEM file must open with a certificate or public-key line, and no file may name a
+  # private key (test_image_patches.NoSigningMaterial and gitleaks check the same from their side).
+  case "$f" in (os/secureboot/trust/*|os/update/ceremony-records/*/*|os/update/rauc-ca.pem|os/update/rauc-signer.pem)
+    case "$f" in (*.pem|*.crt|*.cer|*.pub|*.esl|*.auth)
+      if grep -q 'PRIVATE' "$f"; then echo "private key material: $f"; rc=1; continue; fi
+      case "$f" in (*.pem|*.crt|*.pub)
+        head -n 1 "$f" | grep -qxE -- '-----BEGIN (CERTIFICATE|PUBLIC KEY)-----' && continue
+        echo "not a public certificate or key: $f"; rc=1; continue;; esac
+      continue;; esac;; esac
   head -n 5 "$f" | grep -q 'SPDX-License-Identifier: Apache-2.0' || { echo "missing SPDX header: $f"; rc=1; }
 done
 echo "== every NATS subject in code is in the subject tree (#600, sdk/schema/onemind.subjects.json)"
