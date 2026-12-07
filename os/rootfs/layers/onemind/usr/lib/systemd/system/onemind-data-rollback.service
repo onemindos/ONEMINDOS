@@ -8,7 +8,9 @@
 # kept as a read-only post-update snapshot, so nothing is lost. Every step can be repeated: a power cut in the middle
 # is finished by the next boot. An owner's go-back after a commit keeps the data (weeks of it, maybe).
 # A box whose /data is not btrfs, or whose disk stays locked, is skipped. A failure never stops the boot (the leading
-# '-'); the console line says what happened.
+# '-'); the console line says what happened. onemindd writes that line to every terminal the kernel console runs on
+# (ttyS0, tty0) itself, and to the journal through stdout: /dev/console, where journal+console would send it, is
+# swallowed by the boot splash this early in the boot (QEMU battery T4d).
 [Unit]
 Description=OneMind: put the data from before an OS update back after an automatic rollback
 Documentation=https://github.com/onemindos/ONEMINDOS/tree/main/internal/datasnap
@@ -24,7 +26,7 @@ Conflicts=shutdown.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=-/usr/bin/onemindd data-snapshot boot
-StandardOutput=journal+console
+StandardOutput=journal
 TimeoutStartSec=10min
 RuntimeDirectory=onemind-data-snapshot
 RuntimeDirectoryMode=0700
