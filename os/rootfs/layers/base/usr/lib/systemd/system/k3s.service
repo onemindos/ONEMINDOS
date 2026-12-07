@@ -10,15 +10,18 @@ RequiresMountsFor=/data /etc/rancher/node /var/lib/rancher /var/lib/kubelet /var
 [Service]
 Type=notify
 EnvironmentFile=-/etc/default/k3s
+# ONEMIND_K3S_NODE_ARGS: --node-ip=<the LAN IPv4 address> when the LAN has no IPv4 router (written by k3s-service-route
+# below; systemd reads the file again for ExecStart). Unset, it adds nothing. K3S_EXTRA_ARGS stays the image's and tests'.
+EnvironmentFile=-/run/onemind/k3s-node-ip.env
 ExecStartPre=-/sbin/modprobe br_netfilter
 ExecStartPre=-/sbin/modprobe overlay
 # Air-gap images and the core manifests ship in the slot (they belong to the OS release).
 ExecStartPre=/bin/sh -c 'mkdir -p /data/k3s/agent/images /data/k3s/server/manifests && ln -sf /usr/lib/onemind/k3s-airgap-images.tar.zst /data/k3s/agent/images/k3s-airgap-images.tar.zst && cp /usr/lib/onemind/manifests/*.yaml /data/k3s/server/manifests/'
 # The starter apps' images ship in the slot too (os/rootfs/starter-apps.txt): linked for import, so they install offline.
 ExecStartPre=/usr/lib/onemind/k3s-starter-images
-# The service network has a route of its own, so apps answer the gateway on a LAN without a router (k3s-service-route).
+# The service network's own route and, on a LAN without an IPv4 router, the node's IPv4 address (k3s-service-route).
 ExecStartPre=-/usr/lib/onemind/k3s-service-route
-ExecStart=/usr/local/bin/k3s server --data-dir /data/k3s --disable=traefik --disable=servicelb --disable=metrics-server --write-kubeconfig /run/k3s/k3s.yaml --write-kubeconfig-mode=0600 --secrets-encryption --kube-apiserver-arg=admission-control-config-file=/etc/rancher/k3s/psa.yaml $K3S_EXTRA_ARGS
+ExecStart=/usr/local/bin/k3s server --data-dir /data/k3s --disable=traefik --disable=servicelb --disable=metrics-server --write-kubeconfig /run/k3s/k3s.yaml --write-kubeconfig-mode=0600 --secrets-encryption --kube-apiserver-arg=admission-control-config-file=/etc/rancher/k3s/psa.yaml $K3S_EXTRA_ARGS $ONEMIND_K3S_NODE_ARGS
 KillMode=process
 Delegate=yes
 LimitNOFILE=1048576
