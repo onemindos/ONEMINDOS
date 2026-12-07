@@ -189,3 +189,5 @@ os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-turn.service	(10\.0\.0\.
 test/qemu/firstboot.py	10\.0\.2\.2	B-FP-17
 test/qemu/CRITERIA-FIRSTBOOT.md	10\.0\.2\.2	B-FP-17
 test/unit/test_calls_relay.py	10\.0\.2\.(2|15)	B-FP-17
+# R-FP-1 (reviewed 2026-12-07): news-site citation URLs whose path has a "/home/" section (techradar.com/home/..., digitaltrends.com/home/...); not a home directory.
+research-output/competitors-2026-12/groups/*.md	/home/(smart-home|amazons-alexa-assistant-needs-more-restraints-and-it-must-set-an-example|apples-299-homeview-is-finally-in-stores-with-a-smarter-siri-still-in-beta)	R-FP-1
