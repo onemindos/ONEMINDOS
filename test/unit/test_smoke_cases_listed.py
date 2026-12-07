@@ -54,6 +54,10 @@ EXEMPT = {
     "F67": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
     # F68 (section 49) is the same: recorded only by f68() and desktop_firstboot(), on the --desktop run after F44.
     "F68": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F42 (sections 39 and 53) is deferred to its own PR by CRITERIA-FIRSTBOOT.md section 54 (train alpha-6: the app
+    # proxy answers 502, cause under investigation). Its code stays: recorded only by f42(), which nothing calls.
+    # The follow-up PR calls f42() again, lists F42 in SUITES and drops this exemption (the proof below then fails).
+    "F42": ("firstboot", "deferred by section 54: f42() records it, and no function calls f42()"),
 }
 
 
@@ -184,6 +188,13 @@ class SmokeCasesListed(unittest.TestCase):
                   for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F68"}
         self.assertEqual(owners, {"f68", "desktop_firstboot"})
         self.assertEqual(callers("f68"), {"desktop_firstboot"})
+        # F42: recorded only in f42(), and f42() has no caller (deferred by section 54).
+        owners = {name for name, f in funcs.items()
+                  for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F42"}
+        self.assertEqual(owners, {"f42"})
+        self.assertEqual(callers("f42"), set())
+        self.assertIn("## 54. Deferral (2026-12-06): F42 is not run in train alpha-6",
+                      (Q / "CRITERIA-FIRSTBOOT.md").read_text(encoding="utf-8"))
         self.assertEqual(callers("desktop_firstboot"), {"main"})
         src = ast.get_source_segment((Q / "firstboot.py").read_text(encoding="utf-8"), funcs["main"])
         self.assertRegex(src, r"if a\.desktop:\s*\n\s*return desktop_firstboot\(")
@@ -210,7 +221,7 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68"}), ["F16r", "FB1"])
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F42"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":

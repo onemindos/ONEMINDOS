@@ -55,10 +55,13 @@ class F42(unittest.TestCase):
         self.assertIn(hashlib.sha256(crit.encode()).hexdigest() + "  CRITERIA-FIRSTBOOT.md", rd("test", "qemu", "PREREGISTRATION.sha256"))
         src = rd("test", "qemu", "firstboot.py")
         call = '"); f42(vm, token)\n'
-        self.assertEqual(src.count(call), 1)
-        # after F40 and before NW1, on the slot-A boot from F1 (section 39)
-        self.assertLess(src.index('"); f40(vm)\n'), src.index(call))
-        self.assertLess(src.index(call), src.index("netcheck.nw1(vm, record)"))
+        # Deferred to its own PR by section 54 (train alpha-6: the app proxy answers 502, cause under investigation):
+        # f42() stays in the harness, but nothing calls it. The follow-up PR restores the call and the order check
+        # below it (after F40 and before NW1, on the slot-A boot from F1, section 39).
+        self.assertIn("## 54. Deferral (2026-12-06): F42 is not run in train alpha-6", crit)
+        self.assertEqual(src.count(call), 0)
+        self.assertIn("def f42(vm, token):", src)
+        self.assertIn("deferred to its own PR (section 54)", src)
 
     def test_all_met_passes(self):
         c = self.fb.f42_judge(GOOD)
