@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """os/ patches from the other streams, applied by the image line (HANDOFF B2): brand, k3s hardening,
-NATS TLS unit, and the rule that no TUF root or signing key is committed (founder item F-27)."""
-import os, re, subprocess, sys, tempfile, unittest
+NATS TLS unit, and the rule that no signing key is committed and the only TUF root is the one from the first key
+ceremony (founder item F-27, D-010/D-031, held 2026-12-06)."""
+import hashlib, json, os, re, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "os", "assemble"))
 import assemble  # noqa: E402
 
 BRAND = os.path.join(ROOT, "brand", "generated", "os")
+# The public root of the first key ceremony (D-031, 2026-12-06; os/update/ceremony-records/2026-12-07/SHEET.md):
+# the only TUF root the repo may carry, at the only place the updater reads it.
+CEREMONY_ROOT = "os/rootfs/layers/base/usr/lib/onemind/tuf/security/root.json"
+CEREMONY_ROOT_SHA256 = "f301059857576d691a73e2cfe1c27aab4e6250e3359280b48300a890e879324b"
+CEREMONY_ROOT_KEYS = ("6e7072d03e24004f", "6319d9ff598df4e7", "447155509a753e23")   # YubiKeys A, B, C
 DEBIAN_OSR = 'PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nNAME="Debian GNU/Linux"\nVERSION_ID="13"\nID=debian\nHOME_URL="https://www.debian.org/"\nONEMIND_VERSION="x"\n'
 
 
@@ -73,8 +79,9 @@ class GatewaySandboxRules(unittest.TestCase):
 
 
 class UpdaterInertWithoutRoot(unittest.TestCase):
-    """The image ships the place for each channel's TUF root, never a root (F-27). Without one the update
-    service does not start (and `onemindd update` refuses: internal/update TestNoRootRefusesEveryMode)."""
+    """The image ships the place for each channel's TUF root and, since the first key ceremony (D-031), exactly one
+    root: the security channel's. A channel without a root stays inert: the update service does not start (and
+    `onemindd update` refuses: internal/update TestNoRootRefusesEveryMode)."""
     def test_unit_needs_a_root_and_is_not_enabled(self):
         u = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", "onemind-update.service")
         self.assertIn("ConditionPathExistsGlob=/usr/lib/onemind/tuf/*/root.json", u)
@@ -83,7 +90,8 @@ class UpdaterInertWithoutRoot(unittest.TestCase):
 
     def test_place_is_documented_and_the_updater_reads_only_it(self):
         d = os.path.join(ROOT, "os", "rootfs", "layers", "base", "usr", "lib", "onemind", "tuf")
-        self.assertEqual(sorted(os.listdir(d)), ["README.md"])      # the place, no root.json, no key
+        self.assertEqual(sorted(os.listdir(d)), ["README.md", "security"])   # the place and the ceremony's channel
+        self.assertEqual(os.listdir(os.path.join(d, "security")), ["root.json"])   # only the public root, no key
         self.assertIn('TUFRootDir:        "/usr/lib/onemind/tuf"', rd("internal", "update", "config.go"))
         self.assertIn('filepath.Join(c.TUFRootDir, c.Channel, "root.json")', rd("internal", "update", "tuf.go"))
 
@@ -264,13 +272,36 @@ class NatsUnit(unittest.TestCase):
 
 
 class NoSigningMaterial(unittest.TestCase):
-    """F-27: signing keys and the TUF root are the founder's; the repo ships only the documented place."""
+    """F-27: signing keys are the founder's and never in the repo. The one TUF root committed is the public root the
+    first key ceremony made (D-031, 2026-12-06): 2 of the 3 YubiKey root keys, at the security channel's place."""
     def test_no_tuf_root_or_private_key_committed_under_os(self):
         files = subprocess.run(["git", "ls-files", "os"], cwd=ROOT, capture_output=True, text=True).stdout.split()
-        self.assertEqual([f for f in files if os.path.basename(f) == "root.json"], [])
+        self.assertEqual([f for f in files if os.path.basename(f).endswith("root.json")], [CEREMONY_ROOT])
+        with open(os.path.join(ROOT, CEREMONY_ROOT), "rb") as f:
+            raw = f.read()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), CEREMONY_ROOT_SHA256)   # byte for byte the ceremony's root
+        root = json.loads(raw)
+        self.assertEqual(root["signed"]["_type"], "root")
+        role = root["signed"]["roles"]["root"]
+        self.assertEqual(role["threshold"], 2)
+        self.assertEqual([k[:16] for k in role["keyids"]], list(CEREMONY_ROOT_KEYS))
+        signed_by = {s["keyid"] for s in root["signatures"] if s.get("sig")}
+        self.assertGreaterEqual(len(signed_by & set(role["keyids"])), role["threshold"])
+        for k in role["keyids"]:
+            self.assertNotIn("private", json.dumps(root["signed"]["keys"][k]).lower())
+        # No private key anywhere under os/: no key-file name, no key-material file that mentions a private key, and
+        # no PEM private-key block (with its base64 body) in any file, whatever its name.
+        pem_private = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----\s*[A-Za-z0-9+/=\r\n:-]{40,}")
         for f in files:
-            if f.endswith((".pem", ".key")):
-                self.assertNotIn("PRIVATE KEY", rd(f), f)
+            p = os.path.join(ROOT, f)
+            if os.path.islink(p) or not os.path.isfile(p):
+                continue
+            self.assertFalse(f.endswith((".key", ".key.age", ".p12", ".pfx", ".p8")), f)
+            with open(p, "rb") as fh:
+                data = fh.read()
+            self.assertIsNone(pem_private.search(data), f)
+            if f.endswith((".pem", ".crt", ".cer", ".der", ".pub", ".esl", ".auth", "root.json")):
+                self.assertNotIn(b"PRIVATE", data, f)
 
     def test_placeholder_location_is_documented(self):
         self.assertIn("root.json", rd("os", "rootfs", "layers", "base", "usr", "lib", "onemind", "tuf", "README.md"))
