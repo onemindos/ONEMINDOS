@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """onemind_k3s_state: durable writes and k3s settle (VM 501 bug 1, CRITERIA-FIRSTBOOT.md F26), against a temp root. Standard library only, no Docker or VM."""
-import hashlib, json, os, shutil, sys, tempfile, unittest
+import hashlib, json, os, shutil, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -729,8 +729,18 @@ class ImageStoreTopLayerProvenGone(Box):
 
     def go(self, store, check=CHECK_OUT, **kw):
         sleeps = []
+        me, real_sleep = threading.get_ident(), time.sleep
+
+        def fake_sleep(s):
+            # time.sleep is patched for the whole process: a daemon thread another test left running (a 5 s retry
+            # loop) would land in `sleeps` and spin (CI job 147028563610). Record only this test's own calls.
+            if threading.get_ident() == me:
+                sleeps.append(s)
+            else:
+                real_sleep(s)
+
         with mock.patch.object(ks.os, "uname", return_value=mock.Mock(machine="x86_64")), \
-                mock.patch.object(ks.time, "sleep", side_effect=sleeps.append):
+                mock.patch.object(ks.time, "sleep", side_effect=fake_sleep):
             run = FakeRun(store=store, check=check)
             rec = ks.repair_image_store(self.p, self.stuck(), run=run, now=0, **kw)
         return rec, run, sleeps
