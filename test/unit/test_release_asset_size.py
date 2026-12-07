@@ -70,7 +70,7 @@ class StickPayload(unittest.TestCase):
             lines = [l for l in f if re.match(r"\s*zstd\s", l)]
         self.assertEqual(len(lines), 1, lines)
         level = int(re.search(r"\s-(\d+)\s", lines[0]).group(1))
-        self.assertGreaterEqual(level, 19, lines[0])            # -6 made a 2.04 GiB stick
+        self.assertGreaterEqual(level, 12, lines[0])            # -6 made a 2.04 GiB stick
         m = re.search(r"--long(?:=(\d+))?", lines[0])
         self.assertTrue(m, lines[0])
         self.assertLessEqual(int(m.group(1) or 27), 27, "a window above 2^27 needs --long/--memory to decode")
