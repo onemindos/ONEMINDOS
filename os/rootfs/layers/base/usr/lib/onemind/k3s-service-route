@@ -1,22 +1,50 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# A route for k3s's service network (10.43.0.0/16, its default; host.nft's pod4 names the same range) that does not
-# depend on the LAN having a router. Run by k3s.service before k3s, every start; idempotent.
+# k3s on a LAN without an IPv4 router. Run by k3s.service before k3s, every start; idempotent. Two steps:
 #
-# Why: a program on the box (the gateway's app proxy) reaches an app through its Service's ClusterIP. kube-proxy
-# rewrites that address to the pod's only after the kernel has found a route for the ClusterIP, and normally the
-# default route is that route. A box on a LAN without a router (offline, or QEMU's restrict=on network in the battery)
-# has no default route, so every connection to a ClusterIP failed with "network unreachable" before kube-proxy saw
-# it: the dashboard said "installed but not answering" for every app (train alpha-6, F42). k3s's air-gap guide asks
-# for a default route, "even a black-hole route via a dummy interface" (docs.k3s.io, Air-Gap Install). This route
-# covers only the service range, so the LAN address, the internet route and k3s's node address are untouched.
+# 1. A route for k3s's service network (10.43.0.0/16, its default; host.nft's pod4 names the same range) that does
+#    not depend on a default route. A program on the box (the gateway's app proxy) reaches an app through its
+#    Service's ClusterIP; kube-proxy rewrites that address to the pod's only after the kernel has found a route for
+#    it, normally the default route. Without one the connection failed with "network unreachable" first. The dummy
+#    link has no address: the kernel picks the box's own address as the source, as it did through the default route.
 #
-# The dummy link has no address: the kernel picks the box's own address as the source, as it did through the default
-# route, so the app's network policy sees the same local caller. Its name starts with kube- so the box screen, the
-# LAN-address lookup and NetworkManager treat it as cluster plumbing, never as the LAN.
+# 2. The node's IPv4 address for k3s (ONEMIND_K3S_NODE_ARGS="--node-ip=<address> --flannel-iface=<its interface>" in
+#    /run/onemind/k3s-node-ip.env, which k3s.service reads and appends to k3s's command line), only when the box
+#    has no IPv4 default route. k3s picks its node address from the default route; with none for IPv4
+#    but one for IPv6 (an IPv6 router advertisement, as QEMU's user network sends even with restrict=on) it picked
+#    the IPv6 address and built an IPv6-only cluster (cluster CIDR fd00:42::/56): kube-proxy then wrote no rules
+#    for the IPv4 service addresses the gateway uses, and every app showed "installed but not answering" (trains
+#    alpha-4 and alpha-6, F42; read in k3s's own log: "NodeIPs=[fec0::...]", "--cluster-cidr=fd00:42::/56"). The
+#    address is the box's one global IPv4 address on a real interface (the rule onemind_firstboot.lan_addr uses);
+#    with none, or more than one, nothing is written and k3s chooses as before. With an IPv4 default route the file
+#    is removed, so a box on a normal LAN starts exactly as before.
+#
+# k3s's air-gap guide asks for a default route for both reasons (docs.k3s.io, Air-Gap Install). These two steps give
+# k3s what it needs without inventing one, so the LAN address and the internet route are untouched. The dummy link's
+# name starts with kube- so the box screen, the LAN-address lookup and NetworkManager treat it as cluster plumbing.
 set -eu
 LINK=${ONEMIND_SVC_LINK:-kube-svc0}
 CIDR=${ONEMIND_SVC_CIDR:-10.43.0.0/16}
+ENV=${ONEMIND_K3S_NODE_ENV:-/run/onemind/k3s-node-ip.env}
 ip link show "$LINK" >/dev/null 2>&1 || ip link add "$LINK" type dummy
 ip link set "$LINK" up
 ip route replace "$CIDR" dev "$LINK"
+
+if [ -n "$(ip -4 route show default)" ]; then
+  rm -f "$ENV"
+  exit 0
+fi
+# "2: enp0s1    inet 192.0.2.15/24 brd ... scope global ..." -> "enp0s1 192.0.2.15" for every real interface.
+found=$(ip -4 -o addr show scope global | awk '{split($4, a, "/"); print $2, a[1]}' \
+  | grep -Ev '^(lo|tailscale|flannel|cni|veth|kube|docker|virbr|br-)' | sort -u)
+if [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l)" -eq 1 ]; then
+  # flannel looks for the default route too ("unable to find default route", and k3s shuts down): it is told the
+  # interface that carries the address.
+  iface=${found%% *}
+  addr=${found#* }
+  mkdir -p "$(dirname "$ENV")"
+  printf 'ONEMIND_K3S_NODE_ARGS=--node-ip=%s --flannel-iface=%s\n' "$addr" "$iface" > "$ENV.tmp"
+  mv -f "$ENV.tmp" "$ENV"
+else
+  rm -f "$ENV"
+fi
