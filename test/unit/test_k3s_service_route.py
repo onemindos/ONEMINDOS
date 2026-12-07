@@ -58,7 +58,7 @@ class ServiceRoute(unittest.TestCase):
     def test_no_ipv4_router_pins_the_node_to_its_lan_ipv4_address(self):
         # Train alpha-6 F42: with only an IPv6 default route, k3s took its IPv6 address and built an IPv6-only cluster.
         _, env = self.run_script(True, default="", addrs=self.LAN + self.PLUMBING)
-        self.assertEqual(env, "ONEMIND_K3S_NODE_ARGS=--node-ip=192.0.2.15\n")
+        self.assertEqual(env, "ONEMIND_K3S_NODE_ARGS=--node-ip=192.0.2.15 --flannel-iface=enp0s1\n")
 
     def test_a_normal_lan_leaves_k3s_to_choose_as_before(self):
         _, env = self.run_script(True, default="default via 192.0.2.1 dev enp0s1 proto dhcp\n", addrs=self.LAN)
