@@ -362,6 +362,8 @@ jobs:
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "$rec"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
+          # GitHub refuses a release asset of 2 GiB or more; publish uploads the bundle only after the tag is pushed.
+          [ "$BOARD" = x86_64-efi ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
           ls -la rel; cat "rel/onemind-$BOARD-$VERSION.gate.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove release keys
         if: always()
@@ -530,6 +532,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
+          scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
           ls -la rel
       - name: Remove release keys
         if: always()
@@ -718,6 +721,9 @@ jobs:
             out/test-installer-x86_64/
           retention-days: 14
           compression-level: 0
+      # installer-attach puts the stick on the release after publishing; GitHub refuses an asset of 2 GiB or more.
+      - name: The stick fits a GitHub release asset (under 2 GiB)
+        run: scripts/release/asset-size.sh out/installer-x86_64/onemind-installer-*.img.xz
 
   tuf:
     needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
@@ -778,7 +784,10 @@ jobs:
             rm -rf "$K"
           fi
           $T verify --repo repo --root "$root" --allow-absent
-          mkdir -p meta; cp repo/*.json meta/
+          # Only the TUF metadata: repo/ also holds the targets, and the SBOM and CVE report end in .json too. publish
+          # passes meta/*.json next to rel/*.spdx.json and rel/*.cve-report.json, and GitHub refuses a second asset of
+          # the same name (422 already_exists), after the tag was pushed (release preflight, 2026-12-07).
+          mkdir -p meta; cp repo/[0-9]*.root.json repo/root.json repo/targets.json repo/snapshot.json repo/timestamp.json meta/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tuf-${{ env.CHANNEL }}-metadata

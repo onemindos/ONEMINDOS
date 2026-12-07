@@ -94,7 +94,10 @@ if [ "$STAGE" = prepare ]; then
   mkdir -p "$OUTDIR" "$UKIOUT"
   $A ext4 --work "$W" --out "$OUTDIR/system.ext4"
   $A ukis --board "$BOARD" --work "$W" --out-dir "$UKIOUT"
-  cp "$K/ca.pem" "$OUTDIR/keyring.pem"
+  # A public certificate that CI uploads as an artifact. With the release keys, KEYDIR is written under umask 077 and
+  # this runs as root in a container, so a plain cp left a root-only file the runner could not read: every build of
+  # the first real release run failed at its upload step (EACCES on keyring.pem, run 47870537694).
+  install -m 0644 "$K/ca.pem" "$OUTDIR/keyring.pem"
   cp "$W/tree/etc/rauc/system.conf" "$OUTDIR/system.conf"
   cp "$W/tree/usr/lib/onemind/packages.txt" "$OUTDIR/packages.txt"
   printf '{"schema": "onemind.release-stage/v1", "board": "%s", "version": "%s", "snapshot": "%s", "dry_run": %s}\n' \
@@ -179,11 +182,11 @@ $A bundle --board "$BOARD" --system "$W/system.ext4" --version "$VERSION" --cert
 fi
 # The bundle must verify against the keyring the image ships (what a box will check).
 rauc info --keyring="$K/ca.pem" "$OUTDIR/$B.raucb" > "$OUTDIR/$B.rauc-info.txt"
-cp "$K/ca.pem" "$OUTDIR/$B.keyring.pem"
+install -m 0644 "$K/ca.pem" "$OUTDIR/$B.keyring.pem"   # public; readable by the artifact upload (see prepare above)
 if [ "$BOOT" = efi ]; then
   # Read the UKIs back out of the finished bundle: each must verify against the db certificate boxes enrol.
   $SBR verify-bundle --bundle "$OUTDIR/$B.raucb" --cert "$SBCERT" || { rm -f "$OUTDIR/$B.raucb"; die "the bundle's UKIs do not verify; bundle removed"; }
-  cp "$SBCERT" "$OUTDIR/$B.db.crt"
+  install -m 0644 "$SBCERT" "$OUTDIR/$B.db.crt"   # public; SBCERT may be SBDIR/db.crt (umask 077, see above)
 fi
 cp "$W/tree/usr/lib/onemind/packages.txt" "$OUTDIR/$B.packages.txt"
 # The compatible and boot route come from the tree the bundle's root was made from, not from board.yaml: one board can

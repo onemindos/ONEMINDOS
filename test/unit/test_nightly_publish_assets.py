@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The security nightly's publish job passes every asset name once (release preflight, 2026-12-07).
+
+GitHub refuses a second asset with the same name on one release (422 already_exists), and the publish job pushes the
+tag before it creates the release, so a duplicate name fails the first signed release half-way. The tuf job's meta/
+copy and the publish job's `gh release create` are run here exactly as written in the workflow, on a TUF repo laid out
+the way os/update/tuf-repo.py build leaves it (targets copied next to the metadata; the SBOM and CVE report end in
+.json), with a stand-in gh that refuses a repeated name and a missing file.
+
+Run: python3 -I -m unittest discover -s test/unit -p 'test_nightly_publish_assets.py' (needs PyYAML).
+"""
+import os
+import stat
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+import yaml
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+NIGHTLY = os.path.join(ROOT, ".github", "workflows", "security-nightly.yml")
+V = "0.1.20261207083805"
+BOARDS = ("x86_64-efi", "arm64-efi", "vm", "vm-do")
+
+GH = textwrap.dedent("""\
+    #!/bin/sh
+    # stand-in gh: `release create <tag> ...` checks the asset arguments like GitHub would
+    [ "$1 $2" = "release create" ] || { echo "unexpected: gh $*" >&2; exit 1; }
+    shift 3; seen=" "; skip=
+    for a in "$@"; do
+      if [ -n "$skip" ]; then skip=; continue; fi
+      case "$a" in -R|--title|--notes) skip=1; continue ;; -*) continue ;; esac
+      [ -e "$a" ] || { echo "no such file: $a" >&2; exit 1; }
+      n=$(basename "$a")
+      case "$seen" in *" $n "*) echo "HTTP 422: already_exists: $n" >&2; exit 1 ;; esac
+      seen="$seen$n "; echo "$n" >> "$ASSETS"
+    done
+    """)
+
+
+def run_lines(job, marker):
+    """The lines of the run: block of `job`'s step that holds `marker`, from that line on."""
+    for s in job["steps"]:
+        run = s.get("run", "")
+        if marker in run:
+            return run[run.index(marker):]
+    raise AssertionError(f"no step runs {marker!r}")
+
+
+class PublishAssets(unittest.TestCase):
+    def setUp(self):
+        with open(NIGHTLY, encoding="utf-8") as f:
+            self.jobs = yaml.safe_load(f)["jobs"]
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(subprocess.run, ["rm", "-rf", self.d])
+        os.makedirs(os.path.join(self.d, "repo"))
+        os.makedirs(os.path.join(self.d, "rel"))
+        os.makedirs(os.path.join(self.d, "bin"))
+        put = lambda rel, name: open(os.path.join(self.d, rel, name), "w").write("x")
+        for name in ("1.root.json", "root.json", "targets.json", "snapshot.json", "timestamp.json"):
+            put("repo", name)
+        for b in BOARDS:
+            base = f"onemind-{b}-{V}"
+            for ext in ("raucb", "spdx.json", "cve-report.json"):        # what tuf-repo.py build copies into repo/
+                put("repo", f"{base}.{ext}")
+            for ext in ("raucb", "spdx.json", "cve-report.json", "vex.json", "gate.json", "packages.txt",
+                        "debsecan.txt", "licences.json"):
+                put("rel", f"{base}.{ext}")
+            put("rel", f"release-{b}.json")
+        gh = os.path.join(self.d, "bin", "gh")
+        open(gh, "w").write(GH)
+        os.chmod(gh, os.stat(gh).st_mode | stat.S_IEXEC)
+
+    def sh(self, script):
+        env = dict(os.environ, PATH=os.path.join(self.d, "bin") + os.pathsep + os.environ["PATH"],
+                   ASSETS=os.path.join(self.d, "assets.txt"), CHANNEL="security", VERSION=V,
+                   SNAPSHOT="20261207T083805Z", GITHUB_REPOSITORY="onemindos/ONEMINDOS")
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=self.d, env=env,
+                              capture_output=True, text=True)
+
+    def test_meta_holds_only_the_tuf_metadata(self):
+        r = self.sh(run_lines(self.jobs["tuf"], "mkdir -p meta"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.d, "meta"))),
+                         ["1.root.json", "root.json", "snapshot.json", "targets.json", "timestamp.json"])
+
+    def test_the_build_release_names_every_asset_once(self):
+        r = self.sh(run_lines(self.jobs["tuf"], "mkdir -p meta"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.sh(run_lines(self.jobs["publish"], "cd rel"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        names = open(os.path.join(self.d, "assets.txt")).read().split()
+        self.assertEqual(len(names), len(set(names)))
+        for b in BOARDS:
+            for ext in ("raucb", "spdx.json", "cve-report.json", "debsecan.txt", "licences.json"):
+                self.assertIn(f"onemind-{b}-{V}.{ext}", names)
+        for name in ("root.json", "1.root.json", "targets.json", "snapshot.json", "timestamp.json"):
+            self.assertIn(name, names)
+
+
+if __name__ == "__main__":
+    unittest.main()

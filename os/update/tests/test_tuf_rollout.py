@@ -5,7 +5,7 @@ tuf-repo.py writes {"percent", "start", "paused"} into each bundle target's cust
 targets.json (`build --rollout-*`), and `rollout` widens, narrows, pauses or resumes a published release by
 re-signing targets/snapshot/timestamp over the same files. The box side is internal/update/rollout.go.
 Needs the pinned python-tuf (os/update/requirements-tuf.txt); skipped when it is not installed."""
-import contextlib, io, json, os, shutil, sys, tempfile, unittest
+import contextlib, datetime, io, json, os, shutil, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _load import load  # noqa: E402
@@ -16,7 +16,13 @@ try:
 except ImportError as e:          # pragma: no cover
     tr = None
 
-NOW = "2026-12-06T12:00:00+00:00"
+# The fixed clock for the code under test. It is "this hour, today", not a date written into the file: tuf-repo's
+# build step verifies its own metadata with a real client, which reads the real clock, so a constant date expired
+# the 1-day timestamp one day later and the suite began to fail on 2026-12-07 (a time bomb).
+_NOW = datetime.datetime.now(datetime.timezone.utc).replace(minute=0, second=0, microsecond=0)
+NOW = _NOW.isoformat()
+NOW_Z = _NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+LATER_Z = (_NOW + datetime.timedelta(hours=26)).strftime("%Y-%m-%dT%H:%M:%SZ")   # an owner-chosen later start
 BUNDLE = "vm/{v}/onemind-vm-{v}.raucb"
 
 
@@ -57,14 +63,14 @@ class Rollout(unittest.TestCase):
     def test_default_is_every_box_at_once(self):
         self.build("repo", [release(self.rel, "vm", "0.1.1")])
         self.assertEqual(self.custom("repo", "0.1.1")["rollout"],
-                         {"percent": 100, "start": "2026-12-06T12:00:00Z", "paused": False})
+                         {"percent": 100, "start": NOW_Z, "paused": False})
         self.assertEqual(tr.verify(os.path.join(self.d, "repo"), self.root)[1], [])
 
     def test_build_writes_the_chosen_rollout_into_signed_metadata(self):
         self.build("repo", [release(self.rel, "vm", "0.1.1")],
-                   rollout=tr.rollout_spec(10, False, "2026-12-07T14:00:00Z"))
+                   rollout=tr.rollout_spec(10, False, LATER_Z))
         self.assertEqual(self.custom("repo", "0.1.1")["rollout"],
-                         {"percent": 10, "start": "2026-12-07T14:00:00Z", "paused": False})
+                         {"percent": 10, "start": LATER_Z, "paused": False})
         # the sidecar targets (SBOM, CVE report) carry no rollout; only bundles are installed
         t = self.signed("repo")["targets"]
         self.assertNotIn("rollout", t["vm/0.1.1/onemind-vm-0.1.1.spdx.json"]["custom"])
@@ -92,7 +98,7 @@ class Rollout(unittest.TestCase):
 
     def test_bad_rollout_values_are_refused(self):
         for kw in ({"percent": 101}, {"percent": -1}, {"percent": True}, {"percent": "50"}, {"paused": "yes"},
-                   {"start": "tomorrow"}, {"start": "2026-12-07T14:00:00"}):
+                   {"start": "tomorrow"}, {"start": LATER_Z[:-1]}):
             with self.subTest(kw=kw), self.assertRaises(SystemExit):
                 tr.rollout_spec(**kw)
 
@@ -123,7 +129,7 @@ class Rollout(unittest.TestCase):
         self.assertEqual(self.custom("repo", "0.1.1")["rollout"]["paused"], True)
         self.assertEqual(self.custom("repo", "0.1.1")["rollout"]["percent"], 30)
         self.roll("repo", "0.1.1", paused=False)
-        self.assertEqual(self.custom("repo", "0.1.1")["rollout"], {"percent": 30, "start": "2026-12-06T12:00:00Z",
+        self.assertEqual(self.custom("repo", "0.1.1")["rollout"], {"percent": 30, "start": NOW_Z,
                                                                    "paused": False})
 
     def test_only_the_named_version_and_boards_change(self):
@@ -148,7 +154,7 @@ class Rollout(unittest.TestCase):
         self.assertEqual(tr.verify(repo, self.root)[1], [])          # absent = every box, not a problem
         self.roll("repo", "0.1.1", paused=True)
         self.assertEqual(self.custom("repo", "0.1.1")["rollout"],
-                         {"percent": 100, "start": "2026-12-06T12:00:00Z", "paused": True})
+                         {"percent": 100, "start": NOW_Z, "paused": True})
 
     def test_refusals(self):
         self.build("repo", [release(self.rel, "vm", "0.1.1")])
