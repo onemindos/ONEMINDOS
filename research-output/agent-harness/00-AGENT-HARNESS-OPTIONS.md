@@ -1,12 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Agent harness options for one Mac (2026-12-08)
 
+**Correction 2026-12-08:** the first version of this note wrongly said Hermes has no confirmed subscription login and drives Claude Code through a skill. Re-read from Hermes's own docs (hermesagent.com/docs): Hermes does log in to Anthropic and ChatGPT itself. Hermes statements in sections 1, 2, 3, 4 and 5 are fixed below.
+
 Research for the founder. Ties to: Landing standard ("Opus/Claude reviews every merge"), Sovereign ownership rule, Managed Agents on credits. Facts checked 2026-12-08 from the sources in section 7. "UNVERIFIED" means I could not confirm it from a primary source.
 
 ## 1. The answer in 5 lines
 1. Keep **Orca (MIT)** as the runner. It runs the real `claude` and `codex` programs with the logins already on the Mac, and its CLI lets a lead agent start and steer workers.
 2. Make the **Claude Fable session the lead**, working through the Orca CLI (plus Claude Code subagents for small jobs). Do not use agent teams as the base: they are experimental, one team per session, Claude-only.
-3. Keep the **record on GitHub** (issues, PRs, Projects board). Pilot **Multica** (self-hosted) as the readable board; it is source-available, not fully open.
+3. **Hermes** is a good life-plane assistant (phone chat, many providers, key pools) but not a lead for Claude Code and Codex. Use it with API keys or its own logins, never with Claude Code's borrowed login.
+3b. Keep the **record on GitHub** (issues, PRs, Projects board). Pilot **Multica** (self-hosted) as the readable board; it is source-available, not fully open.
 4. Split two planes: a **build plane** (OS repo, subscriptions, Claude review gate) and a **life and business plane** (Zoho, social; API keys; every outward action needs a human yes).
 5. The account rule that matters: run the **official unmodified CLIs** signed in on the Mac. Never let a tool copy a Claude login and call the API with it.
 
@@ -16,7 +19,7 @@ Research for the founder. Ties to: Landing standard ("Opus/Claude reviews every 
 |---|---|---|---|---|---|---|---|---|---|
 | **Orca** (stablyai) | MIT | Desktop app on the Mac | Yes, runs the CLI; "bots run on your own subscription"; account switch | Yes | **Yes**: Orca CLI makes worktrees, starts workers, reads and sends to terminals | No kanban; **phone companion app** (iOS, Android) pairs to desktop, notifies and replies | Drafts PRs, sends failing checks and review comments to agents | Very active (166k stars claimed, ships daily) | Not a board; how it stores logins UNVERIFIED |
 | **Multica** | Apache 2.0 plus extra terms (source-available; no hosting for third parties; keep branding) | Yes (Docker or Helm) | Yes, via a daemon that spawns the CLIs you installed and signed in | Yes | Yes: agents use the Multica CLI and a skill; squad leader routes work | **Board**; iOS app builds from source only; desktop apps | Yes (GitHub, GitLab, Gitea) | Fast (59k stars, releases most weekdays) | Custom licence; one anonymous daily usage ping (off with DO_NOT_TRACK=1) |
-| **Hermes Agent** (Nous) | MIT | Yes | Not a native login. A bundled skill drives the `claude` CLI in tmux or print mode. Direct Anthropic subscription login: UNVERIFIED | Codex login: UNVERIFIED | Partly: it can run Claude Code, but a Claude lead steering Hermes is not documented | No board; **phone via Telegram/Signal/WhatsApp gateway** | No native PR board (UNVERIFIED) | Huge, young (269k stars) | A third-party registry rated the Claude skill "Critical" (Snyk): review before use |
+| **Hermes Agent** (Nous) | MIT | Yes | Anthropic by OAuth (`hermes model`), API key or setup token. Prefers Claude Code's own stored login; docs: "It only works if you're on a Claude Max plan and have purchased extra usage credits" (Pro cannot). A "Claude Subscription DirectSDK" plugin that runs Claude Code: reported to me, not found by me (UNVERIFIED) | ChatGPT OAuth by device code; can import `~/.codex/auth.json`; "No Codex CLI installation is required"; plan eligibility "not currently documented" | Not as a lead. ACP makes Hermes an agent inside VS Code, Zed, JetBrains, Buzz; it does not drive Claude Code. `delegate_task` sub-agents are Hermes agents that inherit its key pool | No board; **phone via Telegram/Signal/WhatsApp gateway** | No native PR board (UNVERIFIED) | Huge, young (269k stars) | Borrowed CLI logins use single-use refresh tokens that can break each other; borrowing Claude Code's login is the account-risk path |
 | **Vibe Kanban** | Apache 2.0 | Yes | Yes | Yes | Has an MCP server | Kanban; no phone | Opens PRs | Company shut down 10 Apr 2026; community-run | **Sunsetting. Do not build on it** |
 | **Claude Squad** | AGPL-3.0 | Terminal app | Yes | Yes | No API | No board, no phone | Pushes branches | Small (8.9k stars) | AGPL; no remote view |
 | **Conductor** | Not stated (closed, UNVERIFIED) | Mac app | Yes | Yes | No API found | No board or phone found | Not stated | v0.104 | Closed; swappability weak |
@@ -38,6 +41,17 @@ Research for the founder. Ties to: Landing standard ("Opus/Claude reviews every 
 - The same page still allows "an end user [to] sign in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code."
 
 Press reports (The Register, Feb 2026) say Anthropic has banned accounts that spoofed the Claude Code harness, and that from 4 April 2026 third-party tools stopped drawing from subscription limits. I could not read Anthropic's own announcement of that (UNVERIFIED).
+
+**Hermes paths against that policy (Hermes docs, not Anthropic's).**
+
+| Hermes path | Verdict |
+|---|---|
+| `ANTHROPIC_API_KEY` | Safe. This is the path Anthropic names for tools. |
+| Official `claude` CLI run by a plugin ("Claude Subscription DirectSDK", UNVERIFIED by me) | Looks safe if it runs the unmodified Claude Code binary. Confirm what it does before use. |
+| Anthropic OAuth that reuses Claude Code's stored login | **Account risk.** Anthropic bars routing requests "through Free, Pro, Max, or Ultra plan credentials" by third-party tools. Hermes itself limits it to Max with extra usage credits and says Pro cannot use it. Whether Anthropic treats that as allowed is UNVERIFIED. |
+| Borrowed Codex CLI or Claude Code login | Hermes warns "Both use single-use, rotating refresh tokens", so Hermes and the CLI can log each other out. Fix: give Hermes its own login and set `auth.adopt_external_logins: false`. |
+| ChatGPT OAuth (own device-code login) | Technically supported; plan eligibility "not currently documented". OpenAI policy: UNVERIFIED (see below). |
+| Credential pools | Rotate several keys or logins of one provider. Two logins of the same OpenAI account "add no quota"; different accounts rotate independently. Rotation resets the prompt cache, so long chats cost more. Rotating across several subscription accounts to dodge limits is a ban risk with Claude: do not. |
 
 **ChatGPT / Codex (looser).** OpenAI's docs: "Sign in with ChatGPT for subscription access", but "API keys are still the recommended default for automation" and "Treat ~/.codex/auth.json like a password." Press reports say OpenAI welcomes subscriptions in third-party tools; I found no primary OpenAI policy page for that (UNVERIFIED).
 
@@ -87,7 +101,7 @@ Zoho facts: Zoho publishes official MCP servers for CRM, Mail and Projects, grou
 ## 5. Migration path in 3 steps
 1. **Pilot Orca as lead plus runners (1 week).** Fable lead starts 3 workers (two Claude, one Codex) on real issues via the Orca CLI. Prove: lead collects results, Claude reviews each PR, phone app steers. Measure plan limits hit per day.
 2. **Add the board (week 2).** Try Multica self-hosted against the same repo, with GitHub Projects as the fallback. Keep it only if the founder reads it faster than GitHub. Check the licence note and turn off the usage ping.
-3. **Open the life plane (week 3+).** Separate Orca workspace, API keys with a spending cap, Zoho MCP in read-only mode first, then drafts that need approval. Test Hermes only here, and only with API keys or Nous login, not Claude subscription.
+3. **Open the life plane (week 3+).** Separate Orca workspace, API keys with a spending cap, Zoho MCP in read-only mode first, then drafts that need approval. Test Hermes only here, with API keys or its own ChatGPT login, not Claude Code's borrowed login. Set `auth.adopt_external_logins: false` so it never touches the Mac's CLI logins.
 
 ## 6. Open questions for the founder
 1. Is heavy parallel use on two Claude plans acceptable if limits throttle it, or do you want API credits for the bulk?
@@ -100,6 +114,7 @@ Zoho facts: Zoho publishes official MCP servers for CRM, Mail and Projects, grou
 ## 7. Sources
 - Orca: https://github.com/stablyai/orca
 - Multica: https://github.com/multica-ai/multica and licence https://github.com/multica-ai/multica/blob/main/LICENSE
+- Hermes docs (primary): https://hermesagent.com/docs/integrations/providers , /docs/user-guide/security , /docs/user-guide/features/credential-pools , /docs/user-guide/features/acp , /docs/user-guide/features/provider-routing (OpenRouter only) , /docs/user-guide/features/delegation
 - Hermes Agent: https://github.com/NousResearch/hermes-agent ; skill note via https://hermes-agent.nousresearch.com/docs/user-guide/skills/bundled/autonomous-ai-agents/autonomous-ai-agents-hermes-agent and https://tessl.io/registry/skills/github/NousResearch/hermes-agent/claude-code
 - Vibe Kanban: https://github.com/BloopAI/vibe-kanban , https://vibekanban.com/shutdown
 - Claude Squad: https://github.com/smtg-ai/claude-squad
