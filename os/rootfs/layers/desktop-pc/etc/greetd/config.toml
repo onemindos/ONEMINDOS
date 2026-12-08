@@ -6,8 +6,11 @@ switch = true
 [general]
 source_profile = false
 
+# Live bug #1849: when the desktop session ends or cannot start, greetd shows its greeter. That is the safe screen
+# (the box name, its addresses and a QR code, never a secret), not a sign-in prompt a box without a console account
+# cannot pass. Enter on it opens tuigreet for an owner who set up a console account (onemind-owner password).
 [default_session]
-command = "/usr/bin/tuigreet --cmd /usr/lib/onemind/onemind-desktop --greeting 'OneMind console sign-in'"
+command = "/usr/lib/onemind/onemind-screen --safe --sign-in /usr/bin/tuigreet --cmd /usr/lib/onemind/onemind-desktop --greeting 'OneMind console sign-in'"
 user = "_greetd"
 
 [initial_session]

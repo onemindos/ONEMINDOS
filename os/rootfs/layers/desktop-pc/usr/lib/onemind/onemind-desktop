@@ -13,7 +13,7 @@ import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onemind_kiosk import KIOSK_URL, keyboard_env, wait_for_gateway  # noqa: E402
+from onemind_kiosk import KIOSK_URL, drm_env, keyboard_env, wait_for_gateway  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
@@ -166,6 +166,49 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
 
 
+# Live bug #1849: when the compositor could not start, greetd fell back to its sign-in prompt, a dead end on a box
+# with no console account. The session now retries with a growing pause; a run that lasted HEALTHY_RUN_S resets the
+# count. After SESSION_TRIES quick failures it shows the safe screen (onemind_screen.py --safe: the box name, its
+# addresses and a QR code, never a secret) on this session's own terminal for SAFE_SCREEN_S, then tries again.
+# A clean exit (labwc's Exit, exit status 0) still ends the session as before; greetd then shows the safe screen too.
+SESSION_TRIES = 3
+SESSION_BACKOFF_S = (2, 5, 15)
+HEALTHY_RUN_S = 60
+SAFE_SCREEN_S = 300
+SAFE_SCREEN = ["/usr/lib/onemind/onemind-screen", "--safe", "--for", str(SAFE_SCREEN_S)]
+
+
+def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
+                rounds: int | None = None) -> int:
+    """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests."""
+    run, sleep, clock = run or subprocess.run, sleep or time.sleep, clock or time.monotonic
+    failures, n, code = 0, 0, 1
+    while rounds is None or n < rounds:
+        n += 1
+        started = clock()
+        try:
+            code = run(command, env=env, check=False).returncode
+        except OSError as exc:
+            code = 127
+            print(f"onemind-desktop: could not start {command[0]}: {exc}", file=sys.stderr)
+        healthy = clock() - started >= HEALTHY_RUN_S
+        if code == 0:
+            return 0
+        failures = 1 if healthy else failures + 1
+        print(f"onemind-desktop: {Path(command[0]).name} ended (exit {code}), failure {failures} of {SESSION_TRIES}",
+              file=sys.stderr, flush=True)
+        if failures < SESSION_TRIES:
+            sleep(SESSION_BACKOFF_S[min(failures, len(SESSION_BACKOFF_S)) - 1])
+            continue
+        failures = 0
+        try:
+            run(SAFE_SCREEN, env=env, check=False)
+        except OSError as exc:
+            print(f"onemind-desktop: could not show the safe screen: {exc}", file=sys.stderr)
+            sleep(SAFE_SCREEN_S)
+    return code
+
+
 def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
@@ -220,7 +263,9 @@ def main() -> int:
             command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True)]
         else:
             command = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
-        return subprocess.run(command, env=env, check=False).returncode
+        # Only the GPU that drives a connected panel (live bug #1849); unset when no card reports one.
+        env.update(drm_env(env))
+        return keep_screen(command, env)
 
 
 if __name__ == "__main__":

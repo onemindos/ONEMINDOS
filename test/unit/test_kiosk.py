@@ -87,6 +87,48 @@ class Monitor(unittest.TestCase):
         self.assertIn(k.NO_MONITOR, src)              # F34 (CRITERIA-FIRSTBOOT.md section 27)
 
 
+class PanelGpu(unittest.TestCase):
+    """Live bug #1849: wlroots must use only the GPU that drives a connected panel (WLR_DRM_DEVICES)."""
+
+    def box(self, root, statuses, cards):
+        Monitor.sysfs(self, root, statuses)
+        os.makedirs(os.path.join(root, "dev", "dri"), exist_ok=True)
+        for card in cards:
+            open(os.path.join(root, "dev", "dri", card), "w").close()
+
+    def test_the_card_with_the_connected_panel_is_the_only_one(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            # The Dell Inspiron 24 7459: the Intel card drives the eDP panel, the NVIDIA card (nouveau) has nothing on.
+            self.box(root, {"card0-HDMI-A-1": "disconnected", "card1-eDP-1": "connected", "card1-HDMI-A-2": "disconnected"},
+                     ["card0", "card1"])
+            self.assertEqual(k.panel_cards(root), ["/dev/dri/card1"])
+            self.assertEqual(k.drm_env({}, root), {"WLR_DRM_DEVICES": "/dev/dri/card1"})
+
+    def test_several_connected_cards_are_listed_in_card_order(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self.box(root, {"card10-DP-1": "connected", "card2-HDMI-A-1": "connected", "card2-DP-3": "connected"},
+                     ["card2", "card10"])
+            self.assertEqual(k.drm_env({}, root), {"WLR_DRM_DEVICES": "/dev/dri/card2:/dev/dri/card10"})
+
+    def test_no_connected_card_or_a_set_variable_keeps_todays_behaviour(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(k.drm_env({}, root), {})                      # no DRM output at all
+            self.box(root, {"card0-eDP-1": "unknown", "card1-DP-1": "disconnected"}, ["card0", "card1"])
+            self.assertEqual(k.drm_env({}, root), {})
+            self.box(root, {"card3-DP-1": "connected"}, [])                 # no device node: not offered
+            self.assertEqual(k.drm_env({}, root), {})
+            self.box(root, {"card4-DP-1": "connected"}, ["card4"])
+            self.assertEqual(k.drm_env({"WLR_DRM_DEVICES": "/dev/dri/card0"}, root), {})   # the person's choice wins
+
+    def test_the_kiosk_hands_the_choice_to_cage(self):
+        src = read("onemind", "onemind_kiosk.py")
+        self.assertIn("env.update(drm_env(env))", src)
+        self.assertLess(src.index("env.update(drm_env(env))"), src.index("os.execve(argv[0], argv, env)"))
+
+
 class BrowserPolicy(unittest.TestCase):
     """Chromium's managed policy: only the local gateway, no devtools, downloads, files, printing or saved passwords."""
     # The lockdown file is bound over the image's empty placeholder in the dashboard's units only (below).

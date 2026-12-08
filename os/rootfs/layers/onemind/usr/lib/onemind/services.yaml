@@ -72,7 +72,7 @@ services:
   - {unit: onemind-screen.service, name: Box screen, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [],
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
   - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
-     description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
+     description: "Starts the OneMind desktop on a connected PC display, retrying it and showing a safe address screen when it cannot start; Enter there opens console sign-in."}
   # User units of the desktop session (usr/lib/systemd/user): the box's own systemd cannot restart them.
   - {unit: onemind-desktop-launch.service, name: Screen app launch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [greetd.service], description: "Opens an app the owner approved to open on the box's own screen (Flatpak), once per approval. Runs inside the desktop session."}

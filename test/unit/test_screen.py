@@ -338,6 +338,87 @@ class Wiring(unittest.TestCase):
         self.assertNotRegex(src, r"owner-token|secrets|join-token")
 
 
+
+class SafeScreen(unittest.TestCase):
+    """Live bug #1849: when the screen session cannot start, the box's display shows how to reach it, never a secret."""
+
+    SECRETS = {"setup_code": "SETUP-7Q2K", "box_code": {"code": "481516", "what": "unlock"},
+               "phone_pair": "onemind-join:v2?code=PAIRCODE"}
+
+    def setUp(self):
+        self.fake = recorded_qrencode(self)
+
+    def info(self, **kv):
+        return {"tls": False, "setup_code": None, "box_code": None, "phone_pair": None, "host": "onemind-7k2m9q",
+                "addrs": ["192.0.2.10"], "role": None, "name": None, "setup_open": False, "ready": True, **kv}
+
+    def test_a_set_up_box_shows_its_name_its_https_addresses_and_a_qr_of_the_ip(self):
+        lines, url = sc.safe_view(self.info())
+        self.assertEqual(url, "https://192.0.2.10/")
+        self.assertIn("Box: onemind-7k2m9q", lines)
+        self.assertIn("   https://onemind-7k2m9q.local/", lines)
+        self.assertIn("   https://192.0.2.10/", lines)
+        self.assertEqual(lines[-1], "Open this address on your phone or computer to finish setup or send diagnostics.")
+        text = sc.render_safe(self.info(name="Kitchen box"))
+        self.assertIn("Box: Kitchen box", text)
+        self.assertIn("\x1b[30;47m", text)                              # the QR code is drawn
+        self.assertEqual(self.fake.calls[-1][1]["input"], b"https://192.0.2.10/")
+
+    def test_while_setup_is_open_it_points_at_the_wizard(self):
+        lines, url = sc.safe_view(self.info(setup_open=True, ready=False))
+        self.assertEqual(url, "http://192.0.2.10:8080/")
+        self.assertIn("   http://onemind-7k2m9q.local:8080/", lines)
+
+    def test_without_an_address_it_says_so_and_the_qr_holds_the_name(self):
+        lines, url = sc.safe_view(self.info(addrs=[]))
+        self.assertEqual(url, "https://onemind-7k2m9q.local/")
+        self.assertIn("   (no network address yet: plug in the network cable)", lines)
+
+    def test_it_never_shows_a_secret(self):
+        text = sc.render_safe(self.info(setup_open=True, **self.SECRETS))
+        for secret in ("SETUP-7Q2K", "481516", "PAIRCODE", "token"):
+            self.assertNotIn(secret, text)
+
+    def run_safe(self, args, wait, gather=None, stdin=None):
+        import tempfile
+        out = tempfile.NamedTemporaryFile("r", delete=False)
+        self.addCleanup(os.unlink, out.name)
+        ticks = iter(range(0, 10_000, 5))
+        execv = mock.Mock(side_effect=RuntimeError("exec"))
+        with mock.patch.dict(os.environ, ONEMIND_SCREEN_TTY=out.name), \
+                mock.patch.object(sc.sys, "stdin", stdin or mock.Mock(isatty=lambda: False)):
+            try:
+                code = sc.safe_main(args, gather=gather or (lambda: self.info(setup_open=True, **self.SECRETS)),
+                                    clock=lambda: next(ticks), wait=wait, execv=execv)
+            except RuntimeError:
+                code = "exec"
+        return code, open(out.name).read(), execv
+
+    def test_main_draws_it_without_the_secrets_gather_found_and_returns_after_the_time(self):
+        waits = []
+        code, text, execv = self.run_safe(["--for", "12"], lambda r, w, x, t: waits.append(t) or ([], [], []))
+        self.assertEqual(code, 0)
+        self.assertEqual(len(waits), 2)            # ends at 0 + 12: draws at 5 and 10, stops at 15
+        self.assertIn("THE SCREEN COULD NOT START", text)
+        for secret in ("SETUP-7Q2K", "481516", "PAIRCODE"):
+            self.assertNotIn(secret, text)
+        execv.assert_not_called()
+
+    def test_enter_opens_the_sign_in_for_a_console_account(self):
+        stdin = mock.Mock(isatty=lambda: True, readline=lambda: "\n")
+        code, _, execv = self.run_safe(["--sign-in", "/usr/bin/tuigreet", "--cmd", "x"],
+                                       lambda r, w, x, t: (r, [], []), stdin=stdin)
+        self.assertEqual(code, "exec")
+        execv.assert_called_once_with("/usr/bin/tuigreet", ["/usr/bin/tuigreet", "--cmd", "x"])
+
+    def test_bad_arguments_are_refused(self):
+        for args in (["--for"], ["--for", "soon"], ["--sign-in"], ["--bogus"]):
+            with self.assertRaises(SystemExit):
+                sc.safe_options(args)
+        with self.assertRaises(SystemExit):
+            with mock.patch.object(sc.sys, "argv", ["onemind-screen", "--bogus"]):
+                sc.main()
+
 EXPECTED = {  # sha256 of the rows ("0"/"1" per module, newline between rows) qrencode 4.1.1 printed
     ("http://192.0.2.10:8080/", "M"): "cbf13baacc4c531ce31bf1098920a17905d8d604c788fdd1477dee1e55140806",
     ("http://onemind.local:8080/", "L"): "754e9b994de2b0c6a5ceb6679e2474e9cd08f71ac9eb7ddb83523ae0bdcd8d29",
