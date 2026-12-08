@@ -58,6 +58,43 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(main(), 0)
             self.assertEqual(list(Path(runtime).iterdir()), [])
 
+    # Live bug #1849, found in the x86 lab on the signed release (2026-12-08): three settings each sent every PC's
+    # screen to the greeter (or to a blocked page) and no CI leg ran the desktop check (F36 needs FDESKTOP=1).
+    def test_greetd_can_load_pam_systemd_because_its_locked_memory_is_not_capped(self):
+        unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text().splitlines()
+        caps = next(line for line in unit if line.startswith("CapabilityBoundingSet="))
+        # greetd calls mlockall(MCL_CURRENT | MCL_FUTURE). Without CAP_IPC_LOCK the 8 MiB default limit applies and
+        # dlopen(pam_systemd.so) fails: no logind session, no XDG_RUNTIME_DIR, the session ends at once.
+        self.assertTrue("CAP_IPC_LOCK" in caps or "LimitMEMLOCK=infinity" in unit)
+
+    def test_the_greeter_sandbox_leaves_tmp_writable_for_the_xwayland_socket(self):
+        unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text().splitlines()
+        self.assertIn("ProtectSystem=strict", unit)
+        self.assertNotIn("PrivateTmp=yes", unit)            # user-manager apps must see /tmp/.X11-unix
+        writable = next(line for line in unit if line.startswith("ReadWritePaths=")).split("=", 1)[1].split()
+        self.assertIn("/tmp", writable)                      # labwc: "cannot create xwayland server" otherwise
+
+    def test_a_screen_without_a_gpu_still_gets_the_desktop_and_a_missing_session_is_named(self):
+        main = self.launcher["main"]
+        seen = {}
+
+        def launch(argv, *, env, check):
+            seen.update(env)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with tempfile.TemporaryDirectory() as runtime:
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=launch)):
+                self.assertEqual(main(), 0)
+        self.assertEqual(seen["WLR_RENDERER_ALLOW_SOFTWARE"], "1")
+        env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        with (patch.object(sys, "argv", [str(LAUNCHER)]), patch.dict(os.environ, env, clear=True),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=launch),
+              patch("sys.stderr") as err):
+            self.assertEqual(main(), 1)                      # was: KeyError traceback, lost with the session
+        self.assertIn("pam_systemd", "".join(c.args[0] for c in err.write.call_args_list))
+
     def test_the_session_uses_only_the_gpu_with_the_connected_panel(self):
         # Live bug #1849 (Dell Inspiron 24 7459): labwc gets WLR_DRM_DEVICES naming the card that drives the panel.
         main = self.launcher["main"]
