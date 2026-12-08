@@ -58,6 +58,78 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(main(), 0)
             self.assertEqual(list(Path(runtime).iterdir()), [])
 
+    def test_the_session_uses_only_the_gpu_with_the_connected_panel(self):
+        # Live bug #1849 (Dell Inspiron 24 7459): labwc gets WLR_DRM_DEVICES naming the card that drives the panel.
+        main = self.launcher["main"]
+        seen = {}
+
+        def launch(argv, *, env, check):
+            seen["env"] = env
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with tempfile.TemporaryDirectory() as runtime:
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch.object(sys.modules["onemind_kiosk"], "panel_cards", return_value=["/dev/dri/card1"]),
+                  patch("os.geteuid", return_value=965),
+                  patch("subprocess.run", side_effect=launch)):
+                os.environ.pop("WLR_DRM_DEVICES", None)
+                self.assertEqual(main(), 0)
+        self.assertEqual(seen["env"]["WLR_DRM_DEVICES"], "/dev/dri/card1")
+
+    def test_greetd_never_falls_back_to_a_bare_sign_in_prompt(self):
+        # Live bug #1849: greetd's greeter is the safe screen; tuigreet opens only from it, on Enter.
+        config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
+        command = config["default_session"]["command"]
+        self.assertTrue(command.startswith("/usr/lib/onemind/onemind-screen --safe --sign-in /usr/bin/tuigreet "), command)
+        self.assertEqual(config["default_session"]["user"], "_greetd")
+        self.assertTrue((LAYERS / "onemind/usr/lib/onemind/onemind-screen").exists())
+
+
+class KeepScreen(unittest.TestCase):
+    """Live bug #1849: a compositor that ends or cannot start is retried, then the safe screen shows, never the greeter."""
+
+    LABWC = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
+    SAFE = "/usr/lib/onemind/onemind-screen"
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+        self.calls, self.sleeps = [], []
+
+    def keep(self, codes, durations, rounds):
+        codes, durations, now = iter(codes), iter(durations), [0.0]
+
+        def run(argv, *, env, check):
+            self.calls.append(argv)
+            if argv[0] == self.SAFE:
+                return type("ProcessResult", (), {"returncode": 0})()
+            now[0] += next(durations)
+            code = next(codes)
+            if isinstance(code, Exception):
+                raise code
+            return type("ProcessResult", (), {"returncode": code})()
+
+        with patch("sys.stderr"):
+            return self.launcher["keep_screen"](self.LABWC, {}, run=run, sleep=self.sleeps.append,
+                                                clock=lambda: now[0], rounds=rounds)
+
+    def test_quick_failures_back_off_then_show_the_safe_screen_and_try_again(self):
+        self.keep([1, 1, 1, 1], [1, 1, 1, 1], rounds=4)
+        self.assertEqual(self.calls, [self.LABWC, self.LABWC, self.LABWC, [self.SAFE, "--safe", "--for", "300"],
+                                      self.LABWC])
+        self.assertEqual(self.sleeps, [2, 5, 2])
+
+    def test_a_compositor_that_cannot_even_be_executed_counts_as_a_failure(self):
+        self.keep([FileNotFoundError("labwc"), 1, 1], [0, 1, 1], rounds=3)
+        self.assertEqual(self.calls[-1][0], self.SAFE)
+        self.assertEqual(self.sleeps, [2, 5])
+
+    def test_a_healthy_run_resets_the_count_and_a_clean_exit_ends_the_session(self):
+        self.assertEqual(self.keep([1, 1, 2, 1, 0], [1, 1, 600, 1, 600], rounds=10), 0)
+        self.assertNotIn(self.SAFE, [c[0] for c in self.calls])
+        self.assertEqual(self.sleeps, [2, 5, 2, 5])
+
     def test_greetd_auto_login_and_choices_use_the_same_unprivileged_launcher(self):
         config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
         self.assertEqual(config["terminal"], {"vt": 7, "switch": True})

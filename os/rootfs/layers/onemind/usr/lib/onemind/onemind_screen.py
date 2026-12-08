@@ -18,7 +18,7 @@ row 60): byte mode, error level L or M, versions 1-7 (up to 154 bytes). It print
 draws it with terminal blocks; the setup wizard draws the same matrix as SVG (onemind_setup.qr_svg). Without
 qrencode the screen shows the address as text only. test/unit/test_screen.py pins what qrencode prints.
 """
-import json, os, socket, subprocess, sys, time, urllib.request
+import json, os, select, socket, subprocess, sys, time, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
@@ -211,6 +211,80 @@ def render(info, width=80, height=None):
     return "\n".join(out) + "\n"
 
 
+# ------------------------------------------------------------------ the safe screen (live bug #1849)
+# When the desktop or kiosk session cannot start on this display, onemind-desktop shows this page in its place
+# (and greetd shows it instead of a sign-in prompt), so the owner always sees how to reach the box. It never
+# shows a secret: no owner token, recovery key, setup code, box code or pairing code.
+SAFE_HEAD = "THE SCREEN COULD NOT START. THIS BOX IS STILL RUNNING."
+SAFE_LINE = "Open this address on your phone or computer to finish setup or send diagnostics."
+SAFE_USAGE = "Usage: onemind-screen [--safe [--for SECONDS] [--sign-in COMMAND...]]"
+
+
+def safe_view(info):
+    """(lines, url for the QR or None) for the safe screen. A pure function of the box name, its addresses and
+    whether setup is still open; any secret in `info` is ignored. The safe screen may run unprivileged, where
+    state.json and gateway.env are unreadable, so only an open setup wizard (plain HTTP :8080) changes the scheme:
+    every set-up box serves the network over HTTPS (H-05)."""
+    host, addrs = info["host"], info["addrs"]
+    if info["setup_open"]:
+        names = [f"http://{host}.local:{PORT}/", *(f"http://{a}:{PORT}/" for a in addrs)]
+    else:
+        names = [f"https://{host}.local/", *(f"https://{a}/" for a in addrs)]
+    # The QR holds the IP address when there is one, as on the main screen: phones do not all resolve .local names.
+    url = names[1] if len(names) > 1 else names[0]
+    lines = [f"Box: {info.get('name') or host}", "", *(f"   {n}" for n in names)]
+    if not addrs:
+        lines.append("   (no network address yet: plug in the network cable)")
+    return [*lines, "", SAFE_LINE], url
+
+
+def render_safe(info):
+    lines, url = safe_view(info)
+    out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{SAFE_HEAD}\x1b[0m", ""] + ["  " + line for line in lines]
+    rows = qr_lines(url)
+    if rows:
+        out += [""] + ["  " + row for row in rows]
+    return "\n".join(out) + "\n"
+
+
+def safe_options(args):
+    """(seconds or None, sign-in command or None) from the safe screen's arguments."""
+    seconds, sign_in, i = None, None, 0
+    while i < len(args):
+        if args[i] == "--for" and i + 1 < len(args) and args[i + 1].isdigit():
+            seconds, i = int(args[i + 1]), i + 2
+        elif args[i] == "--sign-in" and i + 1 < len(args):
+            sign_in = args[i + 1:]
+            break
+        else:
+            raise SystemExit(SAFE_USAGE)
+    return seconds, sign_in
+
+
+def safe_main(args, gather=gather, clock=time.monotonic, wait=select.select, execv=os.execv):
+    """Draw the safe screen every 5 seconds. With --for it returns after that many seconds (onemind-desktop then
+    tries the session again). With --sign-in (greetd's greeter) Enter on this terminal starts that command in its
+    place, so an owner with a console account can still sign in."""
+    seconds, sign_in = safe_options(args)
+    end = None if seconds is None else clock() + seconds
+    last = None
+    with console() as tty:
+        keys = sys.stdin if sign_in and sys.stdin.isatty() else None
+        while end is None or clock() < end:
+            info = {**gather(), "setup_code": None, "box_code": None, "phone_pair": None}
+            text = render_safe(info)
+            if text != last:
+                tty.write(text)
+                tty.flush()
+                last = text
+            ready, _, _ = wait([keys] if keys else [], [], [], 5)
+            if ready and keys.readline() is not None:
+                tty.write("\x1b[2J\x1b[H")
+                tty.flush()
+                execv(sign_in[0], sign_in)
+    return 0
+
+
 def serial_notice(shown, info):
     """(line or None, code now shown) for the serial consoles: a line when a new box code appears, one when the code
     on show is used or expired, nothing otherwise. A pure function: the tests call it."""
@@ -242,6 +316,11 @@ def console():
 
 
 def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--safe"]:
+        return safe_main(args[1:])
+    if args:
+        raise SystemExit(SAFE_USAGE)
     last, shown = None, None
     with console() as tty:
         while True:
