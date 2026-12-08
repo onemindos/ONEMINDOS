@@ -300,6 +300,12 @@ def grow_data(disk: str) -> str:
     _run("sgdisk", "-d", str(n), "-n", f"{n}:{info['first']}:0", "-t", f"{n}:{info['type']}",
          "-c", f"{n}:onemind-data", "-u", f"{n}:{info['guid']}", disk)
     dev = partitions(disk)["onemind-data"][1]
+    # D-020 (os/boards/x86_64-efi/layout.yaml): the data partition ships BLANK and the box makes btrfs (inside LUKS2
+    # with a TPM) at first boot, already at the full size. Only an ext4 filesystem from an older image needs e2fsck +
+    # resize2fs; running them on a blank partition printed a false "not grown" warning (x86 lab, 2026-12-07).
+    fstype = _run("blkid", "-p", "-o", "value", "-s", "TYPE", dev, check=False).stdout.strip()
+    if fstype != "ext4":
+        return dev
     fsck = _run("e2fsck", "-fy", dev, check=False)
     if fsck.returncode not in (0, 1):
         raise InstallError(f"e2fsck on onemind-data failed ({fsck.returncode})")
