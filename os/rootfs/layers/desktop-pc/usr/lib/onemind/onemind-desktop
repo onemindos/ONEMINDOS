@@ -209,6 +209,10 @@ def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, c
     return code
 
 
+NO_RUNTIME_DIR = ("onemind-desktop: no XDG_RUNTIME_DIR, so no logind session: pam_systemd did not run for this login "
+                  "(check greetd's journal for 'PAM unable to dlopen(pam_systemd.so)')")
+
+
 def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
@@ -240,10 +244,17 @@ def main() -> int:
     if mode not in (["desktop"], ["kiosk"]):
         raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
                          " | app APP_ID | run COMMAND... | launch-request")
-    # Keep the logind-provided runtime directory for its Wayland and user-bus sockets.
+    # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind
+    # session (pam_systemd did not run, live bug #1849): say so instead of a traceback nobody sees.
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        print(NO_RUNTIME_DIR, file=sys.stderr, flush=True)
+        return 1
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     with tempfile.TemporaryDirectory(prefix="onemind-desktop-", dir=runtime) as run:
         env = dict(os.environ, **keyboard_env())
+        # A screen with no usable GPU (a virtual machine's plain VGA, a card whose driver failed) still gets the
+        # desktop: wlroots refuses software rendering unless told so (docs/env_vars.md). A working GPU is unaffected.
+        env.setdefault("WLR_RENDERER_ALLOW_SOFTWARE", "1")
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
                    ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0],
                    XDG_DATA_DIRS=data_dirs(env.get("XDG_DATA_DIRS")))
