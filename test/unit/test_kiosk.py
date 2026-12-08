@@ -193,7 +193,13 @@ class BrowserPolicy(unittest.TestCase):
         with open(self.PATH) as f:
             pol = json.load(f)
         self.assertEqual(pol["URLBlocklist"], ["*", "chrome://*", "file://*", "javascript://*"])
-        self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*"])
+        # Live bug #1849 (x86 lab, 2026-12-08): Chromium's URL filter has no path wildcard, so the two "/*" entries
+        # match nothing and the dashboard showed "This page is blocked". The plain origins match every path under them.
+        self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*",
+                                               "http://localhost:8080", "http://127.0.0.1:8080"])
+        from urllib.parse import urlsplit
+        origin = "{0.scheme}://{0.netloc}".format(urlsplit(k.KIOSK_URL))
+        self.assertIn(origin, [e for e in pol["URLAllowlist"] if "*" not in e])
         self.assertTrue(k.KIOSK_URL.startswith(pol["URLAllowlist"][0].rstrip("*")))
         self.assertEqual({key: pol[key] for key in ("DeveloperToolsAvailability", "AllowFileSelectionDialogs", "DownloadRestrictions",
                                                     "BrowserGuestModeEnabled", "PrintingEnabled", "PasswordManagerEnabled", "BrowserSignin")},
