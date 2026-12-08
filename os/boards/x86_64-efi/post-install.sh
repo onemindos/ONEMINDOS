@@ -42,5 +42,10 @@ grep -q '"URLBlocklist"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
 # party), and USB security keys reach its seat session through the rules Debian's udev and systemd ship: 60-fido-id.rules
 # marks any FIDO key ID_SECURITY_TOKEN=1 and 70-uaccess.rules gives it to the seat's active session.
 grep -q '"http://localhost:8080/\*"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+# Live bug #1849: Chromium's URL filter has no path wildcard, so the "/*" entries match nothing; the plain origins do.
+grep -q '"http://localhost:8080"' /usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+# Live bug #1849: greetd locks its memory; without this pam_systemd cannot load and the screen falls back to the greeter.
+grep -qx 'LimitMEMLOCK=infinity' /usr/lib/systemd/system/greetd.service
+grep -Eq '^ReadWritePaths=.* /tmp( |$)' /usr/lib/systemd/system/greetd.service
 test -f /usr/lib/udev/rules.d/60-fido-id.rules && test -x /usr/lib/udev/fido_id
 grep -q 'ID_SECURITY_TOKEN.*uaccess' /usr/lib/udev/rules.d/70-uaccess.rules
