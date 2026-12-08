@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T15:30:32Z",
+  "scanned_at": "2026-12-08T16:33:09Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592",
+      "ref": "docker.io/ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd",
       "archs": [
         "amd64",
         "arm64"
@@ -12,13 +12,60 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 4
+        "high": 0
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28205",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2024-56433",
+        "CVE-2025-66382",
+        "CVE-2026-100290",
+        "CVE-2026-102010",
+        "CVE-2026-102473",
+        "CVE-2026-102474",
+        "CVE-2026-105712",
+        "CVE-2026-114690",
+        "CVE-2026-114691",
+        "CVE-2026-115455",
+        "CVE-2026-115456",
+        "CVE-2026-115819",
+        "CVE-2026-121481",
+        "CVE-2026-121757",
+        "CVE-2026-121758",
+        "CVE-2026-121876",
+        "CVE-2026-124024",
+        "CVE-2026-124851",
+        "CVE-2026-125709",
+        "CVE-2026-126765",
+        "CVE-2026-127039",
+        "CVE-2026-127040",
+        "CVE-2026-137067",
+        "CVE-2026-137068",
+        "CVE-2026-137069",
+        "CVE-2026-137072",
+        "CVE-2026-137073",
+        "CVE-2026-137074",
+        "CVE-2026-137075",
+        "CVE-2026-137082",
+        "CVE-2026-137326",
+        "CVE-2026-141595",
+        "CVE-2026-141596",
+        "CVE-2026-18477",
+        "CVE-2026-18508",
+        "CVE-2026-40228",
+        "CVE-2026-40558",
+        "CVE-2026-67693",
+        "CVE-2026-76642",
+        "CVE-2026-88647",
+        "CVE-2026-88648",
+        "CVE-2026-91094",
+        "CVE-2026-95184",
+        "CVE-2026-95210",
+        "CVE-2026-95690"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +73,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": true
+      }
+    }
+  }
 }

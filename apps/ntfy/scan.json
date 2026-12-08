@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-12-06T19:00:41Z",
+  "scanned_at": "2026-12-08T16:18:14Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/binwiederhier/ntfy:v2.37.2@sha256:1875ddcf815c8a3c981d6d78c67a93452d0abba79b1ab9520b1f5f5238902bd7",
+      "ref": "docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51",
       "archs": [
         "amd64",
         "arm64"
@@ -12,10 +12,10 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 8
+        "high": 7
       },
       "clamav": {
-        "signatures": "daily-28203",
+        "signatures": "daily-28205",
         "infected": 0
       },
       "secrets": 0,
@@ -28,16 +28,12 @@
         "CVE-2026-124709",
         "CVE-2026-140044",
         "CVE-2026-4738",
-        "CVE-2026-78661",
         "CVE-2026-84785",
         "CVE-2026-84786",
         "CVE-2026-88822",
         "CVE-2026-88823",
         "CVE-2026-95691",
-        "CVE-2026-95692",
-        "CVE-2026-97045",
-        "CVE-2026-97054",
-        "GO-2026-5932"
+        "CVE-2026-95692"
       ],
       "cosign": "unsigned"
     }

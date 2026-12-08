@@ -7,8 +7,8 @@ Send push notifications to your phone or desktop using PUT/POST
 
 | | |
 |---|---|
-| Version | 2.37.2 (upstream release `v2.37.2`, published 2026-11-04) |
-| Licence | `Apache-2.0 OR GPL-2.0`, Market class **L1** (licence gate, scan of 2026-12-06) |
+| Version | 2.38.3 (upstream release `v2.38.3`, published 2026-11-27) |
+| Licence | `Apache-2.0 OR GPL-2.0`, Market class **L1** (licence gate, scan of 2026-12-08) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | notifications |
@@ -33,7 +33,7 @@ Storage: PVC `ntfy-data` 1Gi.
 
 Images:
 
-- `docker.io/binwiederhier/ntfy:v2.37.2@sha256:1875ddcf815c8a3c981d6d78c67a93452d0abba79b1ab9520b1f5f5238902bd7`
+- `docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -80,10 +80,10 @@ Phones outside the home network need the server reachable over HTTPS, and then `
 
 ## Latest security scan
 
-Scanned 2026-12-06T19:00:41Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0 OR GPL-2.0` class L1; smoke test pass.
+Scanned 2026-12-08T16:18:14Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0 OR GPL-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/binwiederhier/ntfy:v2.37.2@sha256:1875ddcf815c8a3c981d6d78c67a93452d0abba79b1ab9520b1f5f5238902bd7` | amd64, arm64 | 0 (0) | 8 | 0 infected (daily-28203) | 0 | unsigned |
+| `docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51` | amd64, arm64 | 0 (0) | 7 | 0 infected (daily-28205) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

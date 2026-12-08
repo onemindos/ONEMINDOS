@@ -1,0 +1,586 @@
+{
+ "about": "Written by .github/workflows/app-refresh.yml (docs/learning/app-pipeline.md). Do not edit by hand.",
+ "apps": {
+  "actual-budget": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/actualbudget/actual-server:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316: CVE-2026-137199 in cross-spawn 7.0.6, fixed in 7.1.0, 6.0.7",
+   "pins": [
+    "26.11.0 -> 26.12.0 (docker.io/actualbudget/actual-server)"
+   ],
+   "since": "2026-12-08"
+  },
+  "adguard-home": {
+   "state": "current",
+   "held": "docker.io/adguard/adguardhome: v1.0.2 is newer but outside the range '>=0.107.80 <1'",
+   "since": "2026-12-08"
+  },
+  "anything-llm": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae: CVE-2026-63825 in linux-libc-dev 6.8.0-149.149, fixed in 6.8.0-151.151; docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae: CVE-2026-64523 in linux-libc-dev 6.8.0-149.149, fixed in 6.8.0-151.151; docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae: CVE-2026-68426 in linux-libc-dev 6.8.0-149.149, fixed in 6.8.0-151.151\nsecrets: docker.io/mintplexlabs/anythingllm:1.20.0@sha256:3e2b7bc8eb0f73a130fc575f1372bd4e7189e399a63c037497fc183c141fc0ae: 1 secret finding(s) in the image",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "archivebox": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "audiobookshelf": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "bacnet-adapter": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "bazarr": {
+   "state": "broken",
+   "reason": "vulnerabilities: lscr.io/linuxserver/bazarr:v1.6.2-ls375@sha256:77e30b8d0b2c2c5e23b011bb14b37ca590f17627bf2f0b4852323a3e6acd3ec6: CVE-2026-144304 in certifi 2026.6.17, fixed in 2026.10.18",
+   "pins": [
+    "v1.6.2-ls374 -> v1.6.2-ls375 (lscr.io/linuxserver/bazarr)"
+   ],
+   "since": "2026-12-08"
+  },
+  "bentopdf": {
+   "state": "update-ready",
+   "pins": [
+    "v2.8.11 -> v2.8.12 (ghcr.io/alam00000/bentopdf)"
+   ],
+   "since": "2026-12-08"
+  },
+  "calibre-web": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/linuxserver/calibre-web:0.6.27-ls413@sha256:1b7f45f085134ffef3e64213a0a63d4f904919ea5c45bb556be5287ee6fa9134: CVE-2026-144304 in certifi 2026.5.20, fixed in 2026.10.18; ghcr.io/linuxserver/calibre-web:0.6.27-ls413@sha256:1b7f45f085134ffef3e64213a0a63d4f904919ea5c45bb556be5287ee6fa9134: CVE-2026-115905 in zip 8.6.0, fixed in 9.0.5\nsecrets: ghcr.io/linuxserver/calibre-web:0.6.27-ls413@sha256:1b7f45f085134ffef3e64213a0a63d4f904919ea5c45bb556be5287ee6fa9134: 2 secret finding(s) in the image",
+   "pins": [
+    "0.6.27-ls411 -> 0.6.27-ls413 (ghcr.io/linuxserver/calibre-web)"
+   ],
+   "since": "2026-12-08"
+  },
+  "can-adapter": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "changedetection": {
+   "state": "update-ready",
+   "pins": [
+    "0.70.3 -> 0.71.1 (ghcr.io/dgtlmoon/changedetection.io)"
+   ],
+   "since": "2026-12-08"
+  },
+  "chromium": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e: CVE-2026-118333 in chromium 155.0.8059.79-1~deb13u1, fixed in 156.0.8078.108-1~deb13u1; ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e: CVE-2026-118337 in chromium 155.0.8059.79-1~deb13u1, fixed in 156.0.8078.108-1~deb13u1; ghcr.io/m1k1o/neko/chromium:3.2.0@sha256:270face8b8111e639744fb7bcdbbf0deed227900bb89d58b2f8adfc12af8c41e: CVE-2026-118333 in chromium-common 155.0.8059.79-1~deb13u1, fixed in 156.0.8078.108-1~deb13u1\nsmoke: GET / on Service chromium:8080 returned None",
+   "pins": [
+    "rescan of today's pins: no readable scan.json"
+   ],
+   "since": "2026-12-08"
+  },
+  "code-server": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/codercom/code-server:4.149.0@sha256:4734ff6abeed138471e888e4214acd2f5ccb9ebeb75720554d6b02cc7b9bb29b: CVE-2024-24790 in stdlib v1.20.7, fixed in 1.21.11, 1.22.4; docker.io/codercom/code-server:4.149.0@sha256:4734ff6abeed138471e888e4214acd2f5ccb9ebeb75720554d6b02cc7b9bb29b: CVE-2025-68121 in stdlib v1.20.7, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3",
+   "pins": [
+    "4.146.0 -> 4.149.0 (docker.io/codercom/code-server)"
+   ],
+   "since": "2026-12-08"
+  },
+  "collabora-code": {
+   "state": "broken",
+   "reason": "licence: licence 'MPL-2.0' is not allowed (class blocked)\nsupply-chain: docker.io/collabora/code:26.04.6.2.1@sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b: cosign verify of sha256:a2f5d4e88addd46033d8440f7a13b82f7e6fe444bf8c6b5a3eadc789f0b5342b failed: Error: no matching signatures: error verifying bundle: x509: unsupported public key type: <nil>\n error verifying bundle: x509: unsupported public key type: <nil>\nerror during command execution: no matching signatures: error verifying bundle: x509: unsupported public key type: <nil>\n error verifying bundle: x509: unsupported public key type: <nil>",
+   "pins": [
+    "26.04.6.1.1 -> 26.04.6.2.1 (docker.io/collabora/code)"
+   ],
+   "since": "2026-12-08"
+  },
+  "copyparty": {
+   "state": "update-ready",
+   "pins": [
+    "1.20.28 -> 1.20.29 (docker.io/copyparty/ac)"
+   ],
+   "since": "2026-12-08"
+  },
+  "cyberchef": {
+   "state": "update-ready",
+   "pins": [
+    "11.6.0 -> 11.7.0 (ghcr.io/gchq/cyberchef)"
+   ],
+   "since": "2026-12-08"
+  },
+  "esphome": {
+   "state": "broken",
+   "reason": "licence: licence 'MIT AND GPL-3.0' is not allowed (class blocked)\nvulnerabilities: ghcr.io/esphome/esphome:2026.11.2@sha256:1898bdecfa289519a5a345178f33a10b9d90fee0600d85349660733098bd1e70: CVE-2026-139281 in linux-libc-dev 6.12.115-2, fixed in 6.12.121-1; ghcr.io/esphome/esphome:2026.11.2@sha256:1898bdecfa289519a5a345178f33a10b9d90fee0600d85349660733098bd1e70: CVE-2026-143150 in linux-libc-dev 6.12.115-2, fixed in 6.12.121-1; ghcr.io/esphome/esphome:2026.11.2@sha256:1898bdecfa289519a5a345178f33a10b9d90fee0600d85349660733098bd1e70: CVE-2026-99362 in linux-libc-dev 6.12.115-2, fixed in 6.12.117-1",
+   "pins": [
+    "2026.11.1 -> 2026.11.2 (ghcr.io/esphome/esphome)"
+   ],
+   "since": "2026-12-08"
+  },
+  "excalidraw": {
+   "state": "manual",
+   "reason": "docker.io/excalidraw/excalidraw: the pinned tag 'latest' is floating; set spec.updates.track with a version pattern",
+   "since": "2026-12-08"
+  },
+  "firefly-iii": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/fireflyiii/core:version-6.7.15@sha256:f394519b738e72e55ad4f99916f30d04c2668709501a7f4267b50288ffe8db37: CVE-2026-139281 in linux-libc-dev 6.12.117-1, fixed in 6.12.121-1; docker.io/fireflyiii/core:version-6.7.15@sha256:f394519b738e72e55ad4f99916f30d04c2668709501a7f4267b50288ffe8db37: CVE-2026-143150 in linux-libc-dev 6.12.117-1, fixed in 6.12.121-1; docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3\nsecrets: docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328: 1 secret finding(s) in the image",
+   "pins": [
+    "version-6.7.12 -> version-6.7.15 (docker.io/fireflyiii/core)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-trixie is newer but outside the range '>=18.7 <19'",
+   "since": "2026-12-08"
+  },
+  "firefox": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/m1k1o/neko/firefox:3.2.0@sha256:415730ef9e3c35d850fdbbb95aa150cb9eda0b9c260c61d1974fb3af39cb71c3: CVE-2026-135736 in libavcodec61 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/m1k1o/neko/firefox:3.2.0@sha256:415730ef9e3c35d850fdbbb95aa150cb9eda0b9c260c61d1974fb3af39cb71c3: CVE-2026-135736 in libavutil59 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/m1k1o/neko/firefox:3.2.0@sha256:415730ef9e3c35d850fdbbb95aa150cb9eda0b9c260c61d1974fb3af39cb71c3: CVE-2026-111497 in libbrotli1 1.1.0-2+b7, fixed in 1.1.0-2+deb13u1\nsmoke: GET / on Service firefox:8080 returned None",
+   "pins": [
+    "rescan of today's pins: no readable scan.json"
+   ],
+   "since": "2026-12-08"
+  },
+  "freshrss": {
+   "state": "update-ready",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "frigate": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b: CVE-2023-38545 in curl 7.88.1-10+deb12u15, fixed in 8.3.0-3; ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b: CVE-2026-111497 in libbrotli1 1.0.9-2+deb12u1, fixed in 1.1.0-2+deb13u1; ghcr.io/blakeblackshear/frigate:0.18.4@sha256:8fb6d291e58e6ace8bf597a88090b54a4227f01f52573f3c7aec421e3de9821b: CVE-2023-38545 in libcurl4 7.88.1-10+deb12u15, fixed in 8.3.0-3",
+   "pins": [
+    "0.18.3 -> 0.18.4 (ghcr.io/blakeblackshear/frigate)"
+   ],
+   "since": "2026-12-08"
+  },
+  "ghost": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b: CVE-2026-144304 in certifi 2026.2.25, fixed in 2026.10.18; docker.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3; docker.io/library/ghost:6.79.0-alpine@sha256:3a052ac4c0a74566700ec30283f7f702b81e65ae179e46ce18cca159c8b98702: CVE-2026-137199 in cross-spawn 7.0.6, fixed in 7.1.0, 6.0.7\nsecrets: docker.io/library/ghost:6.79.0-alpine@sha256:3a052ac4c0a74566700ec30283f7f702b81e65ae179e46ce18cca159c8b98702: 13 secret finding(s) in the image",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "held": "docker.io/library/mysql: 26.10.0 is newer but outside the range '>=8.0.46 <8.1'; docker.io/library/ghost: 6.81.2-alpine is newer but outside the range '>=6.79.0 <6.80'",
+   "since": "2026-12-08"
+  },
+  "gitea": {
+   "state": "update-ready",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "grafana": {
+   "state": "update-ready",
+   "pins": [
+    "13.3.1 -> 13.4.0 (docker.io/grafana/grafana)"
+   ],
+   "since": "2026-12-08"
+  },
+  "hermes-agent": {
+   "state": "broken",
+   "reason": "pinning: ghcr.io/onemindos/apps/hermes-agent:0.23.6-om1@sha256:f62a321ddede35ec1170831690986f92aec1181eccef1d72580b07ddb012c0d0: digest not found in the registry\nsmoke: not run because the manifest or pinning checks failed",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "home-assistant": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/home-assistant/home-assistant:2026.12.1@sha256:fabc5f84d03dec802ed41cf744f6b66440d5b02a93ab5760d30e6b18d0abd630: CVE-2026-135736 in ffmpeg 8.1.3-r0, fixed in 8.1.4-r0; ghcr.io/home-assistant/home-assistant:2026.12.1@sha256:fabc5f84d03dec802ed41cf744f6b66440d5b02a93ab5760d30e6b18d0abd630: CVE-2026-135736 in ffmpeg-libavcodec 8.1.3-r0, fixed in 8.1.4-r0; ghcr.io/home-assistant/home-assistant:2026.12.1@sha256:fabc5f84d03dec802ed41cf744f6b66440d5b02a93ab5760d30e6b18d0abd630: CVE-2026-135736 in ffmpeg-libavdevice 8.1.3-r0, fixed in 8.1.4-r0",
+   "pins": [
+    "2026.11.2 -> 2026.12.1 (ghcr.io/home-assistant/home-assistant)"
+   ],
+   "since": "2026-12-08"
+  },
+  "homebox": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "immich": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.1@sha256:adb2be8515c8763120b846baba183fbd0c76d9647ee98c51aabcf817da645ad3: CVE-2026-33845 in libgnutls30 3.7.9-2+deb12u5, fixed in 3.7.9-2+deb12u7; ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.1@sha256:adb2be8515c8763120b846baba183fbd0c76d9647ee98c51aabcf817da645ad3: CVE-2026-42010 in libgnutls30 3.7.9-2+deb12u5, fixed in 3.7.9-2+deb12u7; ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.1@sha256:adb2be8515c8763120b846baba183fbd0c76d9647ee98c51aabcf817da645ad3: CVE-2026-13221 in libperl5.36 5.36.0-7+deb12u2, fixed in 5.36.0-7+deb12u4",
+   "pins": [
+    "14-vectorchord0.4.3-pgvectors0.2.0 -> 14-vectorchord0.4.3-pgvectors0.2.1 (ghcr.io/immich-app/postgres)",
+    "9.1.3-trixie -> 9.1.4-trixie (docker.io/valkey/valkey)"
+   ],
+   "held": "ghcr.io/immich-app/postgres: 17-vectorchord0.4.3-pgvectors0.3.0 is newer but outside the range '>=14.0.4.3.0.2.0 <14.0.4.3.0.3'; docker.io/valkey/valkey: 9.2.1-trixie is newer but outside the range '>=9.1.3 <9.2'",
+   "since": "2026-12-08"
+  },
+  "it-tools": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "jellyfin": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "jenkins": {
+   "state": "broken",
+   "reason": "smoke: GET / on Service jenkins:8080 returned 403",
+   "pins": [
+    "2.590-jdk21 -> 2.590-jdk25 (docker.io/jenkins/jenkins)"
+   ],
+   "held": "docker.io/jenkins/jenkins: 2.594-jdk25 is newer but outside the range '>=2.590.21 <2.591'",
+   "since": "2026-12-08"
+  },
+  "karakeep": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/getmeili/meilisearch:v1.41.0@sha256:860fa4baed04ae1c235de870edab0c8006227546dea1bbb6411fbfc5e27cf1db: CVE-2026-31789 in libcrypto3 3.5.5-r0, fixed in 3.5.6-r0; docker.io/getmeili/meilisearch:v1.41.0@sha256:860fa4baed04ae1c235de870edab0c8006227546dea1bbb6411fbfc5e27cf1db: CVE-2026-31789 in libssl3 3.5.5-r0, fixed in 3.5.6-r0",
+   "pins": [
+    "0.35.0 -> 0.36.0 (ghcr.io/karakeep-app/karakeep)"
+   ],
+   "held": "docker.io/getmeili/meilisearch: v1.60.0 is newer but outside the range '>=1.41.0 <1.42'",
+   "since": "2026-12-08"
+  },
+  "kiwix": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "kolibri": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "komga": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/gotson/komga:1.30.3@sha256:3585021bc37f2a6dd4247c7501c918cf5d760f4e20aaded6cbdc02730369e115: CVE-2026-75595 in io.netty:netty-handler 4.1.135.Final, fixed in 4.2.17.Final, 4.1.137.Final; docker.io/gotson/komga:1.30.3@sha256:3585021bc37f2a6dd4247c7501c918cf5d760f4e20aaded6cbdc02730369e115: CVE-2026-55276 in org.apache.tomcat.embed:tomcat-embed-core 10.1.55, fixed in 11.0.23, 10.1.56, 9.0.119; docker.io/gotson/komga:1.30.3@sha256:3585021bc37f2a6dd4247c7501c918cf5d760f4e20aaded6cbdc02730369e115: CVE-2026-65182 in org.apache.tomcat.embed:tomcat-embed-core 10.1.55, fixed in 11.0.25, 10.1.58, 9.0.121",
+   "pins": [
+    "1.30.2 -> 1.30.3 (docker.io/gotson/komga)"
+   ],
+   "since": "2026-12-08"
+  },
+  "library-chat": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "librechat": {
+   "state": "broken",
+   "reason": "vulnerabilities: registry.librechat.ai/librechat-ai/librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b: CVE-2026-137199 in cross-spawn 7.0.6, fixed in 7.1.0, 6.0.7; registry.librechat.ai/librechat-ai/librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b: CVE-2026-140004 in websocket-driver 0.7.5, fixed in 0.8.0; ghcr.io/ferretdb/postgres-documentdb:17-0.107.0-ferretdb-2.7.0@sha256:2386795ec2aa7ae559304361979f1dc5708d383ee9020ae63dadc2940dfe58f7: CVE-2026-111497 in libbrotli1 1.0.9-2+b6, fixed in 1.0.9-2+deb12u1\nsecrets: registry.librechat.ai/librechat-ai/librechat:v0.8.9@sha256:4a3967a47031c1fdba8302a6a341be7671101e40b617f7934ba25aac69fcea2b: 6 secret finding(s) in the image",
+   "pins": [
+    "v0.8.8 -> v0.8.9 (registry.librechat.ai/librechat-ai/librechat)"
+   ],
+   "since": "2026-12-08"
+  },
+  "librespeed": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/librespeed/speedtest:6.3.2@sha256:2cf2125f6cf95578d627914d268260668a03e264e6a4bf7dd907f607ac3252c2: CVE-2026-139281 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; ghcr.io/librespeed/speedtest:6.3.2@sha256:2cf2125f6cf95578d627914d268260668a03e264e6a4bf7dd907f607ac3252c2: CVE-2026-143150 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1",
+   "pins": [
+    "6.3.1 -> 6.3.2 (ghcr.io/librespeed/speedtest)"
+   ],
+   "since": "2026-12-08"
+  },
+  "libretranslate": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2: CVE-2026-33845 in libgnutls30 3.7.9-2+deb12u6, fixed in 3.7.9-2+deb12u7; docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2: CVE-2026-42010 in libgnutls30 3.7.9-2+deb12u6, fixed in 3.7.9-2+deb12u7; docker.io/libretranslate/libretranslate:v1.10.0@sha256:6cf78d417741c979a12ba4f9731284b1e66066dc090c8c810174a442e0926ba2: CVE-2026-31789 in libssl3 3.0.18-1~deb12u2, fixed in 3.0.19-1~deb12u2",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "lidarr": {
+   "state": "broken",
+   "reason": "vulnerabilities: lscr.io/linuxserver/lidarr:3.1.6.5079-ls51@sha256:3f8b3852b29be71c5cc3d070350d9993931323c96d0fadfbc64235794b3fc1af: CVE-2026-70188 in Microsoft.AspNetCore.App.Runtime.linux-musl-x64 8.0.27, fixed in 11.0.0-rc.2, 8.0.32, 10.0.13, 9.0.21; lscr.io/linuxserver/lidarr:3.1.6.5079-ls51@sha256:3f8b3852b29be71c5cc3d070350d9993931323c96d0fadfbc64235794b3fc1af: CVE-2026-88092 in Microsoft.AspNetCore.App.Runtime.linux-musl-x64 8.0.27, fixed in 8.0.32, 10.0.13, 11.0.0-rc.2, 9.0.21; lscr.io/linuxserver/lidarr:3.1.6.5079-ls51@sha256:3f8b3852b29be71c5cc3d070350d9993931323c96d0fadfbc64235794b3fc1af: CVE-2026-70188 in Microsoft.AspNetCore.App.Runtime.linux-musl-arm64 8.0.27, fixed in 11.0.0-rc.2, 8.0.32, 10.0.13, 9.0.21",
+   "pins": [
+    "3.1.6.5079-ls50 -> 3.1.6.5079-ls51 (lscr.io/linuxserver/lidarr)"
+   ],
+   "since": "2026-12-08"
+  },
+  "linkwarden": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/linkwarden/linkwarden:v2.17.0@sha256:7c11fde57d1a0c819b6de0079966eba3a33584d718464af7dacde22bd470ae46: CVE-2026-137199 in cross-spawn 7.0.6, fixed in 7.1.0, 6.0.7; ghcr.io/linkwarden/linkwarden:v2.17.0@sha256:7c11fde57d1a0c819b6de0079966eba3a33584d718464af7dacde22bd470ae46: CVE-2025-68121 in stdlib v1.23.7, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3; docker.io/library/postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3\nsecrets: docker.io/library/postgres:16.16-trixie@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a: 1 secret finding(s) in the image",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-trixie is newer but outside the range '>=16.16 <17'",
+   "since": "2026-12-08"
+  },
+  "mealie": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/mealie-recipes/mealie:v3.32.0@sha256:fcf6e2da559d9cc5f8409218c735a5d95d41ba3dfb1796013807acea8258a112: CVE-2026-135736 in ffmpeg 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/mealie-recipes/mealie:v3.32.0@sha256:fcf6e2da559d9cc5f8409218c735a5d95d41ba3dfb1796013807acea8258a112: CVE-2026-135736 in libavcodec61 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/mealie-recipes/mealie:v3.32.0@sha256:fcf6e2da559d9cc5f8409218c735a5d95d41ba3dfb1796013807acea8258a112: CVE-2026-135736 in libavdevice61 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1\nsecrets: ghcr.io/mealie-recipes/mealie:v3.32.0@sha256:fcf6e2da559d9cc5f8409218c735a5d95d41ba3dfb1796013807acea8258a112: 45 secret finding(s) in the image",
+   "pins": [
+    "v3.31.0 -> v3.32.0 (ghcr.io/mealie-recipes/mealie)"
+   ],
+   "since": "2026-12-08"
+  },
+  "memos": {
+   "state": "update-ready",
+   "pins": [
+    "26.11.0 -> 26.11.3 (ghcr.io/usememos/memos)"
+   ],
+   "since": "2026-12-08"
+  },
+  "metabase": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3",
+   "pins": [
+    "v0.65.7 -> v0.65.9 (docker.io/metabase/metabase)",
+    "18.7-alpine -> 18.7-alpine (docker.io/library/postgres)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-alpine is newer but outside the range '>=18.7 <19'",
+   "since": "2026-12-08"
+  },
+  "metube": {
+   "state": "update-ready",
+   "pins": [
+    "2026.11.10 -> 2026.12.07 (ghcr.io/alexta69/metube)"
+   ],
+   "since": "2026-12-08"
+  },
+  "modbus-adapter": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "mosquitto": {
+   "state": "update-ready",
+   "pins": [
+    "2.1.2-alpine -> 2.1.4-alpine (docker.io/library/eclipse-mosquitto)"
+   ],
+   "since": "2026-12-08"
+  },
+  "navidrome": {
+   "state": "update-ready",
+   "pins": [
+    "0.64.2 -> 0.65.0 (ghcr.io/navidrome/navidrome)"
+   ],
+   "since": "2026-12-08"
+  },
+  "nextcloud": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/nextcloud:33.0.11-apache@sha256:c62ca81aa5ba8db04e137f296031312cbfeb166a34311a94a730cedd7ee48906: CVE-2026-139281 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; docker.io/library/nextcloud:33.0.11-apache@sha256:c62ca81aa5ba8db04e137f296031312cbfeb166a34311a94a730cedd7ee48906: CVE-2026-143150 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3\nsecrets: docker.io/library/nextcloud:33.0.11-apache@sha256:c62ca81aa5ba8db04e137f296031312cbfeb166a34311a94a730cedd7ee48906: 1 secret finding(s) in the image; docker.io/library/postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328: 1 secret finding(s) in the image",
+   "pins": [
+    "33.0.11-apache -> 33.0.11-apache (docker.io/library/nextcloud)",
+    "9.1.3-trixie -> 9.1.4-trixie (docker.io/valkey/valkey)"
+   ],
+   "held": "docker.io/library/nextcloud: 35.0.3-apache is newer but outside the range '>=33.0.11 <33.1'; docker.io/library/postgres: 19.0-trixie is newer but outside the range '>=18.7 <19'; docker.io/valkey/valkey: 9.2.1-trixie is newer but outside the range '>=9.1.3 <9.2'",
+   "since": "2026-12-08"
+  },
+  "node-red": {
+   "state": "update-ready",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "ntfy": {
+   "state": "update-ready",
+   "pins": [
+    "v2.37.2 -> v2.38.3 (docker.io/binwiederhier/ntfy)"
+   ],
+   "since": "2026-12-08"
+  },
+  "offline-maps": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "ollama": {
+   "state": "update-ready",
+   "pins": [
+    "0.40.19 -> 0.40.21 (docker.io/ollama/ollama)"
+   ],
+   "since": "2026-12-08"
+  },
+  "opcua-adapter": {
+   "state": "update-ready",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "openclaw": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/openclaw/openclaw:2026.12.5@sha256:e997d3d7dd51bcbdbad85508029569f4a73eac63c8bf064757f58b5e03e24d7d: CVE-2026-137199 in cross-spawn 7.0.6, fixed in 7.1.0, 6.0.7\nsecrets: ghcr.io/openclaw/openclaw:2026.12.5@sha256:e997d3d7dd51bcbdbad85508029569f4a73eac63c8bf064757f58b5e03e24d7d: 1 secret finding(s) in the image",
+   "pins": [
+    "2026.11.3 -> 2026.12.5 (ghcr.io/openclaw/openclaw)"
+   ],
+   "since": "2026-12-08"
+  },
+  "paperless-ngx": {
+   "state": "broken",
+   "reason": "vulnerabilities: ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9: CVE-2026-135736 in libavcodec61 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9: CVE-2026-135736 in libavformat61 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1; ghcr.io/paperless-ngx/paperless-ngx:3.5.1@sha256:8508853b8a0f8394074260957d0be186c8c64f346973b24a7583de4580f306b9: CVE-2026-135736 in libavutil59 7:7.1.5-0+deb13u1, fixed in 7:7.1.6-0+deb13u1",
+   "pins": [
+    "3.4.2 -> 3.5.1 (ghcr.io/paperless-ngx/paperless-ngx)",
+    "18.6-alpine -> 18.7-alpine (docker.io/library/postgres)",
+    "9.1.3-trixie -> 9.1.4-trixie (docker.io/valkey/valkey)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-alpine is newer but outside the range '>=18.6 <19'; docker.io/valkey/valkey: 9.2.1-trixie is newer but outside the range '>=9.1.3 <9.2'",
+   "since": "2026-12-08"
+  },
+  "penpot": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/postgres:15.20-alpine@sha256:4d19eae3dfa404d597863062ea78fcf2874839e43ea13b5e04716d57aa081c2c: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3",
+   "pins": [
+    "15.20-alpine -> 15.20-alpine (docker.io/library/postgres)",
+    "8.1.11-trixie -> 8.1.12-trixie (docker.io/valkey/valkey)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-alpine is newer but outside the range '>=15.20 <16'; docker.io/valkey/valkey: 9.2.1-trixie is newer but outside the range '>=8.1.11 <8.2'",
+   "since": "2026-12-08"
+  },
+  "photoprism": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/photoprism/photoprism:261029@sha256:9409cf8e5a6ebcbe3170d14537556cbc20997aaa307096d6eeedbfc5eeef6719: CVE-2026-90162 in linux-libc-dev 7.0.0-42.42, fixed in 7.0.0-43.43; docker.io/photoprism/photoprism:261029@sha256:9409cf8e5a6ebcbe3170d14537556cbc20997aaa307096d6eeedbfc5eeef6719: CVE-2026-98432 in linux-libc-dev 7.0.0-42.42, fixed in 7.0.0-43.43; docker.io/photoprism/photoprism:261029@sha256:9409cf8e5a6ebcbe3170d14537556cbc20997aaa307096d6eeedbfc5eeef6719: CVE-2026-98725 in linux-libc-dev 7.0.0-42.42, fixed in 7.0.0-43.43",
+   "pins": [
+    "12.3.3 -> 12.3.4 (docker.io/library/mariadb)"
+   ],
+   "held": "docker.io/photoprism/photoprism: 20220121 is newer but outside the range '=261029'; docker.io/library/mariadb: 13.1.2 is newer but outside the range '>=12.3.3 <12.4'",
+   "since": "2026-12-08"
+  },
+  "privatebin": {
+   "state": "manual",
+   "reason": "docker.io/privatebin/nginx-fpm-alpine: the pinned tag 'edge' is floating; set spec.updates.track with a version pattern",
+   "since": "2026-12-08"
+  },
+  "prometheus": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "prowlarr": {
+   "state": "update-ready",
+   "pins": [
+    "3.1.0.5799-ls170 -> 3.1.0.5799-ls171 (ghcr.io/linuxserver/prowlarr)"
+   ],
+   "since": "2026-12-08"
+  },
+  "qbittorrent": {
+   "state": "broken",
+   "reason": "smoke: GET / on Service qbittorrent:8080 returned 401",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "radarr": {
+   "state": "update-ready",
+   "pins": [
+    "7.0.3.10918-ls328 -> 7.0.3.10918-ls330 (ghcr.io/linuxserver/radarr)"
+   ],
+   "since": "2026-12-08"
+  },
+  "searxng": {
+   "state": "update-ready",
+   "pins": [
+    "2026.11.11-626105eec -> 2026.12.6-fb4f59582 (docker.io/searxng/searxng)"
+   ],
+   "since": "2026-12-08"
+  },
+  "seerr": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "sonarr": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "syncthing": {
+   "state": "broken",
+   "reason": "pinning: ghcr.io/onemindos/apps/syncthing:2.1.7-om1@sha256:5dd38f5c044b6dffa330471932f51e006359fdb2ebb2b1fe4e8c7e69b93867a5: digest not found in the registry\nsmoke: not run because the manifest or pinning checks failed",
+   "pins": [
+    "rescan of today's pins: scan.json does not cover the pinned images (pinned by hand without a gate run)"
+   ],
+   "since": "2026-12-08"
+  },
+  "tak-server": {
+   "state": "broken",
+   "reason": "pinning: ghcr.io/onemindos/tak-server:5.7-RELEASE-14-om1@sha256:0000000000000000000000000000000000000000000000000000000000000000: digest not found in the registry\nvulnerabilities: docker.io/postgis/postgis:15-3.7@sha256:ba59b4e56f14ca179de5b4319b34d0dd46e71ee56346ee4aedd0b378b814b9f8: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3\nsmoke: not run because the manifest or pinning checks failed",
+   "pins": [
+    "15-3.7 -> 15-3.7 (docker.io/postgis/postgis)"
+   ],
+   "held": "docker.io/postgis/postgis: 19-3.7 is newer but outside the range '>=15.3.7 <15.4'",
+   "since": "2026-12-08"
+  },
+  "tautulli": {
+   "state": "update-ready",
+   "pins": [
+    "v2.19.1 -> v2.19.2 (docker.io/tautulli/tautulli)"
+   ],
+   "since": "2026-12-08"
+  },
+  "tor-remote-access": {
+   "state": "broken",
+   "reason": "smoke: deployment/tor-remote-access not ready: error: deployment \"tor-remote-access\" exceeded its progress deadline",
+   "pins": [
+    "3.14.10-slim-trixie -> 3.14.10-slim-trixie (docker.io/library/python)",
+    "4.9.17 -> 4.9.18 (docker.io/leplusorg/tor)"
+   ],
+   "held": "docker.io/library/python: 3.15.2-slim-trixie is newer but outside the range '>=3.14.10 <3.15'",
+   "since": "2026-12-08"
+  },
+  "trilium": {
+   "state": "update-ready",
+   "pins": [
+    "v0.107.0 -> v0.108.0 (ghcr.io/triliumnext/trilium)"
+   ],
+   "since": "2026-12-08"
+  },
+  "umami": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/postgres:15.20-alpine@sha256:4d19eae3dfa404d597863062ea78fcf2874839e43ea13b5e04716d57aa081c2c: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3",
+   "pins": [
+    "3.5.0 -> 3.5.1 (ghcr.io/umami-software/umami)",
+    "15.20-alpine -> 15.20-alpine (docker.io/library/postgres)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-alpine is newer but outside the range '>=15.20 <16'",
+   "since": "2026-12-08"
+  },
+  "uptime-kuma": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/louislam/uptime-kuma:2.5.13-rootless@sha256:26b0f4875aba3fb320be37e797bf1f510c79354bf14e722d15146cb7fdf4de50: CVE-2026-118333 in chromium 156.0.8078.79-1~deb12u1, fixed in 156.0.8078.108-1~deb12u1; docker.io/louislam/uptime-kuma:2.5.13-rootless@sha256:26b0f4875aba3fb320be37e797bf1f510c79354bf14e722d15146cb7fdf4de50: CVE-2026-118337 in chromium 156.0.8078.79-1~deb12u1, fixed in 156.0.8078.108-1~deb12u1; docker.io/louislam/uptime-kuma:2.5.13-rootless@sha256:26b0f4875aba3fb320be37e797bf1f510c79354bf14e722d15146cb7fdf4de50: CVE-2026-118333 in chromium-common 156.0.8078.79-1~deb12u1, fixed in 156.0.8078.108-1~deb12u1",
+   "pins": [
+    "2.5.12-rootless -> 2.5.13-rootless (docker.io/louislam/uptime-kuma)"
+   ],
+   "since": "2026-12-08"
+  },
+  "vaultwarden": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "vikunja": {
+   "state": "current",
+   "since": "2026-12-08"
+  },
+  "wiki-js": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/postgres:18.7-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3; ghcr.io/requarks/wiki:3.8.1@sha256:6cca7e54cedf22297b490174cb6072ca2ba0a0fa12c7d3941fa1b320736dc674: CVE-2026-139281 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; ghcr.io/requarks/wiki:3.8.1@sha256:6cca7e54cedf22297b490174cb6072ca2ba0a0fa12c7d3941fa1b320736dc674: CVE-2026-143150 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1",
+   "pins": [
+    "18.7-alpine -> 18.7-alpine (docker.io/library/postgres)",
+    "3.6.1 -> 3.8.1 (ghcr.io/requarks/wiki)"
+   ],
+   "held": "docker.io/library/postgres: 19.0-alpine is newer but outside the range '>=18.7 <19'",
+   "since": "2026-12-08"
+  },
+  "wordpress": {
+   "state": "broken",
+   "reason": "vulnerabilities: docker.io/library/wordpress:7.1.5-php8.6-apache@sha256:462758be945c1b380dccc4bb659decd8db7af45d0b7b124490839e658ffc28a4: CVE-2026-139281 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; docker.io/library/wordpress:7.1.5-php8.6-apache@sha256:462758be945c1b380dccc4bb659decd8db7af45d0b7b124490839e658ffc28a4: CVE-2026-143150 in linux-libc-dev 6.12.118-1, fixed in 6.12.121-1; docker.io/library/mariadb:11.8.10-noble@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24: CVE-2025-68121 in stdlib v1.24.6, fixed in 1.24.13, 1.25.7, 1.26.0-rc.3",
+   "pins": [
+    "7.1.5-php8.4-apache -> 7.1.5-php8.6-apache (docker.io/library/wordpress)",
+    "11.8.9-noble -> 11.8.10-noble (docker.io/library/mariadb)"
+   ],
+   "held": "docker.io/library/mariadb: 12.3.4-noble is newer but outside the range '>=11.8.9 <11.9'",
+   "since": "2026-12-08"
+  },
+  "zigbee2mqtt": {
+   "state": "update-ready",
+   "pins": [
+    "2.14.3 -> 2.14.4 (ghcr.io/koenkk/zigbee2mqtt)"
+   ],
+   "since": "2026-12-08"
+  }
+ }
+}

@@ -8,8 +8,9 @@ A free, self-hostable news aggregator…
 | | |
 |---|---|
 | Version | 1.31.0 (upstream release `1.31.0`, published 2026-11-23) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-08) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | news |
 | GitHub | <https://github.com/FreshRSS/FreshRSS> |
 | Website | <https://freshrss.org> |
@@ -83,10 +84,10 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-11-21T13:36:13Z by `sdk/tools/app-gate`: **fail**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-08T15:11:58Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/freshrss/freshrss:1.30.4@sha256:af44385229541bee24aa9148d0ff8f3b40e095373c63a2c0f74e09a27d3c59df` | amd64, arm64 | 62 (61) | 221 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066` | amd64, arm64 | 1 (0) | 73 | 0 infected (daily-28205) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

@@ -1,24 +1,61 @@
 {
-  "scanned_at": "2026-11-21T13:43:19Z",
-  "result": "fail",
+  "scanned_at": "2026-12-08T15:18:41Z",
+  "result": "pass",
   "images": [
     {
-      "ref": "docker.io/gitea/gitea:28.3.0-rootless@sha256:40c5a68a0463c0940e1ae32626c8300dd0572f3558e390073ad8379ca67c0e1d",
+      "ref": "docker.io/gitea/gitea:28.4.0-rootless@sha256:15ab7fadb44981a2b781f40c712cad07066197f395100ea1c6326e14e5bb073a",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 1,
-        "critical": 1,
-        "high": 11
+        "critical_fixable": 0,
+        "critical": 0,
+        "high": 15
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28205",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-0989",
+        "CVE-2026-0990",
+        "CVE-2026-0992",
+        "CVE-2026-107493",
+        "CVE-2026-107494",
+        "CVE-2026-107496",
+        "CVE-2026-114437",
+        "CVE-2026-11979",
+        "CVE-2026-120666",
+        "CVE-2026-121482",
+        "CVE-2026-124317",
+        "CVE-2026-124709",
+        "CVE-2026-127039",
+        "CVE-2026-127040",
+        "CVE-2026-127231",
+        "CVE-2026-128241",
+        "CVE-2026-134703",
+        "CVE-2026-140044",
+        "CVE-2026-1757",
+        "CVE-2026-84785",
+        "CVE-2026-84786",
+        "CVE-2026-86137",
+        "CVE-2026-86138",
+        "CVE-2026-86139",
+        "CVE-2026-86140",
+        "CVE-2026-86141",
+        "CVE-2026-86142",
+        "CVE-2026-86143",
+        "CVE-2026-86144",
+        "CVE-2026-88822",
+        "CVE-2026-88823",
+        "CVE-2026-95691",
+        "CVE-2026-95692",
+        "GHSA-8r27-mm5g-38ww",
+        "GO-2026-5932"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +63,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

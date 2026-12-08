@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: searxng
   name: "SearXNG"
-  version: "2026.11.11-626105eec"
+  version: "2026.12.6-fb4f59582"
   description: "SearXNG is a free internet metasearch engine which aggregates results from various search services and databases. Users are neither tracked nor profiled."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -24,8 +24,8 @@ metadata:
     github: "https://github.com/searxng/searxng"
     website: "https://docs.searxng.org/"
     support: "https://github.com/searxng/searxng/issues"
-  upstream: {release: "2026.11.11-626105eec", released_at: "2026-11-11T18:22:48Z", archived: false}
-  tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
+  upstream: {release: "2026.12.6-fb4f59582", released_at: "UNVERIFIED", archived: false}
+  tier: community   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 256}

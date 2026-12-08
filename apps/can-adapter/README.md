@@ -8,8 +8,9 @@ Listens to a CAN bus through a socketcand server and publishes decoded signals o
 | | |
 |---|---|
 | Version | 0.1.0 (upstream release `0.1.0`, published 2026-11-19) |
-| Licence | `Apache-2.0`, Market class L1 by SPDX id; not yet confirmed by the licence gate |
-| Tier | `community` (set by CI: sdk/tools/app-gate) |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-08) |
+| Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | home |
 | GitHub | <https://github.com/onemindos/ONEMINDOS> |
 | Website | <https://github.com/onemindos/ONEMINDOS> |
@@ -30,7 +31,7 @@ The Market lists `minMemoryMb: 64`, no GPU.
 
 Images:
 
-- `docker.io/library/python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f`
+- `docker.io/library/python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -63,4 +64,10 @@ It is one of four field protocol adapters (FLD-03, #201) that share one design, 
 
 ## Latest security scan
 
-No scan yet. `sdk/tools/app-gate` writes `scan.json` (contract §9.4, §11.1).
+Scanned 2026-12-08T14:53:43Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
+
+| Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
+|---|---|---|---|---|---|---|
+| `docker.io/library/python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604` | amd64, arm64 | 0 (0) | 59 | 0 infected (daily-28205) | 0 | unsigned |
+
+Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

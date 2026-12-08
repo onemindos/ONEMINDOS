@@ -1,24 +1,57 @@
 {
-  "scanned_at": "2026-11-25T05:02:14Z",
-  "result": "fail",
+  "scanned_at": "2026-12-08T15:05:50Z",
+  "result": "pass",
   "images": [
     {
-      "ref": "ghcr.io/gchq/cyberchef:11.5.0@sha256:f04a39926344faf8e4cbbc8c92fb125d2b466f9be62db09aff23c7c406101a51",
+      "ref": "ghcr.io/gchq/cyberchef:11.7.0@sha256:a9a35401a497fa2319d920e06b9e9bfeecb19b99fc9331ce21a5eefc61256c87",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 6,
-        "critical": 6,
-        "high": 29
+        "critical_fixable": 0,
+        "critical": 0,
+        "high": 14
       },
       "clamav": {
-        "signatures": "daily-28193",
+        "signatures": "daily-28205",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-0989",
+        "CVE-2026-0990",
+        "CVE-2026-0992",
+        "CVE-2026-107493",
+        "CVE-2026-107494",
+        "CVE-2026-107496",
+        "CVE-2026-11979",
+        "CVE-2026-120666",
+        "CVE-2026-121482",
+        "CVE-2026-124317",
+        "CVE-2026-124709",
+        "CVE-2026-128241",
+        "CVE-2026-132779",
+        "CVE-2026-134703",
+        "CVE-2026-140044",
+        "CVE-2026-1757",
+        "CVE-2026-4738",
+        "CVE-2026-84785",
+        "CVE-2026-84786",
+        "CVE-2026-86137",
+        "CVE-2026-86138",
+        "CVE-2026-86139",
+        "CVE-2026-86140",
+        "CVE-2026-86141",
+        "CVE-2026-86142",
+        "CVE-2026-86143",
+        "CVE-2026-86144",
+        "CVE-2026-88822",
+        "CVE-2026-88823",
+        "CVE-2026-95691",
+        "CVE-2026-95692"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,26 +59,26 @@
     "spdx": "Apache-2.0",
     "class": "L1"
   },
-  "smoke": "skipped",
+  "smoke": "pass",
   "quality": {
-    "tier": "none",
+    "tier": "bronze",
     "evidence": {
       "bronze": {
-        "gate_pass": false,
+        "gate_pass": true,
         "licence_green": true,
-        "images_clean": false,
+        "images_clean": true,
         "upstream_alive": true,
         "nothing_unverified": true
       },
       "silver": {
-        "smoke_pass": false,
+        "smoke_pass": true,
         "non_root": true,
         "support_links": true,
         "security_updates": false
       },
       "gold": {
         "images_signed": false,
-        "no_critical": false,
+        "no_critical": true,
         "patch_automerge": false,
         "backup_declared": false
       }
