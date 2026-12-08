@@ -86,7 +86,7 @@ Zoho facts: Zoho publishes official MCP servers for CRM, Mail and Projects, grou
 
 ## 5. Migration path in 3 steps
 1. **Pilot Orca as lead plus runners (1 week).** Fable lead starts 3 workers (two Claude, one Codex) on real issues via the Orca CLI. Prove: lead collects results, Claude reviews each PR, phone app steers. Measure plan limits hit per day.
-2. **Add the board (week 2).** Try Multica self-hosted against the same repo, with GitHub Projects as the fallback. Keep it only if founders reads it faster than GitHub. Check the licence note and turn off the usage ping.
+2. **Add the board (week 2).** Try Multica self-hosted against the same repo, with GitHub Projects as the fallback. Keep it only if the founder reads it faster than GitHub. Check the licence note and turn off the usage ping.
 3. **Open the life plane (week 3+).** Separate Orca workspace, API keys with a spending cap, Zoho MCP in read-only mode first, then drafts that need approval. Test Hermes only here, and only with API keys or Nous login, not Claude subscription.
 
 ## 6. Open questions for the founder
