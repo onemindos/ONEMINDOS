@@ -51,3 +51,25 @@ func TestRescueTerminalSwitch(t *testing.T) {
 		t.Fatal("the switch was turned on with a broken audit chain")
 	}
 }
+
+// CRITERIA-FIRSTBOOT.md section 47: on the image (read-only root, /data/onemind present) the switch and the audit
+// chain default to /data/onemind/rescue, where the owner can write them; elsewhere they stay where they were.
+func TestRescueTerminalDefaultsFollowTheApplianceLayout(t *testing.T) {
+	d := t.TempDir()
+	sw, au := rescueTerminalDefaults(d)
+	if sw != filepath.Join(d, "rescue", "terminal.on") || au != filepath.Join(d, "rescue", "audit.jsonl") {
+		t.Fatalf("appliance defaults %q %q", sw, au)
+	}
+	sw, au = rescueTerminalDefaults(filepath.Join(d, "missing"))
+	if sw != defaultTerminalSwitch || au != defaultRescueAudit {
+		t.Fatalf("non-appliance defaults %q %q", sw, au)
+	}
+	unit, err := os.ReadFile("../../os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-rescue.service")
+	if err != nil || !strings.Contains(string(unit), "ReadWritePaths=-/data/onemind/rescue\n") {
+		t.Fatalf("the image's rescue unit cannot write the folder: %v", err)
+	}
+	tmp, err := os.ReadFile("../../os/rootfs/layers/onemind/usr/lib/tmpfiles.d/onemind-rescue.conf")
+	if err != nil || !strings.Contains(string(tmp), "d /data/onemind/rescue 0700 root root -\n") {
+		t.Fatalf("nothing makes the folder: %v", err)
+	}
+}

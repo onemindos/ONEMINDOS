@@ -7,6 +7,8 @@ import { useNow } from '../data';
 import { formatAgo } from '../lib/time';
 import { Badge, Button, Card, H2, P, Row, Screen, s } from '../ui/bits';
 import { space, useTheme } from '../ui/theme';
+import { OP } from '../api/client';
+import { useSession } from '../session';
 import { usePhotoBackup } from './context';
 import { mb, summarize } from './status';
 
@@ -44,6 +46,14 @@ const POWER: Record<string, string> = { charging: 'charging', battery: 'on batte
 export function PhotoBackupScreen() {
   const t = useTheme();
   const nav = useNavigation();
+  // The library link shows only on a signed-in hub that serves the route (the screen also renders without a session in tests).
+  let libraryOn = false;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    libraryOn = useSession().session?.features.has(OP.photosLibrary) ?? false;
+  } catch {
+    libraryOn = false;
+  }
   const now = useNow(5000);
   const b = usePhotoBackup();
   const v = summarize({ ...b, now });
@@ -116,6 +126,7 @@ export function PhotoBackupScreen() {
         ) : null}
       </Card>
 
+      {libraryOn ? <Button testID="photo-library-link" variant="secondary" label="See your photos on the box" onPress={() => nav.navigate('PhotoLibrary')} /> : null}
       <H2>On your OneMind</H2>
       <Card testID="photo-coverage">
         {cov ? (

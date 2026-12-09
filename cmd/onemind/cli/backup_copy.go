@@ -26,7 +26,7 @@ func backupCopies(a *App) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.backupRequest("sovereign copy", "/v1/backups/copies",
+			return a.backupRequest("sovereign copy", http.MethodPost, "/v1/backups/copies",
 				map[string]any{"destination_id": args[0], "recovery_key": key}, reason, false)
 		},
 	}
@@ -66,7 +66,7 @@ func backupCopies(a *App) *cobra.Command {
 		Short: "Request a sovereign NAS destination mounted at /run/onemind/backup/MOUNT_ID",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			return a.backupRequest("sovereign NAS destination", "/v1/backups/destinations", map[string]any{
+			return a.backupRequest("sovereign NAS destination", http.MethodPost, "/v1/backups/destinations", map[string]any{
 				"kind": "usb", "label": args[0], "primary": nasPrimary,
 				"config": map[string]any{"usb_uuid": args[1], "sovereign": true},
 			}, "", false)
@@ -88,7 +88,7 @@ func backupCopies(a *App) *cobra.Command {
 				len(creds) != 2 || creds["access_key"] == "" || creds["secret_key"] == "" {
 				return usageErr(cmd, "stdin must contain JSON with access_key and secret_key")
 			}
-			return a.backupRequest("sovereign S3 destination", "/v1/backups/destinations", map[string]any{
+			return a.backupRequest("sovereign S3 destination", http.MethodPost, "/v1/backups/destinations", map[string]any{
 				"kind": "s3", "label": args[0], "primary": s3Primary, "credentials": creds,
 				"config": map[string]any{"endpoint": args[1], "bucket": args[2], "prefix": prefix, "region": region, "sovereign": true},
 			}, "", false)

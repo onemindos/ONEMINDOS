@@ -77,3 +77,38 @@ def test_only_installed_models_can_be_chosen_and_only_by_the_owner(fc):
 def test_a_clip_that_claims_another_format_is_refused(fc):
     wrong = fc.post(PATH + "/transcribe", headers=OWNER, json={"audio": clip(), "format": "m4a"})
     assert wrong.status_code == 422 and wrong.json()["reason"] == "invalid_audio"
+
+
+def test_model_choice_is_not_offered_while_the_engine_ignores_it(fc):
+    # The whisper worker's model is fixed by its own setting and no speech kit ships models (alpha truth batch):
+    # the status says the choice is not available and why, and never sends people to a Market kit that does not exist.
+    body = fc.get(PATH, headers=OWNER).json()
+    assert body["model_choice"]["available"] is False
+    assert "not available on this box yet, because" in body["model_choice"]["reason"]
+    assert "Market" not in body["message"]
+
+
+def test_a_running_engine_is_ready_without_a_chosen_model(fc, monkeypatch):
+    # The engine transcribes with its own model, so "no model chosen" must not hide a dictation key that works.
+    monkeypatch.setattr(fc.app.state.dictation_transcriber, "origin", "http://127.0.0.1:1")
+    body = fc.get(PATH, headers=OWNER).json()
+    assert body["state"] == "ready" and body["active_model"] is None
+
+
+def test_choosing_an_installed_model_is_refused_because_the_worker_would_ignore_it(settings, clock, executor, files_settings, tmp_path):
+    # An installed model used to be saved to a file nothing reads and answered as a success.
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from onemind_core.app import create_app
+    from onemind_core.routers.dictation import DictationSettings
+    (tmp_path / "ggml-base.en.bin").write_bytes(b"x")
+    s = replace(settings, sections={**settings.sections, "files": files_settings,
+                                    "dictation": DictationSettings(models_dir=tmp_path)})
+    with TestClient(create_app(s, clock=clock, executor=executor)) as c:
+        status = c.get(PATH, headers=OWNER).json()
+        assert [m["installed"] for m in status["models"]].count(True) == 1 and not any(m["active"] for m in status["models"])
+        refused = c.put(PATH + "/model", headers=OWNER, json={"id": "whisper-base.en"})
+        assert refused.status_code == 409 and refused.json()["reason"] == "model_choice_unavailable"
+        assert not any(m["active"] for m in c.get(PATH, headers=OWNER).json()["models"])

@@ -35,6 +35,7 @@ export type RootParams = {
   Permissions: undefined;
   PhotoBackup: undefined;
   PhotoAlbums: undefined;
+  PhotoLibrary: undefined;
   /** The avatar screen: you, this phone and your box, in groups (replaces the Me tab). */
   You: undefined;
   Nodes: undefined;
@@ -44,6 +45,7 @@ export type RootParams = {
   Terminal: undefined;
   Automation: undefined;
   Files: undefined;
+  FilesManage: undefined;
   Migrate: undefined;
   /** Move to OneMind (move-in): bring photos, contacts, calendars and passwords to the box. */
   MoveIn: undefined;

@@ -8,7 +8,9 @@ import { loadSecret, saveSecret } from '../storage';
 
 type Tip = Pick<components['schemas']['TipView'], 'id' | 'title' | 'body'>;
 type Pack = { scope: string; tips: Tip[] };
-type AvailablePack = { tips: Tip[]; offline: boolean };
+// noPack: the hub answered with no pack at all (it has no signed Tips pack for its version), not an empty list;
+// reason: the hub's own words for why (no signed pack, or a pack that failed its check), when it gives them.
+type AvailablePack = { tips: Tip[]; offline: boolean; noPack?: boolean; reason?: string };
 
 const cacheName = 'pack-v1.json';
 const saltKey = 'onemind.tips.cache-salt.v1';
@@ -78,7 +80,8 @@ export async function loadTips(client: OneMind, connection: string): Promise<Ava
     // The cached pack contains authored text only. The person's progress stays on the hub.
     const scope = await cache;
     if (scope) await savePack({ scope, tips }).catch(() => undefined);
-    return { tips, offline: false };
+    const reason = typeof response.reason === 'string' && response.reason ? { reason: response.reason } : {};
+    return { tips, offline: false, ...(response.pack === null ? { noPack: true, ...reason } : {}) };
   } catch (error) {
     const scope = await cache;
     if (scope && error instanceof NetworkError) {

@@ -155,6 +155,7 @@ export function RuleControls({ sdk, rule, id, edit, reload }: { sdk: OneMind; ru
   const { signOut } = useSignedIn();
   const [busy, setBusy] = useState(false);
   const [showDry, setShowDry] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [sample, setSample] = useState('');
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState('');
@@ -201,12 +202,26 @@ export function RuleControls({ sdk, rule, id, edit, reload }: { sdk: OneMind; ru
     await reload();
   });
 
+  const remove = () => job(async () => {
+    await sdk.call<unknown>({ method: 'DELETE', path: `/v1/automation/rules/${ruleId}` });
+    setDeleting(false);
+    await reload();
+  });
+
   return <>
     <Button size="sm" disabled={busy} onClick={edit}>Edit {str(rule.name, id)}</Button>{' '}
     <Button size="sm" disabled={busy} onClick={() => { setError(''); setPreview(undefined); setShowDry(true); }}>Dry run</Button>{' '}
+    <Button size="sm" variant="danger" disabled={busy} aria-label={`Delete ${str(rule.name, id)}`} onClick={() => { setError(''); setDeleting(true); }}>Delete rule</Button>{' '}
     {rule.enabled === true && <Button size="sm" busy={busy && !showDry} onClick={() => void toggle('disable')}>Disable rule</Button>}
     <p className="om-hint"><Link to="/settings/standing-approvals">Standing approvals</Link> recognize this rule as <code>automation:{id}</code>.</p>
     {error && !showDry && <p role="alert" className="om-tone-bad">{error}</p>}
+    <Dialog open={deleting} role="alertdialog" title={`Delete ${str(rule.name, id)}?`} onClose={() => { if (!busy) { setDeleting(false); setError(''); } }} actions={<>
+      <Button disabled={busy} onClick={() => { setDeleting(false); setError(''); }}>Keep rule</Button>
+      <Button variant="danger" busy={busy} onClick={() => void remove()}>Delete rule</Button>
+    </>}>
+      <p>The rule stops for good and its schedule is removed. Past runs stay in the list. To pause it for a while, disable it instead.</p>
+      {error && <p role="alert" className="om-tone-bad">{error}</p>}
+    </Dialog>
     <Dialog open={showDry} title={`Dry run ${str(rule.name, id)}`} onClose={close} size="lg" actions={<>
       <Button disabled={busy} onClick={close}>Close</Button>
       <Button busy={busy} onClick={() => void dryRun()}>Run preview</Button>

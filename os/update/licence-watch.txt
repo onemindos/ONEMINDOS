@@ -11,6 +11,7 @@ libimage-exiftool-perl
 kanshi
 wlr-randr
 swayidle
+swaylock
 wlopm
 brightnessctl
 espeak-ng
@@ -21,6 +22,7 @@ libsonic0
 wl-clipboard
 grim
 wsdd2
+coturn
 ncdu
 wireguard-tools
 mtr-tiny

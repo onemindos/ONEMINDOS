@@ -15,6 +15,7 @@ export type Node = components["schemas"]["Node"];
 export type CatalogApp = components["schemas"]["CatalogApp"];
 export type Action = components["schemas"]["Action"];
 export type AgentBrowserSite = components["schemas"]["AgentBrowserSite"];
+export type AgentBrowserStatus = components["schemas"]["AgentBrowserStatus"];
 export type AgentBrowserSession = components["schemas"]["AgentBrowserSession"];
 export type AgentBrowserSiteBody = components["schemas"]["SiteBody"];
 export type AgentBrowserSiteRemoved = components["schemas"]["SiteRemoved"];
@@ -435,6 +436,8 @@ export class OneMind {
    * approves in the approval queue; nothing here approves it.
    */
   readonly agentBrowser = {
+    /** Whether this box can run the agent browser at all, and why not (GET /v1/agent-browser). */
+    status: () => this.call<AgentBrowserStatus>({ method: "GET", path: "/v1/agent-browser" }),
     sites: () => this.call<AgentBrowserSite[]>({ method: "GET", path: "/v1/agent-browser/sites" }),
     /**
      * Files the request. Always keyed (a fresh key when none is given), so the SDK's own retry after a lost reply replays

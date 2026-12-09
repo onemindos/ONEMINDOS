@@ -6,6 +6,15 @@ Description=OneMind health gate (commit or reject the booted RAUC slot)
 After=local-fs.target rauc.service onemind-local-api.service
 Wants=rauc.service onemind-local-api.service
 RequiresMountsFor=/data /boot/efi
+# systemd's standard "this boot is good" point (systemd.special(7), boot-complete.target): a unit that decides whether
+# the boot succeeded orders itself Before= the target and the target Requires= it ([Install] RequiredBy= below, made by
+# `systemctl enable` in the Containerfile). Type=notify makes the gate "started" only at READY=1, which it sends after
+# its decision (mark-good on a trial, or the committed slot confirmed), and a gate that marks the slot bad reboots or
+# fails, so the target is never reached on a bad boot. RAUC stays the A/B decider: the gate itself runs mark-good.
+# Nothing in the image pulls the target in yet (the man page: it is pulled in only by units that want to run on good
+# boots), so this changes no boot; it lets such units (systemd-bless-boot.service, meta-rauc's rauc-mark-good.service)
+# rely on the usual signal (Debian-native audit rank 10, CRITERIA-FIRSTBOOT.md F45).
+Before=boot-complete.target
 
 [Service]
 # Type=notify: units ordered After= the gate (onemind-host.service, onemind-update.service) wait for the
@@ -21,3 +30,4 @@ TimeoutStartSec=infinity
 
 [Install]
 WantedBy=multi-user.target
+RequiredBy=boot-complete.target

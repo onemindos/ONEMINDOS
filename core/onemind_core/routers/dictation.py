@@ -17,10 +17,10 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
-from pydantic import StringConstraints
+from pydantic import Field, StringConstraints
 
 from ..auth import Principal
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, atomic_write
+from ..builtin_apps.records import CreateRecordRequest, RecordInput
 from ..builtin_apps.recorder.whisper import MAX_AUDIO_BYTES, RecorderSettings, Transcriber
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -67,6 +67,11 @@ class DictationModel(JsonBody):
     active: bool
 
 
+class ModelChoice(JsonBody):
+    available: bool
+    reason: str | None = None
+
+
 class DictationStatus(JsonBody):
     state: Literal["ready", "not_set_up", "no_model"]
     message: str
@@ -74,6 +79,14 @@ class DictationStatus(JsonBody):
     active_model: str | None
     kit: str
     models: list[DictationModel]
+    model_choice: ModelChoice = Field(description="Whether choosing a model here changes what transcribes (not yet)")
+
+
+# The speech worker transcribes with the model its own setting names (ONEMIND_WHISPER_MODEL_NAME) and nothing reads
+# the choice below, and no speech kit with selectable models ships yet: the chooser is not offered (alpha truth batch).
+MODEL_CHOICE = ModelChoice(available=False, reason=(
+    "Choosing a speech model is not available on this box yet, because the speech engine uses the one model it was "
+    "set up with and OneMind does not ship a kit of models to choose from yet."))
 
 
 class ChooseModel(JsonBody):
@@ -106,7 +119,6 @@ def unquote(body: str) -> str:
 def register(app: FastAPI, gw: Gateway):
     transcriber: Transcriber = app.state.recorder_transcriber
     models_dir = gw.settings.section(DictationSettings).models_dir
-    choice = gw.settings.audit_path.parent / "dictation-model"
     records = app.state.builtin_apps.records
     principal = Depends(gw.principal)
     errors = error_responses(401, 403, 404, 413, 422, 429, 503)
@@ -122,30 +134,23 @@ def register(app: FastAPI, gw: Gateway):
     def installed(file):
         return models_dir is not None and (models_dir / file).exists()
 
-    def chosen():
-        try:
-            return choice.read_text(encoding="utf-8").strip()
-        except OSError:
-            return None
-
     @app.get(PATH, operation_id="dictation.status", tags=["dictation"],
              openapi_extra={"security": [{"bearer": [READ]}]}, response_model=DictationStatus, responses=errors)
     def status(request: Request, response: Response, p: Principal = principal):
         authorize(request, p, "recorder")
         response.headers["Cache-Control"] = "no-store"
-        active = chosen()
-        rows = [DictationModel(id=i, label=label, engine=engine, size_mb=size, installed=installed(file),
-                               active=installed(file) and i == active)
+        # No model is "active" here: the speech worker transcribes with the model its own setting names and the
+        # gateway cannot read it, so claiming one would be a guess.
+        rows = [DictationModel(id=i, label=label, engine=engine, size_mb=size, installed=installed(file), active=False)
                 for i, label, engine, size, file in CATALOG]
         configured = transcriber.origin is not None
         if not configured:
-            state, message = "not_set_up", "Dictation is not set up: this box has no speech engine. Install the Speech kit from Market."
-        elif not any(row.active for row in rows):
-            state, message = "no_model", "The speech engine is running but no model is chosen. Pick an installed model."
-        else:
+            state, message = "not_set_up", "Dictation is not available on this box yet, because it has no speech engine running."
+        else:  # the engine transcribes with its own model; the choice file does not gate it (MODEL_CHOICE)
             state, message = "ready", "Dictation is ready."
         return DictationStatus(state=state, message=message, engine_configured=configured,
-                               active_model=next((r.id for r in rows if r.active), None), kit=KIT, models=rows)
+                               active_model=next((r.id for r in rows if r.active), None), kit=KIT, models=rows,
+                               model_choice=MODEL_CHOICE)
 
     @app.put(PATH + "/model", operation_id="dictation.choose_model", tags=["dictation"],
              openapi_extra={"security": [{"bearer": [WRITE]}]}, response_model=DictationStatus, responses=errors)
@@ -157,10 +162,9 @@ def register(app: FastAPI, gw: Gateway):
         if row is None:
             raise ApiError(404, "not_found", "There is no such speech model")
         if not installed(row[4]):
-            raise ApiError(409, "conflict", f"That model is not installed. Install it with the {KIT} from Market.",
-                           reason="model_not_installed")
-        atomic_write(choice, body.id)
-        return status(request, response, p)
+            raise ApiError(409, "conflict", "That model is not installed on this box.", reason="model_not_installed")
+        # The worker would not use it: say so instead of saving a choice nothing reads.
+        raise ApiError(409, "conflict", MODEL_CHOICE.reason, reason="model_choice_unavailable")
 
     @app.post(PATH + "/transcribe", operation_id="dictation.transcribe", tags=["dictation"],
               openapi_extra={"security": [{"bearer": [WRITE]}]}, response_model=Dictated, responses=errors)

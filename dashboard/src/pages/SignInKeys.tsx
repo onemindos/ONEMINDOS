@@ -31,9 +31,11 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { Load, TextField, useBusy } from './parts';
 import { RecoveryKit } from './RecoveryKit';
+import { IdentityFactors } from './IdentityFactors';
 
 type Key = components['schemas']['Passkey'];
 type Registered = components['schemas']['PasskeyRegistered'];
+type ApproverKey = components['schemas']['ApproverKey'];
 type Model = components['schemas']['TrustedModel'];
 type Table_ = components['schemas']['VerificationTable'];
 
@@ -142,11 +144,29 @@ function LiveSignInKeys({ token, owner }: { token: string; owner: boolean }) {
         </Card>
       </>}
     </Load>
+    <AuthenticatorCard />
     {owner && <>
+      <PhoneApprovalKeys client={client} onError={(text) => setNote({ tone: 'bad', text })} />
       <RecoverRemoteApprovals client={client} onRegistered={keys.reload} />
       <TrustedModels client={client} keys={keys.data ?? []} onError={(text) => setNote({ tone: 'bad', text })} />
     </>}
   </div>;
+}
+
+/**
+ * #1735: the authenticator app, optional and never forced. Settings > Permissions' D-046 reminder ("Add one")
+ * links here. Scanning the QR code and confirming a code turns it on and gives ten recovery codes once; from
+ * then on D-046's password_bootstrap ends for this owner and approvals ask for the password and a code.
+ */
+export function AuthenticatorCard() {
+  const { api } = useSignedIn();
+  const me = usePoll(() => (api?.me ? api.me() : Promise.resolve(undefined)), 0);
+  if (!api?.setupTotp) return null;
+  return <Card title="Authenticator app (optional)">
+    <Load res={me} what="Loading your sign-in">
+      {(m) => <IdentityFactors api={api} askPassword explain totp={m?.totp} recoveryLeft={m?.totp_recovery_codes_left} reload={me.reload} />}
+    </Load>
+  </Card>;
 }
 
 export function RecoverRemoteApprovals({ client, onRegistered }: { client: OneMind; onRegistered: () => Promise<void> }) {
@@ -283,5 +303,48 @@ function TrustedModels({ client, keys, onError }: { client: OneMind; keys: Key[]
       <Button disabled={!ready || busy} onClick={() => void request()}>Ask to trust this model</Button>
       {filed && <p role="status" className="om-note om-tone-ok">Requested. Approve it in Approvals with your proven key (request {filed}).</p>}
     </details>
+  </Card>;
+}
+
+const REASONS: Record<string, string> = {
+  attested: 'The phone proved its hardware, so this key counts as a proven key',
+  attested_biometric_only: 'The phone proved its hardware, but only a fingerprint or face unlocks it',
+  not_attested: 'The phone did not prove its hardware, so this is a device check only',
+  software: 'The key is kept in software, so this is a device check only',
+};
+
+/** Phone approval keys (M7; GET and DELETE /v1/auth/approver-keys): the keys your phone signs approvals with.
+ *  A key is added from the phone app (it holds the private half), so this card lists and revokes. Revoking only takes
+ *  power away, but asks for a fresh passkey check; the phone must enrol again to approve. */
+function PhoneApprovalKeys({ client, onError }: { client: OneMind; onError: (text: string) => void }) {
+  const keys = usePoll(() => call<ApproverKey[]>(client, 'GET', '/v1/auth/approver-keys'), 0);
+  const [revoking, setRevoking] = useState<string>();
+  const now = client.hubNow();
+  const revoke = async (k: ApproverKey) => {
+    try { await call<void>(client, 'DELETE', `/v1/auth/approver-keys/${encodeURIComponent(k.key_id)}`); } catch (e) { onError(`Removing ${k.label}: ${keyErrorText(e)}`); }
+    setRevoking(undefined);
+    void keys.reload();
+  };
+  return <Card title="Phone approval keys" subtitle="Keys that let a phone signed in as you approve changes. A key is added from the phone app; here you see them and take one away if a phone is lost.">
+    <Load res={keys} what="Loading phone approval keys">
+      {(all) => {
+        const list = all.filter((k) => !k.revoked_at);
+        return list.length === 0 ? <p className="om-hint">No phone has an approval key yet. Open the OneMind app on your phone and turn on approving from the phone.</p> : <ul className="dash-list" aria-label="Phone approval keys">
+          {list.map((k) => <li key={k.key_id}>
+            <div className="dash-actions">
+              <strong>{k.label}</strong>
+              <StatusPill tone={k.level === 'L1' ? 'neutral' : 'ok'} label={k.level === 'L1' ? 'Device check' : 'Proven key'} />
+              {k.model && <span className="om-hint">{k.model}{k.security_level ? ` · ${k.security_level === 'strongbox' ? 'dedicated security chip' : 'secure area of the phone'}` : ''}</span>}
+            </div>
+            <p className="om-hint">{REASONS[k.level_reason] ?? 'Kind of key not reported'} · added {ago(k.created_at, now)} · last used {ago(k.last_used_at, now)}</p>
+            {revoking === k.key_id ? <div className="dash-actions">
+              <p role="alert" className="om-note om-tone-warn">This phone can no longer approve anything until you add its key again from the app.</p>
+              <Button size="sm" variant="danger" aria-label={`Confirm taking away ${k.label}`} onClick={() => void revoke(k)}>Take it away</Button>
+              <Button size="sm" variant="ghost" onClick={() => setRevoking(undefined)}>Keep it</Button>
+            </div> : <Button size="sm" variant="ghost" aria-label={`Take away ${k.label}`} onClick={() => setRevoking(k.key_id)}>Take away</Button>}
+          </li>)}
+        </ul>;
+      }}
+    </Load>
   </Card>;
 }

@@ -42,7 +42,7 @@ import {
 import { RecoveryKit, type OnboardingKit } from './RecoveryKit';
 import { animate, useReducedMotion } from '../motion';
 import { SetupMap } from './onboarding/SetupMap';
-import { AddressStep, browserLocation } from './onboarding/AddressStep';
+import { AddressStep, browserLocation, type PlaceLookup } from './onboarding/AddressStep';
 import { DecideStep } from './onboarding/DecideStep';
 import { SetupDesktop } from './onboarding/SetupDesktop';
 import type { ReachStatus, SetupBasemap } from './onboarding/live';
@@ -93,6 +93,15 @@ export interface OnboardingProps {
   onSaveLocation?: (draft: OnboardingDraft) => Promise<SavedPlace>;
   /** Asks this device for its position; defaults to the browser's, offered only on a secure page. */
   deviceLocation?: () => Promise<{ lat: number; lon: number }>;
+  /** Looks a typed town or city up on the box, offline (GET /v1/map/places). */
+  onLookupPlace?: (query: string) => Promise<PlaceLookup>;
+  /**
+   * Where the paired phone says it is, if it shared its position with permission (the Find app, GET /v1/find);
+   * undefined when it has not. Asked while the wizard is open once a phone has paired.
+   */
+  onPhonePosition?: () => Promise<{ lat: number; lon: number } | undefined>;
+  /** Where "Add map data" goes when the map tiles cannot be read. */
+  mapDataHref?: string;
   /** Starter Spaces and kits offered in the Spaces step; the step shows only with `onSaveSpace`. */
   spaceKits?: SpaceKitChoice[];
   /**
@@ -170,13 +179,16 @@ function Field({ label, hint, error, children, id }: { label: string; hint?: Rea
 }
 
 /** One read-only plan preview. Nothing runs; the owner approves the exact plan later in Approvals. */
-function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
+export function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
   const [text, setText] = useState<{ ok: boolean; value: string }>();
+  // Read through a ref so a parent that passes a fresh function each render cannot re-run the request.
+  const preview = useRef(previewPlan);
+  preview.current = previewPlan;
   useEffect(() => {
     let live = true;
-    previewPlan(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
+    preview.current(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
     return () => { live = false; };
-  }, [appId, previewPlan]);
+  }, [appId]);
   return <p className="om-hint" data-plan={appId}><strong>{name}</strong>: {text ? (text.ok ? text.value : `no plan (${text.value})`) : 'Checking the plan…'}</p>;
 }
 
@@ -237,6 +249,9 @@ export function Onboarding({
   previewPlan,
   onSaveLocation,
   deviceLocation,
+  onLookupPlace,
+  onPhonePosition,
+  mapDataHref,
   finishLabel = 'Go to Home',
   spaceKits = [],
   onSaveSpace,
@@ -263,6 +278,19 @@ export function Onboarding({
   const [cat, setCat] = useState<CategorySlug | 'all'>('all');
   const [site, setSite] = useState<SavedPlace>();
   const [phonePaired, setPhonePaired] = useState(false);
+  const [phoneAt, setPhoneAt] = useState<{ lat: number; lon: number }>();
+  // A paired phone that shares its position (with the owner's permission, in the phone app) moves its pin there.
+  const phonePosition = useRef(onPhonePosition);
+  phonePosition.current = onPhonePosition;
+  const canLocatePhone = !!onPhonePosition;
+  useEffect(() => {
+    if (!phonePaired || !canLocatePhone) return;
+    let live = true;
+    const ask = () => phonePosition.current?.().then((p) => { if (live && p) setPhoneAt(p); }, () => undefined);
+    void ask();
+    const timer = setInterval(ask, 15_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [phonePaired, canLocatePhone]);
   const [reachNow, setReachNow] = useState<ReachStatus>();
   const [mapPlay, setMapPlay] = useState(0);
   const [drawing, setDrawing] = useState(false);
@@ -527,7 +555,7 @@ export function Onboarding({
             </span>
           </div>
         ) : (
-          <AddressStep address={d.address} location={d.location} deviceLocation={askDevice} onChange={(patch) => set(patch)} />
+          <AddressStep address={d.address} location={d.location} deviceLocation={askDevice} lookupPlace={onLookupPlace} onChange={(patch) => set(patch)} />
         );
       case 'decide':
         return <DecideStep answer={d.practice} onAnswer={(practice) => set({ practice })} install={d.starterApps.map((id) => offer.find((a) => a.id === id)?.name).find(Boolean)} installDone={d.practiceInstall} onInstall={() => set({ practiceInstall: true })} />;
@@ -961,6 +989,8 @@ export function Onboarding({
             backup={step > at('backups') && d.backup.destination !== 'later'}
             ready={step > at('box')}
             phone={phonePaired}
+            phoneAt={phoneAt}
+            mapDataHref={mapDataHref}
             reach={step >= at('features') ? reachNow : undefined}
             basemap={basemap}
           />

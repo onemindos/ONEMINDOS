@@ -24,12 +24,12 @@ const good = { box_name: 'home', time_zone: 'Europe/Berlin', backup_choice: 'usb
 
 describe('lifecycle options', () => {
   it('offers what fits the status', () => {
-    expect(lifecycleOptions({ installed: true, status: 'installed' })).toEqual(['app.stop', 'app.restart', 'app.update', 'app.remove']);
+    expect(lifecycleOptions({ installed: true, status: 'installed' })).toEqual(['app.stop', 'app.restart', 'app.update', 'app.rollback', 'app.remove']);
     expect(lifecycleOptions({ installed: true, status: 'stopped' })).toEqual(['app.start', 'app.remove']);
     expect(lifecycleOptions({ installed: false, status: 'not_installed' })).toEqual([]);
   });
   it('offers nothing while the app is changing', () => {
-    for (const s of ['starting', 'stopping', 'restarting', 'updating', 'configuring', 'deleting_data', 'reverting']) {
+    for (const s of ['starting', 'stopping', 'restarting', 'updating', 'rolling_back', 'configuring', 'deleting_data', 'reverting']) {
       expect(isBusy(s)).toBe(true);
       expect(lifecycleOptions({ installed: true, status: s })).toEqual([]);
     }
@@ -40,6 +40,7 @@ describe('lifecycle options', () => {
   it('titles the new request types for the approval list', () => {
     expect(actionTitle({ type: 'app.restart', params: { app_id: 'ollama' } })).toBe('Restart ollama');
     expect(actionTitle({ type: 'app.update', params: { app_id: 'ollama' } })).toBe('Update ollama');
+    expect(actionTitle({ type: 'app.rollback', params: { app_id: 'ollama' } })).toBe('Roll back ollama');
   });
 });
 
@@ -61,6 +62,15 @@ describe('requesting a lifecycle change', () => {
       expires_at: new Date(NOW + REQUEST_TTL_MS).toISOString(),
       plan_sha256: 'sha256:abc',
     });
+  });
+  it('rolls an app back code-only from the phone, bound to the plan it showed', async () => {
+    const appPlan = jest.fn(async () => ({ app_id: 'ollama', policy_verdict: 'needs_approval', plan: { summary: 'Roll ollama back from 2 to 1' }, plan_sha256: 'sha256:rb' }));
+    const createAction = jest.fn(async (r) => ({ ...r, id: 'act-2', state: 'awaiting_approval' as const }));
+    const api = v0Api({ appPlan, createAction });
+    const p = await previewLifecycle(api, 'ollama', 'app.rollback');
+    expect(appPlan).toHaveBeenCalledWith('ollama', 'app.rollback');
+    await requestLifecycle(api, 'ollama', 'app.rollback', p.preview.plan_sha256, { now: NOW, idempotencyKey: 'k2' });
+    expect(createAction).toHaveBeenCalledWith(expect.objectContaining({ type: 'app.rollback', params: { app_id: 'ollama' }, plan_sha256: 'sha256:rb' }));
   });
   it('a refused plan is flagged, so the screen does not offer to send it', async () => {
     const api = v0Api({ appPlan: async () => ({ app_id: 'x', policy_verdict: 'refused', reason: 'not installed', plan: {}, plan_sha256: 'p' }) });

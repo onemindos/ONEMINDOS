@@ -94,7 +94,7 @@ export function DictationKey() {
           {busy ? 'Turning speech into text…' : recording ? 'Listening… release to finish' : 'Hold to dictate'}
         </Text>
       </Pressable>
-      <P muted small>Speech is turned into text on your box ({status.active_model}). Nothing leaves your network.</P>
+      <P muted small>Speech is turned into text on your box{status.active_model ? ` (${status.active_model})` : ''}. Nothing leaves your network.</P>
     </> : null}
     {error ? <P>{error}</P> : null}
     {text ? <>

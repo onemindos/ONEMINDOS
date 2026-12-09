@@ -5,12 +5,26 @@ import { usePoll } from '../../lib/hooks';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import { useBuiltinClient, type BuiltinRecord } from '../registry';
 
+const DIALABLE = /^[+\d\s().-]{3,40}$/;
+
 function ContactBody({ record }: { record: BuiltinRecord }) {
   const { phone, email, address, notes } = decodeContactBody(record.body);
   const fields = [['Phone', phone], ['Email', email], ['Address', address], ['Notes', notes]].filter(([, value]) => value);
-  return <dl>{fields.map(([label, value]) => <div key={label}>
-    <dt>{label}</dt><dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</dd>
-  </div>)}</dl>;
+  const dial = phone && DIALABLE.test(phone) ? phone.replace(/[^+\d]/g, '') : undefined;
+  return <>
+    {(dial || email) && <div className="builtin-actions">
+      {dial && <a className="om-button" href={`tel:${dial}`}>Call</a>}
+      {email && <a className="om-button" href={`mailto:${encodeURIComponent(email)}`}>Email</a>}
+    </div>}
+    <dl>{fields.map(([label, value]) => <div key={label}>
+      <dt>{label}</dt><dd style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{value}</dd>
+    </div>)}</dl>
+  </>;
+}
+
+function contactLine(record: BuiltinRecord) {
+  const { phone, email } = decodeContactBody(record.body);
+  return [phone, email].filter(Boolean).join(' · ') || undefined;
 }
 
 function ContactFields({ id, record }: { id: string; record?: BuiltinRecord }) {
@@ -61,5 +75,6 @@ function ContactPlaceField({ id, value }: { id: string; value?: string | null })
 }
 
 export default {
-  label: 'contact', titleLabel: 'Name', Body: ContactBody, BodyField: ContactFields, encodeBody, Place: ContactPlace, PlaceField: ContactPlaceField,
+  label: 'contact', titleLabel: 'Name', layout: 'grid', subtitle: contactLine,
+  empty: { icon: 'user', title: 'No contacts yet', hint: 'Keep phone numbers, emails and addresses for the people and places you rely on. They stay on this box.', action: 'Add your first contact' }, Body: ContactBody, BodyField: ContactFields, encodeBody, Place: ContactPlace, PlaceField: ContactPlaceField,
 } satisfies BuiltinRecordPresentation;

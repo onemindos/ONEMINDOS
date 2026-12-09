@@ -114,6 +114,10 @@ class NotifyService:
         # notice could not be pushed (policy id, reason), and list the rules in force for the daily digest.
         self.auto_push_failed: Callable[[str, str], None] | None = None
         self.rules_in_force: Callable[[], list[dict]] | None = None
+        # Automatic app updates (appstore/autoupdate.py, set by routers/app_autoupdate.py): fn(action, policy id)
+        # -> True for the requests of an automatic update, whose owner notice that module sends itself (one per
+        # update), so the generic Done / Failed / Approved-by-your-rule items are left out for them.
+        self.quiet: Callable[[object, str | None], bool] | None = None
         self._digest_day: str | None = None
         self._last_prune: datetime | None = None
         self.topics = topics.TopicRegistry()  # the built-ins' topics; routers/notifications.py wires the registry
@@ -209,13 +213,24 @@ class NotifyService:
         try:
             rec = json.loads(line)
             mapped = catalogue.from_audit(rec, self.gw.repo.get)
-            if mapped is not None:
+            if mapped is not None and not (mapped[0] in ("action.succeeded", "action.failed")
+                                           and self._quiet(rec.get("action_id"), None)):
                 spec = catalogue.lookup(mapped[0])
                 if spec is not None:
                     self.ingest(spec, mapped[1], source="gateway")
             self._approval_auto(rec)
         except Exception:  # never break the ledger's audit append
             log.exception("notifier failed on an audit line")
+
+    def _quiet(self, action_id: object, policy_id: str | None) -> bool:
+        if self.quiet is None or not isinstance(action_id, str):
+            return False
+        a = self.gw.repo.get(action_id)
+        try:
+            return a is not None and bool(self.quiet(a, policy_id))
+        except Exception:  # a broken hook never hides a notice
+            log.exception("notification quiet hook failed")
+            return False
 
     # ---- gateway permissions PR 13: approval.auto ---------------------------------------------
     AUTO_PREFIX = "approval.auto."
@@ -226,14 +241,16 @@ class NotifyService:
         if rec.get("event") != "action.approved" or data.get("approved_via") != "policy" or not data.get("policy_id"):
             return
         mode = data.get("notify_after") or "digest"
-        if mode == "silent":
+        if mode == "silent" or self._quiet(rec.get("action_id"), str(data["policy_id"])):
             return
         a = self.gw.repo.get(rec.get("action_id"))
         if a is None:
             return
         pid = str(data["policy_id"])
         facts = {"action_id": a.id, "action_type": a.type, "app_id": (a.params or {}).get("app_id") or "",
-                 "requested_by": (a.requested_by or {}).get("id"), "policy_id": pid, "uses": data.get("uses") or "?"}
+                 "requested_by": (a.requested_by or {}).get("id"), "policy_id": pid,
+                 "action_label": catalogue.describe_action(a.type, a.params, a.plan),
+                 "requested_by_label": catalogue.requester_label(a.requested_by), "uses": data.get("uses") or "?"}
         spec = catalogue.lookup("approval.auto")
         actions = [{"id": "revoke", "label": "Revoke rule", "kind": "revoke", "policy_id": pid},
                    {"id": "rule", "label": "See the rule", "kind": "open", "link": f"/settings/permissions/rules/{pid}"}]
@@ -319,7 +336,7 @@ class NotifyService:
         """person id -> role: the tokens file (static principals, v0), then every feature's people
         source (identity: active household accounts, §12.6)."""
         out: dict[str, str] = {}
-        for p in self.gw.tokens.principals():
+        for p in self.gw.tokens.active_principals():
             if p.kind == "person":
                 out.setdefault(p.id, p.role)
         for source in self.gw.people_sources:

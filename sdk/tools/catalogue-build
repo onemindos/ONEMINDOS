@@ -8,7 +8,8 @@
 
 MARKET-3.md section 4.2. The release holds every catalogue app's reviewed git entry (apps/<id>/, the
 committed scan.json left out) plus index.json: per app its state, and per image what the nightly scan
-observed (tag, index digest, CPU archs), a provenance class and the CI scan as a hint. A box never
+observed (tag, index digest, CPU archs), a provenance class and the CI scan as a hint, and per app its update
+facts from spec.updates (auto, health, dataVolumes) for the box's automatic app updates. A box never
 trusts that hint alone: it scans the bytes itself before an install (core appstore/boxscan.py).
 
 DIR holds one folder per app from the scan jobs, catalogue-scan-<id>/, with exactly two regular files:
@@ -124,6 +125,21 @@ def image_entry(ref: str, scan: dict | None, spec: dict | None = None, p1: bool 
     return entry
 
 
+def update_facts(spec: dict) -> dict:
+    """What the box's automatic app updates read (core appstore/autoupdate.py), copied from spec.updates: `auto` (the
+    app may update without a person once the owner turns that on; false unless the manifest says true), `health`
+    (the path the box probes after an update) and `dataVolumes` (the claims snapshotted first). Only those three."""
+    updates = spec.get("updates") if isinstance(spec.get("updates"), dict) else {}
+    out: dict = {"auto": updates.get("auto") is True}
+    health = updates.get("health")
+    if isinstance(health, dict) and isinstance(health.get("path"), str):
+        out["health"] = {"path": health["path"]}
+    vols = updates.get("dataVolumes")
+    if isinstance(vols, list) and all(isinstance(v, str) for v in vols):
+        out["dataVolumes"] = list(vols)
+    return out
+
+
 def _n(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
@@ -235,10 +251,11 @@ def build(args: argparse.Namespace) -> dict:
         except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
             summary["left_out"][key] = str(exc)
             continue
-        index["apps"][key] = {"state": "listed", "images": images}
+        index["apps"][key] = {"state": "listed", "images": images, "updates": update_facts(spec)}
         withdrawn = non_cve_failures(scan)
         if withdrawn:  # the box cannot re-check these: the signed index says so, and the gateway refuses
-            index["apps"][key] = {"state": "withdrawn", "reason": "; ".join(withdrawn)[:500], "images": images}
+            index["apps"][key] = {"state": "withdrawn", "reason": "; ".join(withdrawn)[:500], "images": images,
+                                  "updates": update_facts(spec)}
             summary["withdrawn"][key] = "; ".join(withdrawn)
             if any(i.get("cosign") == "failed" for i in (scan or {}).get("images", []) if isinstance(i, dict)):
                 summary["errors"][key] = "cosign verify failed: withdrawn from the release"

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
 import { uuid4 } from '@onemind/sdk';
-import { Button, Card, PageHeader } from '@onemind/ui';
+import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
 import { createRecord, deleteRecord, listRecords, useBuiltinClient } from '../registry';
 import { usePoll } from '../../lib/hooks';
 import { Load } from '../../pages/parts';
+import '../records.css';
 
 const APP = 'clock';
 const MINUTE_MS = 60_000;
+const SECTIONS = [
+  { kind: 'zone', title: 'World clocks', none: 'No world clocks. Add a time zone such as Europe/Paris.' },
+  { kind: 'timer', title: 'Timers', none: 'No timers running.' },
+  { kind: 'alarm', title: 'Alarms', none: 'No alarms set.' },
+];
 
 function timeAt(zone: string, time: number) {
   return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: zone }).format(time);
@@ -131,15 +137,24 @@ export default function ClockScreen() {
         <Button type="submit" disabled={busy}>Save</Button>
       </form>
     </Card>
-    <Load res={records} what="clock items">{(items) => items.length ? <ul className="dash-stack">
-      {items.map((record) => <li key={record.id}><strong>{record.title}</strong> · {display(record.kind, record.body)}
-        <Button disabled={busy} onClick={async () => {
-          setBusy(true);
-          try { await deleteRecord(client, APP, record.id, record.version); await records.reload(); }
-          catch { setNotice('Could not remove this clock item.'); }
-          finally { setBusy(false); }
-        }}>Remove</Button>
-      </li>)}
-    </ul> : <p>No world clocks, timers, or alarms are saved yet.</p>}</Load>
+    <Load res={records} what="clock items">{(items) => items.length ? <>
+      {SECTIONS.map(({ kind: k, title, none }) => {
+        const rows = items.filter((record) => record.kind === k);
+        return <Card key={k} title={title} as="section">
+          {rows.length ? <ul className="builtin-rows">{rows.map((record) => <li key={record.id} className="builtin-row">
+            <span className="builtin-row-main"><strong>{record.title}</strong>
+              <span className="builtin-row-sub" style={k === 'zone' ? { fontSize: '1.5em' } : undefined}>{display(record.kind, record.body)}</span></span>
+            <Button disabled={busy} aria-label={`Remove ${record.title}`} onClick={async () => {
+              setBusy(true);
+              try { await deleteRecord(client, APP, record.id, record.version); await records.reload(); }
+              catch { setNotice('Could not remove this clock item.'); }
+              finally { setBusy(false); }
+            }}>Remove</Button>
+          </li>)}</ul> : <p className="om-hint">{none}</p>}
+        </Card>;
+      })}
+    </> : <EmptyState icon="clock" title="Nothing on your clock yet">
+      Add a world clock, a timer or an alarm above. They are kept on this box and shown on every screen you sign in from.
+    </EmptyState>}</Load>
   </div>;
 }

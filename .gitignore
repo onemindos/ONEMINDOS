@@ -10,6 +10,11 @@
 *.tar
 *.pem
 *.key
+# ...except the PUBLIC certificates the key ceremony commits (CEREMONY.md online step 1; test_signing_upkeep.py
+# checks the records hold no private file). Without these lines `git add` skips them silently.
+!/os/update/rauc-ca.pem
+!/os/update/rauc-signer.pem
+!/os/update/ceremony-records/**/*.pem
 # Python bytecode (lint byte-compiles; never commit or lint it)
 __pycache__/
 *.pyc

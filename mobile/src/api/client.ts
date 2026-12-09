@@ -36,6 +36,7 @@ import {
   type FileRoot,
   type FirstRunSettings,
   type FirstRunSettingsBody,
+  type FirstRunSettingsSaved,
   type AppearanceView,
   type HomeBody,
   type HomeView,
@@ -52,6 +53,7 @@ import {
   type UserInfo,
   type LifecycleType,
   type LoginResult,
+  type PasswordLoginBody,
   type MeshView,
   type SshView,
   type StatusView,
@@ -77,6 +79,23 @@ import {
   type PushRegistration,
   type PushRegistrationRequest,
   type AppSecrets,
+  type AppPasswords,
+  type CreatedShare,
+  type FileGrant,
+  type FileOpBody,
+  type FileOpResult,
+  type FilePreview,
+  type FileRequest,
+  type FileStat,
+  type HeldDownload,
+  type MadeAppPassword,
+  type PhotoItem,
+  type PhotoPage,
+  type PhotoPin,
+  type PhotoReceiptPage,
+  type PhotosSwitch,
+  type ShareLink,
+  type TrashItem,
   type SecretsPublicKey,
   type SealedInput,
   type MoveContactIn,
@@ -138,6 +157,25 @@ export const OP = {
   filesDownload: 'GET /v1/files/download',
   filesVersions: 'GET /v1/files/versions',
   filesUploads: 'POST /v1/files/uploads',
+  filesStat: 'GET /v1/files/stat',
+  filesPreview: 'GET /v1/files/preview',
+  filesThumbnail: 'GET /v1/files/thumbnail',
+  filesOps: 'POST /v1/files/ops',
+  filesTrash: 'GET /v1/files/trash',
+  filesTrashEmpty: 'POST /v1/files/trash/empty',
+  filesShares: 'GET /v1/files/shares',
+  filesShareCreate: 'POST /v1/files/shares',
+  filesShareRevoke: 'DELETE /v1/files/shares/{}',
+  filesRequests: 'GET /v1/files/requests',
+  filesRequestApprove: 'POST /v1/files/requests/{}/approve',
+  filesGrants: 'GET /v1/files/grants',
+  filesGrantRequest: 'POST /v1/files/grants',
+  filesGrantRevoke: 'DELETE /v1/files/grants/{}',
+  filesHeldDownloads: 'GET /v1/files/downloads',
+  appPasswords: 'GET /v1/files/app-passwords',
+  photosLibrary: 'GET /v1/photos/library',
+  photosPins: 'GET /v1/photos/pins',
+  photosSwitch: 'GET /v1/settings/photos',
   migratePlans: 'GET /v1/migrate/plans',
   /** §12.6 users (owner), FAM-01 family limits, CORE-SEC-6 agent kill switch. */
   users: 'GET /v1/users',
@@ -257,13 +295,16 @@ export interface TokenSource {
 }
 
 /** `POST /v1/auth/login` with a passkey. `client: 'app'` asks for a bearer and a refresh token instead of a cookie. */
-export interface LoginBody {
+export interface PasskeyLoginBody {
   passkey: WebAuthnAssertion;
   client: 'app';
   client_name?: string;
   /** This app install (#715, lib/install.ts): My devices groups this sign-in with the install's passkeys and push. */
   install_id?: string;
 }
+
+/** A passkey assertion, or an existing account's username and password (#1726). */
+export type LoginBody = PasskeyLoginBody | PasswordLoginBody;
 
 /** WebAuthn options as the gateway sends them: bare JSON, or wrapped in `publicKey` (both are common). */
 export type LoginOptions = Partial<WebAuthnRequestOptions> & { publicKey?: Partial<WebAuthnRequestOptions> };
@@ -355,7 +396,7 @@ export interface OneMindApi {
   features(): Promise<Features>;
   me(): Promise<Me>;
   /** With `remember`, the hub binds its narrowest rule for this request into the challenge. */
-  approveOptions(id: string, body?: { remember?: RememberChoice }): Promise<ApproveOptions>;
+  approveOptions(id: string, body?: { remember?: RememberChoice; method?: 'password' }): Promise<ApproveOptions>;
   preview(id: string): Promise<{ plan: Plan; plan_sha256: string }>;
   notifications(q?: { unread?: boolean; limit?: number }): Promise<InboxItem[]>;
   notification(id: string): Promise<InboxItem>;
@@ -422,7 +463,7 @@ export interface OneMindApi {
   saveHome(doc: HomeBody, etag: string): Promise<{ home: HomeView; etag: string }>;
   onboardingSettings(): Promise<FirstRunSettings>;
   /** Full replacement; the hub validates the name, zone and destination (422) and writes nothing on a refusal. */
-  saveOnboardingSettings(body: FirstRunSettingsBody): Promise<FirstRunSettings>;
+  saveOnboardingSettings(body: FirstRunSettingsBody): Promise<FirstRunSettingsSaved>;
   // §12.40 app lifecycle. `appPlan` files nothing; the request goes through `createAction` and waits for an owner.
   appPlan(appId: string, type: LifecycleType | 'app.install'): Promise<PlanPreview>;
   // §12.12 backups. Both writes only FILE a request (`approve: false` is always sent); an owner approves it.
@@ -455,6 +496,40 @@ export interface OneMindApi {
   filesUploadOffset(url: string): Promise<number>;
   /** `PATCH` one chunk at `offset`; returns the new offset and, on the last chunk, the hub's whole-file sha256. */
   filesUploadChunk(url: string, offset: number, bytes: Uint8Array, transport?: TusTransport): Promise<{ offset: number; sha256?: string }>;
+  /** Files beyond browsing (optional: only the live client; feature-detect with the OP.files* routes). Anything that changes
+   * a file or grants access FILES a request an owner approves; nothing here approves itself. */
+  filesStat?(root: string, path: string): Promise<FileStat>;
+  filesPreview?(root: string, path: string): Promise<FilePreview>;
+  filesThumbnailRequest?(root: string, path: string, size?: number): { url: string; headers: Record<string, string> };
+  filesOp?(body: FileOpBody): Promise<FileOpResult>;
+  filesTrash?(which: 'home' | 'shared'): Promise<TrashItem[]>;
+  filesTrashEmpty?(which: 'home' | 'shared', idempotencyKey: string): Promise<FileOpResult>;
+  filesShares?(): Promise<ShareLink[]>;
+  filesShareCreate?(body: { name?: string; items: { kind: 'file'; root: string; path: string }[]; expires_at: string; password?: string }): Promise<CreatedShare>;
+  filesShareRevoke?(id: string): Promise<FileOpResult>;
+  filesRequests?(): Promise<FileRequest[]>;
+  filesRequest?(id: string): Promise<FileRequest>;
+  filesRequestApprove?(id: string, body?: ApproveBody): Promise<FileRequest>;
+  filesRequestDeny?(id: string, reason?: string): Promise<FileRequest>;
+  filesRequestCancel?(id: string): Promise<FileRequest>;
+  filesGrants?(): Promise<FileGrant[]>;
+  filesGrantRequest?(body: { root: string; path: string; access: 'r' | 'rw' | string; subject: { kind: string; id: string }; reason?: string }, idempotencyKey: string): Promise<FileOpResult>;
+  filesGrantRevoke?(id: string): Promise<FileOpResult>;
+  filesHeldDownloads?(): Promise<HeldDownload[]>;
+  filesDownloadRelease?(id: string, idempotencyKey: string): Promise<FileOpResult>;
+  filesDownloadDiscard?(id: string): Promise<void>;
+  appPasswords?(): Promise<AppPasswords>;
+  appPasswordCreate?(body: { label: string; scopes: string[] }): Promise<MadeAppPassword>;
+  appPasswordRevoke?(id: string): Promise<void>;
+  /** The photos the box holds of this person (the library), one photo's details, pins and the owner's Photos switch. */
+  photosLibrary?(cursor?: string): Promise<PhotoPage>;
+  photoDetails?(id: string): Promise<Record<string, unknown>>;
+  photoThumbnailRequest?(id: string, size?: number): { url: string; headers: Record<string, string> };
+  photoContentRequest?(id: string): { url: string; headers: Record<string, string> };
+  photoPins?(): Promise<PhotoPin[]>;
+  photoReceipts?(sourceId: string, cursor?: string): Promise<PhotoReceiptPage>;
+  photosSwitch?(): Promise<PhotosSwitch>;
+  setPhotosSwitch?(enabled: boolean, idempotencyKey: string): Promise<Action>;
   migratePlans(): Promise<MigratePlan[]>;
   // People and agents. Writes are owner-only on the hub, which also asks for a fresh passkey (`step_up_required`).
   users(): Promise<UserInfo[]>;
@@ -920,7 +995,7 @@ export class HttpApi implements OneMindApi {
     return this.req<Action>('GET', `/v1/actions/${enc(id)}`);
   }
   approve(id: string, body?: ApproveBody) {
-    const b = body && (body.plan_sha256 || body.webauthn || body.device_signature || body.sealed || body.remember) ? body : undefined;
+    const b = body && Object.values(body).some((v) => v !== undefined) ? body : undefined;
     return this.req<Action>('POST', `/v1/actions/${enc(id)}/approve`, b);
   }
   deny(id: string, reason?: string) {
@@ -940,8 +1015,9 @@ export class HttpApi implements OneMindApi {
   me() {
     return this.req<Me>('GET', '/v1/me');
   }
-  approveOptions(id: string, body?: { remember?: RememberChoice }) {
-    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`, body?.remember ? { remember: body.remember } : {});
+  approveOptions(id: string, body?: { remember?: RememberChoice; method?: 'password' }) {
+    return this.req<ApproveOptions>('POST', `/v1/actions/${enc(id)}/approve-options`,
+      { ...(body?.remember ? { remember: body.remember } : {}), ...(body?.method ? { method: body.method } : {}) });
   }
   preview(id: string) {
     return this.req<{ plan: Plan; plan_sha256: string }>('GET', `/v1/actions/${enc(id)}/preview`);
@@ -1097,7 +1173,7 @@ export class HttpApi implements OneMindApi {
     return this.req<FirstRunSettings>('GET', '/v1/onboarding/settings');
   }
   saveOnboardingSettings(body: FirstRunSettingsBody) {
-    return this.req<FirstRunSettings>('PUT', '/v1/onboarding/settings', body);
+    return this.req<FirstRunSettingsSaved>('PUT', '/v1/onboarding/settings', body);
   }
   appPlan(appId: string, type: LifecycleType | 'app.install') {
     return this.req<PlanPreview>('GET', `/v1/apps/${enc(appId)}/plan?type=${enc(type)}`);
@@ -1166,6 +1242,105 @@ export class HttpApi implements OneMindApi {
       url: `${this.base}/v1/files/download?root=${enc(root)}&path=${enc(path)}`,
       headers: { 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
     };
+  }
+  private authedGet(path: string) {
+    const bearer = this.tokens.current();
+    return { url: `${this.base}${path}`, headers: { 'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) } };
+  }
+  filesStat(root: string, path: string) {
+    return this.req<FileStat>('GET', `/v1/files/stat?root=${enc(root)}&path=${enc(path)}`);
+  }
+  filesPreview(root: string, path: string) {
+    return this.req<FilePreview>('GET', `/v1/files/preview?root=${enc(root)}&path=${enc(path)}`);
+  }
+  /** The image the Image component fetches itself, so the bearer goes in its headers. */
+  filesThumbnailRequest(root: string, path: string, size = 256) {
+    return this.authedGet(`/v1/files/thumbnail?root=${enc(root)}&path=${enc(path)}&size=${size}`);
+  }
+  filesOp(body: FileOpBody) {
+    return this.req<FileOpResult>('POST', '/v1/files/ops', body);
+  }
+  filesTrash(which: 'home' | 'shared') {
+    return this.req<TrashItem[]>('GET', `/v1/files/trash?trash=${which}&limit=200`, undefined, 'array');
+  }
+  filesTrashEmpty(which: 'home' | 'shared', idempotencyKey: string) {
+    return this.req<FileOpResult>('POST', '/v1/files/trash/empty', { trash: which, approve: false }, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  filesShares() {
+    return this.req<ShareLink[]>('GET', '/v1/files/shares', undefined, 'array');
+  }
+  filesShareCreate(body: { name?: string; items: { kind: 'file'; root: string; path: string }[]; expires_at: string; password?: string }) {
+    return this.req<CreatedShare>('POST', '/v1/files/shares', body);
+  }
+  filesShareRevoke(id: string) {
+    return this.req<FileOpResult>('DELETE', `/v1/files/shares/${enc(id)}`, undefined, 'any');
+  }
+  filesRequests() {
+    return this.req<FileRequest[]>('GET', '/v1/files/requests', undefined, 'array');
+  }
+  filesRequest(id: string) {
+    return this.req<FileRequest>('GET', `/v1/files/requests/${enc(id)}`);
+  }
+  filesRequestApprove(id: string, body?: ApproveBody) {
+    return this.req<FileRequest>('POST', `/v1/files/requests/${enc(id)}/approve`, body && Object.keys(body).length ? body : undefined);
+  }
+  filesRequestDeny(id: string, reason?: string) {
+    return this.req<FileRequest>('POST', `/v1/files/requests/${enc(id)}/deny`, reason ? { reason } : {});
+  }
+  filesRequestCancel(id: string) {
+    return this.req<FileRequest>('POST', `/v1/files/requests/${enc(id)}/cancel`);
+  }
+  filesGrants() {
+    return this.req<FileGrant[]>('GET', '/v1/files/grants', undefined, 'array');
+  }
+  filesGrantRequest(body: { root: string; path: string; access: string; subject: { kind: string; id: string }; reason?: string }, idempotencyKey: string) {
+    return this.req<FileOpResult>('POST', '/v1/files/grants', { ...body, approve: false }, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  filesGrantRevoke(id: string) {
+    return this.req<FileOpResult>('DELETE', `/v1/files/grants/${enc(id)}`, undefined, 'any');
+  }
+  async filesHeldDownloads() {
+    const out = await this.req<{ items: HeldDownload[] }>('GET', '/v1/files/downloads');
+    return Array.isArray(out.items) ? out.items : [];
+  }
+  filesDownloadRelease(id: string, idempotencyKey: string) {
+    return this.req<FileOpResult>('POST', `/v1/files/downloads/${enc(id)}/release`, undefined, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
+  }
+  async filesDownloadDiscard(id: string) {
+    await this.req<unknown>('DELETE', `/v1/files/downloads/${enc(id)}`, undefined, 'any');
+  }
+  appPasswords() {
+    return this.req<AppPasswords>('GET', '/v1/files/app-passwords');
+  }
+  appPasswordCreate(body: { label: string; scopes: string[] }) {
+    return this.req<MadeAppPassword>('POST', '/v1/files/app-passwords', body);
+  }
+  async appPasswordRevoke(id: string) {
+    await this.req<unknown>('POST', `/v1/files/app-passwords/${enc(id)}/revoke`, undefined, 'any');
+  }
+  photosLibrary(cursor?: string) {
+    return this.req<PhotoPage>('GET', `/v1/photos/library?limit=60${cursor ? `&cursor=${enc(cursor)}` : ''}`);
+  }
+  photoDetails(id: string) {
+    return this.req<Record<string, unknown>>('GET', `/v1/photos/assets/${enc(id)}/details`);
+  }
+  photoThumbnailRequest(id: string, size = 256) {
+    return this.authedGet(`/v1/photos/assets/${enc(id)}/thumbnail?size=${size}`);
+  }
+  photoContentRequest(id: string) {
+    return this.authedGet(`/v1/photos/assets/${enc(id)}/content`);
+  }
+  photoPins() {
+    return this.req<PhotoPin[]>('GET', '/v1/photos/pins?limit=200', undefined, 'array');
+  }
+  photoReceipts(sourceId: string, cursor?: string) {
+    return this.req<PhotoReceiptPage>('GET', `/v1/photos/sources/${enc(sourceId)}/receipts?limit=100${cursor ? `&cursor=${enc(cursor)}` : ''}`);
+  }
+  photosSwitch() {
+    return this.req<PhotosSwitch>('GET', '/v1/settings/photos');
+  }
+  setPhotosSwitch(enabled: boolean, idempotencyKey: string) {
+    return this.req<Action>('PUT', '/v1/settings/photos', { enabled }, 'object', { headers: { 'Idempotency-Key': idempotencyKey } });
   }
   /** One tus request. Not `req`: tus answers with headers and no JSON, and the location is an absolute URL on the hub. */
   private async tus(method: string, url: string, headers: Record<string, string>, body?: Uint8Array, retried = false, transport?: TusTransport): Promise<Response> {

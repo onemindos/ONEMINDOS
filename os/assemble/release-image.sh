@@ -77,7 +77,9 @@ if [ -n "$SB" ]; then
     rm -f "$OUTDIR/SHA256SUMS" "$IMG" "$OUTDIR/onemind-$BOARD-$VERSION.packages.txt"
     die "the image is not on the signed-UKI route, or its UKIs do not verify against db.crt; image removed"
   fi
-  cp "$SBDIR/db.crt" "$OUTDIR/db.crt"
+  # Public, and read by the runner's own user in the installer job (cmp against the committed db.crt): SBDIR is
+  # written under umask 077 and this runs as root in a container, so a plain cp would leave a root-only 0600 file.
+  install -m 0644 "$SBDIR/db.crt" "$OUTDIR/db.crt"
 fi
 cp "$IMGCA" "$OUTDIR/release-ca.cert.pem"
 IMGROOT=$W/tree/usr/lib/onemind/tuf/security/root.json

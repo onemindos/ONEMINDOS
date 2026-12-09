@@ -11,7 +11,7 @@ $ KEEP_VM=1 test/migrate/lima-e2e.sh           # keep the VM to look around (lim
 ```
 
 Needs `limactl` and Go on the machine. The VM downloads k3s (pinned and checked against
-`os/versions.lock.yaml`), uv (pinned with its release checksum), Python 3.12 (through uv) and the
+`os/versions.lock.yaml`), uv (pinned with its release checksum), Python 3.13 (through uv) and the
 container images it runs.
 
 What it does (`in-vm.sh`):

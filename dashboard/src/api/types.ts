@@ -117,8 +117,11 @@ export interface CatalogApp {
 }
 
 export type ActionType = components['schemas']['PlainActionRequest']['type'] | components['schemas']['PlacedActionRequest']['type']
-  | components['schemas']['ConfigureActionRequest']['type'];
-export type AppParams = components['schemas']['PlacedActionParams'] & Partial<Pick<components['schemas']['ConfigureActionParams'], 'settings'>> & { name?: undefined };
+  | components['schemas']['ConfigureActionRequest']['type'] | components['schemas']['RollbackActionRequest']['type'];
+export type AppParams = components['schemas']['PlacedActionParams'] & Partial<Pick<components['schemas']['ConfigureActionParams'], 'settings'>>
+  & Partial<Pick<components['schemas']['RollbackActionParams'], 'to_revision' | 'restore_data'>> & { name?: undefined };
+/** GET /v1/apps/{app_id}/releases: the kept releases of one app and what app.rollback would return to. */
+export type AppReleases = components['schemas']['AppReleasesView'];
 export type PlanPreview = components['schemas']['PlanPreview'];
 /** Body of POST /v1/actions/{id}/approve (§12.4): the plan read, the passkey assertion, the sealed secrets form. */
 export type ApproveBody = components['schemas']['onemind_core__routers__actions__ApproveBody'];
@@ -167,14 +170,6 @@ export type DeployPlan = components['schemas']['DeployPlanResult'];
 export type Kit = components['schemas']['Kit'];
 export type KitMember = components['schemas']['KitMember'];
 
-/** POST /v1/deploy/compose (PD-13): a conversion only; it writes nothing on the box. */
-export interface ComposeResult {
-  ok: boolean;
-  app_id: string;
-  files: Record<string, string>;
-  refusals: Array<{ service: string | null; rule: string; field: string; message: string }>;
-  warnings: string[];
-}
 
 /** §3 action states. */
 export type ActionState =

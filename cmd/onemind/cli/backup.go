@@ -60,7 +60,7 @@ func backupCommands(a *App) []*cobra.Command {
 			if dest != "" {
 				body["destination_id"] = dest
 			}
-			return a.backupRequest("backup run", "/v1/backups/runs", body, reason, false)
+			return a.backupRequest("backup run", http.MethodPost, "/v1/backups/runs", body, reason, false)
 		},
 	}
 	run.Flags().StringVar(&app, "app", "", "back up only this app")
@@ -76,7 +76,7 @@ func backupCommands(a *App) []*cobra.Command {
 			if mode != "scratch_restore" && mode != "check" {
 				return usageErr(cmd, "--mode must be scratch_restore or check")
 			}
-			return a.backupRequest("backup verify", "/v1/backups/verify", map[string]any{"mode": mode, "latest": true}, reason, false)
+			return a.backupRequest("backup verify", http.MethodPost, "/v1/backups/verify", map[string]any{"mode": mode, "latest": true}, reason, false)
 		},
 	}
 	verify.Flags().StringVar(&mode, "mode", "scratch_restore", "scratch_restore (a real trial restore) or check (repository check only)")
@@ -128,7 +128,7 @@ func backupCommands(a *App) []*cobra.Command {
 			if rNew { // design 25b: a copy into a new folder overwrites nothing and needs no strong key
 				target = "new_folder"
 			}
-			return a.backupRequest("restore of "+args[0], "/v1/restores", map[string]any{"snapshot_id": args[0], "scope": scope, "mode": "portable", "target": target}, reason, true)
+			return a.backupRequest("restore of "+args[0], http.MethodPost, "/v1/restores", map[string]any{"snapshot_id": args[0], "scope": scope, "mode": "portable", "target": target}, reason, true)
 		},
 	}
 	restore.Flags().StringVar(&rApp, "app", "", "the app to restore")
@@ -145,7 +145,7 @@ func backupCommands(a *App) []*cobra.Command {
 // stable chooses the key policy. A restore keeps a key built from what is asked for and the UTC day,
 // so repeating it replays the waiting request. A backup run or verify gets a fresh random key per
 // invocation: a second backup is a real request, not a replay of this morning's.
-func (a *App) backupRequest(what, path string, body map[string]any, reason string, stable bool) error {
+func (a *App) backupRequest(what, method, path string, body map[string]any, reason string, stable bool) error {
 	if reason != "" {
 		body["reason"] = reason
 	}
@@ -162,7 +162,7 @@ func (a *App) backupRequest(what, path string, body map[string]any, reason strin
 	if stable {
 		key = idemKey("cli-backup-", path, string(raw))
 	}
-	v, err := a.gwDoKeyed(http.MethodPost, path, key, body)
+	v, err := a.gwDoKeyed(method, path, key, body)
 	if err != nil {
 		return err
 	}

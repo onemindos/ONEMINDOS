@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reads one launch request and starts the app from this user manager (onemind-desktop launch-request): the app id
+# must be well formed, the request fresh and its nonce new, so each approval opens the app once.
+[Unit]
+Description=OneMind Desktop: open an approved app on this screen
+ConditionUser=onemind-kiosk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/onemind/onemind-desktop launch-request
+# Sandbox (test_unit_security.py): it only reads the request, writes its last nonce into $XDG_RUNTIME_DIR and asks the
+# user manager over the user bus (systemd-run --user) to start the app, which runs in its own transient unit, outside
+# this sandbox. Only lines that work in a per-user manager without privileges are set (checked on Debian 13, systemd
+# 257): the mount-namespace lines (ProtectSystem, PrivateTmp, ProtectKernel*, PrivateNetwork...) make systemd add
+# PrivateUsers=self here, where the root-owned request then reads as owned by nobody and every launch would be
+# refused; CapabilityBoundingSet= fails with 218/CAPABILITIES (an unprivileged manager cannot drop them, and this
+# user has none to drop). User= names the user the manager already runs as, so the score is not taken as root.
+User=onemind-kiosk
+NoNewPrivileges=yes
+UMask=0077
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# One SystemCallFilter line (the repo's unit tests read units with a strict parser): the groups @system-service leaves
+# out, plus @privileged and @resources. Scores the same as the allow list with those two removed.
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @privileged @raw-io @reboot @resources @swap
+SystemCallErrorNumber=EPERM

@@ -3,6 +3,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { boardFonts } from './build/board-fonts';
+import { devProxy } from './build/dev-hub';
 
 // @onemind/ui is consumed from source (../ui/src), so the dashboard needs no ui build step and
 // ui/ needs no npm install of its own. Shared dependencies resolve from dashboard/node_modules.
@@ -11,7 +12,8 @@ const sdkSrc = decodeURIComponent(new URL('../sdk/ts/src', import.meta.url).path
 const openapiDir = decodeURIComponent(new URL('../sdk/openapi', import.meta.url).pathname); // read by the CI-08 drift test
 
 // The gateway (core/) serves dist/ at "/" with SPA fallback (contract §3 "Static").
-// In dev, /v1 and /healthz are proxied to a local gateway on :8080 (contract §1).
+// In dev, /v1 and /healthz are proxied to a local gateway on :8080 (contract §1), or with ONEMIND_DEV_HUB=https://<box>
+// to a real box whose CA is pinned on this computer (build/dev-hub.ts, docs/learning/lab-live-loop.md).
 export default defineConfig({
   plugins: [react(), boardFonts()],
   resolve: {
@@ -29,10 +31,7 @@ export default defineConfig({
   },
   server: {
     fs: { allow: ['.', uiSrc, sdkSrc, openapiDir, '../brand/logo/png/color'] },
-    proxy: {
-      '/v1': { target: 'http://localhost:8080', ws: true },
-      '/healthz': 'http://localhost:8080',
-    },
+    proxy: devProxy(),
   },
   test: {
     environment: 'jsdom',

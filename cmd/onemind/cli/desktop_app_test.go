@@ -95,10 +95,47 @@ func TestDesktopAppLaunch(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.out, "Approval id: launch-9") || !strings.Contains(r.out, "An owner approves") {
 		t.Fatalf("launch %+v", r)
 	}
-	if len(got) != 1 || !strings.HasPrefix(got[0], "POST /v1/desktop-apps/md.obsidian.Obsidian/launch ") {
-		t.Fatalf("launch must only file the request: %v", got)
+	if len(got) != 1 || !strings.HasPrefix(got[0], "POST /v1/desktop-apps/md.obsidian.Obsidian/launch?where=screen ") {
+		t.Fatalf("launch must only file the request, for the box's own screen by default: %v", got)
+	}
+	got = got[:0]
+	if r := run(t, "", false, "desktop-app", "launch", "--where", "stream", "md.obsidian.Obsidian"); r.code != 0 ||
+		len(got) != 1 || !strings.HasPrefix(got[0], "POST /v1/desktop-apps/md.obsidian.Obsidian/launch?where=stream ") {
+		t.Fatalf("launch --where stream: %+v %v", r, got)
+	}
+	if r := run(t, "", false, "desktop-app", "launch", "--where", "tv", "md.obsidian.Obsidian"); r.code != ExitUsage {
+		t.Fatalf("an unknown target must be a usage error: %+v", r)
 	}
 	if r := run(t, "", false, "desktop-app", "launch", "nope.nope.Nope"); r.code == 0 {
 		t.Fatalf("an unknown app must fail: %+v", r)
+	}
+}
+
+func TestDesktopAppTrustOnlyFilesARequestAndOnlyForFlathub(t *testing.T) {
+	for _, verb := range []string{"trust", "untrust"} {
+		var got []string
+		desktopHub(t, &got)
+		r := run(t, "", false, "desktop-app", verb, "flathub")
+		if r.code != 0 || !strings.Contains(r.out, "Approval id: act-9") {
+			t.Fatalf("%s %+v", verb, r)
+		}
+		posted := got[len(got)-1]
+		if !strings.HasPrefix(posted, "POST /v1/actions ") || !strings.Contains(posted, `"type":"desktop.source.`+verb+`"`) ||
+			!strings.Contains(posted, `"source":"flathub"`) {
+			t.Fatalf("%s posted %v", verb, got)
+		}
+		got = got[:0]
+		if r := run(t, "", false, "desktop-app", verb, "https://example.org/repo.flatpakrepo"); r.code != ExitUsage || len(got) != 0 {
+			t.Fatalf("%s of another source: %+v %v", verb, r, got)
+		}
+	}
+}
+
+func TestDesktopAppListSaysWhenFlathubIsNotTrusted(t *testing.T) {
+	var got []string
+	desktopHub(t, &got)
+	r := run(t, "", false, "desktop-app", "list")
+	if r.code != 0 || !strings.Contains(r.out, "onemind desktop-app trust flathub") {
+		t.Fatalf("list %+v", r)
 	}
 }

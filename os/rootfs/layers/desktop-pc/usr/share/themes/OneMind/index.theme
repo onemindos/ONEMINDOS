@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=OneMind
+Comment=Adwaita dark in OneMind Desktop colours
+
+[X-GNOME-Metatheme]
+GtkTheme=OneMind
+IconTheme=Adwaita

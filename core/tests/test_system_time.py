@@ -221,3 +221,33 @@ def test_only_owners_and_agents_may_ask_the_generic_route_cannot_file_it_and_a_r
 def test_routes_are_scoped():
     assert required_scopes("GET", "/v1/system/time") == ("system:admin",)
     assert required_scopes("POST", "/v1/system/time/zone") == ("actions:request",)
+
+
+# ---- first-run setup applies its zone through the same approval (alpha truth batch) ---------------------------------
+FIRST_RUN = {"box_name": "home-hub", "backup_choice": "later"}
+
+
+def test_first_run_files_its_zone_for_the_owner_to_approve(settings, clock, host):
+    with box(settings, clock, host.path) as c:
+        r = c.put("/v1/onboarding/settings", headers=OWNER, json={**FIRST_RUN, "time_zone": "Pacific/Auckland"})
+        assert r.status_code == 200, r.text
+        req = r.json()["time_zone_request"]
+        assert req["state"] == "awaiting_approval" and req["action_id"]
+        a = c.get(f"/v1/actions/{req['action_id']}", headers=OWNER).json()
+        assert a["type"] == "system.set_timezone" and a["params"] == {"zone": "Pacific/Auckland"}
+        assert host.posts == []  # saved and asked, never applied without the owner's approval
+        # the dashboard's own request for the same zone replays this one instead of filing a second
+        again = set_zone(c, "Pacific/Auckland", idempotency_key="first-run-zone-Pacific/Auckland")
+        assert again.status_code == 200 and again.json()["id"] == req["action_id"]
+
+
+def test_first_run_says_when_the_box_already_uses_the_zone_or_cannot_be_asked(settings, clock, host):
+    with box(settings, clock, host.path) as c:
+        r = c.put("/v1/onboarding/settings", headers=OWNER, json={**FIRST_RUN, "time_zone": "Europe/Berlin"})
+        assert r.json()["time_zone_request"] == {"state": "in_use", "action_id": None, "message": None}
+        assert c.get("/v1/actions", headers=OWNER).json() == []
+    with box(settings, clock, "/nonexistent/host.sock") as c:
+        r = c.put("/v1/onboarding/settings", headers=OWNER, json={**FIRST_RUN, "time_zone": "Pacific/Auckland"})
+        req = r.json()["time_zone_request"]
+        assert req["state"] == "not_filed" and req["action_id"] is None and "host service" in req["message"]
+        assert c.get("/v1/actions", headers=OWNER).json() == []

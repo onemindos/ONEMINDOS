@@ -40,7 +40,7 @@ const tip: components['schemas']['TipView'] = {
   clip: null, skip_if_done: [], state: 'new', state_updated_at: null,
 };
 
-const pack: components['schemas']['TipList'] = { pack: { version: '0.1.0', source: 'image' }, tips: [tip] };
+const pack: components['schemas']['TipList'] = { pack: { version: '0.1.0', source: 'image' }, reason: null, tips: [tip] };
 
 function mount(fetchFn: FetchLike, token = 'owner-fixture-token') {
   return render(<AppRoot deps={{
@@ -78,4 +78,21 @@ it('opens Tips from the avatar screen, then opens a saved tip from a cold deep l
   await mount(fetchHub, 'another-fixture-token');
   expect(await screen.findByText(/No Tips pack is saved for this connection/)).toBeTruthy();
   expect(screen.queryByText(tip.body)).toBeNull();
+});
+
+it('says Tips is not available on a box with no signed pack instead of "no tips for this account" (alpha truth batch)', async () => {
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://tips');
+  const empty: components['schemas']['TipList'] = { pack: null, reason: null, tips: [] };
+  await mount(async () => new Response(JSON.stringify(empty), { status: 200, headers: { 'content-type': 'application/json' } }), 'third-fixture-token');
+  expect(await screen.findByText(/Tips are not available on this box yet, because/)).toBeTruthy();
+  expect(screen.queryByText('No tips are available for this account.')).toBeNull();
+});
+
+it("shows the hub's reason when it says why Tips are hidden, like the dashboard (#1786)", async () => {
+  jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://tips');
+  const reason = 'Tips are hidden, because the Tips pack on this box did not pass its check (its signature does not match the release key).';
+  const failed: components['schemas']['TipList'] = { pack: null, reason, tips: [] };
+  await mount(async () => new Response(JSON.stringify(failed), { status: 200, headers: { 'content-type': 'application/json' } }), 'fourth-fixture-token');
+  expect(await screen.findByText(reason)).toBeTruthy();
+  expect(screen.queryByText(/Tips are not available on this box yet/)).toBeNull();
 });

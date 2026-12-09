@@ -23,6 +23,7 @@ import type {
   Instance,
   KillSwitch,
   NodeRecord,
+  PasswordLoginBody,
   PlanPreview,
   PrincipalRef,
   ScanSummary,
@@ -83,4 +84,6 @@ export type ContractChecks = [
   Expect<Agrees<AttestationChallenge, Schemas['AttestationChallenge']>>,
   Expect<Agrees<ApproverKeyAttestation, Schemas['ApproverKeyAttestation']>>,
   Expect<Agrees<Omit<ApproverKeyRegisterBody, 'attestation'>, Schemas['ApproverKeyBody']>>,
+  // #1726: the owner's username-and-password sign-in on the phone sends the dashboard's LoginBody.
+  Expect<Agrees<PasswordLoginBody, Schemas['LoginBody']>>,
 ];

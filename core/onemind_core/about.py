@@ -79,9 +79,13 @@ def about(gw) -> dict:
 def trial_info(gw) -> dict | None:
     """The "Trial box" facts, or None on a real box. The flag is a small JSON file onemind-firstboot wrote at the
     first boot of a trial image; anything unreadable counts as a trial box with no date (the file's presence is
-    the flag), and a bad date is dropped, never shown."""
+    the flag), and a bad date is dropped, never shown. A folder the gateway may not look into counts as a real box:
+    About, the device card and the banner must still answer (a 500 here broke all three on the alpha lab box)."""
     path = gw.settings.trial_file
-    if path is None or not path.is_file():
+    try:
+        if path is None or not path.is_file():
+            return None
+    except OSError:
         return None
     since = None
     try:

@@ -82,21 +82,22 @@ export function Approvals() {
   // The install secrets form, open for one request.
   const [form, setForm] = useState<{ action: ActionSummary; appId: string; name: string; secrets: AppSecrets; error?: string }>();
   const [sealing, setSealing] = useState(false);
-  // #173: the gateway refused an install whose licence is not green until the owner types the app id.
-  const [licence, setLicence] = useState<{ action: ActionSummary; appId: string; message: string; sealed?: ApproveOpts['sealed']; typed: string }>();
+  // #173: the gateway refused an install whose licence is not green until the owner types the app id. Alpha item 9:
+  // the same typed confirmation for a preloaded app installed with the older scan its OS release shipped.
+  const [licence, setLicence] = useState<{ action: ActionSummary; appId: string; message: string; sealed?: ApproveOpts['sealed']; typed: string; kind: 'licence' | 'scan'; acceptLicence?: string }>();
   // Gateway permissions PR 12: "Approve and remember" for one request (a passkey binds the rule).
   const [remember, setRemember] = useState<ActionSummary>();
 
   // The gateway wants a passkey (a password sign-in cannot approve this). Ask for it with a button, which
   // also gives the browser the tap it needs to open the passkey prompt.
-  const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; hold?: ApproveOpts['hold']; busy: boolean }>();
+  const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; acceptScan?: string; hold?: ApproveOpts['hold']; busy: boolean }>();
 
   const fail = (how: string, e: unknown) => {
     const { code, message } = errorText(e);
     toast.show({ tone: 'bad', title: `Could not ${how}`, body: `${message} (${code})` });
   };
-  const decide = (a: ActionSummary, how: 'approve' | 'deny', sealed?: ApproveOpts['sealed'], acceptLicence?: string, hold?: ApproveOpts['hold'], forcePasskey = false): Promise<boolean> => {
-    const opts: ApproveOpts = { passkey: passkey || forcePasskey, sealed, acceptLicence, hold };
+  const decide = (a: ActionSummary, how: 'approve' | 'deny', sealed?: ApproveOpts['sealed'], acceptLicence?: string, hold?: ApproveOpts['hold'], forcePasskey = false, acceptScan?: string): Promise<boolean> => {
+    const opts: ApproveOpts = { passkey: passkey || forcePasskey, sealed, acceptLicence, acceptScan, hold };
     if (how === 'approve' && a.type === 'config.apply') {
       const plan = plans[a.id];
       if (plan?.status !== 'ready' || !plan.data.effects.some((effect) => effect.kind === 'configuration')) {
@@ -125,7 +126,13 @@ export function Approvals() {
         if (how === 'approve' && e instanceof ApiError && e.reason === 'licence_unconfirmed' && typeof a.params.app_id === 'string') {
           setStepUp(undefined);
           setForm(undefined);
-          setLicence({ action: a, appId: a.params.app_id, message: e.message, sealed, typed: '' });
+          setLicence({ action: a, appId: a.params.app_id, message: e.message, sealed, typed: '', kind: 'licence' });
+          return false;
+        }
+        if (how === 'approve' && e instanceof ApiError && e.reason === 'scan_unconfirmed' && typeof a.params.app_id === 'string') {
+          setStepUp(undefined);
+          setForm(undefined);
+          setLicence({ action: a, appId: a.params.app_id, message: e.message, sealed, typed: '', kind: 'scan', acceptLicence });
           return false;
         }
         const level = how === 'approve' ? levelOf(e) : undefined;
@@ -147,7 +154,7 @@ export function Approvals() {
           if (mine && (mine.passkeys === 0 || mine.step_up.passkeys_active === false)) {
             toast.show({ tone: 'bad', title: 'This approval needs a passkey', body: 'You signed in with a password, and the hub needs a passkey to approve this. You have no passkey yet. Add one in Account and security, then sign in with it and approve again.' });
           } else {
-            setStepUp({ action: a, sealed, acceptLicence, hold, busy: false });
+            setStepUp({ action: a, sealed, acceptLicence, acceptScan, hold, busy: false });
           }
           return false;
         }
@@ -274,7 +281,7 @@ export function Approvals() {
           <Button onClick={() => setStepUp(undefined)} disabled={stepUp.busy}>Cancel</Button>
           <Button variant="primary" disabled={stepUp.busy} onClick={() => {
             setStepUp({ ...stepUp, busy: true });
-            void decide(stepUp.action, 'approve', stepUp.sealed, stepUp.acceptLicence, stepUp.hold, true);
+            void decide(stepUp.action, 'approve', stepUp.sealed, stepUp.acceptLicence, stepUp.hold, true, stepUp.acceptScan);
           }}>{t('approvals.usePasskey')}</Button>
         </>}
       >
@@ -291,12 +298,17 @@ export function Approvals() {
     )}
     {licence && (
       <Dialog
-        open role="alertdialog" title={`Accept the licence for ${hub.appName(licence.appId)}?`}
-        description={`${licence.message}. This app's licence is not one the Market marks as safe to install without asking. Read it, then type the app id (${licence.appId}) to accept it.`}
+        open role="alertdialog"
+        title={licence.kind === 'scan' ? `Install ${hub.appName(licence.appId)} with its shipped scan?` : `Accept the licence for ${hub.appName(licence.appId)}?`}
+        description={licence.kind === 'scan'
+          ? `${licence.message}. Its images came with this OS, so it installs with no internet, but its security scan is older than the 7 days an install normally needs, and the box cannot scan it again now. Type the app id (${licence.appId}) to install it with that scan.`
+          : `${licence.message}. This app's licence is not one the Market marks as safe to install without asking. Read it, then type the app id (${licence.appId}) to accept it.`}
         onClose={() => setLicence(undefined)}
         actions={<>
           <Button onClick={() => setLicence(undefined)}>Cancel</Button>
-          <Button variant="primary" disabled={licence.typed !== licence.appId} onClick={() => void decide(licence.action, 'approve', licence.sealed, licence.appId)}>{t('approvals.licence.accept')}</Button>
+          <Button variant="primary" disabled={licence.typed !== licence.appId} onClick={() => void (licence.kind === 'scan'
+            ? decide(licence.action, 'approve', licence.sealed, licence.acceptLicence, undefined, false, licence.appId)
+            : decide(licence.action, 'approve', licence.sealed, licence.appId))}>{licence.kind === 'scan' ? t('approvals.scan.accept') : t('approvals.licence.accept')}</Button>
         </>}
       >
         <label>{t('approvals.licence.appId')} <input aria-label={t('approvals.licence.appId')} value={licence.typed} autoComplete="off" onChange={(e) => setLicence({ ...licence, typed: e.target.value })} /></label>

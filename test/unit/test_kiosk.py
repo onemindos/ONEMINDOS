@@ -23,7 +23,7 @@ class Plan(unittest.TestCase):
     def test_cage_around_chromium_on_the_local_gateway(self):
         argv = k.plan(have("cage", "chromium"))
         self.assertEqual(argv[:3], ["/usr/bin/cage", "--", "/usr/bin/chromium"])
-        self.assertEqual(argv[-1], "http://127.0.0.1:8080/?kiosk=1")     # the dashboard's forced-idle-lock marker
+        self.assertEqual(argv[-1], "http://localhost:8080/?kiosk=1")     # the dashboard's forced-idle-lock marker
         self.assertIn("--kiosk", argv)
         self.assertIn("--incognito", argv)             # nothing saved: no token or cookie survives the session
         self.assertIn("--user-data-dir=/run/onemind-kiosk/profile", argv)   # tmpfs, gone at stop
@@ -87,16 +87,119 @@ class Monitor(unittest.TestCase):
         self.assertIn(k.NO_MONITOR, src)              # F34 (CRITERIA-FIRSTBOOT.md section 27)
 
 
+class PanelGpu(unittest.TestCase):
+    """Live bug #1849: wlroots must use only the GPU that drives a connected panel (WLR_DRM_DEVICES)."""
+
+    def box(self, root, statuses, cards):
+        Monitor.sysfs(self, root, statuses)
+        os.makedirs(os.path.join(root, "dev", "dri"), exist_ok=True)
+        for card in cards:
+            open(os.path.join(root, "dev", "dri", card), "w").close()
+
+    def test_the_card_with_the_connected_panel_is_the_only_one(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            # The Dell Inspiron 24 7459: the Intel card drives the eDP panel, the NVIDIA card (nouveau) has nothing on.
+            self.box(root, {"card0-HDMI-A-1": "disconnected", "card1-eDP-1": "connected", "card1-HDMI-A-2": "disconnected"},
+                     ["card0", "card1"])
+            self.assertEqual(k.panel_cards(root), ["/dev/dri/card1"])
+            self.assertEqual(k.drm_env({}, root), {"WLR_DRM_DEVICES": "/dev/dri/card1"})
+
+    def test_several_connected_cards_are_listed_in_card_order(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self.box(root, {"card10-DP-1": "connected", "card2-HDMI-A-1": "connected", "card2-DP-3": "connected"},
+                     ["card2", "card10"])
+            self.assertEqual(k.drm_env({}, root), {"WLR_DRM_DEVICES": "/dev/dri/card2:/dev/dri/card10"})
+
+    def test_no_connected_card_or_a_set_variable_keeps_todays_behaviour(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(k.drm_env({}, root), {})                      # no DRM output at all
+            self.box(root, {"card0-eDP-1": "unknown", "card1-DP-1": "disconnected"}, ["card0", "card1"])
+            self.assertEqual(k.drm_env({}, root), {})
+            self.box(root, {"card3-DP-1": "connected"}, [])                 # no device node: not offered
+            self.assertEqual(k.drm_env({}, root), {})
+            self.box(root, {"card4-DP-1": "connected"}, ["card4"])
+            self.assertEqual(k.drm_env({"WLR_DRM_DEVICES": "/dev/dri/card0"}, root), {})   # the person's choice wins
+
+    def test_the_kiosk_hands_the_choice_to_cage(self):
+        src = read("onemind", "onemind_kiosk.py")
+        self.assertIn("env.update(drm_env(env))", src)
+        self.assertLess(src.index("env.update(drm_env(env))"), src.index("os.execve(argv[0], argv, env)"))
+
+
 class BrowserPolicy(unittest.TestCase):
     """Chromium's managed policy: only the local gateway, no devtools, downloads, files, printing or saved passwords."""
-    PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed", "onemind-kiosk.json")
+    # The lockdown file is bound over the image's empty placeholder in the dashboard's units only (below).
+    PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "chromium-kiosk", "onemind-kiosk.json")
+    MANAGED = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed")
+    BIND = ("BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:"
+            "/etc/chromium/policies/managed/onemind-kiosk.json")
+
+    def test_every_unit_that_shows_the_dashboard_binds_the_lockdown(self):
+        # The image-wide file is an empty placeholder, so a unit without the bind would show an unlocked browser.
+        import json
+        with open(os.path.join(self.MANAGED, "onemind-kiosk.json")) as f:
+            self.assertEqual(json.load(f), {})
+        self.assertIn(self.BIND, read("systemd", "system", "onemind-kiosk.service").splitlines())
+        greetd = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "systemd", "system", "greetd.service")
+        with open(greetd) as f:
+            self.assertIn(self.BIND, f.read().splitlines())
+        # Only two programs in the layers start Chromium: the kiosk launcher (run by onemind-kiosk.service) and
+        # onemind-desktop (run by greetd's sessions; its regular browser goes through the user manager on purpose,
+        # test_desktop_pc.py). A new one must be added here together with the bind in its unit.
+        starters = set()
+        for layer in ("onemind", "desktop-pc"):
+            for dirpath, _, names in os.walk(os.path.join(ROOT, "os", "rootfs", "layers", layer)):
+                for name in names:
+                    try:
+                        with open(os.path.join(dirpath, name), encoding="utf-8") as f:
+                            text = f.read()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    if "/usr/bin/chromium" in text or '("chromium",' in text:
+                        starters.add(name)
+        self.assertEqual(starters, {"onemind_kiosk.py", "onemind-desktop"})
+        self.assertIn("ExecStart=/usr/lib/onemind/onemind-kiosk", read("systemd", "system", "onemind-kiosk.service"))
+
+    def test_the_privacy_settings_apply_to_every_chromium(self):
+        # The no-call-out half stays image-wide, so the desktop's regular browser makes no background calls either.
+        import json
+        with open(os.path.join(self.MANAGED, "onemind-privacy.json")) as f:
+            pol = json.load(f)
+        with open(self.PATH) as f:
+            kiosk = json.load(f)
+        for key in ("MetricsReportingEnabled", "UrlKeyedAnonymizedDataCollectionEnabled", "SafeBrowsingProtectionLevel",
+                    "ComponentUpdatesEnabled", "TranslateEnabled", "SpellcheckEnabled", "SearchSuggestEnabled",
+                    "AlternateErrorPagesEnabled", "NetworkPredictionOptions", "BackgroundModeEnabled",
+                    "DefaultBrowserSettingEnabled", "PromotionalTabsEnabled", "SyncDisabled", "BrowserSignin", "DnsOverHttpsMode"):
+            self.assertEqual(pol[key], kiosk[key], key)
+        for key in ("URLBlocklist", "URLAllowlist", "DownloadRestrictions", "AllowFileSelectionDialogs"):
+            self.assertNotIn(key, pol)
+
+    def test_the_kiosk_origin_can_hold_a_passkey(self):
+        # Founder "Not built" list: passkeys on the Dell's screen. WebAuthn refuses an IP address as the relying
+        # party ID, so the kiosk must open a host name that is a secure context without a certificate: localhost.
+        from urllib.parse import urlsplit
+        host = urlsplit(k.KIOSK_URL).hostname
+        self.assertEqual(host, "localhost")
+        import ipaddress
+        with self.assertRaises(ValueError):
+            ipaddress.ip_address(host)
 
     def test_policy_ships_and_locks_the_browser_down(self):
         import json
         with open(self.PATH) as f:
             pol = json.load(f)
         self.assertEqual(pol["URLBlocklist"], ["*", "chrome://*", "file://*", "javascript://*"])
-        self.assertEqual(pol["URLAllowlist"], ["http://127.0.0.1:8080/*"])
+        # Live bug #1849 (x86 lab, 2026-12-08): Chromium's URL filter has no path wildcard, so the two "/*" entries
+        # match nothing and the dashboard showed "This page is blocked". The plain origins match every path under them.
+        self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*",
+                                               "http://localhost:8080", "http://127.0.0.1:8080"])
+        from urllib.parse import urlsplit
+        origin = "{0.scheme}://{0.netloc}".format(urlsplit(k.KIOSK_URL))
+        self.assertIn(origin, [e for e in pol["URLAllowlist"] if "*" not in e])
         self.assertTrue(k.KIOSK_URL.startswith(pol["URLAllowlist"][0].rstrip("*")))
         self.assertEqual({key: pol[key] for key in ("DeveloperToolsAvailability", "AllowFileSelectionDialogs", "DownloadRestrictions",
                                                     "BrowserGuestModeEnabled", "PrintingEnabled", "PasswordManagerEnabled", "BrowserSignin")},
@@ -196,6 +299,19 @@ class Wait(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_kiosk_session_is_the_seat_session_that_gets_security_keys(self):
+        # Passkeys on the box's own screen: systemd's 70-uaccess.rules gives FIDO keys (ID_SECURITY_TOKEN, from Debian
+        # udev's 60-fido-id.rules) to the seat's active session. The kiosk must open that session on tty1 itself.
+        unit = read("systemd", "system", "onemind-kiosk.service")
+        lines = unit.splitlines()
+        self.assertIn("PAMName=login", lines)
+        self.assertIn("TTYPath=/dev/tty1", lines)
+        self.assertIn("User=onemind-kiosk", lines)
+        # No rule file of our own for FIDO keys: the Debian-native rules do it (founder rule "Debian native first").
+        rules = os.path.join(LIB, "udev", "rules.d")
+        own = os.listdir(rules) if os.path.isdir(rules) else []
+        self.assertFalse([r for r in own if "u2f" in r or "fido" in r], own)
+
     def test_kiosk_unit_is_owner_enabled_and_replaces_the_text_screen(self):
         unit = read("systemd", "system", "onemind-kiosk.service")
         self.assertIn("ConditionPathExists=" + k.FLAG, unit)

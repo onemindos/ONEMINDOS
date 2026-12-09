@@ -59,3 +59,12 @@ it('reads contacts and calendars for Move to OneMind, and never asks to write th
   expect(contacts.contactsPermission).toContain('Move to OneMind');
   expect(calendar.calendarPermission).toContain('Move to OneMind');
 });
+
+// #1725 (live-bug, S24): expo-screen-capture 58 calls Activity.registerScreenCaptureCallback on Android 14+
+// (API 34) every time the app starts, and Android throws a SecurityException when the app lacks
+// DETECT_SCREEN_CAPTURE. Blocking that permission made the app abort at launch before any screen drew.
+it('never blocks DETECT_SCREEN_CAPTURE while expo-screen-capture is installed (#1725: crash at launch on Android 14+)', () => {
+  if (!pkg.dependencies['expo-screen-capture']) return;
+  expect(expo.android.blockedPermissions).not.toContain('android.permission.DETECT_SCREEN_CAPTURE');
+  expect(expo.android.blockedPermissions.some((p) => /DETECT_SCREEN_CAPTURE$/.test(p))).toBe(false);
+});

@@ -48,6 +48,11 @@ class IdentitySettings:
     recovery_disk_state_file: Path | None = None
     # The authenticator allow-list; empty = the file shipped with the gateway (identity/levels.py).
     allowlist_file: Path | None = None
+    # D-046 (founder, 2026-12-06) "password_bootstrap": while an owner account has no stronger factor (no passkey,
+    # no authenticator, no phone approval key), the owner's password typed again for one approval or one owner
+    # change meets every verification level. The level table stays as it is and applies again, to that account,
+    # the moment it enrols a factor. Off (ONEMIND_IDENTITY_PASSWORD_BOOTSTRAP=false): D-045 only (L1 tiers).
+    password_bootstrap: bool = True
     # How recently the person must have proved L1.
     step_up_s: int = 300
     # §12.1: failed logins per source per minute before a back-off.

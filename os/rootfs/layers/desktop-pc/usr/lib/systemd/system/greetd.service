@@ -17,8 +17,20 @@ Restart=on-failure
 RestartSec=2s
 NoNewPrivileges=yes
 UMask=0077
+# Live bug #1849 (root cause 1): greetd locks its memory (mlockall, current and future) to keep passwords out of swap.
+# The capability set below has no CAP_IPC_LOCK, so the default 8 MiB RLIMIT_MEMLOCK applied and every later mapping
+# past it failed: PAM could not dlopen pam_systemd.so, no logind session was made, the session had no
+# XDG_RUNTIME_DIR and ended at once, and the screen fell back to the greeter on every PC. Lift the limit instead of
+# adding a capability.
+LimitMEMLOCK=infinity
 ProtectSystem=strict
-ReadWritePaths=/run /home -/var/log/wtmp -/var/log/btmp -/var/log/lastlog
+# Every session greetd starts (the dashboard window, the OneMind Kiosk choice) sees Chromium's kiosk lockdown.
+# The desktop's regular apps run from the person's systemd user manager instead (onemind-desktop browser|terminal|files),
+# outside this namespace, so a regular browser window is not locked to the dashboard address.
+BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:/etc/chromium/policies/managed/onemind-kiosk.json
+# /tmp (root cause 2 of #1849): labwc starts Xwayland, whose socket lives in /tmp/.X11-unix; with /tmp read-only labwc
+# stopped with "cannot create xwayland server". Not PrivateTmp: apps started from the user manager must see the socket.
+ReadWritePaths=/run /home /tmp -/var/log/wtmp -/var/log/btmp -/var/log/lastlog
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

@@ -29,6 +29,16 @@ function list(v: unknown, what: string) {
   return v.map((x) => record(x, what));
 }
 function text(v: unknown, missing = 'Not reported') { return typeof v === 'string' && v ? v : missing; }
+// Staged rollout (founder 2026-12-06): the publisher's signed share of boxes that take the update on their own.
+// The box works out alone whether it is in the current wave; the owner can always install now anyway.
+function waveText(w: Rec): string {
+  const pct = typeof w.percent === 'number' ? w.percent : 0;
+  const start = typeof w.start === 'string' ? w.start : '';
+  if (w.paused === true) return 'Rollout paused by the publisher; this machine waits';
+  if (w.waiting === true && start && Date.parse(start) > Date.now()) return `Rollout starts ${start}; this machine waits`;
+  return w.waiting === true ? `Rolling out in stages: ${pct}% of boxes so far, this machine is in a later wave`
+    : `Rolling out in stages: ${pct}% of boxes so far, this machine is in this wave`;
+}
 function apiError(e: unknown) {
   return e instanceof OneMindError ? new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason) : e;
 }
@@ -56,12 +66,14 @@ function LiveUpdates({ token }: { token: string }) {
   const [filed, setFiled] = useState<{ id: string; state: string; what: string }>();
   const [failed, setFailed] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Worklist 59: per machine, whether going back also puts back the data from before the update.
+  const [restore, setRestore] = useState<Record<string, boolean>>({});
 
-  const request = async (type: 'os.update.install' | 'os.rollback', node: string, version: string) => {
+  const request = async (type: 'os.update.install' | 'os.rollback', node: string, version: string, restoreData = false) => {
     setBusy(true); setFailed(undefined);
     try {
       const a = record(await call(client, 'POST', '/v1/actions', {
-        type, params: { node_id: node, version }, idempotency_key: uuidv4(),
+        type, params: { node_id: node, version, ...(restoreData ? { restore_data: true } : {}) }, idempotency_key: uuidv4(),
         expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
       }), 'action');
       if (typeof a.id !== 'string' || typeof a.state !== 'string') throw new Error('The hub returned an invalid action.');
@@ -73,7 +85,7 @@ function LiveUpdates({ token }: { token: string }) {
   return <div className="dash-stack">
     <PageHeader title="OS updates" lede="The system version each machine runs, its A and B slots, and the update on offer. Requesting an install or going back files an approval; nothing changes from this page." />
     <Button onClick={() => { void status.reload(); void history.reload(); }}>Refresh updates</Button>
-    {filed && <p role="status">{filed.what} {filed.id}: {filed.state}. It waits for the owner{filed.what === 'Go-back request' ? ', who approves it with a passkey' : filed.what === 'Settings change' ? ', who approves it with a passkey' : ''}. <Link to={href.approval(filed.id)}>Open request in Approvals</Link></p>}
+    {filed && <p role="status">{filed.what} {filed.id}: {filed.state}. It waits for the owner{filed.what === 'Go-back request' || filed.what === 'Settings change' ? ', who approves it with a passkey (or the password while the account has no stronger factor)' : ''}. <Link to={href.approval(filed.id)}>Open request in Approvals</Link></p>}
     {failed && <p className="om-note om-tone-bad" role="status">Could not file the request: {failed}</p>}
     <Load res={status} what="Loading OS update status">{(s) => <>
       {s.install.available !== true && <p className="om-note om-tone-warn" role="note">Installing from the hub is not available yet. {text(s.install.message, '')}</p>}
@@ -83,13 +95,18 @@ function LiveUpdates({ token }: { token: string }) {
         const node = text(n.node_id);
         const rb = record(n.rollback ?? {}, 'update status');
         const back = rb.available === true && typeof rb.version === 'string' && rb.version ? rb.version : undefined;
+        const data = rb.data && typeof rb.data === 'object' ? record(rb.data, 'update status') : {};
+        const withData = data.available === true && restore[node] === true;
         const offer = typeof n.available_version === 'string' && n.available_version ? n.available_version : undefined;
+        const wave = n.staged_rollout && typeof n.staged_rollout === 'object' ? record(n.staged_rollout, 'update status') : undefined;
+        const later = !!offer && wave?.waiting === true && wave.version === offer;
         return <Card key={node} as="article" title={text(n.hostname, node)}>
           {n.reported !== true ? <p>This machine runs no update service.</p> : <dl className="om-facts">
             <div><dt>Running version</dt><dd>{text(n.current_version)}</dd></div>
             <div><dt>Channel</dt><dd>{text(n.channel)}</dd></div>
             <div><dt>Update state</dt><dd>{text(n.state)}</dd></div>
             <div><dt>Update on offer</dt><dd>{offer ?? 'None'}</dd></div>
+            {offer && wave && <div><dt>Rollout</dt><dd>{waveText(wave)}</dd></div>}
             <div><dt>Booted slot</dt><dd>{text(rauc.booted_slot)}</dd></div>
             <div><dt>Last check</dt><dd>{text(n.last_check)}</dd></div>
             <div><dt>Last result</dt><dd>{text(n.last_result)}</dd></div>
@@ -98,11 +115,16 @@ function LiveUpdates({ token }: { token: string }) {
           {n.reported === true && <OsSettings client={client} node={n} available={s.settings.available === true} message={text(s.settings.message, '')}
             owner={canDecide !== 'no'} onFiled={(id, state) => { setFiled({ id, state, what: 'Settings change' }); void history.reload(); }} />}
           {slots.length > 0 && <ul aria-label={`Slots of ${node}`}>{slots.map((sl, i) => <li key={i}>Slot {text(sl.bootname, text(sl.name))} · {text(sl.state)} · {text(sl.boot_status)} · version {text(sl.bundle_version)}</li>)}</ul>}
-          {offer && <Button disabled={busy} onClick={() => void request('os.update.install', node, offer)}>Request install of {offer}</Button>}
+          {later && <p>This update is reaching boxes in stages, and this machine is in a later wave. You can still update now: it installs once you approve it, ahead of the rollout.</p>}
+          {offer && <Button disabled={busy} onClick={() => void request('os.update.install', node, offer)}>{later ? `Update now anyway: request install of ${offer}` : `Request install of ${offer}`}</Button>}
           {back && s.rollback.available !== true && <p className="om-note om-tone-warn" role="note">Going back from the hub is not available yet. {text(s.rollback.message, '')}</p>}
           {back && <>
-            <p>Going back restarts this machine into {back}, the version it ran before. Your data stays. The owner confirms it with a passkey; nothing changes until then, and the health gate commits the old version after it boots.</p>
-            <Button disabled={busy || s.rollback.available !== true} onClick={() => void request('os.rollback', node, back)}>Go back to {back}</Button>
+            <p>Going back restarts this machine into {back}, the version it ran before. The owner confirms it with a passkey (or the password while the account has no stronger factor); nothing changes until then, and the health gate commits the old version after it boots.</p>
+            {data.available === true ? <>
+              <label><input type="checkbox" checked={restore[node] === true} onChange={(e) => setRestore({ ...restore, [node]: e.target.checked })} /> Also put back my data from before the update</label>
+              <p className={withData ? 'om-note om-tone-warn' : undefined} role="note">{withData ? text(data.message, 'Everything changed since that update leaves view; it is kept read-only as a snapshot, not deleted.') : 'Your data stays as it is now; the older version reads it.'}</p>
+            </> : <p role="note">Your data stays as it is now. {text(data.message, '')}</p>}
+            <Button disabled={busy || s.rollback.available !== true} onClick={() => void request('os.rollback', node, back, withData)}>{withData ? `Go back to ${back} with the earlier data` : `Go back to ${back}`}</Button>
           </>}
         </Card>;
       })}

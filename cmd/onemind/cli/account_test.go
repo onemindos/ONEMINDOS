@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -473,7 +474,15 @@ func accountHub(t *testing.T, got *[]string) {
 			jsonOut(w, 200, map[string]any{"one_time": map[string]string{"secret": "JBSWY3DPEHPK3PXP", "otpauth_uri": "otpauth://totp/OneMind:zeus?secret=JBSWY3DPEHPK3PXP"}})
 		case r.URL.Path == "/v1/auth/totp/confirm":
 			totp = true
+			if strings.Contains(string(body), `"recovery_codes":true`) { // #1735
+				jsonOut(w, 200, map[string]any{"recovery_codes": []string{"ABCDE-FGHJK", "MNPQR-STUVW"}})
+				return
+			}
 			w.WriteHeader(204)
+		case r.URL.Path == "/v1/auth/totp/recovery-codes" && in["password"] != "my password 1":
+			jsonOut(w, 401, map[string]string{"error": "unauthenticated", "message": "wrong username or password", "reason": "bad_credentials"})
+		case r.URL.Path == "/v1/auth/totp/recovery-codes":
+			jsonOut(w, 200, map[string]any{"recovery_codes": []string{"XYZAB-CDEFG"}})
 		case r.URL.Path == "/v1/auth/totp/disable":
 			totp = false
 			w.WriteHeader(204)
@@ -567,7 +576,10 @@ func TestAccountTotpSetupConfirmDisable(t *testing.T) {
 	if r = run(t, "", false, "account", "totp", "confirm", "12ab56"); r.code != ExitUsage || len(got) != n {
 		t.Fatalf("a non-numeric code is refused before any call: %+v", r)
 	}
-	if r = run(t, "", false, "account", "totp", "confirm", "123456"); r.code != 0 || !strings.Contains(got[len(got)-1], `{"code":"123456"}`) {
+	// #1735: confirm asks for the first recovery codes and prints them once.
+	if r = run(t, "", false, "account", "totp", "confirm", "123456"); r.code != 0 ||
+		!strings.Contains(got[len(got)-1], `{"code":"123456","recovery_codes":true}`) ||
+		!strings.Contains(r.out, "ABCDE-FGHJK") || !strings.Contains(r.out, "shown once") {
 		t.Fatalf("%+v %v", r, got)
 	}
 	if r = run(t, "", false, "account", "show"); !strings.Contains(r.out, "Authenticator code: on") {
@@ -583,5 +595,50 @@ func TestAccountTotpSetupConfirmDisable(t *testing.T) {
 	}
 	if !strings.Contains(got[len(got)-1], `{"password":"my password 1"}`) {
 		t.Fatalf("sent %q", got[len(got)-1])
+	}
+}
+
+// #1735: a new set of recovery codes asks for the password (never a flag) and prints the codes once.
+func TestAccountTotpRecoveryCodes(t *testing.T) {
+	var got []string
+	accountHub(t, &got)
+	if r := run(t, "", false, "account", "totp", "recovery-codes"); r.code != ExitUsage || len(got) != 0 {
+		t.Fatalf("no terminal and no --password-stdin asks nothing of the box: %+v %v", r, got)
+	}
+	r := run(t, "my password 1\n", false, "account", "totp", "recovery-codes", "--password-stdin")
+	if r.code != 0 || !strings.Contains(r.out, "XYZAB-CDEFG") || !strings.Contains(got[len(got)-1], `{"password":"my password 1"}`) {
+		t.Fatalf("%+v %v", r, got)
+	}
+	if r = run(t, "my password 1\n", false, "--json", "account", "totp", "recovery-codes", "--password-stdin"); r.code != 0 ||
+		!strings.Contains(r.out, `"recovery_codes"`) {
+		t.Fatalf("%+v", r)
+	}
+	if r = run(t, "wrong\n", false, "account", "totp", "recovery-codes", "--password-stdin"); r.code != ExitUnauthenticated {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// #1735: on the box's screen the setup draws the QR code with Debian's qrencode; without it the key is enough.
+func TestAccountTotpSetupDrawsTheQRWithQrencode(t *testing.T) {
+	var got []string
+	accountHub(t, &got)
+	var fed string
+	old := qrencodeTerminal
+	t.Cleanup(func() { qrencodeTerminal = old })
+	qrencodeTerminal = func(text string) (string, error) { fed = text; return "##QR##\n", nil }
+	r := run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin", "--qr")
+	if r.code != 0 || !strings.Contains(r.out, "##QR##") || fed != "otpauth://totp/OneMind:zeus?secret=JBSWY3DPEHPK3PXP" {
+		t.Fatalf("%+v fed %q", r, fed)
+	}
+	qrencodeTerminal = func(string) (string, error) { return "", errors.New("qrencode is not installed") }
+	r = run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin", "--qr")
+	if r.code != 0 || !strings.Contains(r.out, "JBSWY3DPEHPK3PXP") || !strings.Contains(r.errOut, "qrencode is not installed") {
+		t.Fatalf("%+v", r)
+	}
+	// Not a terminal and no --qr: no QR, as before.
+	fed = ""
+	qrencodeTerminal = func(text string) (string, error) { fed = text; return "##QR##\n", nil }
+	if r = run(t, "my password 1\n", false, "account", "totp", "setup", "--password-stdin"); strings.Contains(r.out, "##QR##") || fed != "" {
+		t.Fatalf("%+v", r)
 	}
 }

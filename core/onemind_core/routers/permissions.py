@@ -80,7 +80,9 @@ def owner_has_passkey(app: FastAPI) -> bool:
     """F-8: has any active owner a passkey? Without identity (static tokens only) there is no passkey to add,
     so nothing can be loosened either."""
     ident = getattr(app.state, "identity", None)
-    return bool(ident is not None and ident.passkeys_active())
+    # D-046 password_bootstrap: an owner with no stronger factor proves with the password, so loosening is open
+    # to them too; it closes again when every owner without a passkey has enrolled a factor or the policy is off.
+    return bool(ident is not None and (ident.passkeys_active() or ident.password_bootstrap_household()))
 
 
 class ApprovalDenyBody(JsonBody):
@@ -118,6 +120,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
         v = svc.policies.evaluate(action_type, params, requested_by, gw.clock(), paused=svc.paused())
         return v.approver if v.outcome == "auto_approved" else None
 
+    def risk_accepted(action_type: str, params: dict, requested_by: dict) -> bool:
+        """D-028: does a live rule with accept_injection_risk cover this tainted request (floor.py item 3)?"""
+        svc = getattr(app.state, "automation", None)
+        if svc is None:
+            return False
+        matched, _ = svc.policies.candidates(action_type, params, requested_by, gw.clock(), svc.paused(), tainted=True)
+        return bool(matched)
+
     def licence_green(action_type: str, params: dict) -> bool:
         if action_type not in ("app.install", "app.update"):
             return True
@@ -137,6 +147,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     engine.automation_paused = automation_paused
     engine.floor_settings_on = floor_settings_on
     engine.rule_for = rule_for
+    engine.risk_accepted = risk_accepted
     engine.licence_green = licence_green
     denies.owned_by = owned_by
     # ---- PR 10: modes --------------------------------------------------------------------------

@@ -14,6 +14,12 @@
 #   publish GitHub Releases on this repo, ONLY when every key secret exists, the repository
 #           variable ONEMIND_SECURITY_PUBLISH is "true", and the run is not a dry run
 # Every 6 hours: re-sign timestamp.json (1-day expiry), and snapshot/targets when near expiry.
+# Staged rollout (founder 2026-12-06, CHANNEL.md §5.1): each new bundle target carries a signed
+#   {"percent", "start", "paused"}; every box takes it on its own only while its own bucket (a hash of its machine id
+#   and the version, never sent anywhere) is below percent. New builds use the dispatch input rollout_percent, else
+#   the repository variable ONEMIND_ROLLOUT_PERCENT, else 100 (every box at once, as before). A dispatch with
+#   rollout_version builds nothing: the timestamp job re-signs that published release's rollout (widen, pause,
+#   resume) over the same files with tuf-repo.py rollout. The owner of a box can always install it anyway.
 # Without the secrets everything runs with throwaway keys and publishes nothing (dry run).
 # Secrets, hosting and how to move it: os/update/README.md. Interface: os/update/CHANNEL.md.
 # The three online TUF keys (ONEMIND_TUF_*) are secrets of the GitHub Environment `tuf-signing`
@@ -50,6 +56,10 @@ on:
     inputs:
       force_rebuild: {type: boolean, default: false, description: 'Rebuild even if no new fix is found'}
       dry_run: {type: boolean, default: true, description: 'Never publish, even with keys and the switch on'}
+      rollout_percent: {type: string, default: '', description: 'Staged rollout, share of boxes 0-100 (empty: ONEMIND_ROLLOUT_PERCENT, else 100). With rollout_version: the new percent (empty: keep it)'}
+      rollout_paused: {type: boolean, default: false, description: 'Staged rollout paused (with rollout_version: ticked pauses, unticked resumes)'}
+      rollout_version: {type: string, default: '', description: 'Build nothing: change the staged rollout of this published version (e.g. 0.1.20261203022301)'}
+      rollout_channel: {type: choice, options: [security, stable], default: security, description: 'Channel of rollout_version'}
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/rauc-ca.sh', 'scripts/ceremony-offline.sh',
@@ -89,7 +99,7 @@ jobs:
 
   check:
     needs: update-unit
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !inputs.rollout_version   # a rollout change builds nothing
     strategy:
       fail-fast: false
       matrix:
@@ -234,6 +244,14 @@ jobs:
           { echo "snapshot=$snap"; echo "version=$ver"; echo "rebuild=$rebuild"; } >> "$GITHUB_OUTPUT"
           { echo "### Security check"; echo; echo "snapshot \`$cur\` -> \`$snap\`, version \`$ver\`, rebuild: **$rebuild**"; echo;
             echo '```json'; python3 -I -c 'import json;r=json.load(open("decide/pick.json"));print(json.dumps({k:r[k] for k in ("new_fixes","not_picked_by_build","missing","rebuild_useful")},indent=1))'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Staged rollout of this build (checked now, before hours of building)
+        env:
+          ROLLOUT_PERCENT: ${{ inputs.rollout_percent || vars.ONEMIND_ROLLOUT_PERCENT || '100' }}
+          ROLLOUT_PAUSED: ${{ inputs.rollout_paused && 'true' || 'false' }}
+        run: |
+          case "$ROLLOUT_PERCENT" in ''|*[!0-9]*) echo "::error::rollout percent '$ROLLOUT_PERCENT' is not a whole number 0-100"; exit 1 ;; esac
+          [ "$ROLLOUT_PERCENT" -le 100 ] || { echo "::error::rollout percent $ROLLOUT_PERCENT is above 100"; exit 1; }
+          echo "staged rollout of new bundles: $ROLLOUT_PERCENT% of boxes, paused=$ROLLOUT_PAUSED" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish switch (all keys present + RAUC CA keyring + ONEMIND_SECURITY_PUBLISH + not a dry run)
         id: switch
         env:
@@ -344,6 +362,8 @@ jobs:
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "$rec"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
+          # GitHub refuses a release asset of 2 GiB or more; publish uploads the bundle only after the tag is pushed.
+          [ "$BOARD" = x86_64-efi ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
           ls -la rel; cat "rel/onemind-$BOARD-$VERSION.gate.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove release keys
         if: always()
@@ -512,6 +532,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
+          scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
           ls -la rel
       - name: Remove release keys
         if: always()
@@ -700,6 +721,9 @@ jobs:
             out/test-installer-x86_64/
           retention-days: 14
           compression-level: 0
+      # installer-attach puts the stick on the release after publishing; GitHub refuses an asset of 2 GiB or more.
+      - name: The stick fits a GitHub release asset (under 2 GiB)
+        run: scripts/release/asset-size.sh out/installer-x86_64/onemind-installer-*.img.xz
 
   tuf:
     needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
@@ -737,14 +761,18 @@ jobs:
           TK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_TARGETS_KEY || '' }}
           SK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_SNAPSHOT_KEY || '' }}
           XK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_TIMESTAMP_KEY || '' }}
+          # staged rollout of the new bundles (signed into targets.json; default 100% = every box at once)
+          ROLLOUT_PERCENT: ${{ inputs.rollout_percent || vars.ONEMIND_ROLLOUT_PERCENT || '100' }}
+          ROLLOUT_PAUSED: ${{ inputs.rollout_paused && 'true' || 'false' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/tuf"
           "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
           T="$RUNNER_TEMP/tuf/bin/python -I os/update/tuf-repo.py"
           rels=$(for f in rel/release-*.json; do printf -- '--release %s ' "$f"; done)
+          ro="--rollout-percent $ROLLOUT_PERCENT"; [ "$ROLLOUT_PAUSED" = true ] && ro="$ro --rollout-paused"
           if [ "$PUBLISH" = true ]; then
             root="os/rootfs/layers/base/usr/lib/onemind/tuf/$CHANNEL/root.json"
-            $T build --repo repo --root "$root" --prev prev $rels --targets-key env:TK --snapshot-key env:SK --timestamp-key env:XK
+            $T build --repo repo --root "$root" --prev prev $rels $ro --targets-key env:TK --snapshot-key env:SK --timestamp-key env:XK
           else
             echo "DRY RUN: throwaway TUF root and keys, made here and deleted below"
             umask 077; K="$RUNNER_TEMP/ephemeral-tuf"
@@ -752,11 +780,14 @@ jobs:
             ONEMIND_TUF_EPHEMERAL=1 $T init-root --root-key "$K/root.key" --targets-pub "$K/targets.pub" \
               --snapshot-pub "$K/snapshot.pub" --timestamp-pub "$K/timestamp.pub" --out dry-root
             root=dry-root/root.json
-            $T build --repo repo --root "$root" $rels --allow-dry-run --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
+            $T build --repo repo --root "$root" $rels $ro --allow-dry-run --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
             rm -rf "$K"
           fi
           $T verify --repo repo --root "$root" --allow-absent
-          mkdir -p meta; cp repo/*.json meta/
+          # Only the TUF metadata: repo/ also holds the targets, and the SBOM and CVE report end in .json too. publish
+          # passes meta/*.json next to rel/*.spdx.json and rel/*.cve-report.json, and GitHub refuses a second asset of
+          # the same name (422 already_exists), after the tag was pushed (release preflight, 2026-12-07).
+          mkdir -p meta; cp repo/[0-9]*.root.json repo/root.json repo/targets.json repo/snapshot.json repo/timestamp.json meta/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tuf-${{ env.CHANNEL }}-metadata
@@ -888,7 +919,8 @@ jobs:
             "$d/release-ca.cert.pem" "$d/installer-SHA256SUMS" "$d/installer-SHA256SUMS.p7s"
 
   timestamp:
-    if: github.event.schedule == '41 */6 * * *'
+    # the 6-hourly re-sign, and a dispatch that changes a published release's staged rollout (rollout_version)
+    if: github.event.schedule == '41 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.rollout_version != '')
     runs-on: ubuntu-24.04
     environment: tuf-signing
     timeout-minutes: 15
@@ -905,6 +937,7 @@ jobs:
       # Every published channel: security (built here) and each channel release.yml promotes to (stable), so a
       # promoted channel never goes stale (timestamp.json lives one day). A channel not published yet is skipped.
       - name: Re-sign timestamp (and snapshot/targets near expiry) on every published channel
+        if: github.event_name != 'workflow_dispatch'
         run: |
           if [ "$SW" != true ] || [ -z "$XK" ]; then echo "publishing is off or the timestamp key is missing: nothing to re-sign"; exit 0; fi
           python3 -m venv "$RUNNER_TEMP/tuf"
@@ -930,6 +963,36 @@ jobs:
             gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/snapshot.json
             gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/timestamp.json
           done
+      # Staged rollout change (dispatch with rollout_version): widen, narrow, pause or resume one published release.
+      # Only targets/snapshot/timestamp are re-signed, over the same files; no bundle is rebuilt or re-signed with RAUC.
+      - name: Change the staged rollout of a published release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ROLLOUT_VERSION: ${{ inputs.rollout_version }}
+          ROLLOUT_CHANNEL: ${{ inputs.rollout_channel }}
+          ROLLOUT_PERCENT: ${{ inputs.rollout_percent }}
+          ROLLOUT_PAUSED: ${{ inputs.rollout_paused && 'true' || 'false' }}
+          DRY: ${{ inputs.dry_run && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$SW" != true ] || [ -z "$XK" ] || [ -z "$SK" ] || [ -z "$TK" ]; then
+            echo "::error::publishing is off or an online TUF key is missing: no published channel to change"; exit 1; fi
+          python3 -m venv "$RUNNER_TEMP/tuf"
+          "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
+          T="$RUNNER_TEMP/tuf/bin/python -I os/update/tuf-repo.py"
+          CHANNEL_TAG="os-channel-$ROLLOUT_CHANNEL"
+          root="os/rootfs/layers/base/usr/lib/onemind/tuf/$ROLLOUT_CHANNEL/root.json"
+          mkdir -p repo
+          gh release download "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" -D repo -p '*.json'
+          a=(--version "$ROLLOUT_VERSION"); [ -n "$ROLLOUT_PERCENT" ] && a+=(--percent "$ROLLOUT_PERCENT")
+          if [ "$ROLLOUT_PAUSED" = true ]; then a+=(--pause); else a+=(--resume); fi
+          $T rollout --repo repo --root "$root" "${a[@]}" --targets-key env:TK --snapshot-key env:SK --timestamp-key env:XK \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          $T verify --repo repo --root "$root" --metadata-only
+          if [ "$DRY" = true ]; then echo "DRY RUN: the new metadata verified; nothing was uploaded" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/targets.json
+          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/snapshot.json
+          gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber repo/timestamp.json
 
   # REL-03 (#302): a box refuses an expired root, so the nightly goes red 60 days before the committed
   # root expires, which is the signal to arrange the offline renewal. No secrets, no environment.

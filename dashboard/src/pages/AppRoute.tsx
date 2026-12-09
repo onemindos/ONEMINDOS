@@ -27,7 +27,9 @@ export function AppRoute() {
   const { appId = '', '*': route = '' } = useParams();
   const screen = builtInScreenPath(appId, route, SCREEN_PATHS);
   // The native book catalogue shares an ID with the older Offline library screen.
-  if (screen && appId !== 'library') return <Navigate to={screen} replace />;
+  // Legacy's own screen is chat, agents and teams; its saved conversations are records under /apps/legacy/records.
+  const savedLegacy = appId === 'legacy' && route.startsWith('records/');
+  if (screen && appId !== 'library' && !savedLegacy) return <Navigate to={screen} replace />;
   return <RegisteredApp appId={appId} route={route} fallback={screen} />;
 }
 
@@ -40,7 +42,7 @@ function RegisteredApp({ appId, route, fallback }: { appId: string; route: strin
   if (app.id === 'find') return <FindScreen />;
   if (app.id === 'weather') return <WeatherScreen />;
   if (app.id === 'calculator') return <CalculatorScreen />;
-  if (app.id === 'clock' && !route) return <ClockScreen />;
+  if (app.id === 'clock') return <ClockScreen />;
   if (app.id === 'media' || app.id === 'news' || app.id === 'library') return <NativeLibrary kind={app.id} />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
   if (app.id === 'calls' && app.state === 'existing') {

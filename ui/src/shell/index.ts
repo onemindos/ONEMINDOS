@@ -63,7 +63,7 @@ export {
   selectedMemoryMb as starterMemoryMb,
 } from './firstRun';
 export type { OnboardingDraft, StepId as OnboardingStepId, StarterApp, PasskeyState, BackupDestination, PracticeAnswer } from './firstRun';
-export { cleanAddress, DEVICE_DISCLOSURE } from './onboarding/AddressStep';
+export { cleanAddress, DEVICE_DISCLOSURE, type PlaceLookup, type PlaceMatch } from './onboarding/AddressStep';
 export { parseLocation, formatLocation, locationProblem, siteAnchors, siteIdFor } from './onboarding/location';
 export type { PlaceLocation } from './onboarding/location';
 

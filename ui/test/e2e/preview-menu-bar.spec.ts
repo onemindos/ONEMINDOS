@@ -41,9 +41,14 @@ test('Spaces desktop keeps four top bar groups on one line at 1000 px with an ap
   await expect(menu).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(page.getByRole('region', { name: 'Market' })).toBeVisible();
-  await bar.getByRole('button', { name: 'Spaces', exact: true }).click();
+  // The decluttered bar (founder, 2026-12-06) moved Spaces and the current space into the Control centre's "Go to".
+  await bar.getByRole('button', { name: 'Control centre' }).click();
+  await page.getByRole('region', { name: 'Quick settings' }).getByRole('button', { name: 'Spaces: Home' }).click();
   const spaces = page.getByRole('dialog', { name: 'Spaces' });
   await expect(spaces).toBeVisible();
   await spaces.getByRole('button', { name: 'Workspace 2', exact: true }).click();
-  await expect(bar.getByRole('button', { name: 'Current space: Workspace 2' })).toBeVisible();
+  await expect(spaces).toBeHidden();
+  const panel = page.getByRole('region', { name: 'Quick settings' });
+  if (!(await panel.isVisible())) await bar.getByRole('button', { name: 'Control centre' }).click();
+  await expect(panel.getByRole('button', { name: 'Spaces: Workspace 2' })).toBeVisible();
 });

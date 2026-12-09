@@ -408,7 +408,8 @@ jobs:
   dataenc:
     if: ${{ github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
     runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: KVM
@@ -434,7 +435,7 @@ jobs:
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) --load -t onemind-tools:ci .
       - name: Fixtures with a blank, encrypt-on-first-boot data partition
         run: make fixtures BOARD=x86_64-efi UPTO=T5 DATA_FS=luks2 TOOLS=onemind-tools:ci
-      - name: Encrypted data (E1-E4)
+      - name: Encrypted data (E1-E9, ES1-ES3, F46, R1-R2)
         run: make dataenc BOARD=x86_64-efi TOOLS=onemind-tools:ci
       - name: Summary
         if: always()

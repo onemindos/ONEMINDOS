@@ -1,0 +1,5 @@
+---
+pr: 1727
+branch: alpha/phone-signin
+---
+Lets the owner sign in on the phone after pairing with a box on the home network (live bugs found on the founder's S24). After the phone scans the box code it now offers Sign in with username and password for an existing account. The password goes only to the paired box over its checked certificate, through the same account sign-in the dashboard uses, so the box's failure limit, lockout and authenticator-code rules apply unchanged. A phone paired earlier shows the same sign-in on the Connect screen. The enrolment code path is now a separate, clearly labelled I was invited choice that starts empty, and typing the pairing code into it is refused with a plain explanation. When the box is reached by an IP address or a .local name, the Connect screen explains that passkeys need a real box name instead of showing a passkey button that cannot work. Also adds the test that keeps DETECT_SCREEN_CAPTURE unblocked while expo-screen-capture is installed, so the app no longer aborts at launch on Android 14 and later.

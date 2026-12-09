@@ -128,7 +128,7 @@ func (a *App) accountPasswordCmd(stdin *bool) *cobra.Command {
 // accountTotpCmd manages the authenticator code (TOTP), asked after the password (D-034).
 func (a *App) accountTotpCmd(stdin *bool) *cobra.Command {
 	g := &cobra.Command{Use: "totp", Short: "Authenticator code (TOTP), asked after your password; passkeys are recommended"}
-	var setupStdin bool
+	var setupStdin, setupQR bool
 	setup := &cobra.Command{Use: "setup", Short: "Start setting up an authenticator code: prints the key once (asks for your password)",
 		Long: "Asks for your current password without echo (or reads it from stdin with --password-stdin), as the box\n" +
 			"requires (#1281). Once the box has passkeys it also needs a fresh check: sign in again with your password\n" +
@@ -154,10 +154,21 @@ func (a *App) accountTotpCmd(stdin *bool) *cobra.Command {
 			}
 			fmt.Fprintln(a.Stderr, totpFallbackNote)
 			fmt.Fprintf(a.Stdout, "Key (shown once): %s\nLink for a QR code: %s\n", s.OneTime.Secret, s.OneTime.OtpauthURI)
+			// #1735: on the box's own screen (or any terminal) the QR code itself, drawn by Debian's qrencode
+			// (founder rule "Debian native first"); without qrencode the key and link above are enough.
+			if setupQR || a.stdoutTerminal() {
+				if qr, err := qrencodeTerminal(s.OneTime.OtpauthURI); err == nil {
+					fmt.Fprintln(a.Stdout, "Scan this with your authenticator app:")
+					fmt.Fprint(a.Stdout, qr)
+				} else if setupQR {
+					fmt.Fprintf(a.Stderr, "No QR code (%v); type the key into your app instead.\n", err)
+				}
+			}
 			fmt.Fprintln(a.Stderr, "Add the key to your authenticator app, then run: onemind account totp confirm <6-digit code>")
 			return nil
 		}}
 	setup.Flags().BoolVar(&setupStdin, "password-stdin", false, "read your current password from stdin")
+	setup.Flags().BoolVar(&setupQR, "qr", false, "draw the QR code with qrencode even when the output is not a terminal")
 	g.AddCommand(setup)
 	g.AddCommand(&cobra.Command{Use: "confirm [CODE]", Short: "Turn the authenticator code on with the 6 digits your app shows now",
 		Long: "Pass the code as an argument, or leave it out to be asked for it (or read it from stdin with --secrets-stdin).",
@@ -179,12 +190,40 @@ func (a *App) accountTotpCmd(stdin *bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.Do(bg(), http.MethodPost, "/v1/auth/totp/confirm", map[string]string{"code": code}, nil); err != nil {
+			// #1735: ask for the first set of recovery codes; a box from before them answers 204 and gives none.
+			var rc totpRecoveryCodes
+			if err := c.Do(bg(), http.MethodPost, "/v1/auth/totp/confirm", map[string]any{"code": code, "recovery_codes": true}, &rc); err != nil {
 				return explainAccount(err)
 			}
-			return a.accountResult("Authenticator code on. The box asks for it after your password.",
-				map[string]any{"schema": "onemind.cli.account/v1", "totp": true})
+			if !a.G.JSON && len(rc.RecoveryCodes) > 0 {
+				printRecoveryCodes(a.Stdout, rc.RecoveryCodes)
+			}
+			return a.accountResult("Authenticator code on. The box asks for it after your password, and for approvals.",
+				map[string]any{"schema": "onemind.cli.account/v1", "totp": true, "recovery_codes": rc.RecoveryCodes})
 		}})
+	var codesStdin bool
+	codes := &cobra.Command{Use: "recovery-codes", Short: "Make a new set of authenticator recovery codes (the old set stops working; asks for your password)",
+		Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {
+			got, err := a.secrets(codesStdin || *stdin, "Your password")
+			if err != nil {
+				return err
+			}
+			c, err := a.selectedAccountClient(false)
+			if err != nil {
+				return err
+			}
+			var rc totpRecoveryCodes
+			if err := c.Do(bg(), http.MethodPost, "/v1/auth/totp/recovery-codes", map[string]string{"password": got[0]}, &rc); err != nil {
+				return explainAccount(err)
+			}
+			if a.G.JSON {
+				return printJSON(a.Stdout, rc)
+			}
+			printRecoveryCodes(a.Stdout, rc.RecoveryCodes)
+			return nil
+		}}
+	codes.Flags().BoolVar(&codesStdin, "password-stdin", false, "read your password from stdin")
+	g.AddCommand(codes)
 	var passwordStdin bool
 	disable := &cobra.Command{Use: "disable", Short: "Turn the authenticator code off (asks for your password)",
 		Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error {

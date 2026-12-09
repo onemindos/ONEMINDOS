@@ -493,7 +493,8 @@ func WithChecks(p Plan, cs ...Check) Plan {
 // a box's first boot (#152, #975):
 //
 //	@                 the default subvolume, which /etc/fstab mounts at /data
-//	                  (k3s, databases, gateway state; never snapshotted)
+//	                  (k3s, databases, gateway state; snapper never snapshots it, the updater
+//	                  keeps a pre-update snapshot a rollback puts back: internal/datasnap)
 //	@storage          the owner's files, mounted at /data/storage by
 //	                  data-storage.mount
 //	@storage/.snapshots  nested inside @storage, where snapper keeps its

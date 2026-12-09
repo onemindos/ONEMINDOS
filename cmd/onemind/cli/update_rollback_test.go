@@ -101,3 +101,35 @@ func TestUpdateRollbackRefusesWhenThereIsNothingSafeToGoBackTo(t *testing.T) {
 		t.Fatalf("pinned: %+v", r)
 	}
 }
+
+// Worklist 59: --restore-data asks for the data from before the update too, only when the hub offers it.
+func TestUpdateRollbackRestoreDataOnlyWhenTheBoxHasTheCopy(t *testing.T) {
+	isolate(t)
+	g := &rollbackGW{nodes: []any{node("hub1", true, "0.1.0", "")}}
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+	t.Setenv("ONEMIND_HUB", srv.URL)
+	t.Setenv("ONEMIND_TOKEN", agentTok)
+	if r := run(t, "", false, "update", "rollback", "--restore-data"); r.code == 0 || !strings.Contains(r.errOut, "cannot put the data back") {
+		t.Fatalf("no copy: %+v", r)
+	}
+	if len(g.actions) != 0 {
+		t.Fatalf("filed without a copy: %v", g.actions)
+	}
+	n := node("hub1", true, "0.1.0", "")
+	n["rollback"].(map[string]any)["data"] = map[string]any{"available": true, "snapshot": "pre-0.1.1", "message": "kept read-only"}
+	g.nodes = []any{n}
+	r := run(t, "", false, "update", "rollback", "--restore-data")
+	if r.code != 0 || !strings.Contains(r.out, "comes back too") || !strings.Contains(r.out, "not deleted") {
+		t.Fatalf("restore: %+v", r)
+	}
+	if p, _ := g.actions[0]["params"].(map[string]any); p["restore_data"] != true {
+		t.Fatalf("params %v", g.actions[0]["params"])
+	}
+	if r := run(t, "", false, "update", "rollback"); r.code != 0 || !strings.Contains(r.out, "--restore-data") {
+		t.Fatalf("plain go-back should name the choice: %+v", r)
+	}
+	if p, _ := g.actions[1]["params"].(map[string]any); len(p) != 2 {
+		t.Fatalf("a plain go-back sent %v", p)
+	}
+}

@@ -377,8 +377,11 @@ class KioskUserExistsInTheImage(unittest.TestCase):
     def test_kiosk_user_is_created_at_build_time(self):
         # F15 first run: onemind-kiosk.service failed with 217/USER. The user came only from sysusers.d, which needs a
         # writable /etc at boot; the root is read-only, so the account must be in the image like the other users.
+        # Since the Debian-native switch (audit row 26) systemd-sysusers applies the kiosk's sysusers.d file in the
+        # build, and the build checks that the account exists with uid and gid 965.
         c = rd("os/rootfs/Containerfile")
-        self.assertRegex(c, r"useradd --system[^\n]*\\\n[^\n]*onemind-kiosk;")
+        self.assertRegex(c, r"systemd-sysusers [^;\n]*/usr/lib/sysusers.d/onemind-kiosk.conf;")
+        self.assertRegex(c, r"for a in [^;]*\bonemind-kiosk:965\b")
 
 
 class SmbDoesNotClobberTheOwner(unittest.TestCase):

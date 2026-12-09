@@ -1,16 +1,19 @@
 #!/usr/lib/onemind/gateway/venv/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""PC display sessions entered by greetd. No hub credential is passed to the browser."""
+"""PC display sessions entered by greetd, and the desktop's everyday apps. No hub credential is passed to a browser."""
 
 import os
 from pathlib import Path
+import re
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onemind_kiosk import KIOSK_URL, keyboard_env, wait_for_gateway  # noqa: E402
+from onemind_kiosk import KIOSK_URL, drm_env, keyboard_env, wait_for_gateway  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
@@ -24,6 +27,136 @@ def open_url(target: str) -> str:
     return KIOSK_URL.split("?", 1)[0] + OPEN[target]
 
 
+# The desktop's everyday apps (founder, 2026-12-06): a file manager, a terminal and a regular browser window.
+FOOT_CONFIG = "/etc/xdg/onemind-foot/foot.ini"
+# What the session hands to an app started from its systemd user manager.
+PASS_ENV = ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "HOME",
+            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS")
+
+# Native desktop apps (founder, 2026-12-06: "Flatpak should be working too"). Debian's flatpak exports each app's
+# launcher into the installation (etc/flatpak/installations.d/onemind.conf); putting that folder first on
+# XDG_DATA_DIRS makes the launcher (fuzzel) list them. greetd sources no profile, so Debian's
+# /etc/profile.d/flatpak.sh never runs here: the session sets it itself.
+FLATPAK_EXPORTS = "/data/onemind/flatpak/exports/share"
+DATA_DIRS = "/usr/local/share:/usr/share"
+# Flatpak reads per-user sandbox overrides from FLATPAK_USER_DIR/overrides; pointing it at an empty read-only folder
+# keeps the owner-approved sandbox (internal/flatpak SandboxArgs) the one that applies, as in the streamed session.
+FLATPAK_USER_DIR = "/usr/share/onemind-flatpak-user"
+# An approved desktop.app.launch: root writes "<app id>\t<nonce>" here (internal/flatpak Launch); the session's
+# onemind-desktop-launch.path runs `onemind-desktop launch-request` when it changes.
+SCREEN_LAUNCH = "/data/onemind/desktop-session/screen-launch"
+LAUNCH_MAX_AGE_S = 120
+APP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}")
+BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+def app_command(app: str, extra: list[str], home: Path) -> list[str]:
+    """The command of one desktop app. The browser is a regular Chromium window with a lasting profile in the
+    session's home; anything after it (a URL from xdg-open) follows "--", so it is never read as a flag."""
+    if app == "browser":
+        return ["/usr/bin/chromium", "--ozone-platform=wayland", "--no-default-browser-check",
+                "--password-store=basic", f"--user-data-dir={home / '.config/chromium'}", "--", *extra]
+    if app == "terminal":
+        return ["/usr/bin/foot", f"--config={FOOT_CONFIG}"]
+    if app == "files":
+        return ["/usr/bin/thunar", "--", *extra]
+    raise SystemExit("Usage: onemind-desktop browser [URL...] | terminal | files [FOLDER...]")
+
+
+def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
+    """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
+    kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
+    dashboard and sudo works in the terminal for the owner account. greetd's ProtectSystem=strict also keeps /data
+    read-only there, which would leave a Flatpak app unable to save into its granted folder."""
+    pass_env = [f"--setenv={key}={env[key]}" for key in PASS_ENV if env.get(key)]
+    # UMask 0027: a file the browser saves into /data/onemind/screen-downloads (setgid group onemind, Chromium policy
+    # onemind-downloads.json) is readable by the gateway, which takes it into quarantine (worklist 60); others see nothing.
+    pass_env.append(f"--setenv=FLATPAK_USER_DIR={FLATPAK_USER_DIR}")
+    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", "--property=UMask=0027",
+            f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
+
+
+def data_dirs(current: str | None) -> str:
+    """XDG_DATA_DIRS with the Flatpak exports first, once."""
+    rest = [d for d in (current or DATA_DIRS).split(":") if d and d != FLATPAK_EXPORTS]
+    return ":".join([FLATPAK_EXPORTS, *rest])
+
+
+def flatpak_command(app_id: str) -> list[str]:
+    if not APP_ID.fullmatch(app_id) or len(app_id) > 255:
+        raise SystemExit(f"onemind-desktop: {app_id!r} is not a Flatpak application id")
+    return ["/usr/bin/flatpak", "run", app_id]
+
+
+def read_launch_request(path: Path, state: Path, now: float) -> str | None:
+    """The app id of a new, fresh, well-formed launch request, or None. The request is written only by root
+    (internal/flatpak Launch); each nonce opens once, and an old file (a re-read after login) opens nothing."""
+    try:
+        st = path.stat()
+        text = path.read_text(encoding="ascii")
+    except (OSError, UnicodeDecodeError):
+        return None
+    if st.st_uid != 0 or now - st.st_mtime > LAUNCH_MAX_AGE_S:
+        return None
+    parts = text.strip().split("\t")
+    if len(parts) != 2 or not APP_ID.fullmatch(parts[0]) or len(parts[0]) > 255 or not parts[1].isdigit():
+        return None
+    try:
+        last = int(state.read_text().strip() or 0)
+    except (OSError, ValueError):
+        last = 0
+    if int(parts[1]) <= last:
+        return None
+    state.write_text(parts[1] + "\n")
+    return parts[0]
+
+
+def run_unit(command: list[str], env: dict[str, str]) -> int:
+    try:
+        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
+            return 0
+    except OSError:
+        pass
+    return 1
+
+
+def launch(app: str, extra: list[str], env: dict[str, str]) -> int:
+    command = app_command(app, extra, Path(env.get("HOME") or "/nonexistent"))
+    try:
+        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
+            return 0
+    except OSError:
+        pass
+    # No user manager (a broken session): run it here. The browser then shows only the dashboard address.
+    os.execve(command[0], command, env)
+    return 1
+
+
+def seed_home(home: Path, config: Path, box: str) -> None:
+    """First-login defaults in the session's own home, run as the session user. Nothing is overwritten: a line
+    the person removed from the bookmarks is not added back unless the file is gone.
+    - Downloads/ and XDG_DOWNLOAD_DIR: where the regular browser saves.
+    - GTK bookmarks (Thunar's side bar and the GTK file chooser): Downloads, and the person's OneMind Files and
+      the household Shared folder over WebDAV. WebDAV answers only LAN and mesh peers, never loopback
+      (files/webdav.py), so the bookmark names the box's own LAN name; the first open asks for an app password
+      (Settings > App passwords), kept for the session only because no keyring is installed. Files are never
+      written straight into /data/onemind/files, which would skip the Trash, versions, quotas and the index."""
+    downloads = home / "Downloads"
+    downloads.mkdir(mode=0o700, exist_ok=True)
+    config.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dirs = config / "user-dirs.dirs"
+    if not dirs.exists():
+        dirs.write_text('XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+    bookmarks = config / "gtk-3.0" / "bookmarks"
+    if bookmarks.exists():
+        return
+    lines = [f"{downloads.as_uri()} Downloads"]
+    if BOX_NAME.fullmatch(box):
+        lines += [f"davs://{box}.local/dav/Home OneMind Files", f"davs://{box}.local/dav/Shared OneMind Shared"]
+    bookmarks.parent.mkdir(mode=0o700, exist_ok=True)
+    bookmarks.write_text("".join(line + "\n" for line in lines))
+
+
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     mode = ["--kiosk", url] if kiosk else [
         f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
@@ -31,6 +164,53 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
+
+
+# Live bug #1849: when the compositor could not start, greetd fell back to its sign-in prompt, a dead end on a box
+# with no console account. The session now retries with a growing pause; a run that lasted HEALTHY_RUN_S resets the
+# count. After SESSION_TRIES quick failures it shows the safe screen (onemind_screen.py --safe: the box name, its
+# addresses and a QR code, never a secret) on this session's own terminal for SAFE_SCREEN_S, then tries again.
+# A clean exit (labwc's Exit, exit status 0) still ends the session as before; greetd then shows the safe screen too.
+SESSION_TRIES = 3
+SESSION_BACKOFF_S = (2, 5, 15)
+HEALTHY_RUN_S = 60
+SAFE_SCREEN_S = 300
+SAFE_SCREEN = ["/usr/lib/onemind/onemind-screen", "--safe", "--for", str(SAFE_SCREEN_S)]
+
+
+def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
+                rounds: int | None = None) -> int:
+    """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests."""
+    run, sleep, clock = run or subprocess.run, sleep or time.sleep, clock or time.monotonic
+    failures, n, code = 0, 0, 1
+    while rounds is None or n < rounds:
+        n += 1
+        started = clock()
+        try:
+            code = run(command, env=env, check=False).returncode
+        except OSError as exc:
+            code = 127
+            print(f"onemind-desktop: could not start {command[0]}: {exc}", file=sys.stderr)
+        healthy = clock() - started >= HEALTHY_RUN_S
+        if code == 0:
+            return 0
+        failures = 1 if healthy else failures + 1
+        print(f"onemind-desktop: {Path(command[0]).name} ended (exit {code}), failure {failures} of {SESSION_TRIES}",
+              file=sys.stderr, flush=True)
+        if failures < SESSION_TRIES:
+            sleep(SESSION_BACKOFF_S[min(failures, len(SESSION_BACKOFF_S)) - 1])
+            continue
+        failures = 0
+        try:
+            run(SAFE_SCREEN, env=env, check=False)
+        except OSError as exc:
+            print(f"onemind-desktop: could not show the safe screen: {exc}", file=sys.stderr)
+            sleep(SAFE_SCREEN_S)
+    return code
+
+
+NO_RUNTIME_DIR = ("onemind-desktop: no XDG_RUNTIME_DIR, so no logind session: pam_systemd did not run for this login "
+                  "(check greetd's journal for 'PAM unable to dlopen(pam_systemd.so)')")
 
 
 def main() -> int:
@@ -47,23 +227,56 @@ def main() -> int:
         wait_for_gateway()
         args = browser_args(profile, kiosk=False)
         os.execv(args[0], args)
+    if mode[0] in ("browser", "terminal", "files"):
+        return launch(mode[0], mode[1:], dict(os.environ))
+    if mode[0] == "run" and len(mode) > 1:
+        # The launcher's launch-prefix (fuzzel.ini): every app it starts runs from the user manager.
+        command = mode[2:] if mode[1] == "--" else mode[1:]
+        if not command:
+            raise SystemExit("Usage: onemind-desktop run COMMAND...")
+        return run_unit(command, dict(os.environ))
+    if mode == ["app"] or (mode[0] == "app" and len(mode) == 2):
+        return run_unit(flatpak_command(mode[1] if len(mode) == 2 else ""), dict(os.environ))
+    if mode == ["launch-request"]:
+        state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-screen-launch.last"
+        app_id = read_launch_request(Path(SCREEN_LAUNCH), state, time.time())
+        return 0 if app_id is None else run_unit(flatpak_command(app_id), dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id>")
-    # Keep the logind-provided runtime directory for its Wayland and user-bus sockets.
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
+                         " | app APP_ID | run COMMAND... | launch-request")
+    # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind
+    # session (pam_systemd did not run, live bug #1849): say so instead of a traceback nobody sees.
+    if not os.environ.get("XDG_RUNTIME_DIR"):
+        print(NO_RUNTIME_DIR, file=sys.stderr, flush=True)
+        return 1
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     with tempfile.TemporaryDirectory(prefix="onemind-desktop-", dir=runtime) as run:
         env = dict(os.environ, **keyboard_env())
+        # A screen with no usable GPU (a virtual machine's plain VGA, a card whose driver failed) still gets the
+        # desktop: wlroots refuses software rendering unless told so (docs/env_vars.md). A working GPU is unaffected.
+        env.setdefault("WLR_RENDERER_ALLOW_SOFTWARE", "1")
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
-                   ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0])
+                   ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0],
+                   XDG_DATA_DIRS=data_dirs(env.get("XDG_DATA_DIRS")))
+        # The account's home is /home/<user> on /data (tmpfiles.d/onemind-desktop.conf), so the desktop keeps
+        # its state. Without one (the data disk is missing) the session still starts, in a throwaway home.
         if not Path(env.get("HOME") or "/nonexistent").is_dir():
             env.update(HOME=run, XDG_CONFIG_HOME=run + "/config",
                        XDG_CACHE_HOME=run + "/cache", XDG_DATA_HOME=run + "/data")
+        if mode == ["desktop"]:
+            home = Path(env["HOME"])
+            try:
+                seed_home(home, Path(env.get("XDG_CONFIG_HOME") or home / ".config"), socket.gethostname().lower())
+            except OSError as exc:
+                print(f"onemind-desktop: could not set up the home folder: {exc}", file=sys.stderr)
         if mode == ["kiosk"]:
             wait_for_gateway()
             command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True)]
         else:
             command = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
-        return subprocess.run(command, env=env, check=False).returncode
+        # Only the GPU that drives a connected panel (live bug #1849); unset when no card reports one.
+        env.update(drm_env(env))
+        return keep_screen(command, env)
 
 
 if __name__ == "__main__":

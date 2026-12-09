@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Link the starter apps' image archives (/usr/lib/onemind/starter-images/*.tar, alpha worklist item 9) into the
+# folder k3s imports images from at every start, next to its own air-gap archive. Run by k3s.service before k3s.
+# The archives belong to the OS release (read-only slot); only the links live on /data. A link whose archive an
+# update removed is deleted, so k3s never tries to open a file that is gone. Nothing is downloaded.
+set -eu
+SRC=${ONEMIND_STARTER_IMAGES:-/usr/lib/onemind/starter-images}
+DST=${ONEMIND_K3S_IMAGES:-/data/k3s/agent/images}
+mkdir -p "$DST"
+for link in "$DST"/onemind-starter-*.tar; do
+  if [ -L "$link" ] && [ ! -e "$link" ]; then rm -f "$link"; fi
+done
+for archive in "$SRC"/*.tar; do
+  [ -f "$archive" ] || continue
+  ln -sfn "$archive" "$DST/onemind-starter-${archive##*/}"
+done

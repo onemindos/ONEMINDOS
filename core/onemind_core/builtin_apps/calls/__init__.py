@@ -1,9 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Private one-to-one signaling. Media travels through the local TURN relay."""
+"""Private one-to-one signaling. Media travels through the box's own TURN relay (Debian's coturn, onemind-turn.service).
+
+The relay and the gateway share one per-box secret (/data/onemind/etc/turn.secret, made by first boot). For each call
+side the gateway signs a short-lived credential the coturn "TURN REST API" way: username "<expiry>:<call id>:<side>",
+password base64(HMAC-SHA1(secret, username)). coturn recomputes it and refuses an expired one, so nothing is stored
+and nothing outlives the call (expiry = the longest the call may last).
+"""
 
 import base64
 import hashlib
 import hmac
+import ipaddress
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -32,8 +39,34 @@ SDP = Annotated[str, Field(min_length=1, max_length=32000, pattern=r"^v=0[\r\n]"
 @config_section("calls")
 @dataclass(frozen=True)
 class CallSettings:
+    # Empty: the host name each person used to reach the gateway, so a phone on the mesh and a laptop on the LAN each
+    # get an address they can reach. Set it only when the relay runs somewhere else.
     turn_host: str = ""
     turn_secret_file: Path | None = None
+    # 3479, not 3478: 3478/udp is Headscale's embedded STUN on the hub (os/rootfs/.../onemind_turn.py).
+    turn_port: int = 3479
+
+
+HOST_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+
+
+def turn_credential(secret: str, username: str) -> str:
+    """The TURN REST API password coturn's use-auth-secret checks: base64(HMAC-SHA1(secret, username))."""
+    return base64.b64encode(hmac.digest(secret.encode(), username.encode(), hashlib.sha1)).decode()
+
+
+def turn_username(expires: datetime, call_id: UUID, side: str) -> str:
+    return f"{int(expires.timestamp())}:{call_id}:{side}"
+
+
+def relay_host(configured: str, requested: str | None) -> str | None:
+    """The host part of the turn: URLs, or None when neither the setting nor the request names a usable one."""
+    host = (configured or requested or "").strip()
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return host if HOST_RE.fullmatch(host) else None
+    return f"[{ip}]" if ip.version == 6 else str(ip)
 
 
 class CallPerson(BaseModel):
@@ -145,9 +178,8 @@ class Calls:
         return {u.id: CallPerson(id=u.id, name=u.profile_name or u.display_name) for u in people}
 
     def secret(self) -> str | None:
-        host = self.settings.turn_host
         source = self.settings.turn_secret_file
-        if not source or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+        if not source or (self.settings.turn_host and relay_host(self.settings.turn_host, None) is None):
             return None
         try:
             with source.open("r", encoding="ascii") as f:
@@ -165,10 +197,13 @@ class Calls:
                     or any(seen + IDLE_TTL <= now for seen in call.seen.values())):
                 del self.current[id]
 
-    def view(self, session, summary=False):
+    def view(self, session, summary=False, host: str | None = None):
         secret = self.secret()
         if not secret or summary:
             return CallsView(configured=bool(secret), people=[], call=None)
+        relay = relay_host(self.settings.turn_host, host)
+        if relay is None:
+            raise ApiError(503, "unavailable", "The box's relay address is unknown for this connection")
         now = self.gw.clock()
         people = self.people()
         with self.lock:
@@ -179,18 +214,20 @@ class Calls:
                         call.seen[session.user_id] = now
                     outgoing = call.sender == session.user_id
                     peer = people[call.recipient if outgoing else call.sender]
-                    username = f"{int(call.turn_expires.timestamp())}:{call.id}:{'dialer' if outgoing else 'answerer'}"
-                    credential = base64.b64encode(hmac.digest(secret.encode(), username.encode(), hashlib.sha1)).decode()
-                    urls = [f"turn:{self.settings.turn_host}:3478?transport={kind}" for kind in ("udp", "tcp")]
+                    username = turn_username(call.turn_expires, call.id, "dialer" if outgoing else "answerer")
+                    credential = turn_credential(secret, username)
+                    urls = [f"turn:{relay}:{self.settings.turn_port}?transport={kind}" for kind in ("udp", "tcp")]
                     ice = CallIce(urls=urls, username=username, credential=credential)
                     selected = CallView(id=call.id, peer=peer, outgoing=outgoing, mode=call.mode,
                                         offer=call.offer, answer=call.answer, ice=ice)
                     return CallsView(configured=True, people=[], call=selected)
         return CallsView(configured=True, people=[p for p in people.values() if p.id != session.user_id], call=None)
 
-    def signal(self, session, signal, key: UUID):
+    def signal(self, session, signal, key: UUID, host: str | None = None):
         if not self.secret():
             raise ApiError(503, "unavailable", "The box's local TURN relay is not set up")
+        if relay_host(self.settings.turn_host, host) is None:
+            raise ApiError(503, "unavailable", "The box's relay address is unknown for this connection")
         now = self.gw.clock()
         people = self.people()
         with self.lock:
@@ -200,7 +237,7 @@ class Calls:
         if changed:
             # The bus only invalidates Calls consumers. User identities, SDP and TURN credentials stay private.
             self.gw.events.publish_event("calls", "changed", {}, principal={"id": "gateway", "kind": "system"})
-        return self.view(session)
+        return self.view(session, host=host)
 
     def dial(self, session, signal, key, people, now):
         user = session.user_id

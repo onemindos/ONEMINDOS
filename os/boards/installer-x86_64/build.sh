@@ -46,7 +46,12 @@ tar --numeric-owner -xpf "$ROOTFS" -C "$T"
 # transient one on the read-only root) and no resolv.conf (the stick needs no DNS).
 : > "$T/etc/machine-id"; rm -f "$T/etc/resolv.conf"
 P=$T/usr/share/onemind-installer/payload; mkdir -p "$P"
-zstd -q -T0 -6 "$IMGDIR/$IMG" -o "$P/$IMG.zst"
+# -12 --long=27 (release preflight 2026-12-07): at -6 the x86_64-efi stick was 2.04 GiB, over GitHub's 2 GiB asset
+# limit, so installer-attach could not put it on the release. -12 with a 128 MiB window cuts the payload by 12%
+# (1.94 -> 1.72 GB; stick about 1.83 GiB) in 6.5 min on 4 CPUs with Debian's zstd; -19 saved only 80 MB more and took
+# over 25 min. The window stays at 2^27, the most `zstd -dc` decodes without --long or --memory, so the installer's
+# own unpack (onemind_installer.py, plain `zstd -dc`) is unchanged and needs about 130 MiB of memory.
+zstd -q -T0 -12 --long=27 "$IMGDIR/$IMG" -o "$P/$IMG.zst"
 ZSHA=$(sha256sum "$P/$IMG.zst" | cut -c1-64)
 python3 -I - "$P/payload.json" "$TARGET" "$VERSION" "$IMG" "$IMG_SIZE" "$IMG_SHA" "$IMG.zst" "$ZSHA" <<'PY'
 import json, sys

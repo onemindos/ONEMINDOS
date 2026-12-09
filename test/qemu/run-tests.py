@@ -85,6 +85,7 @@ def accel_for(cfg):
 class VM:
     def __init__(self, board, fx, log, workdir):
         self.cfg, self.fx, self.logf = dict(BOARDS[board]), fx, log
+        self.board = board
         for k in ("code", "vars"):                 # local debugging only: firmware outside the container
             if os.environ.get(f"ONEMIND_FW_{k.upper()}"):
                 self.cfg[k] = os.environ[f"ONEMIND_FW_{k.upper()}"]
@@ -236,10 +237,21 @@ class VM:
 RESULTS = []
 
 
-def record(tid, ok, detail):
+def record(tid, ok, detail, reported_only=None):
+    """reported_only: why this BLOCKED is reported without failing the exit status (CRITERIA.md section 7, T4d only)."""
     verdict = ok if isinstance(ok, str) else ("PASS" if ok else "FAIL")
-    RESULTS.append({"test": tid, "verdict": verdict, "detail": detail})
-    print(f"===> {tid}: {verdict} {detail}", flush=True)
+    r = {"test": tid, "verdict": verdict, "detail": detail}
+    if reported_only:
+        assert verdict == "BLOCKED", "only a BLOCKED verdict can be reported without failing the battery"
+        r["reported_only"] = reported_only
+    RESULTS.append(r)
+    print(f"===> {tid}: {verdict} {detail}" + (f" [reported only: {reported_only}]" if reported_only else ""), flush=True)
+
+
+def exit_ok(results):
+    """The battery's exit status (CRITERIA.md section 7): every verdict PASS or OBSERVED, or a BLOCKED marked reported-only."""
+    return bool(results) and all(r["verdict"] in ("PASS", "OBSERVED") or (r["verdict"] == "BLOCKED" and r.get("reported_only"))
+                                 for r in results)
 
 
 def state(vm, tag):
@@ -273,6 +285,89 @@ def update_and_reboot(vm, bundle):
     seg = vm.here()
     vm.send("systemctl reboot")
     return rc, seg
+
+
+# T4d (CRITERIA.md section 6): the data comes back with T4's automatic rollback (internal/datasnap).
+# Section 7: on a board whose shipped layout formats the data partition as ext4, the product keeps no local snapshot
+# (internal/datasnap's skip reason below), so T4d is BLOCKED and reported there without failing the battery.
+T4D_EXT4_SKIP = "the data disk is ext4, not btrfs"
+REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+T4D_REQ = "/data/onemind/update/local-snapshot-request.json"
+T4D_RES = "/data/onemind/update/local-snapshot-result.json"
+
+
+def t4d_marker(vm, path, name):
+    """Write 32 random bytes to path and return their sha256."""
+    _, o = vm.run(f"head -c32 /dev/urandom > {path} && sync {path}; echo \"{name}=$(sha256sum {path} | cut -c1-64)\"")
+    return tag(o, name)
+
+
+def t4d_before(vm, frm, to):
+    """Ask for the local snapshot the way the update engine does before its install; write M1. -> dict."""
+    m1 = t4d_marker(vm, "/data/onemind/t4d-old", "M1")
+    rc, o = vm.run(f"mkdir -p /data/onemind/update && printf '{{\"from\":\"{frm}\",\"to\":\"{to}\",\"keep\":2}}\\n' > {T4D_REQ}; "
+                   f"systemctl start onemind-data-snapshot.service; echo \"SNAPRC=$?\"; "
+                   f"echo \"SNAP=$(sed -n 's/.*\"snapshot\": *\"\\([^\"]*\\)\".*/\\1/p' {T4D_RES})\"; "
+                   f"echo \"SKIP=$(sed -n 's/.*\"skipped\": *\"\\([^\"]*\\)\".*/\\1/p' {T4D_RES} | tr ' ' '_')\"", 300)
+    return {"m1": m1, "rc": tag(o, "SNAPRC"), "snap": tag(o, "SNAP") or "", "skip": (tag(o, "SKIP") or "").replace("_", " ")}
+
+
+def t4d_trial(vm, ver, d):
+    """On the trial boot of ver (before the gate's verdict): write M2 to t4d-new and M3 over t4d-old."""
+    vm.expect(rf"HEALTH-GATE: \S+ start slot=A version={re.escape(ver)} mode=trial", 1500)
+    vm.shell_ready()
+    d["m2"] = t4d_marker(vm, "/data/onemind/t4d-new", "M2")
+    d["m3"] = t4d_marker(vm, "/data/onemind/t4d-old", "M3")
+
+
+def board_data_fs(board, repo=REPO):
+    """The fs the board's shipped layout gives onemind-data (os/boards/<board>/board.yaml -> layout), or None if unknown."""
+    bdir = os.path.join(repo, "os", "boards", board)
+    try:
+        m = re.search(r"^layout:\s*(\S+)", open(os.path.join(bdir, "board.yaml")).read(), re.M)
+        layout = open(os.path.join(bdir, m.group(1) if m else "layout.yaml")).read()
+    except OSError:
+        return None
+    m = re.search(r"label:\s*onemind-data\s*,[^}\n]*\bfs:\s*([\w-]+)", layout)
+    return m.group(1) if m else None
+
+
+def t4d_reported_only(board_fs, d):
+    """Why a T4d BLOCKED is reported only (CRITERIA.md section 7), or None: then BLOCKED fails the battery as before.
+    All of: the board ships an ext4 data partition, the snapshot service exited 0, named no snapshot, and skipped
+    with internal/datasnap's ext4 reason."""
+    if board_fs == "ext4" and d["rc"] == "0" and not d["snap"] and d["skip"].startswith(T4D_EXT4_SKIP):
+        return "this board ships an ext4 data disk (its layout.yaml): no local snapshot by design, T4d does not apply"
+    return None
+
+
+def t4d_after(vm, back, frm, to, d):
+    """After the rollback, on B: judge T4d. back = the console from the mark-bad line on."""
+    i_restore = back.find("ONEMIND-DATA-ROLLBACK: restored")
+    i_commit = back.find(f"RESULT committed-boot slot=B version={frm}")
+    _, o = vm.run("echo \"OLD=$(sha256sum /data/onemind/t4d-old | cut -c1-64)\"; "
+                  "echo \"NEWGONE=$(test -e /data/onemind/t4d-new && echo no || echo yes)\"; "
+                  f"echo \"BAD=$(grep -c 'version={to} verdict=image-bad' /data/onemind/bad-releases)\"; "
+                  "echo \"DEF=$(btrfs subvolume get-default /data | awk '{print $NF}')\"; "
+                  "mkdir -p /run/t4d && mount -t btrfs -o subvolid=5 /dev/disk/by-partlabel/onemind-data /run/t4d; "
+                  f"P=$(ls -d /run/t4d/onemind-update-snapshots/*_post-update_{frm}_to_{to} 2>/dev/null); "
+                  "echo \"NPOST=$(printf '%s' \"$P\" | grep -c .)\"; "
+                  "echo \"RO=$(btrfs property get -ts \"$P\" ro 2>/dev/null | sed 's/^ro=//')\"; "
+                  "echo \"PNEW=$(sha256sum \"$P/onemind/t4d-new\" 2>/dev/null | cut -c1-64)\"; "
+                  "echo \"POLD=$(sha256sum \"$P/onemind/t4d-old\" 2>/dev/null | cut -c1-64)\"; "
+                  "umount /run/t4d")
+    if d["rc"] == "0" and not d["snap"] and d["skip"]:
+        record("T4d", "BLOCKED", f"no local snapshot on this fixture: {d['skip']}",
+               reported_only=t4d_reported_only(board_data_fs(vm.board), d))
+        return
+    old, newgone, bad, default = tag(o, "OLD"), tag(o, "NEWGONE"), tag(o, "BAD"), tag(o, "DEF")
+    npost, ro, pnew, pold = tag(o, "NPOST"), tag(o, "RO"), tag(o, "PNEW"), tag(o, "POLD")
+    ok = (d["rc"] == "0" and bool(d["snap"]) and 0 <= i_restore < i_commit and old == d["m1"] and newgone == "yes"
+          and (bad or "0") != "0" and default == "@" and npost == "1" and ro == "true"
+          and pnew == d.get("m2") and pold == d.get("m3"))
+    record("T4d", ok, f"snapshot_rc={d['rc']} snapshot={d['snap']} restore_line_before_commit={0 <= i_restore < i_commit} "
+                      f"old_is_M1={old == d['m1']} new_gone={newgone} verdict_kept={bad} default={default} "
+                      f"post_snapshots={npost} post_ro={ro} post_has_M2={pnew == d.get('m2')} post_has_M3={pold == d.get('m3')}")
 
 
 def data_partition(fx, name):
@@ -545,12 +640,18 @@ def main():
             if not want(tid):
                 continue
             vm.mark(f"{tid} {bundle} -> A")
+            t4d = t4d_before(vm, "2", ver) if tid == "T4" else None   # CRITERIA.md section 6
             rc, seg = update_and_reboot(vm, bundle)
             ts = time.time()
+            if t4d is not None:
+                t4d_trial(vm, ver, t4d)
             g1 = vm.wait_gate(); line1 = vm.last_gate; dt = time.time() - ts
+            after_bad = vm.here()
             s = vm.since(seg); last = re.findall(r"CHECK fail at \d+s: ([^\n]*)", s)
             g2 = vm.wait_gate(); f = wait_fresh(vm)
             vm.shell_ready(); env = state(vm, f"{tid}-end")
+            if t4d is not None:
+                t4d_after(vm, vm.since(after_bad), "2", ver, t4d)
             record(tid, rc == 0 and g1 == ("mark-bad", "A", ver) and g2 == ("committed-boot", "B", "2")
                    and "A_OK=0" in env and f.startswith("K3S-FRESH ok"),
                    f"rc={rc} trial={g1} decided_after~{dt:.0f}s(since reboot) last_fail='{last[-1] if last else ''}' then={g2} {f[:40]}")
@@ -657,11 +758,11 @@ def finish(vm, a, env_info, t0, logf, alive):
     total = (time.time() - t0) / 60
     print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env_info["accel"]))
     for r in RESULTS:
-        print(" | ".join((r["test"], r["verdict"], r["detail"])))
+        print(" | ".join((r["test"], r["verdict"] + (" (reported only)" if r.get("reported_only") else ""), r["detail"])))
     logf.close()
     if a.results:
         json.dump({"env": env_info, "minutes": round(total, 1), "results": RESULTS}, open(a.results, "w"), indent=2)
-    return 0 if RESULTS and all(r["verdict"] in ("PASS", "OBSERVED") for r in RESULTS) else 1
+    return 0 if exit_ok(RESULTS) else 1
 
 
 if __name__ == "__main__":

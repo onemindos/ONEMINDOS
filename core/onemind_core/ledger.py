@@ -119,6 +119,7 @@ class ActionRepository(Protocol):
     def get(self, action_id: str) -> Action | None: ...
     def get_by_idempotency_key(self, key: str) -> Action | None: ...
     def list(self, states: set[str] | None = None) -> list[Action]: ...
+    def list_since(self, since: datetime, states: set[str] | None = None) -> list[Action]: ...
     def page(
         self, limit: int, before: tuple[datetime, str] | None = None, states: set[str] | None = None
     ) -> list[Action]: ...
@@ -165,7 +166,8 @@ class ActionRow(Base):
     state: Mapped[str] = mapped_column(String(32), index=True)
     requested_by: Mapped[dict] = mapped_column(JSON)
     idempotency_key: Mapped[str] = mapped_column(String(200), unique=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Indexed (core schema step 4): the agent budget reads only the last 24 hours (agent_principals.used_24h).
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_by: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -320,6 +322,14 @@ class SqlActionRepository:
         with self._session() as s:
             rows = s.scalars(q)
             return [_to_action(r) for r in rows]
+
+    def list_since(self, since: datetime, states: set[str] | None = None) -> list[Action]:
+        """Actions created strictly after `since`, newest first (an index range scan on created_at)."""
+        q = select(ActionRow).where(ActionRow.created_at > since).order_by(ActionRow.created_at.desc())
+        if states is not None:
+            q = q.where(ActionRow.state.in_(states))
+        with self._session() as s:
+            return [_to_action(r) for r in s.scalars(q)]
 
     def page(
         self, limit: int, before: tuple[datetime, str] | None = None, states: set[str] | None = None

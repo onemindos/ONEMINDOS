@@ -10,6 +10,9 @@ import type { MachineRecord, NodeRecord, NodeStatus } from '../../api/types';
 import { DEVICE_TYPE_NAME, motionText, type DeviceType, type IntegrationDevice } from './devices';
 
 export type GeoSite = components['schemas']['GeoSite'];
+export type TwinPlace = components['schemas']['TwinPlace'];
+/** The box's own GNSS fix (GET /v1/system/position), when it has one. */
+export interface BoxFix { lat: number; lon: number; accuracyM?: number; at?: string }
 type Anchor = components['schemas']['Anchor'];
 
 /** Asset values age like moving assets in the design (DESIGN.md, 02g): stale after 2 min, offline after 15. */
@@ -166,6 +169,10 @@ export interface MapItem {
   coordinate?: [lon: number, lat: number];
   /** Why it is not on this plan, in plain words. */
   unplaced?: string;
+  /** Where its position comes from when it did not report one itself: the owner's word, the box's GNSS receiver, or the node it runs on. */
+  placedBy?: 'owner' | 'gnss' | 'host';
+  /** The owner's placement key for it (box, node:ID, machine:NAME): what "Place on the map" writes. */
+  placeKey?: string;
   /** An integration device (J3): its type picks the icon, its heading turns the arrow, its trail is drawn. */
   deviceType?: DeviceType;
   heading?: number;
@@ -263,6 +270,24 @@ export interface MapInputs {
   site?: GeoSite;
   devices?: readonly components['schemas']['FindDevice'][];
   integrationDevices?: readonly IntegrationDevice[];
+  /** What the owner placed (GET /v1/map/twin) and the box's own GNSS fix: the twin. */
+  twin?: readonly TwinPlace[];
+  boxFix?: BoxFix;
+}
+
+const SOURCE_WORD = { owner: 'placed by you', gnss: 'from the GNSS receiver on the box', host: 'where the node it runs on is' } as const;
+
+/** Give an item that reported no position of its own the one the owner or the box's receiver gave it (never a guess). */
+function twinned(item: MapItem, at: Placement, found: { lat: number; lon: number; by: NonNullable<MapItem['placedBy']>; age?: number | null } | undefined): MapItem {
+  if (!found || item.coordinate || item.place) return item;
+  const c = coordinate(found.lon, found.lat);
+  if (!c) return item;
+  const placed = placeOf({ position: { lat: found.lat, lon: found.lon } }, at);
+  return {
+    ...item, coordinate: c, place: placed.place, placedBy: found.by,
+    unplaced: placed.place ? undefined : placed.unplaced,
+    fields: [...item.fields, { field: 'position', value: SOURCE_WORD[found.by], age: found.age ?? null }],
+  };
 }
 
 /** Every item the Map knows about: the box and its nodes, the machines on them, and each asset with values. */
@@ -277,6 +302,7 @@ export function mapItems(i: MapInputs): MapItem[] {
   };
   const items: MapItem[] = [];
   const nodeState = new Map<string, Freshness>();
+  const nodeItems = new Map<string, MapItem>();
   for (const n of i.nodes) {
     const state = fromNode(i.nodeStatus(n));
     nodeState.set(n.node_id, state);
@@ -291,7 +317,15 @@ export function mapItems(i: MapInputs): MapItem[] {
       ],
     };
     const vals = take('node', n.node_id);
-    items.push(vals ? withAsset(base, vals, i.now, at) : base);
+    const own = vals ? withAsset(base, vals, i.now, at) : base;
+    const key = box ? 'box' : `node:${n.node_id}`;
+    const fix = box ? i.boxFix : undefined;
+    const said = (i.twin ?? []).find((p) => p.key === key || (box && p.key === `node:${n.node_id}`));
+    const found = fix ? { lat: fix.lat, lon: fix.lon, by: 'gnss' as const, age: ageOf(fix.at, i.now) }
+      : said ? { lat: said.lat, lon: said.lon, by: 'owner' as const, age: ageOf(said.set_at, i.now) } : undefined;
+    const placedNode = twinned({ ...own, placeKey: key }, at, found);
+    items.push(placedNode);
+    nodeItems.set(n.node_id, placedNode);
   }
   for (const m of i.machines) {
     // A machine is only as current as the node that reports it; with no node on record its state is unknown.
@@ -306,7 +340,12 @@ export function mapItems(i: MapInputs): MapItem[] {
       ],
     };
     const vals = take('machine', m.name);
-    items.push(vals ? withAsset(base, vals, i.now, at) : base);
+    const own = vals ? withAsset(base, vals, i.now, at) : base;
+    const said = (i.twin ?? []).find((p) => p.key === `machine:${m.name}`);
+    const hostItem = nodeItems.get(m.node_id);
+    const hostAt = hostItem?.coordinate && hostItem.placedBy ? { lat: hostItem.coordinate[1], lon: hostItem.coordinate[0], by: 'host' as const, age: hostItem.age } : undefined;
+    const found = said ? { lat: said.lat, lon: said.lon, by: 'owner' as const, age: ageOf(said.set_at, i.now) } : hostAt;
+    items.push(twinned({ ...own, placeKey: `machine:${m.name}` }, at, found));
   }
   for (const [k, vals] of groups) {
     if (!vals[0]) continue;

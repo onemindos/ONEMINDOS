@@ -5,7 +5,8 @@ The owner's settings live in one file, `settings.json`, in /data/onemind/display
 write, like the kiosk flag). From them the gateway renders the three small files the screen session reads
 (os/rootfs/layers/onemind/usr/lib/onemind/onemind_display.py):
 
-    swayidle.conf   blank every output after N minutes of no input, wake it on the first input (wlopm)
+    swayidle.conf   lock the screen after N minutes of no input (swaylock, worklist 60), blank every output after
+                    M minutes, wake it on the first input (wlopm)
     kanshi.conf     a profile per remembered monitor, and one for all of them when several are saved
     brightness      the backlight percent for brightnessctl, or empty
 
@@ -38,6 +39,8 @@ CONNECTOR_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")  # eDP-1, HDMI-A
 MODE_RE = re.compile(r"^[0-9]{3,5}x[0-9]{3,5}(@[0-9]{1,3}(\.[0-9]{1,3})?Hz)?$")
 Rotation = Literal["normal", "90", "180", "270"]
 MAX_OUTPUTS_FILE = 256 * 1024
+DEFAULT_LOCK_MINUTES = 10  # worklist 60: a screen left signed in locks by default
+LOCK_COMMAND = "/usr/lib/onemind/onemind-display lock"
 
 
 @config_section("display")
@@ -59,6 +62,9 @@ class DisplayChange(JsonBody):
 
     model_config = ConfigDict(extra="forbid")
     blank_after_minutes: int = Field(ge=0, le=MAX_BLANK_MINUTES, description="the screen goes dark after this many minutes without input; 0 never blanks it")
+    lock_after_minutes: int = Field(default=DEFAULT_LOCK_MINUTES, ge=0, le=MAX_BLANK_MINUTES,
+                                    description="the screen locks after this many minutes without input, and whatever is signed in "
+                                                "on it is refused until someone unlocks it with their password; 0 never locks it")
     brightness_percent: int | None = Field(default=None, ge=5, le=100, description="backlight level for a built-in panel; null leaves it as the hardware has it")
     outputs: list[OutputSetting] = Field(default_factory=list, max_length=MAX_OUTPUTS)
 
@@ -80,6 +86,7 @@ class Monitor(BaseModel):
 
 class DisplayView(BaseModel):
     blank_after_minutes: int
+    lock_after_minutes: int
     brightness_percent: int | None
     outputs: list[OutputSetting]
     monitors: list[Monitor] = Field(description="the monitors connected now; empty when the box has no screen session running")
@@ -87,7 +94,7 @@ class DisplayView(BaseModel):
     apply: str = "The screen picks the change up within a few seconds."
 
 
-DEFAULT = DisplayChange(blank_after_minutes=0, brightness_percent=None, outputs=[])
+DEFAULT = DisplayChange(blank_after_minutes=0, lock_after_minutes=DEFAULT_LOCK_MINUTES, brightness_percent=None, outputs=[])
 
 
 def _clean(v: Any, limit: int = 120) -> str:
@@ -148,9 +155,11 @@ def problems(change: DisplayChange, connected: list[Monitor] | None) -> list[str
 
 def swayidle_conf(change: DisplayChange) -> str:
     head = "# Written by the OneMind gateway from settings.json (I17). Do not edit.\n"
+    lock = (f"timeout {change.lock_after_minutes * 60} '{LOCK_COMMAND}'\n" if change.lock_after_minutes
+            else "# The owner chose never to lock the screen.\n")
     if change.blank_after_minutes == 0:
-        return head + "# The owner chose never to blank the screen.\n"
-    return head + f"timeout {change.blank_after_minutes * 60} 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n"
+        return head + lock + "# The owner chose never to blank the screen.\n"
+    return head + lock + f"timeout {change.blank_after_minutes * 60} 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n"
 
 
 def _out(o: OutputSetting) -> str:
@@ -192,5 +201,6 @@ def save(folder: Path, change: DisplayChange) -> None:
 
 
 def view(change: DisplayChange, connected: list[Monitor] | None) -> DisplayView:
-    return DisplayView(blank_after_minutes=change.blank_after_minutes, brightness_percent=change.brightness_percent,
+    return DisplayView(blank_after_minutes=change.blank_after_minutes, lock_after_minutes=change.lock_after_minutes,
+                       brightness_percent=change.brightness_percent,
                        outputs=change.outputs, monitors=connected or [], monitors_known=connected is not None)

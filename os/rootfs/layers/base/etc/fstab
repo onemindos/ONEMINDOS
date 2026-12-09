@@ -4,8 +4,11 @@
 # /data is "auto": ext4 on boxes installed before #152, btrfs on new ones (data_encrypt.py makes @ its default
 # subvolume, so no subvol= option, which ext4 would refuse). The owner's files, the @storage subvolume, are mounted at
 # /data/storage by data-storage.mount (a unit, not a line here, so an ext4 box does not try a subvol= it would refuse).
-# x-systemd.growfs: after mounting, systemd-growfs makes the filesystem (and a LUKS2 volume under it) as big as the
-# device under it, which is how /data fills a partition that cloud-init's growpart or data_extend.py just enlarged.
+# x-systemd.growfs: after mounting, systemd-growfs makes the filesystem as big as the device under it, which is how /data
+# fills a partition that systemd-repart (onemind-data-repart.service, before the unlock) or cloud-init's growpart enlarged.
+# It does NOT grow an already-open LUKS2 volume (libcryptsetup's crypt_resize() returns EPERM when the volume key is in
+# the kernel keyring, as systemd-cryptsetup leaves it; systemd-growfs logs that and goes on). That is why the partition is
+# grown before onemind-data-encrypt opens it: the volume then covers the whole partition by itself.
 PARTLABEL=onemind-esp   /boot/efi  vfat  umask=0077                          0 1
 # No delayed allocation on /data (VM 501 bug 1, CRITERIA-FIRSTBOOT.md F26): a power cut must never leave files that are
 # named on the disk but whose data is not (0-byte k3s certificates, torn binaries of freshly unpacked images that then

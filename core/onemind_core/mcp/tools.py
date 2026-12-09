@@ -79,6 +79,8 @@ class Services:
     # The area read tools' services (mcp/read_tools.py AreaReads, #632); None serves them as unavailable.
     area_reads: Any = None
     record_tools: Any = None
+    # GET /v1/oneradio's view (oneradio.py); None serves get_oneradio as unavailable.
+    oneradio: Callable[[], dict] | None = None
 
 
 # ---- the catalogue: generated from the surface registry (surfaces/core.py, #605) -------------------
@@ -290,6 +292,14 @@ class Catalogue:
         if node is None:
             return refusal("not_found", "no such node")
         return result(node, NODE_FIELDS, _source(node, "", "node_id", "node"))
+
+    def t_get_oneradio(self, p, args):
+        _args(args, set())
+        if self.svc.oneradio is None:
+            return refusal("unavailable", "OneRadio is not served by this gateway")
+        s = self.svc.oneradio()
+        # Machine names come from the machines' own heartbeats: untrusted text, marked like list_nodes marks them.
+        return result(s, ["receivers.*.hostname", "radios.*.hostname"], _source(s, "", "node_id", "oneradio"))
 
     def _apps(self, p, category=None, installed=None) -> list[dict]:
         # Filter before pagination, wrapping or serialization (text AND structuredContent).

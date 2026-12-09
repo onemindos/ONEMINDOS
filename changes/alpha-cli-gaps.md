@@ -1,0 +1,5 @@
+---
+pr: 1777
+branch: alpha/cli-gaps
+---
+The `onemind` command now covers the owner and everyday writes that had a screen but no command: `work capture` and `work notes section-rename`; `backup copy remove`, `recovery kit confirm`, `domain check` and `domain remove`; `agents budget`, `cancel`, `restore` and `nats-key set` and `nats-key delete`; `automation rules update`; `library plan`, `library change` and `library auto-update`; `fabric revoke-ticket`; `kiosk remote on` and `off`; `machines enable`, `disable` and `upload`; `physical lockout status`, `on` and `off`; `shares password`; `tips mark`; `update policy resume`; `users update`, `invite-request` and `invite-claim`; `notify read`, `read-all`, `channel update` and `channel delete`; `map sites create`. Anything that changes where data goes or adds power files a request an owner approves (the command prints how); removals ask for `--yes`. Also makes the existing alerts, rules, backup, migrate, Work member/comment/section, standing approval and app access commands visible to the surface-parity check, and removes their exemption lines.

@@ -22,6 +22,7 @@ def read(*p):
 
 RELEASE_IMAGE = os.path.join(ROOT, "os", "assemble", "release-image.sh")
 CHECK_IMAGE = os.path.join(ROOT, "scripts", "release", "check-release-image.sh")
+COMMITTED_ROOT = os.path.join(ROOT, "os", "rootfs", "layers", "base", "usr", "lib", "onemind", "tuf", "security", "root.json")
 V = "0.1.20261112025704"
 MARK = "NEVER-PRINT-THIS-MARKER"
 KEY = f"-----BEGIN PRIVATE KEY-----\n{MARK}\n-----END PRIVATE KEY-----\n"     # stands in for a key: must never be echoed
@@ -333,7 +334,14 @@ class CheckReleaseImage(unittest.TestCase):
             return f.read().splitlines()
 
     def test_a_good_image_passes_and_rauc_checks_the_bundle_with_the_images_keyring(self):
+        # Since the first key ceremony (D-031) the repo commits the security channel's root, so by default (no
+        # TUF_ROOT) a good image must carry that committed root byte for byte (rv8 F16); one without it fails.
         r = self.run_check()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("carries no TUF root", r.stderr)
+        os.remove(self.calls)
+        shutil.copyfile(COMMITTED_ROOT, os.path.join(self.img, "tuf-security-root.json"))
+        r = self.run_check(REQUIRE_TUF_ROOT="1")
         self.assertEqual(r.returncode, 0, r.stderr)
         args = self.docker_args()
         self.assertEqual(args[:2], ["run", "--rm"])

@@ -3,15 +3,20 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
+	"github.com/onemindos/onemindos/internal/kitrecovery"
 	onemind "github.com/onemindos/onemindos/sdk/go"
 )
 
@@ -81,7 +86,7 @@ func recoveryKitCommand(a *App) *cobra.Command {
 				fmt.Fprintf(a.Stdout, "the disk key is on the kit issued %s (fingerprint %s): keep that page\n", k.DiskKeyKit.IssuedAt, k.DiskKeyKit.Fingerprint)
 			}
 			if len(k.UncoveredDestination) > 0 {
-				fmt.Fprintf(a.Stdout, "not covered by this kit (issue a new kit): %s\n", strings.Join(k.UncoveredDestination, ", "))
+				fmt.Fprintf(a.Stdout, "not covered by this kit (type the printed key into onemind recovery kit attach): %s\n", strings.Join(k.UncoveredDestination, ", "))
 			}
 			return nil
 		},
@@ -205,6 +210,76 @@ func recoveryKitCommand(a *App) *cobra.Command {
 		},
 	}
 	collect.Flags().StringVar(&out, "out", "", "write the kit page to this new file (mode 0600) instead of the terminal")
-	kit.AddCommand(issue, collect)
+	kit.AddCommand(issue, collect, recoveryKitAttachCommand(a), recoveryKitConsoleCommand(a))
 	return kit
+}
+
+// kitGroup is one 4-letter group of the printed key (base32: A-Z and 2-7).
+var kitGroup = regexp.MustCompile(`\b[A-Z2-7]{4}\b`)
+
+// recoveryKitAttachCommand is `onemind recovery kit attach` (design 25a): the printed owner key, read from stdin,
+// is added to the backup destinations added after the kit was issued (POST /v1/backups/kit/attach), so a new
+// destination needs no new kit. The key is sent once over the gateway connection and never printed or saved.
+func recoveryKitAttachCommand(a *App) *cobra.Command {
+	return &cobra.Command{
+		Use:   "attach",
+		Short: "Add the printed owner key (stdin: 13 groups, then the check group) to destinations added after the kit",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if a.G.TokenStdin {
+				return usageErr(cmd, "the key is read from stdin: set ONEMIND_TOKEN instead of --token-stdin")
+			}
+			raw, err := io.ReadAll(io.LimitReader(a.Stdin, 4096))
+			if err != nil {
+				return err
+			}
+			groups := kitGroup.FindAllString(strings.ToUpper(string(raw)), -1)
+			if len(groups) != 14 {
+				return usageErr(cmd, fmt.Sprintf("expected the 13 key groups and the check group on stdin, found %d groups", len(groups)))
+			}
+			v, err := a.gwDoKeyed(http.MethodPost, "/v1/backups/kit/attach", freshKey(),
+				map[string]any{"groups": groups[:13], "check": groups[13]})
+			if err != nil {
+				return err
+			}
+			return a.withJSONOrText(v, func(w io.Writer, v any) error {
+				act := obj(obj(v)["action"])
+				if act["id"] == nil {
+					_, err := fmt.Fprintln(w, "every destination already holds the owner key")
+					return err
+				}
+				_, err := fmt.Fprintf(w, "%s: %s\n", sanitize(str(act["id"])), sanitize(str(act["state"])))
+				return err
+			})
+		},
+	}
+}
+
+// recoveryKitConsoleCommand is `onemind recovery kit console` (design 25c): at the box, as root, type the printed
+// owner key to set a new password, turn off the authenticator code, remove lost passkeys or make a one-time code to
+// add a new passkey. It reads the console key the gateway made and talks to the gateway on loopback, the same as the
+// tty3 menu (onemindd recover-owner); from any other computer it cannot work, by design: the kit path is in person.
+func recoveryKitConsoleCommand(a *App) *cobra.Command {
+	var gateway, keyFile string
+	cmd := &cobra.Command{
+		Use:   "console",
+		Short: "At the box, as root: type the kit key to set a new password, remove lost passkeys, add a new one",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			c := &kitrecovery.Console{Gateway: gateway, KeyFile: keyFile, In: a.Stdin, Out: a.Stdout}
+			if f, ok := a.Stdin.(*os.File); ok && a.Interactive() {
+				c.ReadSecret = func() (string, error) {
+					b, err := term.ReadPassword(int(f.Fd()))
+					return string(b), err
+				}
+			}
+			if err := c.Run(context.Background()); err != nil {
+				return exitWith(ExitError, "recovery", err.Error())
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&gateway, "gateway", kitrecovery.DefaultGateway, "the gateway on this box (loopback)")
+	cmd.Flags().StringVar(&keyFile, "key-file", kitrecovery.DefaultKeyFile, "the console key the gateway made")
+	return cmd
 }

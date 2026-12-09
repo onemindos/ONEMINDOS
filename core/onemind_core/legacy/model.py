@@ -46,7 +46,11 @@ class LegacySettings:
 
 
 class ModelError(Exception):
-    pass
+    """The model could not answer. A first argument, when given, is one plain sentence for the person."""
+
+    @property
+    def plain(self) -> str | None:
+        return self.args[0] if self.args and isinstance(self.args[0], str) else None
 
 
 class Ollama:

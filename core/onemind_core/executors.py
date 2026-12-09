@@ -215,10 +215,21 @@ class NoopExecutor(Executor):
         for provider, port in ctx.dependency_paths:  # §12.22, the plan's network_paths
             steps.append({"would": f"open network path {ns} -> app-{provider} on TCP {port} (NetworkPolicies "
                                    f"{DEPENDENCIES_POLICY} in {ns}, {dependent_policy_name(app.id)} in app-{provider})"})
-        if action_type in ("app.install", "app.update", "app.start"):
+        if action_type in ("app.install", "app.update", "app.start", "app.rollback"):
+            if action_type in ("app.update", "app.rollback") and ctx.data_step is not None:
+                steps.append({"would": f"scale the workloads of {app.id} in {ns} to zero and wait for its pods to stop"})
+                why = ctx.data_step(steps)
+                if why is not None:
+                    steps.append({"would": f"start the workloads of {app.id} again as they were"})
+                    return ExecResult("failed", f"noop executor: {why}; nothing else changed", steps)
+            if action_type == "app.rollback" and ctx.settings:
+                steps.append({"would": f"apply ConfigMap {SETTINGS_CONFIGMAP} ({len(ctx.settings)} settings) in {ns}",
+                              "keys": sorted(ctx.settings)})
             steps.append({"would": f"apply manifests of {app.id} in {ns}"})
             if action_type == "app.update":
                 steps.append({"would": f"wait until every workload of {app.id} is ready; restore the previous revision if not"})
+            if action_type == "app.rollback":
+                steps.append({"would": f"wait until every workload of {app.id} is ready"})
         elif action_type == "app.stop":
             steps.append({"would": f"scale the workloads of {app.id} in {ns} to zero; data kept"})
         elif action_type == "app.restart":
@@ -824,17 +835,75 @@ class KubernetesExecutor(Executor):
         report_progress("done", 100)
         return ExecResult("succeeded", f"{action_type} {app.id} applied to namespace {ns}", steps)
 
-    def _update(self, app: AppEntry, agent: AgentSecret | None, steps: list[dict], ctx: ExecContext | None = None
-                ) -> ExecResult:
-        """Check, apply the new render, wait for health; restore the previous revision if unhealthy."""
+    def _scale_to(self, app: AppEntry, counts: list[tuple[str, int]], steps: list[dict]) -> ExecResult | None:
+        for ref, n in counts:
+            _, err = self._exec([self.kubectl, "scale", ref, f"--replicas={n}", "-n", f"app-{app.id}"], None, app, None, steps)
+            if err is not None:
+                return err
+        return None
+
+    def _stop_for_data(self, app: AppEntry, steps: list[dict]) -> tuple[list[tuple[str, int]] | None, ExecResult | None]:
+        """Scale the app's workloads to zero and wait until its namespace has no pods, so its data is still while
+        it is copied. Returns the replica counts to bring back, or the result to return (the app runs again)."""
+        ns = f"app-{app.id}"
+        work, err = self._workloads(app, steps)
+        if err is not None:
+            return None, err
+        counts = [(ref, replicas if replicas > 0 else (saved or 1)) for ref, replicas, saved in work]
+        report_progress("stopping the app so its data holds still", 15)
+        for ref, _ in counts:
+            _, err = self._exec([self.kubectl, "scale", ref, "--replicas=0", "-n", ns], None, app, None, steps)
+            if err is not None:
+                self._scale_to(app, counts, steps)
+                return None, err
+        for _ in range(max(1, int(self.health_timeout_s // 2))):
+            cp, err = self._exec([self.kubectl, "get", "pods", "-n", ns, "-o", "name"], None, app, None, steps)
+            if err is not None:
+                self._scale_to(app, counts, steps)
+                return None, err
+            if not (cp.stdout or "").strip():
+                return counts, None
+            self.sleep(2.0)
+        back = self._scale_to(app, counts, steps)
+        return None, ExecResult("failed" if back is None else "outcome_unknown",
+                                "the app's pods did not stop in time, so its data was not touched; the app was started "
+                                "again" if back is None else "the app's pods did not stop in time, and starting it again "
+                                "failed", steps)
+
+    def _update(self, app: AppEntry, agent: AgentSecret | None, steps: list[dict], ctx: ExecContext | None = None,
+                *, rollback: bool = False) -> ExecResult:
+        """Check, apply the new render, wait for health; restore the previous revision if unhealthy.
+
+        rollback (app.rollback): `app` is the kept copy of an earlier release. Its settings ConfigMap is written
+        again and an unhealthy result is not undone (undoing would bring back the version being rolled back).
+        With ctx.data_step the app is stopped first and the step runs on still data (appstore/releases.py)."""
         ns = f"app-{app.id}"
         k = self.kubectl
-        report_progress("checking the new version against the install rules", 10)
+        report_progress("checking the release against the install rules", 10)
         checked = self._check(app, steps, ctx.placement if ctx else None)
         if isinstance(checked, ExecResult):
             return checked
         rendered, _level, egress, plan_info = checked
-        report_progress("applying the new version", 35)
+        counts: list[tuple[str, int]] | None = None
+        if ctx is not None and ctx.data_step is not None:
+            counts, err = self._stop_for_data(app, steps)
+            if err is not None:
+                err.plan = plan_info
+                return err
+            report_progress("putting the earlier data back" if rollback else "taking a snapshot of the app's data", 25)
+            why = ctx.data_step(steps)
+            if why is not None:
+                back = self._scale_to(app, counts, steps)
+                if back is not None:
+                    return ExecResult("outcome_unknown", f"{why}; starting the app again failed", steps, plan=plan_info)
+                return ExecResult("failed", f"{why}; the app was started again as it was and nothing else changed",
+                                  steps, plan=plan_info)
+        if rollback and ctx is not None and ctx.settings:
+            _, err = self._exec([k, "apply", "-n", ns, "-f", "-"], self.settings_doc(app, ctx.settings), app, None, steps)
+            if err is not None:
+                err.plan = plan_info
+                return err
+        report_progress("applying the earlier release" if rollback else "applying the new version", 35)
         netpols = self._netpols(app, egress, agent, rendered)
         gp = self.gateway_path_doc(app)
         for argv, stdin in (
@@ -851,19 +920,28 @@ class KubernetesExecutor(Executor):
             if err is not None:
                 err.plan = plan_info
                 return err
+        if counts:  # the release is applied: start it with the replica counts the app had
+            err = self._scale_to(app, counts, steps)
+            if err is not None:
+                err.plan = plan_info
+                return err
         work, err = self._workloads(app, steps)
         if err is not None:
             err.plan = plan_info
             return err
         refs = [w[0] for w in work]
-        report_progress("waiting for the new version to become healthy", 60)
+        report_progress("waiting for the release to become healthy", 60)
         unhealthy = self._rollout_wait(app, refs, steps)
+        verb = "app.rollback" if rollback else "app.update"
         if unhealthy is None:
             report_progress("healthy", 100)
-            return ExecResult("succeeded", f"app.update {app.id} applied and healthy", steps, plan=plan_info, reverted=False)
+            return ExecResult("succeeded", f"{verb} {app.id} applied and healthy", steps, plan=plan_info, reverted=False)
         if unhealthy.outcome == "outcome_unknown":  # timed out talking to kubectl: we cannot tell
             unhealthy.plan = plan_info
             return unhealthy
+        if rollback:
+            return ExecResult("failed", "the earlier release did not become healthy; it is left in place and every "
+                              "copy of the app's data is kept", steps, plan=plan_info, reverted=False)
         report_progress("not healthy: restoring the previous revision", 75)
         for ref in refs:
             _, err = self._exec([k, "rollout", "undo", ref, "-n", ns], None, app, None, steps)
@@ -894,6 +972,8 @@ class KubernetesExecutor(Executor):
             return refused
         if action_type == "app.update":
             return self._update(app, agent, steps, ctx)
+        if action_type == "app.rollback":
+            return self._update(app, agent, steps, ctx, rollback=True)
         if action_type in ("app.stop", "app.start", "app.restart", "app.configure"):
             return self._lifecycle(action_type, app, ctx, steps)
         plan_info: dict | None = None

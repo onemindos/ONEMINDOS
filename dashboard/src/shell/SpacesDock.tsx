@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AppIcon, Dialog, LegacyMark, type NavItem } from '@onemind/ui';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DockApp } from './DesktopShell';
 import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
 import { OneMindDisc } from './disc/OneMindDisc';
 import { useDisc } from './disc/DiscProvider';
+import { DEFAULT_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds, saveDockPrefs, touch, unpin, type DockPrefs } from './dockPrefs';
 
-export const SPACES_DOCK_ORDER = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric'];
+export const SPACES_DOCK_ORDER = [...DEFAULT_PINS];
 
 type DockLink = NavItem & { open?: boolean; app?: DockApp };
 
@@ -32,8 +33,41 @@ function spacesLink(id: string, label: string, icon: NavItem['icon']): DockLink 
   return { id, label, icon, href: routeFor(href) ? href : '' };
 }
 
-export function SpacesDock({ dock, running, current, canUseTrash }: {
+/** Fixed tiles beside the pins: the OneMind disc, Legacy, Apps and the Trash. They are not pinnable or movable. */
+const FIXED = ['overview', 'legacy', 'apps', 'trash'];
+
+/** The dock id of an item: an app window or installed app is `app:<id>`, a screen is its own id. */
+const dockId = (item: DockLink) => (item.app ? `app:${item.app.id}` : item.id);
+
+interface MenuState { id: string; x: number; y: number }
+
+function DockMenu({ menu, label, pinned, first, last, onClose, onPin, onMove }: {
+  menu: MenuState; label: string; pinned: boolean; first: boolean; last: boolean;
+  onClose: () => void; onPin: () => void; onMove: (by: -1 | 1) => void;
+}) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const away = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.dsk-dock-menu')) onClose(); };
+    window.addEventListener('keydown', key);
+    document.addEventListener('pointerdown', away);
+    return () => { window.removeEventListener('keydown', key); document.removeEventListener('pointerdown', away); };
+  }, [onClose]);
+  const run = (action: () => void) => () => { action(); onClose(); };
+  return <div className="dsk-dock-menu" role="menu" aria-label={`Dock options for ${label}`} style={{ left: menu.x, bottom: `calc(100vh - ${menu.y}px + 8px)` }}>
+    <button type="button" role="menuitem" autoFocus onClick={run(onPin)}>{pinned ? 'Remove from dock' : 'Keep in dock'}</button>
+    {pinned && <button type="button" role="menuitem" disabled={first} onClick={run(() => onMove(-1))}>Move earlier</button>}
+    {pinned && <button type="button" role="menuitem" disabled={last} onClick={run(() => onMove(1))}>Move later</button>}
+  </div>;
+}
+
+export function SpacesDock({ dock, running, current, canUseTrash, more = [], apps = [], personId }: {
   dock: DockLink[]; running: DockLink[]; current: string; waiting?: number; canUseTrash: boolean;
+  /** Screens that are not in the shipped dock: they can be pinned too. */
+  more?: DockLink[];
+  /** Installed apps: they can be pinned too. */
+  apps?: DockApp[];
+  /** Whose dock this is; the pins and recents are remembered per person. */
+  personId?: string;
 }) {
   const [unavailable, setUnavailable] = useState('');
   const spacesAvailable = !!routeFor('/spaces');
@@ -43,15 +77,66 @@ export function SpacesDock({ dock, running, current, canUseTrash }: {
   if (spacesAvailable) overview.href = '/spaces?show=overview';
   const legacy = { ...spacesLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
   // The Apps tile (Alt A) sits right after Legacy: browse every app, the other door beside the OneMind bar.
-  const apps = { ...spacesLink('apps', 'Apps', 'apps'), href: routeFor('/spaces-apps') ? '/spaces-apps' : '', open: running.some(item => item.id === 'apps') };
-  const extras = running.filter(item => !['legacy', 'overview', 'fabric', 'apps'].includes(item.id));
-  const places = SPACES_DOCK_ORDER.flatMap(id => {
-    if (id === 'fabric') return [dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub')];
-    const item = dock.find(entry => entry.id === id);
-    if (!item) return [];
-    if (id === 'home' && spacesAvailable) return [{ ...item, href: '/spaces?show=home' }];
-    return [{ ...item, label: id === 'map' ? 'OneMap' : item.label }];
-  });
+  const appsTile = { ...spacesLink('apps', 'Apps', 'apps'), href: routeFor('/spaces-apps') ? '/spaces-apps' : '', open: running.some(item => item.id === 'apps') };
+
+  // Everything that can sit in the dock, by dock id.
+  const candidates = useMemo(() => {
+    const out = new Map<string, DockLink>();
+    const add = (item: DockLink) => {
+      if (FIXED.includes(item.id) && !item.app) return;
+      let next = item;
+      if (item.id === 'home' && spacesAvailable) next = { ...item, href: '/spaces?show=home' };
+      else if (item.id === 'map') next = { ...item, label: 'OneMap' };
+      if (!out.has(dockId(next))) out.set(dockId(next), next);
+    };
+    for (const id of SPACES_DOCK_ORDER) {
+      if (id === 'fabric') add(dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub'));
+      else { const item = dock.find(entry => entry.id === id); if (item) add(item); }
+    }
+    dock.forEach(add);
+    more.forEach(add);
+    running.filter(item => !['legacy', 'overview', 'fabric', 'apps'].includes(item.id)).forEach(item => add({ ...item, open: true }));
+    for (const app of apps) add({ id: `app:${app.id}`, label: app.name, icon: 'apps', href: app.href, app });
+    return out;
+  }, [dock, more, running, apps, spacesAvailable]);
+
+  const [prefs, setPrefs] = useState<DockPrefs>(() => loadDockPrefs(personId));
+  const [loadedFor, setLoadedFor] = useState(personId);
+  if (loadedFor !== personId) { setLoadedFor(personId); setPrefs(loadDockPrefs(personId)); }
+  const change = (next: (p: DockPrefs) => DockPrefs) => setPrefs(p => { const n = next(p); if (n !== p) saveDockPrefs(personId, n); return n; });
+
+  const available = [...candidates.keys()];
+  const openNow = [...candidates].filter(([, item]) => item.open).map(([id]) => id);
+  // What the person opened shows up as recent (screens by route, apps and windows by running state).
+  const seen = `${current}|${openNow.join(',')}`;
+  useEffect(() => {
+    change(p => [current, ...openNow].reduce((acc, id) => (candidates.has(id) ? touch(acc, id) : acc), p));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
+  }, [seen]);
+
+  const view = dockView(prefs, available, openNow);
+  const pinnedNow = pinnedIds(prefs).filter(id => candidates.has(id));
+  const [menu, setMenu] = useState<MenuState | undefined>();
+  const [dragging, setDragging] = useState<string | undefined>();
+  const menuLabel = menu ? candidates.get(menu.id)?.label ?? '' : '';
+
+  const entry = (id: string, dynamic: boolean) => {
+    const item = candidates.get(id)!;
+    return <li key={id} data-dynamic={dynamic || undefined} draggable onContextMenu={e => { e.preventDefault(); setMenu({ id, x: e.clientX, y: e.clientY }); }}
+      onDragStart={e => { setDragging(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }}
+      onDragEnd={() => setDragging(undefined)}
+      onDragOver={e => { if (dragging && dragging !== id) e.preventDefault(); }}
+      onDrop={e => {
+        e.preventDefault();
+        if (!dragging || dragging === id || dynamic) return;
+        const from = dragging;
+        setDragging(undefined);
+        change(p => moveBefore(pin(p, from), from, id));
+      }}>
+      <DockItem item={item} current={current} onUnavailable={setUnavailable} />
+    </li>;
+  };
+
   return <>
     <nav className="dsk-dock dsk-dock-spaces" aria-label="Main">
       <DockItem item={overview} current={current} onUnavailable={setUnavailable}>
@@ -62,20 +147,24 @@ export function SpacesDock({ dock, running, current, canUseTrash }: {
       <DockItem item={legacy} current={current} onUnavailable={setUnavailable}>
         <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={42} /></span>
       </DockItem>
-      <DockItem item={apps} current={current} onUnavailable={setUnavailable} />
+      <DockItem item={appsTile} current={current} onUnavailable={setUnavailable} />
       <span className="dsk-dock-sep" aria-hidden="true" />
       <ul className="dsk-dock-group" aria-label="Pinned screens">
-        {places.map(item => <li key={item.id}><DockItem item={item} current={current} onUnavailable={setUnavailable} /></li>)}
+        {view.pinned.map(id => entry(id, false))}
       </ul>
       <span className="dsk-dock-sep" aria-hidden="true" />
-      {extras.length > 0 && <>
-        <ul className="dsk-dock-group" aria-label="Running apps">
-          {extras.map(item => <li key={item.id}><DockItem item={item} current={current} onUnavailable={setUnavailable} /></li>)}
+      {view.dynamic.length > 0 && <>
+        <ul className="dsk-dock-group" aria-label="Running and recent">
+          {view.dynamic.map(({ id }) => entry(id, true))}
         </ul>
         <span className="dsk-dock-sep" aria-hidden="true" />
       </>}
       <DockItem item={{ id: 'trash', label: 'Trash', href: canUseTrash ? '/files/trash' : '', icon: 'trash' }} current={current} onUnavailable={setUnavailable} />
     </nav>
+    {menu && <DockMenu menu={menu} label={menuLabel} pinned={pinnedNow.includes(menu.id)}
+      first={pinnedNow[0] === menu.id} last={pinnedNow.at(-1) === menu.id} onClose={() => setMenu(undefined)}
+      onPin={() => change(p => (pinnedNow.includes(menu.id) ? unpin(p, menu.id) : pin(p, menu.id)))}
+      onMove={by => change(p => move(p, menu.id, by))} />}
     <Dialog open={!!unavailable} onClose={() => setUnavailable('')} title={unavailable}>
       <p>{unavailable === 'Trash' ? 'This account has no personal trash.' : `${unavailable} is not connected yet.`}</p>
     </Dialog>

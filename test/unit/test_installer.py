@@ -143,6 +143,41 @@ class Sgdisk(unittest.TestCase):
                          "name": "onemind-data"})
 
 
+class GrowData(unittest.TestCase):
+    """x86 lab, 2026-12-07: the data partition ships blank (D-020); growing it must not run e2fsck on it."""
+
+    SGDISK_I = "Partition GUID code: 0FC63DAF-8483-4772-8E79-3D69D8477DE4 (Linux filesystem)\n" \
+               "Partition unique GUID: 11111111-2222-3333-4444-555555555555\nFirst sector: 4096 (at 2.0 MiB)\n"
+
+    def grow(self, fstype):
+        calls = []
+
+        def run(*cmd, check=True):
+            calls.append(cmd)
+            out = {"sgdisk": self.SGDISK_I if "-i" in cmd else "", "blkid": fstype + ("\n" if fstype else "")}
+            return mock.Mock(returncode=0 if (cmd[0] != "blkid" or fstype) else 2, stdout=out.get(cmd[0], ""), stderr="")
+
+        with mock.patch.object(ins, "_run", side_effect=run), \
+                mock.patch.object(ins, "partitions", return_value={"onemind-data": (3, "/dev/vda3")}):
+            dev = ins.grow_data("/dev/vda")
+        return dev, [c[0] for c in calls]
+
+    def test_a_blank_data_partition_is_grown_without_a_filesystem_check(self):
+        dev, tools = self.grow("")
+        self.assertEqual(dev, "/dev/vda3")
+        self.assertIn("sgdisk", tools)                       # the partition still grows to the end of the disk
+        self.assertNotIn("e2fsck", tools)
+        self.assertNotIn("resize2fs", tools)
+
+    def test_luks_is_left_to_first_boot(self):
+        _, tools = self.grow("crypto_LUKS")
+        self.assertNotIn("e2fsck", tools)
+
+    def test_an_older_ext4_data_partition_is_still_checked_and_resized(self):
+        _, tools = self.grow("ext4")
+        self.assertEqual(tools[-2:], ["e2fsck", "resize2fs"])
+
+
 class Web(unittest.TestCase):
     def setUp(self):
         self.t, _ = ins.classify_disks(LSBLK, 32 * 2 ** 30)

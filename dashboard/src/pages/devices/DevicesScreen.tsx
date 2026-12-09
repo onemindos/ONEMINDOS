@@ -7,6 +7,7 @@ import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
 import { useGateway, viaSdk } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { Load } from '../parts';
+import { IntegrationsCard } from './IntegrationsCard';
 import { ageOf, shortAge } from '../map/model';
 import { DEVICE_ICON, DEVICE_TYPE_NAME, motionText, useIntegrationDevices, type IntegrationDevice } from '../map/devices';
 
@@ -47,5 +48,6 @@ export function DevicesScreen() {
             {owner && <Button size="sm" variant="ghost" disabled={pending === d.id} onClick={() => void stop(d)}>Ask it to stop</Button>}
           </li>;
         })}</ul></Card>}</Load>
+    <IntegrationsCard />
   </div>;
 }

@@ -72,7 +72,15 @@ services:
   - {unit: onemind-screen.service, name: Box screen, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [],
      description: "Draws the status screen on a monitor plugged into the box: its address and whether it is healthy."}
   - {unit: greetd.service, name: Desktop login, docs: docs/leap/core/IMAGES.md, restartable: false, risk: medium, depends_on: [onemind-firstboot.service],
-     description: "Starts the OneMind desktop on a connected PC display and offers the desktop and kiosk sessions at console sign-in."}
+     description: "Starts the OneMind desktop on a connected PC display, retrying it and showing a safe address screen when it cannot start; Enter there opens console sign-in."}
+  # User units of the desktop session (usr/lib/systemd/user): the box's own systemd cannot restart them.
+  - {unit: onemind-desktop-launch.service, name: Screen app launch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [greetd.service], description: "Opens an app the owner approved to open on the box's own screen (Flatpak), once per approval. Runs inside the desktop session."}
+  - {unit: onemind-desktop-launch.path, name: Screen app launch watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [onemind-desktop-launch.service], description: "Watches for an approved request to open an app on the box's own screen and starts the screen app launch when one arrives."}
+  - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: false, risk: low,
+     depends_on: [onemind-gateway.service],
+     description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
   - {unit: onemind-kiosk.service, name: Kiosk dashboard, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-gateway.service],
      description: "Shows the OneMind desktop full screen on a monitor plugged into the box, in place of the status screen. On by default on boxes made for a monitor; the owner can turn it off."}
   - {unit: onemind-display.service, name: Screen settings, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-kiosk.service],
@@ -98,14 +106,14 @@ services:
   # ---- the data disk ----
   - {unit: onemind-data-encrypt.service, name: Data disk encryption, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,
      depends_on: [], description: "Encrypts the data partition on the first boot and unlocks it on every boot after."}
+  - {unit: onemind-data-repart.service, name: Data partition grow, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
+     description: "Grows the data partition into the free space behind it with systemd-repart, before it is unlocked or mounted, so all of an enlarged disk is usable."}
   - {unit: onemind-data-extend.service, name: Data disk fit, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
      description: "Grows the data partition to fill the disk, so all of the disk is usable."}
   - {unit: onemind-data-layout.service, name: Data folders, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
      description: "Creates the folders every service keeps its state in on the data partition."}
   - {unit: onemind-machine-id.service, name: Machine id, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [onemind-data-layout.service],
      description: "Keeps one machine id for the life of the box: saves the first boot's id on the data disk and puts it back early on every later boot, so logs and the network see the same machine."}
-  - {unit: onemind-clock-wait.service, name: Network clock wait, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low, depends_on: [],
-     description: "Waits at most 60 seconds, once per boot, for the network clock before updates, the Market catalog and fabric joins check certificate dates. It never fails, so a box offline still boots."}
   - {unit: onemind-data-check.service, name: Data disk check, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: high,
      depends_on: [onemind-data-layout.service], description: "Checks the data partition at boot and starts recovery mode if it is not usable."}
   - {unit: onemind-leaf-local.service, name: Local sign-in upgrade, docs: docs/learning/nats-fabric.md, restartable: false, risk: high,
@@ -116,6 +124,8 @@ services:
      description: "Shares the folders the owner approved with computers on the home network (SMB)."}
   - {unit: onemind-wsdd2.service, name: Windows discovery, docs: docs/leap/core/FILE-SHARING.md, restartable: true, risk: low, depends_on: [onemind-smb.service],
      description: "Lets Windows computers on the home network find the box under Network while file sharing is on. It starts and stops with file sharing."}
+  - {unit: onemind-turn.service, name: Calls relay, docs: docs/learning/lane-f-calls-relay.md, restartable: true, risk: low, depends_on: [onemind-firewall.service],
+     description: "Carries voice and video calls between people signed in to this box (TURN, Debian's coturn). It only links two callers on this box and cannot reach any other address."}
   # ---- host actions, updates, rescue and recovery ----
   - {unit: onemind-host.service, name: Host actions, docs: docs/leap/core/HOST-ACTIONS.md, restartable: false, risk: high, depends_on: [onemind-host.socket],
      description: "Restarts, shuts down or updates the box, and only after the owner approved it. It also reads these service cards."}
@@ -135,6 +145,10 @@ services:
      depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
+  - {unit: onemind-data-snapshot.service, name: Data snapshot before an update, docs: docs/leap/core/UPDATES.md, restartable: false, risk: medium, depends_on: [],
+     description: "Takes a read-only copy of your data on the box right before an OS update, so a rollback can bring it back. Runs only when the updater asks."}
+  - {unit: onemind-data-rollback.service, name: Data back after a rollback, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [],
+     description: "Early in boot: when a new OS version failed its health check and the box went back, puts your data from before the update back and keeps the new version's copy."}
   - {unit: onemind-rescue.service, name: Rescue console, docs: docs/security/rescue-terminal.md, restartable: false, risk: high, depends_on: [],
      description: "A page on the home network to switch back to the previous system and read logs, even when apps are down."}
   - {unit: onemind-recovery.service, name: Recovery mode, docs: docs/leap/core/STORAGE-ACTIONS.md, restartable: false, risk: high, depends_on: [],

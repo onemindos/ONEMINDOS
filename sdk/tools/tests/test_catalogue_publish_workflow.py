@@ -68,7 +68,8 @@ class ShapeTests(unittest.TestCase):
 
     def test_scans_and_builds_the_revision_it_planned(self):
         # Ported from "does not replace newer release content": entries and scans always come from one revision.
-        self.assertEqual(steps("plan")[0]["with"]["ref"], "release/next")
+        # main: release/next is retired since 2026-12-04 and froze on 2026-11-29 (a stale catalogue otherwise).
+        self.assertEqual(steps("plan")[0]["with"]["ref"], "main")
         for job in ("scan", "build"):
             self.assertEqual(steps(job)[0]["with"]["ref"], "${{ needs.plan.outputs.revision }}", job)
         plan = next(s["run"] for s in steps("plan") if s.get("id") == "ids")
@@ -109,7 +110,8 @@ class BuildTests(unittest.TestCase):
         for id_, spec in apps.items():
             app_dir = root / ("apps/_system" if id_.startswith("system.") else "apps") / id_.removeprefix("system.")
             (app_dir / "manifests").mkdir(parents=True)
-            extra_spec = {k: v for k, v in (("provenance", spec.get("pin") and [spec["pin"]]), ("archs", spec.get("archs"))) if v}
+            extra_spec = {k: v for k, v in (("provenance", spec.get("pin") and [spec["pin"]]), ("archs", spec.get("archs")),
+                                            ("updates", spec.get("updates"))) if v}
             (app_dir / "onemind.app.yaml").write_text(yaml.safe_dump({"metadata": {"id": app_dir.name},
                                                                       "spec": {"manifests": "manifests", **extra_spec}}))
             image = spec.get("image", f"docker.io/example/{app_dir.name}:1.0@{DIGEST}")
@@ -174,6 +176,23 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(json.loads(tar.extractfile("index.json").read()), idx)
         self.assertEqual(names, ["apps/aaa/manifests/deployment.yaml", "apps/aaa/onemind.app.yaml",
                                  "apps/bbb/manifests/deployment.yaml", "apps/bbb/onemind.app.yaml", "index.json"])
+
+    def test_index_carries_each_apps_update_facts_for_automatic_updates(self):
+        # App pipeline step 4: the box's "update apps automatically" switch reads auto, health and dataVolumes from the
+        # signed index (core appstore/autoupdate.py). Only those three travel; auto is false unless the manifest says true.
+        updates = {"channel": "stable", "automerge": "none", "auto": True, "health": {"path": "/alive"},
+                   "dataVolumes": ["vault-data"], "track": [{"image": "docker.io/example/aaa", "range": "^1"}]}
+        out, rc, err, rel = self.build({"aaa": {"status": 0, "scan": "pass", "updates": updates},
+                                        "bbb": {"status": 0, "scan": "pass"},
+                                        "ccc": {"status": 0, "scan": "pass", "updates": {"auto": "yes"}},
+                                        "ddd": {"status": 1, "scan": "fail", "updates": {"auto": True},
+                                                "record": {"smoke": "fail"}}})
+        self.assertEqual(rc, 0, err)
+        idx = self.index(rel)["apps"]
+        self.assertEqual(idx["aaa"]["updates"], {"auto": True, "health": {"path": "/alive"}, "dataVolumes": ["vault-data"]})
+        self.assertEqual(idx["bbb"]["updates"], {"auto": False})
+        self.assertEqual(idx["ccc"]["updates"], {"auto": False})       # only a real true counts
+        self.assertEqual((idx["ddd"]["state"], idx["ddd"]["updates"]), ("withdrawn", {"auto": True}))
 
     def test_release_carries_the_kev_list_and_the_vex_mirror(self):
         # Market 3.0 task 7: kev.json (sorted unique CVE ids) and vex/<name>.json travel in the signed release.

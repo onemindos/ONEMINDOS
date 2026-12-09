@@ -15,6 +15,12 @@ SETTINGS = "/v1/me/moments/settings"
 CALENDAR = "/v1/builtin-apps/calendar/records"
 
 
+@pytest.fixture(autouse=True)
+def hand_made_moments(client):
+    """These tests offer their own moments by hand; the Agents app's automatic proposal card has its own test."""
+    client.app.state.actions.proposal_listeners.clear()
+
+
 def rail(client, credential=OWNER, **params):
     response = client.get(RAIL, headers=credential, params=params)
     assert response.status_code == 200, response.text
@@ -149,3 +155,30 @@ def test_people_hide_a_card_mute_a_kind_or_an_app_for_themselves_only(client, cl
     app_muted = client.post(f"{RAIL}/{other}/dismiss", headers=ADULT, json={"scope": "app"}).json()
     assert app_muted["muted"] == ["agents"] and rail(client, ADULT)["moments"] == []
     assert client.get(RAIL, headers=AGENT).status_code == 403
+
+
+def test_a_box_where_nothing_offers_moments_says_the_rail_is_not_available(client):
+    # With no producer registered the rail says so instead of reading as finished.
+    client.app.state.moments.producers.clear()
+    empty = rail(client)
+    assert empty["available"] is False and "no app on this box offers moments yet" in empty["reason"]
+    client.app.state.moments.register_producer("calendar")
+    ready = rail(client)
+    assert ready["available"] is True and ready["reason"] is None
+
+
+def test_an_agents_waiting_request_becomes_a_card_that_goes_when_it_is_decided(client, clock):
+    # The Agents app really offers the proposal moment: the rail is available from the start.
+    client.app.state.actions.proposal_listeners.append(client.app.state.moments.offer_proposal)
+    assert rail(client)["available"] is True
+    response = client.post("/v1/actions", headers=AGENT, json=action_body(clock, key="m1"))
+    assert response.status_code == 201, response.text
+    action_id = response.json()["id"]
+    cards = rail(client)["moments"]
+    assert [(c["app"], c["kind"], c["ref"]["id"]) for c in cards] == [("agents", "proposal", action_id)]
+    assert cards[0]["actions"][-1]["href"] == f"/approvals/{action_id}"
+    assert rail(client, GUEST)["moments"] == []
+    assert moment_pushes(client) == []  # the approval's own notification is the only push
+    denied = client.post(f"/v1/actions/{action_id}/deny", headers=OWNER)
+    assert denied.status_code == 200, denied.text
+    assert rail(client)["moments"] == []

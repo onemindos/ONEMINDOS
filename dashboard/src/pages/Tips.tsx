@@ -63,6 +63,7 @@ function TipLinks({ tips }: { tips: readonly Tip[] }) {
   return <ul>{tips.map(tip => <li key={tip.id}>
     <Link to={tipPath(tip.id)}>{tip.title}</Link>
     {tip.state === 'done' && <span> · Done</span>}
+    {tip.state === 'dismissed' && <span> · Dismissed</span>}
   </li>)}</ul>;
 }
 
@@ -82,10 +83,13 @@ export function TipsGuide({ client }: { client: OneMind }) {
       ? <p role="status">Your account cannot view the getting started guide.</p>
       : <Load res={res} what="Loading the guide">{data => data.pack
         ? <><Checklist tips={data.tips} ids={data.checklist} /><TipSetupStatus client={client} /></>
-        : <p>This hub has no Tips pack for its current version.</p>}</Load>}
+        : <p>{data.reason ?? NO_PACK}</p>}</Load>}
     <Link to={tipsPath}>Browse all Tips</Link>
   </Card>;
 }
+
+// The hub answered with no pack: nothing in OneMind builds or installs a signed Tips pack into the image yet.
+const NO_PACK = 'Tips are not available on this box yet, because this OneMind image does not ship a signed Tips pack yet.';
 
 /** What changed in the running version (GET /v1/tips/whats-new), newest first as the pack lists it. */
 function WhatsNew({ client }: { client: OneMind }) {
@@ -119,7 +123,7 @@ function TipsIndex({ client }: { client: OneMind }) {
   return <div className="dash-stack">
     <PageHeader title="Tips" actions={<CopyLink />} />
     <Load res={res} what="Loading Tips">{data => {
-      if (!data.pack) return <p>This hub has no Tips pack for its current version.</p>;
+      if (!data.pack) return <p>{data.reason ?? NO_PACK}</p>;
       const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const tips = data.tips.filter(tip => {
         if (collection && tip.collection !== collection) return false;
@@ -156,6 +160,27 @@ function dashboardTarget(path: string) {
   return routable ? { pathname, search, hash } : undefined;
 }
 
+const STATE_BUTTONS = [['done', 'Mark as done'], ['dismissed', 'Hide this tip'], ['new', 'Show it as new again']] as const;
+
+/** Where this person stands on one tip (POST /v1/tips/{id}/state). Their own state only: other people's are untouched. */
+function TipState({ client, id, state, onChange }: { client: OneMind; id: string; state: string; onChange: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = async (next: string) => {
+    setBusy(true); setError('');
+    try {
+      await fromHub(client.call<components['schemas']['TipStateOut']>({ method: 'POST', path: `/v1/tips/${encodeURIComponent(id)}/state`, body: { state: next } }));
+      onChange();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
+  return <div className="dash-actions">
+    <span className="om-hint">{state === 'done' ? 'You marked this done.' : state === 'dismissed' ? 'You hid this tip.' : 'Not done yet.'}</span>
+    {STATE_BUTTONS.filter(([value]) => (value === 'new' ? state !== 'new' && state !== 'seen' : state !== value)).map(([value, label]) =>
+      <Button key={value} size="sm" variant="secondary" disabled={busy} onClick={() => void set(value)}>{label}</Button>)}
+    {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}
+  </div>;
+}
+
 function TipDetail({ client, id }: { client: OneMind; id: string }) {
   const res = usePoll(() => fromHub(client.tips.get(id)), 0);
   return <div className="dash-stack">
@@ -173,6 +198,7 @@ function TipDetail({ client, id }: { client: OneMind; id: string }) {
         {target
           ? <Link className="om-btn om-btn-primary" to={target}>Open</Link>
           : <p>The screen for this tip is unavailable.</p>}
+        <TipState client={client} id={id} state={tip.state} onChange={() => void res.reload()} />
       </Card>;
     }}</Load>
   </div>;

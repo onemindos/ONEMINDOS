@@ -195,6 +195,17 @@ def test_kill_switch_ends_the_session(ab):
     assert c.post(f"{BASE}/sessions", json={}, headers=AGENT).status_code == 403  # agents refused at the door
 
 
+def test_retiring_an_agent_ends_only_its_sessions(ab):
+    c, svc, cluster = ab["c"], ab["svc"], ab["cluster"]
+    approve_site(c, "example.org")
+    mine, theirs = start(c), start(c, headers=OWNER)
+    assert len(cluster.pods()) == 2
+    svc.gw.actions.retire_agent(svc.sessions[mine["id"]].owner["id"], "agent_cancelled", strict=True)
+    states = {s["id"]: s for s in c.get(f"{BASE}/sessions", headers=OWNER).json()}
+    assert states[mine["id"]]["state"] == "ended" and states[mine["id"]]["ended_reason"] == "agent_retired"
+    assert states[theirs["id"]]["state"] != "ended" and len(cluster.pods()) == 1
+
+
 def test_budget_caps_pages(ab):
     c = ab["c"]
     approve_site(c, "*.example.org")
@@ -303,6 +314,13 @@ def test_who_may_use_it(ab):
 def test_off_by_default(client):
     r = client.post(f"{BASE}/sessions", json={}, headers=AGENT)
     assert r.status_code == 409 and r.json()["reason"] == "agent_browser_off"
+    # The owner's screen reads the same switch: not available, and why, before anyone files a request.
+    status = client.get(BASE, headers=OWNER).json()
+    assert status["available"] is False and "not available on this box yet, because" in status["reason"]
+
+
+def test_status_says_available_when_the_browser_is_set_up(ab):
+    assert ab["c"].get(BASE, headers=OWNER).json() == {"available": True, "reason": None}
 
 
 def test_idempotency_key_replays_without_a_second_pod_or_page(ab):

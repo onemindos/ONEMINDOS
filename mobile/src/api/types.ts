@@ -122,7 +122,7 @@ export interface CatalogApp {
 export type ActionType = 'app.install' | 'app.remove' | (string & {});
 
 /** §12.40 lifecycle types the phone files. `app.delete_data` is left to the dashboard (destructive, confirm text). */
-export const LIFECYCLE_TYPES = ['app.start', 'app.stop', 'app.restart', 'app.update', 'app.remove'] as const;
+export const LIFECYCLE_TYPES = ['app.start', 'app.stop', 'app.restart', 'app.update', 'app.rollback', 'app.remove'] as const;
 export type LifecycleType = (typeof LIFECYCLE_TYPES)[number];
 
 /** §3 action states. */
@@ -246,6 +246,8 @@ export interface ApproveOptions {
   publicKey?: Partial<WebAuthnRequestOptions>;
   /** Approve and remember: the rule the hub would store, its words and the proof it takes (asked for with `remember`). */
   remember?: RememberOffer;
+  /** D-045: the hub takes the account password alone for this approval (no passkey or authenticator, L1, at home). */
+  password_available?: boolean;
 }
 
 /** What the person chose on the "Approve and remember" sheet; everything else is the hub's narrowest rule. */
@@ -328,6 +330,8 @@ export interface ApproveBody {
   sealed?: SealedInput;
   /** Approve and remember: the rule exactly as approve-options returned it; stored only if its hash was signed. */
   remember?: { rule: Record<string, unknown> };
+  /** D-045: the account password typed for this one approval, over approve-options' challenge (method `password`). */
+  password?: { challenge: string; password: string };
 }
 
 // #528 install secrets. Same shapes as ui/src/secrets/types.ts (the gateway's responses are untyped in the
@@ -431,9 +435,25 @@ export interface Me {
   token: { id: string; scopes: string[]; expires_at: string | null; source?: string } | null;
   session: { id: string; expires_at: string; auth_method?: string; passkey_at?: string | null } | null;
   passkeys: number;
+  /** An authenticator app is on for this account (session callers only). */
+  totp?: boolean;
   scopes?: string[];
   capabilities: string[];
   step_up?: { passkeys_active: boolean; require_passkey_approval: boolean };
+}
+
+/**
+ * §12.6 password sign-in for an existing account (#1726): the same `POST /v1/auth/login` the dashboard uses,
+ * so the box applies the same limits (failures per minute, account lockout, the authenticator code when the
+ * account has one). `client: 'app'` asks for a bearer and a refresh token instead of a cookie.
+ */
+export interface PasswordLoginBody {
+  username: string;
+  password: string;
+  totp?: string;
+  client: 'app';
+  client_name?: string;
+  install_id?: string;
 }
 
 /** §12.6 login answer for apps and the CLI (bearer, not cookie). */
@@ -620,6 +640,8 @@ export interface ApiErrorDetail {
   field?: string;
   problem?: string;
   attestation?: string;
+  /** D-045/D-046: what this approval accepts; `password_available` means the account password alone will do. */
+  approval_verification?: { required_level?: string; password_available?: boolean; password_totp_available?: boolean; box_available?: boolean };
 }
 
 export class ApiError extends Error {
@@ -661,6 +683,19 @@ export interface FirstRunSettings extends Omit<FirstRunSettingsBody, 'box_name' 
   box_name: string | null;
   time_zone: string | null;
   saved: boolean;
+}
+
+/** What `PUT /v1/onboarding/settings` did to the box clock: saving never changes it by itself; the hub files the
+ *  owner-approved `system.set_timezone` action (state awaiting_approval), or says the box already uses the zone
+ *  (in_use) or why nothing was filed (not_filed). */
+export interface TimeZoneRequest {
+  state: 'in_use' | 'not_filed' | (string & {});
+  action_id: string | null;
+  message: string | null;
+}
+
+export interface FirstRunSettingsSaved extends FirstRunSettings {
+  time_zone_request?: TimeZoneRequest;
 }
 
 /** §12.40 `GET /v1/apps/{id}/plan?type=` and `POST /v1/plans`: what an action would do. Files nothing. */
@@ -1014,3 +1049,37 @@ export interface PhoneSensorRequest {
   expires_at: string;
   state: 'pending' | 'allowed' | 'denied' | 'expired';
 }
+
+// ---- Files and Photos beyond browsing (surface parity, phone scope) ----
+/** `GET /v1/files/stat`. */
+export interface FileStat { root: string; path: string; name: string; type: string; size: number | null; mtime: string }
+/** `GET /v1/files/preview`: what the box can show of a file without sending all of it. */
+export interface FilePreview { mime: string; kind: string; size: number; inline_safe: boolean; image?: { width: number; height: number } | null; text?: { excerpt: string; truncated: boolean } }
+/** `POST /v1/files/ops` bodies the phone sends. A rename or trash may come back as a request waiting for approval. */
+export type FileOpBody =
+  | { op: 'mkdir'; root: string; path: string }
+  | { op: 'rename'; root: string; path: string; name: string }
+  | { op: 'trash'; root: string; path: string }
+  | { op: 'restore_trash'; trash_id: string };
+export type FileOpResult = Record<string, unknown> & { id?: string; state?: string };
+export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
+export interface FileGrant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
+export interface FileRequest {
+  id: string; type: string; risk: string; state: string; reason: string | null; plan_sha256: string; expires_at: string;
+  plan: { summary?: string; password?: boolean; items?: { root?: string; path?: string; kind?: string }[] };
+  requested_by: { id: string; kind: string }; deny_reason: string | null;
+}
+export interface ShareLink { id: string; name: string; created_by: string; state: string; items: { kind: string; root?: string; path?: string; hidden?: boolean }[]; password: boolean; created_at: string; expires_at: string; opened_count: number }
+export interface CreatedShare { id: string; state: string; one_time: { token: string; path: string; url: string } }
+export interface HeldDownload { id: string; name: string; person_id?: string | null; reason: string; received_at: string; sha256: string; size: number; state: string; verdict: string }
+export interface AppPassword { id: string; person_id: string; label: string; scopes: string[]; created_at: string; last_used_at: string | null }
+export interface AppPasswords { app_passwords: AppPassword[]; pim_dav?: { enabled?: boolean } }
+export interface MadeAppPassword { username: string; password: string }
+/** `GET /v1/photos/library`: what the box holds of this person's photos, and how safe each is. */
+export type PhotoLevel = 'on_box' | 'in_backup' | 'in_verified_backup';
+export interface PhotoItem { id: string; file_name: string; level: PhotoLevel; size: number; taken_at: string }
+export interface PhotoPage { items: PhotoItem[]; next_cursor?: string | null }
+export interface PhotoPin { id: string; file_name: string; lat: number; lon: number; taken_at: string }
+export interface PhotoReceipt { client_key: string; hash: string; level: PhotoLevel; received_at: string }
+export interface PhotoReceiptPage { items: PhotoReceipt[]; next_cursor?: string | null }
+export interface PhotosSwitch { enabled: boolean; can_change: boolean; operator_off: boolean; owner_switch_on: boolean; pending_action_id?: string | null }

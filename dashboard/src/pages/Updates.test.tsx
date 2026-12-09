@@ -59,6 +59,30 @@ it('offers no install button when nothing is on offer and says when a node has n
   expect(screen.queryByRole('button', { name: /Request install/ })).not.toBeInTheDocument();
 });
 
+it('shows a staged rollout wave and lets the owner update now anyway', async () => {
+  const sent: unknown[] = [];
+  const wave = { version: '0.1.2', percent: 10, paused: false, start: '2026-12-01T00:00:00Z', waiting: true, reason: 'later wave' };
+  mount((method, path, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-3', type: 'os.update.install', state: 'awaiting_approval' }, 201); }
+    return response(path === '/v1/os/updates' ? { ...status, nodes: [{ ...node, staged_rollout: wave }] } : history);
+  });
+  expect(await screen.findByText('Rolling out in stages: 10% of boxes so far, this machine is in a later wave')).toBeInTheDocument();
+  expect(screen.getByText(/this machine is in a later wave. You can still update now/)).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Update now anyway: request install of 0.1.2' }));
+  expect(await screen.findByText(/Install request act-3: awaiting_approval/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'os.update.install', params: { node_id: 'box0123456789', version: '0.1.2' } })]);
+});
+
+it('says when this machine is in the current wave, and when the rollout is paused', async () => {
+  const inWave = { version: '0.1.2', percent: 50, paused: false, waiting: false };
+  const paused = { version: '0.1.2', percent: 50, paused: true, waiting: true };
+  mount((_, path) => response(path === '/v1/os/updates' ? { ...status, nodes: [{ ...node, staged_rollout: inWave }, { ...node, node_id: 'pi', hostname: 'pi', staged_rollout: paused }] } : history));
+  expect(await screen.findByText('Rolling out in stages: 50% of boxes so far, this machine is in this wave')).toBeInTheDocument();
+  expect(screen.getByText('Rollout paused by the publisher; this machine waits')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Request install of 0.1.2' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Update now anyway: request install of 0.1.2' })).toBeInTheDocument();
+});
+
 it('shows a refused install request', async () => {
   mount((method, path) => method === 'POST' ? response({ error: 'policy_refused', message: 'Version 0.1.2 is not the update node offers' }, 409)
     : response(path === '/v1/os/updates' ? status : history));
@@ -88,6 +112,30 @@ it('names the previous version and files an os.rollback request for the owner, n
   const posts = fetch.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST');
   expect(posts.map(([url]) => new URL(String(url)).pathname)).toEqual(['/v1/actions']); // filed, never approved here
   expect(screen.getByRole('link', { name: 'Open request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-9');
+});
+
+// Worklist 59: the data from before the update is offered only when the box has the copy, with a plain warning.
+it('offers the data from before the update as a choice when the box has the copy', async () => {
+  const sent: unknown[] = [];
+  const data = { available: true, snapshot: 'pre-0.1.1', message: 'Everything changed since that update leaves view, but nothing is deleted: it is kept read-only.' };
+  mount((method, path, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-10', type: 'os.rollback', state: 'awaiting_approval' }, 201); }
+    return response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: { ...rollback, data } }] } : history);
+  });
+  const user = userEvent.setup();
+  expect(await screen.findByText(/Your data stays as it is now; the older version reads it/)).toBeInTheDocument();
+  await user.click(screen.getByRole('checkbox', { name: /Also put back my data from before the update/ }));
+  expect(screen.getByText(/nothing is deleted: it is kept read-only/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Go back to 0.1.0 with the earlier data' }));
+  expect(await screen.findByText(/Go-back request act-10: awaiting_approval/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'os.rollback', params: { node_id: 'box0123456789', version: '0.1.0', restore_data: true } })]);
+});
+
+it('says honestly when there is no copy of the earlier data', async () => {
+  const data = { available: false, snapshot: null, message: 'This box has no copy of the data from before the update.' };
+  mount((_, path) => response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: { ...rollback, data } }] } : history));
+  expect(await screen.findByText(/This box has no copy of the data from before the update/)).toBeInTheDocument();
+  expect(screen.queryByRole('checkbox', { name: /put back my data/ })).not.toBeInTheDocument();
 });
 
 it('offers no way back when the other slot is not known good, and says why', async () => {

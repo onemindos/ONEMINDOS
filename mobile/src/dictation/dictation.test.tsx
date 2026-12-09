@@ -71,8 +71,9 @@ it('shows the hub refusal instead of inventing text', async () => {
 });
 
 it('lists models with sizes and real history, and lets the owner pick an installed one', async () => {
-  const status = { ...ready, active_model: null, state: 'no_model', models: [model('base', true), model('turbo', false)] };
-  const dictationChooseModel = jest.fn().mockResolvedValue(ready);
+  // A future box where choosing a model is wired (model_choice available): the chooser works as before.
+  const status = { ...ready, active_model: null, state: 'no_model', models: [model('base', true), model('turbo', false)], model_choice: { available: true, reason: null } };
+  const dictationChooseModel = jest.fn().mockResolvedValue({ ...ready, model_choice: { available: true, reason: null } });
   signIn({
     dictationStatus: jest.fn().mockResolvedValue(status), dictationChooseModel,
     dictationHistory: jest.fn().mockResolvedValue([{ id: 'r1', created_at: new Date().toISOString(), text: 'first words' }]),
@@ -92,4 +93,23 @@ it('shows an honest empty history', async () => {
   await render(<DictationModelsScreen />);
   expect(await screen.findByText(/Nothing dictated yet/)).toBeTruthy();
   expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+});
+
+it('offers no model choice while the box ignores it, and says why (alpha truth batch)', async () => {
+  const reason = 'Choosing a speech model is not available on this box yet, because the speech engine uses the one model it was set up with and OneMind does not ship a kit of models to choose from yet.';
+  const status = { ...ready, active_model: null, models: [model('base', true), model('turbo', false)], model_choice: { available: false, reason } };
+  const dictationChooseModel = jest.fn();
+  signIn({ dictationStatus: jest.fn().mockResolvedValue(status), dictationChooseModel, dictationHistory: jest.fn().mockResolvedValue([]) });
+  await render(<DictationModelsScreen />);
+  expect(await screen.findByText(reason)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
+  expect(screen.queryByText(/from Market/)).toBeNull();
+  expect(dictationChooseModel).not.toHaveBeenCalled();
+});
+
+it('names no model when the engine runs with its own', async () => {
+  signIn({ dictationStatus: jest.fn().mockResolvedValue({ ...ready, active_model: null }) });
+  await render(<DictationKey />);
+  expect(await screen.findByText(/Speech is turned into text on your box\. Nothing leaves your network\./)).toBeTruthy();
+  expect(screen.queryByText(/null/)).toBeNull();
 });

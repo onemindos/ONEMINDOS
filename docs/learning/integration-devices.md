@@ -17,4 +17,15 @@ bridge). It registers each device it brings and then publishes where the device 
 - **TAK:** `GET /v1/integration-devices/cot` returns one CoT event per device with a fix (a drone is an air track, a robot a
   ground track; a simulator's callsign ends in "(SIM)"). The TAK bridge (#1260) forwards that to ATAK and iTAK.
 
-Approved commands wait in the device's outbox (`GET /v1/integration-devices/{id}/commands`) for its adapter to collect.
+Approving a command only queues it, so its status says exactly how far it got:
+- **queued:** it waits in the device's outbox (`GET /v1/integration-devices/{id}/commands` shows it). The action stays
+  "dispatched", never "succeeded".
+- **delivered:** the adapter collected it with `POST /v1/integration-devices/{id}/commands/claim`. Each command is handed out
+  exactly once, and never while a Stop holds.
+- **acknowledged:** the adapter answers `POST .../commands/{action_id}/ack` with `done` (the action succeeds) or `failed`.
+- **expired:** after 5 minutes, a command nobody collected ends "failed" (nothing was sent); one collected but never
+  confirmed ends "outcome unknown", so a person checks the device instead of trusting a guess.
+
+Why two command paths: `integration.actuate` pushes the command to an installed integration's own backend at approval and
+gets its answer in the same call. `device.command` is for a device registered at this door, whose adapter cannot be called
+from the box, so the adapter pulls its commands and acknowledges them.

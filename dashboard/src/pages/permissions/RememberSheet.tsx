@@ -21,6 +21,7 @@ import { askBoxCode } from '../../lib/boxcode';
 import { asApiError, explain, read } from '../../lib/permissions';
 import { useSignedIn } from '../../session';
 import { getPasskey, webauthnSupported } from '../../lib/webauthn';
+import { askApprovalPassword } from '../../lib/verification';
 
 type Choice = components['schemas']['RememberChoice'];
 type Challenge = components['schemas']['ApprovalChallenge'];
@@ -29,6 +30,15 @@ interface Bound { rule: Record<string, unknown>; summary: string; required_level
 
 /** The SDK's error as the dashboard's ApiError, which plainLevelError reads. */
 const asApi = asApiError;
+
+/** D-046: the hub said this owner may confirm with the password alone (approval_verification.password_available). */
+function passwordOffered(e: unknown): boolean {
+  return (asApi(e).details ?? []).some((d) => {
+    if (!d || typeof d !== 'object' || !('approval_verification' in d)) return false;
+    const v = (d as { approval_verification?: { password_available?: unknown } }).approval_verification;
+    return v?.password_available === true;
+  });
+}
 
 const LIFETIMES: Array<[NonNullable<Choice['lifetime']>, string]> = [['30d', '30 days'], ['90d', '90 days'], ['180d', '180 days'], ['forever', 'Forever']];
 const MAX_PER_DAY = 1000; // the gateway answers 422 above this
@@ -47,6 +57,8 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
   const [choice, setChoice] = useState<Choice>({ lifetime: '30d', lapse_unused: true, per_day: 10, notify_after: 'digest', open: [] });
   const [perDay, setPerDay] = useState('10'); // as typed: clamped on blur and when sent, never per keystroke
   const [challenge, setChallenge] = useState<Challenge>();
+  // D-046 password_bootstrap: an owner with no passkey or authenticator yet confirms the rule with the password.
+  const [withPassword, setWithPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const params = Object.keys(action.params ?? {}).sort();
@@ -62,8 +74,15 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
     setPerDay(String(remember.per_day));
     setBusy(true);
     setError(undefined);
+    const ask = (method?: 'password') => read(sdk.call<Challenge>({ method: 'POST', path: `${path}/approve-options`,
+      body: { remember, ...(method ? { method } : {}) } }));
     try {
-      setChallenge(await read(sdk.call<Challenge>({ method: 'POST', path: `${path}/approve-options`, body: { remember } })));
+      let first: Challenge | undefined;
+      try { first = await ask(); }
+      catch (e) { if (!passwordOffered(e)) throw e; }
+      const usePassword = !first || first.password_available === true;
+      setWithPassword(usePassword);
+      setChallenge(usePassword ? await ask('password') : first);
     } catch (e) {
       setError(explain(plainLevelError(asApi(e))));
     } finally {
@@ -77,8 +96,10 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
     setError(undefined);
     try {
       const boxCode = challenge.box_code_required ? await askBoxCode(`approve and remember ${action.type}`) : undefined;
-      const webauthn = await sign(challenge.publicKey);
-      const body: ApproveBody = { webauthn, remember: { rule: bound.rule }, ...(boxCode ? { box_code: boxCode } : {}), ...(challenge.plan_sha256 ? { plan_sha256: challenge.plan_sha256 } : {}) };
+      const proof: Pick<ApproveBody, 'webauthn' | 'password'> = withPassword
+        ? { password: { challenge: challenge.challenge, password: await askApprovalPassword({ op: `approve ${action.id}`, target: action.id, body: {}, required_level: challenge.required_level ?? 'L1', box: null }) } }
+        : { webauthn: await sign(challenge.publicKey) };
+      const body: ApproveBody = { ...proof, remember: { rule: bound.rule }, ...(boxCode ? { box_code: boxCode } : {}), ...(challenge.plan_sha256 ? { plan_sha256: challenge.plan_sha256 } : {}) };
       // Never retried: a consumed passkey assertion is single use.
       const out = await read(sdk.call<{ remembered_policy?: string }>({ method: 'POST', path: `${path}/approve`, body, retry: false }));
       onDone(out?.remembered_policy);
@@ -96,10 +117,10 @@ export function RememberSheet({ action, onClose, onDone, sign = getPasskey }: {
       actions={<>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
         {bound
-          ? <Button variant="primary" busy={busy} onClick={() => void approve()}>Approve and remember with passkey</Button>
+          ? <Button variant="primary" busy={busy} onClick={() => void approve()}>{withPassword ? 'Approve and remember with password' : 'Approve and remember with passkey'}</Button>
           : <Button variant="primary" busy={busy} onClick={() => void preview()}>Show the rule</Button>}
       </>}>
-      {!webauthnSupported() && <p className="om-note om-tone-warn" role="status">This needs your passkey, and this browser cannot use one.</p>}
+      {!webauthnSupported() && !withPassword && <p className="om-note om-tone-warn" role="status">This needs your passkey, and this browser cannot use one.</p>}
       <fieldset>
         <legend>How long</legend>
         {LIFETIMES.map(([v, label]) => (

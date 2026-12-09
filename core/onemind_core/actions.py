@@ -61,9 +61,10 @@ from . import lifecycle as lc
 from . import streams
 from .natsconf import NODE_ID_RE
 from .scan import scan_problem
+from .appstore import preloaded as pre
 from .approvalcard import APPROVAL_LIMIT_VALUE, HOLD_MIN_MS, approval_card, hold_required  # noqa: F401 (re-exported)
 from .ledger import Action, ActionRepository, iso, new_action_id, utc
-from .taint import PLAN_KEY, TaintLedger, plan_taint
+from .taint import ACCEPTABLE_RISK_TYPES, PLAN_KEY, TaintLedger, plan_taint
 from .taint_store import NODE_JOIN_REQUESTER
 
 log = logging.getLogger("onemind.actions")
@@ -74,7 +75,7 @@ _APPROVED_MACHINE: ContextVar[str | None] = ContextVar("onemind_approved_machine
 
 ActionType = Literal[
     "app.install", "app.remove", "app.start", "app.stop", "app.restart", "app.update", "app.configure",
-    "app.delete_data",
+    "app.delete_data", "app.rollback",
 ]
 
 # Per action type: (app status while it runs, app statuses it may start from, may the app have no
@@ -96,6 +97,9 @@ SELF_RECONCILED_TYPES = frozenset({
     "instance.rename",  # P-05: a host action; a gateway restarted meanwhile reads the verdict from the host's journal
     "storage.eject",  # P-10: the host's journal knows whether the drive was powered off
     "os.update.settings",  # REL-02: the host's journal has the verdict; hostlink reads it after a restart
+    # The device's outbox says whether the adapter collected the command: one never sent ends failed, not
+    # outcome_unknown (routers/integration_devices.py reconcile_after_restart).
+    "device.command",
 })
 
 
@@ -129,6 +133,9 @@ class ApprovalInput:
     override: dict | None = None
     # #173: the app id the owner typed to accept a licence class that is not green.
     accept_licence: str | None = None
+    # Alpha item 9: the app id the owner typed to install a preloaded app with the scan its OS release shipped,
+    # when that scan was more than 7 days old on the release date (appstore/preloaded.py).
+    accept_scan: str | None = None
     webauthn: bool = False
     verified_presence: bool = False  # proof validated by the gateway for this action and plan (D-034)
     # How long the owner held the approve control, in ms (hold-to-approve). A physical action needs
@@ -171,6 +178,10 @@ class ActionParams(BaseModel):
     # yes to app data on that machine's SD card or eMMC (refused by default). Both are hashed with the plan.
     target_node: str | None = Field(default=None, pattern=NODE_ID_PATTERN)
     allow_sd_storage: bool | None = None
+    # app.rollback (appstore/releases.py): which kept release to return to (default: the one before the release
+    # running now), and the owner's choice to also put back the data from just before the update. Both hashed.
+    to_revision: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    restore_data: bool | None = Field(default=None, strict=True)
 
 
 def check_params_fit(action_type: str, p: ActionParams) -> None:
@@ -186,6 +197,8 @@ def check_params_fit(action_type: str, p: ActionParams) -> None:
             raise SemanticValueError(problem, "invalid_settings")
     elif p.settings is not None:
         raise ValueError(f"params.settings is only for app.configure, not {action_type}")
+    if action_type != "app.rollback" and (p.to_revision is not None or p.restore_data is not None):
+        raise ValueError(f"params.to_revision and params.restore_data are only for app.rollback, not {action_type}")
     if action_type == "app.delete_data":
         if p.confirm != p.app_id:
             raise SemanticValueError("app.delete_data needs params.confirm equal to the app id, typed by the owner",
@@ -304,6 +317,13 @@ class DeleteDataActionParams(_AppIdParams):
     confirm: str = Field(min_length=1, max_length=59)
 
 
+class RollbackActionParams(_AppIdParams):
+    # The kept release to return to (GET /v1/apps/{app_id}/releases); empty = the one before the running release.
+    to_revision: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    # Also put back the app's data from just before the update (the current data is kept as a snapshot).
+    restore_data: bool | None = Field(default=None, strict=True)
+
+
 def _fits(model) -> None:
     """The same checks as ActionRequest, run while the request body is validated (so a failure is a 422)."""
     check_params_fit(model.type, ActionParams.model_validate(model.params.model_dump()))
@@ -382,6 +402,16 @@ class DeleteDataActionRequest(_ActionRequestFields):
         return self
 
 
+class RollbackActionRequest(_ActionRequestFields):
+    type: Literal["app.rollback"]
+    params: RollbackActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
 class FeatureActionRequest(_ActionRequestFields):
     # A type a feature registered at runtime (contract §12.5, §12.22: source.add|move|remove,
     # exposure.private|mesh|public, ...). The service checks params against the model the feature
@@ -392,7 +422,7 @@ class FeatureActionRequest(_ActionRequestFields):
 
 _LIFECYCLE_TAGS = {**{t: "plain" for t in _PLAIN_TYPES.__args__}, **{t: "placed" for t in _PLACED_TYPES.__args__},
                    "app.configure": "configure",
-                   "app.delete_data": "delete_data"}
+                   "app.delete_data": "delete_data", "app.rollback": "rollback"}
 
 
 def _action_variant(body: Any) -> str:
@@ -409,7 +439,8 @@ def _action_variant(body: Any) -> str:
 ActionRequestBody = Annotated[
     Annotated[PlainActionRequest, Tag("plain")] | Annotated[PlacedActionRequest, Tag("placed")]
     | Annotated[ConfigureActionRequest, Tag("configure")]
-    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[FeatureActionRequest, Tag("feature")]
+    | Annotated[DeleteDataActionRequest, Tag("delete_data")] | Annotated[RollbackActionRequest, Tag("rollback")]
+    | Annotated[FeatureActionRequest, Tag("feature")]
     | Annotated[DesktopInstallActionRequest, Tag("desktop_install")],
     Discriminator(_action_variant),
 ]
@@ -459,8 +490,19 @@ class DeleteDataPlanRequest(BaseModel):
         return self
 
 
-PlanRequestBody = Annotated[PlainPlanRequest | PlacedPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest,
-                            Field(discriminator="type")]
+class RollbackPlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["app.rollback"]
+    params: RollbackActionParams
+
+    @model_validator(mode="after")
+    def _params_fit_type(self):
+        _fits(self)
+        return self
+
+
+PlanRequestBody = Annotated[PlainPlanRequest | PlacedPlanRequest | ConfigurePlanRequest | DeleteDataPlanRequest
+                            | RollbackPlanRequest, Field(discriminator="type")]
 
 
 def _never_by_policy(a: Action) -> bool:
@@ -617,6 +659,8 @@ class ActionService:
         # again, its token revoked, its NATS key replaced). Whatever was granted to that identity (a
         # raised budget, standing approvals naming it, its NATS user) ends with it (retire_agent).
         self.agent_retired: list[Callable[[str, str], None]] = []
+        # fn(action_dict): an agent's request just went to awaiting_approval (the Agents moment, moments.py).
+        self.proposal_listeners: list[Callable[[dict], None]] = []
         # MH-12: register / drop the bus key of a harness app (routers/agents.py wires AgentNatsKeys in).
         self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
         self.agent_key_leave: Callable[[str], None] | None = None
@@ -632,6 +676,9 @@ class ActionService:
         # Extra preconditions for lifecycle types: fn(type, params, app, phase) raises ApiError;
         # phase is "request" or "approve" (§12.22 dependencies, host ports, settings values).
         self.app_checks: list[Callable[[str, dict, AppEntry, str], None]] = []
+        # Alpha item 9: the starter apps' images that ship in the OS image (appstore/preloaded.py). None = none;
+        # the plan then says nothing about offline installs and the scan rule is exactly scan.py's.
+        self.preloaded: pre.Preloaded | None = None
         # Checks on the app id alone, before the catalog is asked: fn(type, app_id) raises ApiError.
         # A native built-in has no catalog entry, and removing it must still be 409, not 404 (#603).
         self.id_checks: list[Callable[[str, str], None]] = []
@@ -656,6 +703,10 @@ class ActionService:
         # #723: the owner's motion lockout (physical.py). True refuses every physical request and
         # approval; a failing read counts as locked.
         self.motion_lockout: Callable[[], bool] = lambda: False
+        # Rolling back one app (appstore/releases.py AppReleases, set by routers/app_releases.py): the kept
+        # release app.rollback returns to, the data note of an update plan, the data step around the executor.
+        # None: app.rollback is refused and an update keeps no release.
+        self.releases: Any = None
 
     def register_type(self, action_type: str, spec: FeatureAction) -> None:
         if action_type in APP_CLAIMS or action_type in self.feature_types or action_type in self.handlers:
@@ -837,16 +888,30 @@ class ActionService:
             return self.repo.get(a.id) or a
         return a
 
-    def _precondition(self, action_type: str, app_id: str) -> tuple[AppEntry | None, str | None]:
-        app = self.catalog.get(app_id)
-        if app is None:
-            return None, f"app {app_id!r} is not in the catalog"
+    def _target(self, action_type: str, params: dict) -> tuple[AppEntry | None, dict | None, str | None]:
+        """(the app as it would run, rollback facts, problem). Every type runs the catalog's entry, except
+        app.rollback: it runs the kept copy of an earlier release (appstore/releases.py)."""
+        app_id = params["app_id"]
+        if action_type != "app.rollback":
+            app = self.catalog.get(app_id)
+            return app, None, None if app is not None else f"app {app_id!r} is not in the catalog"
+        if self.releases is None:
+            return None, None, "rolling an app back is not available on this gateway"
+        return self.releases.target(app_id, params)
+
+    def _precondition(self, action_type: str, app_id: str, params: dict | None = None
+                      ) -> tuple[AppEntry | None, str | None]:
         state = self.repo.get_app_state(app_id)
         status = state.status if state else None
         _, allowed, allow_absent = APP_CLAIMS[action_type]
-        if status in allowed or (status is None and allow_absent):
-            return app, None
-        return app, f"app {app_id!r} is {self.shown_status(status)}"
+        state_problem = None if status in allowed or (status is None and allow_absent) else (
+            f"app {app_id!r} is {self.shown_status(status)}")
+        if action_type == "app.rollback" and state_problem:  # checked first: no kept release is needed to say so
+            return self.catalog.get(app_id), state_problem
+        app, _, problem = self._target(action_type, {**(params or {}), "app_id": app_id})
+        if app is None:
+            return None, problem
+        return app, state_problem
 
     # ---- API operations ------------------------------------------------------------------
     def list(self) -> list[dict]:
@@ -941,6 +1006,12 @@ class ActionService:
         )
         if req.input and created:  # the source of a spoken or gestured request, for the audit trail only
             self.audit.append("action.input", principal.as_dict(), body["id"], {"input": req.input})
+        if created and principal.kind == "agent" and body.get("state") == "awaiting_approval":
+            for fn in self.proposal_listeners:
+                try:
+                    fn(body)
+                except Exception:  # a card on the rail is a courtesy: it never fails the request
+                    log.exception("proposal listener failed")
         return body, created
 
     def deny(self, principal: Principal, action_id: str) -> dict:
@@ -1021,8 +1092,8 @@ class ActionService:
 
     # ---- plans (contract §12.4) -----------------------------------------------------------
     def _schedule(self, app: AppEntry, action_type: str, params: dict, prefer: str | None = None) -> dict | None:
-        """placement for an install or update; prefer is the machine an approved plan named (F-42)."""
-        if self.placement is None or action_type not in ("app.install", "app.update"):
+        """placement for an install, update or rollback; prefer is the machine an approved plan named (F-42)."""
+        if self.placement is None or action_type not in lc.DEPLOYS:
             return None
         return self.placement(app, params) if prefer is None else self.placement(app, params, prefer)
 
@@ -1032,7 +1103,7 @@ class ActionService:
         still run the app (heartbeat load or a passing warning must not move it). placement.HUB_CHOICE when
         the plan named no machine (the hub, unpinned). Only steers the choice: the fresh plan must still
         hash to the approved one, so another machine, image or version is still 409 plan_changed."""
-        if a.type not in ("app.install", "app.update") or not isinstance(a.plan, dict):
+        if a.type not in lc.DEPLOYS or not isinstance(a.plan, dict):
             return None
         objects = a.plan.get("objects")
         obj = objects[0] if isinstance(objects, list) and objects and isinstance(objects[0], dict) else None
@@ -1057,22 +1128,37 @@ class ActionService:
         """(app, rendered plan with plan_sha256, problem). Pure: nothing is filed or run.
 
         Inside _approved_render the placement keeps the machine the requested plan named (F-42)."""
-        app = self.catalog.get(params["app_id"])
+        app, rollback, missing = self._target(action_type, params)
         if app is None:
-            return None, None, f"app {params['app_id']!r} is not in the catalog"
+            return None, None, missing
         state = self.repo.get_app_state(app.id)
         status = state.status if state else None
         network = None
         if self.dependency_paths is not None:
             network = self.dependency_paths(app)
         sched = self._schedule(app, action_type, params, _APPROVED_MACHINE.get())
+        note = None
+        if action_type == "app.update" and self.releases is not None:
+            note = self.releases.data_note(app.id)
         rendered = lc.render_plan(action_type, params, app, self.repo.get_runtime(app.id), status, network,
-                                  streams.plan_entries(app.id, app.manifest), sched=sched)
+                                  streams.plan_entries(app.id, app.manifest), sched=sched, rollback=rollback,
+                                  data_note=note)
+        if self.preloaded is not None and action_type in ("app.install", "app.update"):
+            # Not hashed (plan_sha256 covers the objects only): whether the images are on this box is a fact about
+            # the box, shown on the card, not part of what the owner approves.
+            facts = self.preloaded.facts(app.id, rendered["plan"]["images"], self.clock(),
+                                         (sched or {}).get("scan_arch") or None)
+            if facts is not None:
+                name = (app.manifest.get("metadata") or {}).get("name") or app.id
+                rendered["plan"]["offline"] = facts
+                rendered["plan"]["warnings"] = [*rendered["plan"]["warnings"], *pre.plan_warnings(facts, name)]
         _, allowed, allow_absent = APP_CLAIMS[action_type]
         problem = None if (status in allowed or (status is None and allow_absent)) else (
             f"app {app.id!r} is {self.shown_status(status)}"
         )
-        if problem is None and action_type in ("app.install", "app.update"):
+        if problem is None and action_type == "app.rollback":
+            problem = self.releases.problem(app.id, params)
+        if problem is None and action_type in lc.DEPLOYS:
             problem = (rendered["plan"]["objects"][0] or {}).get("images_unknown")   # V-1614-1
         return app, rendered, problem
 
@@ -1086,9 +1172,14 @@ class ActionService:
             raise self._deny(principal, f"plan {action_type}")
         app, rendered, problem = self.render(action_type, params)
         if app is None:
+            if action_type == "app.rollback" and self.catalog.get(params["app_id"]) is not None:
+                raise ApiError(409, "stale_precondition", problem or "nothing to roll back to", reason="no_release")
             raise ApiError(404, "not_found", problem or "unknown app")
+        from .automation import registry  # imported late: the registry imports ActionType from here
+
         return {
-            "type": action_type, "app_id": app.id, "risk": lc.TYPES[action_type].risk,
+            "type": action_type, "app_id": app.id,
+            "risk": registry.effective_risk(action_type, params, lc.TYPES[action_type].risk),
             "policy_verdict": "refused" if problem else "needs_approval", "reason": problem,
             "plan": rendered["plan"], "plan_sha256": rendered["plan_sha256"],
         }
@@ -1114,14 +1205,18 @@ class ActionService:
         self._check_pending_cap(principal)
         for check in self.id_checks:
             check(req.type, params["app_id"])
-        app, problem = self._precondition(req.type, params["app_id"])
+        app, problem = self._precondition(req.type, params["app_id"], params)
+        if app is None and req.type == "app.rollback" and self.catalog.get(params["app_id"]) is not None:
+            raise ApiError(409, "stale_precondition", problem or "nothing to roll back to", reason="no_release")
         if app is None:
             raise ApiError(404, "not_found", problem or "unknown app")
         if problem:
             raise ApiError(409, "stale_precondition", problem)
         for hook in self.app_checks:
             hook(req.type, params, app, "request")
-        _, rendered, _ = self.render(req.type, params)
+        _, rendered, refused = self.render(req.type, params)
+        if req.type == "app.rollback" and refused:  # e.g. restore_data with no snapshot kept
+            raise ApiError(409, "stale_precondition", refused, reason="rollback_refused")
         unknown = (rendered["plan"]["objects"][0] or {}).get("images_unknown")
         if unknown:  # V-1614-1: the card could not show what would run, so there is nothing to approve
             raise ApiError(409, "stale_precondition", unknown, reason="images_unknown")
@@ -1136,8 +1231,8 @@ class ActionService:
         from .automation import registry  # imported late: the registry imports ActionType from here
 
         # the effective risk, with the parameter upgrades (app.remove with delete_data is destructive)
-        self._gate({"id": principal.id, "kind": principal.kind}, req.type, params,
-                   registry.effective_risk(req.type, params, lc.TYPES[req.type].risk), plan=rendered["plan"])
+        risk = registry.effective_risk(req.type, params, lc.TYPES[req.type].risk)
+        self._gate({"id": principal.id, "kind": principal.kind}, req.type, params, risk, plan=rendered["plan"])
         action = Action(
             id=new_action_id(),
             type=req.type,
@@ -1152,7 +1247,7 @@ class ActionService:
             # what would change; the note says where the requester's context came from.
             plan={**rendered["plan"], PLAN_KEY: taint.note()} if taint else rendered["plan"],
             plan_sha256=rendered["plan_sha256"],
-            risk=lc.TYPES[req.type].risk,
+            risk=risk,
         )
         stored, created = self.repo.create(action)
         if not created:  # lost an insert race on the same idempotency key
@@ -1163,7 +1258,7 @@ class ActionService:
             stored.id,
             {
                 "type": stored.type, "params": stored.params, "expires_at": iso(stored.expires_at),
-                "requested_by": principal.id, "risk": lc.TYPES[req.type].risk,
+                "requested_by": principal.id, "risk": risk,
                 "plan_sha256": stored.plan_sha256,
                 **({"reason": reason} if reason else {}),
                 **({"tainted_by": list(taint.sources)} if taint else {}),
@@ -1193,7 +1288,10 @@ class ActionService:
             step = {"permission": {"step": decision.step, "reason": decision.reason}}
         else:
             step = {}
-        if plan_taint(a.plan):  # AIG-04: a requester that read third-party text always waits for a person
+        tainted = plan_taint(a.plan) is not None
+        # AIG-04: a requester that read third-party text waits for a person, unless the owner accepted the
+        # injection risk for exactly this type on a live rule (D-028; taint.ACCEPTABLE_RISK_TYPES, checked again below).
+        if tainted and a.type not in ACCEPTABLE_RISK_TYPES:
             return None
         if (a.plan or {}).get("network_paths"):  # §12.22: opening a path between apps needs a person
             return None
@@ -1206,6 +1304,9 @@ class ActionService:
                 log.exception("standing approval check failed")
                 continue
             if grant is None:
+                continue
+            if tainted and grant.audit.get("accept_injection_risk") is not True:
+                grant.release()  # only a rule that accepts the injection risk may cover a tainted request
                 continue
             try:
                 return self._audited(
@@ -1243,6 +1344,9 @@ class ActionService:
 
         fresh: the fingerprint rendered again now, when the caller has one; it must still match.
         """
+        if (standing is not None and standing.get("accept_injection_risk") is True
+                and a.type in ACCEPTABLE_RISK_TYPES and (a.risk or "write") in ("read", "write")):
+            return  # the owner accepted the risk for this type on the rule that covers it (D-028)
         if standing is not None:
             raise ApiError(409, "stale_precondition", "a request from a tainted agent needs a person",
                            reason="tainted")
@@ -1389,7 +1493,7 @@ class ActionService:
         # on the app is made atomically with "accepted", so two actions for one app cannot both
         # pass. A stale action stays in awaiting_approval (the owner may deny it or let it expire).
         app_id = a.params["app_id"]
-        app = self.catalog.get(app_id)
+        app, _, _ = self._target(a.type, a.params)
         claim, allowed, allow_absent = APP_CLAIMS[a.type]
         now = self.clock()
         if app is not None:
@@ -1425,6 +1529,8 @@ class ActionService:
         override = None
         if extra.override is not None and a.type != "app.install":
             raise ApiError(422, "conflict", "an owner override applies only to app.install")
+        if a.type == "app.rollback" and app is not None:
+            self._check_rollback_scan(app, now)
         if a.type in ("app.install", "app.update") and app is not None and self.require_scan:
             # Contract 9.4: a malware hit or a human review sets metadata.tier to blocked, and
             # nothing lifts it but a human. The scan record alone must not override it, and
@@ -1434,6 +1540,8 @@ class ActionService:
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
             problem = scan_problem(app_id, app.scan, now)
+            if problem is not None:
+                problem = self._release_scan(principal, a, app, problem, standing, extra)
             kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
             if kev and extra.override is not None:
                 # Market 3.0 task 7: a KEV CVE is never lifted by the F-7 override, whether the scan passed or
@@ -1463,7 +1571,7 @@ class ActionService:
         if outcome == "conflict":  # someone else decided first (compare-and-swap lost)
             raise ApiError(409, "conflict", "action was decided concurrently")
         if outcome == "stale":
-            problem = self._precondition(a.type, app_id)[1] or f"app {app_id!r} changed state concurrently"
+            problem = self._precondition(a.type, app_id, a.params)[1] or f"app {app_id!r} changed state concurrently"
             raise ApiError(409, "stale_precondition", problem)
         ids = {"requested_by": a.requested_by.get("id"), "approved_by": principal.id, **(standing or {})}
         # Contract §12.4, G-03: an approval that named no plan fingerprint (a named legacy client, or an
@@ -1493,6 +1601,56 @@ class ActionService:
                 details=[_detail(v) for v in violations],
             )
         return out
+
+    def _check_rollback_scan(self, app: AppEntry, now: datetime) -> None:
+        """app.rollback returns to a release that ran on this box and was approved then, so an old scan date does
+        not stop it. A human's block (tier blocked), a scan that did not pass, or a KEV CVE found since still do."""
+        if (app.manifest.get("metadata") or {}).get("tier") == "blocked":
+            raise ApiError(409, "stale_precondition", f"app {app.id!r} at that release is tier blocked; a human has to "
+                           "review it first")
+        rec = app.scan
+        if rec is not None and rec.result != "pass":
+            raise ApiError(409, "stale_precondition", f"the kept release of {app.id!r} has a scan that did not pass")
+        kev = self.risk_gate.kev_problem(app, now) if self.risk_gate is not None else None
+        if kev:
+            raise ApiError(409, "stale_precondition", kev)
+
+    def _release_scan(self, principal: Principal, a: Action, app: AppEntry, problem: str, standing: dict | None,
+                      extra: ApprovalInput) -> str | None:
+        """Alpha item 9: `problem` (scan.py's refusal), or None when the release scan rule allows a preloaded app.
+
+        Only for an app whose every image ships in this OS image for the machine it will run on (the fresh plan's
+        `offline`), and only when the box has no newer failing record for it: a failed scan is never lifted. The
+        scan the release shipped for exactly those digests is valid for the release when it was at most 7 days
+        old on the release date; otherwise the owner, in person, types the app id as accept_scan. Downloaded images
+        never get here (installs_offline is false), so their 7-day rule is unchanged."""
+        record = app.scan
+        if self.preloaded is None or (record is not None and record.result != "pass"):
+            return problem
+        _, fresh, _ = self._approved_render(a)
+        facts = ((fresh or {}).get("plan") or {}).get("offline") or {}
+        scan = facts.get("scan") if facts.get("installs_offline") else None
+        if not scan:
+            return problem
+        facts_line = {"app_id": app.id, "scanned_at": scan["scanned_at"], "released_at": scan["released_at"],
+                      "age_days": scan["age_days"]}
+        if scan["valid_for_release"]:
+            self.audit.append("app.scan.release", principal.as_dict(), a.id, facts_line)
+            return None
+        if standing is not None or not principal.is_owner:
+            return problem  # only the owner, in person, confirms an old shipped scan; a standing approval never does
+        if extra.accept_scan != app.id:
+            self.audit.append("authz.denied", principal.as_dict(), a.id,
+                              {"attempted": "approve " + a.type, **facts_line, "reason": "scan_unconfirmed"})
+            raise ApiError(
+                409, "stale_precondition",
+                f"app {app.id!r} installs offline from images this OS ships, with the scan the release shipped from "
+                f"{scan['scanned_at'][:10]} ({scan['age_days']} days ago), which was more than 7 days old on the "
+                f"release date and cannot be redone on this box now: send accept_scan with the app id to install it "
+                "with that scan", reason="scan_unconfirmed",
+            )
+        self.audit.append("app.scan_date_accepted", principal.as_dict(), a.id, facts_line)
+        return None
 
     def _check_licence_class(self, principal: Principal, a: Action, app: AppEntry, standing: dict | None,
                              extra: ApprovalInput) -> None:
@@ -1580,7 +1738,7 @@ class ActionService:
             secrets = self.app_secrets.commit(a, app, prepared, approver) if prepared is not None else []
             ctx = self._exec_context(a, app, ids)
             ctx = dataclasses.replace(ctx, secrets=tuple(secrets))
-            if self.prefetch is not None and a.type in ("app.install", "app.update"):
+            if self.prefetch is not None and a.type in lc.DEPLOYS:
                 try:
                     self.prefetch(a, app, ctx.placement)
                 except Exception:  # a warm-up only: the kubelet pulls the same digests itself
@@ -1640,6 +1798,10 @@ class ActionService:
                 "app.update_reverted", None, a.id,
                 {"app_id": app.id, "reason": "the new version failed its health check", **ids},
             )
+        if a.type == "app.rollback" and result.outcome == "succeeded":
+            self.audit.append("app.rolled_back", None, a.id, {
+                "app_id": app.id, "to_version": (app.manifest.get("metadata") or {}).get("version"),
+                "restore_data": bool(a.params.get("restore_data")), **ids})
         self._after(a, result.outcome)
         return (final or self._get(a.id)).to_json()
 
@@ -1671,6 +1833,9 @@ class ActionService:
     def _exec_context(self, a: Action, app: AppEntry, ids: dict) -> lc.ExecContext:
         runtime = self.repo.get_runtime(app.id)
         stored = dict(runtime.settings) if runtime else {}
+        if a.type == "app.rollback":  # the settings the kept release ran with (hashed in its plan)
+            obj = ((a.plan or {}).get("objects") or [{}])[0] or {}
+            stored = dict(obj.get("settings") or {})
         settings = {**stored, **(a.params.get("settings") or {})}
         restart = True
         if a.type == "app.configure" and self.settings_transform is not None:
@@ -1682,15 +1847,18 @@ class ActionService:
                 self.audit.append("app.credentials.generated", None, a.id, {"app_id": app.id, **ids})
         paths: tuple[tuple[str, int], ...] = ()
         sync = False
-        if self.dependency_paths is not None and a.type in ("app.install", "app.update", "app.configure", "app.remove"):
+        if self.dependency_paths is not None and a.type in (*lc.DEPLOYS, "app.configure", "app.remove"):
             # Exactly the paths of the plan the owner approved (re-rendered and hash-checked just
             # before dispatch). app.remove opens nothing and closes all.
             if a.type != "app.remove":
                 paths = tuple((p["provider"], p["port"]) for p in (a.plan or {}).get("network_paths") or ())
             sync = a.type != "app.install" or bool(paths)  # a fresh install has nothing to close
         sched = self._schedule(app, a.type, a.params, self._approved_machine(a))
+        data_step = None
+        if self.releases is not None and a.type in ("app.update", "app.rollback"):
+            data_step = self.releases.data_step(a, app)
         return lc.ExecContext(params=dict(a.params), settings=settings, credentials=grant, restart=restart,
-                              dependency_paths=paths, dependency_sync=sync, placement=sched)
+                              dependency_paths=paths, dependency_sync=sync, placement=sched, data_step=data_step)
 
     def progress_reporter(self, a: Action) -> Callable[[str, int], None]:
         """Record an action's progress and notify the app lifecycle listeners when applicable."""
@@ -1723,14 +1891,15 @@ class ActionService:
             self._revoke_agent(a, "app.remove")
             return AgentSecret(name=spec.secret, principal_id=spec.principal_id) if spec else None
         if spec is None:
-            if a.type == "app.update":
+            if a.type in ("app.update", "app.rollback"):
                 # A version published without spec.agent must not leave the old credential alive.
                 self._revoke_agent(a, "agent no longer declared")
             return None
         if a.type != "app.install":
             # Only an install issues a credential. Other actions must not rotate it: the app's
-            # Secret would go stale. An update still needs the gateway address for its egress rule.
-            return AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url) if a.type == "app.update" else None
+            # Secret would go stale. An update or rollback still needs the gateway address for its egress rule.
+            return (AgentSecret(spec.secret, spec.principal_id, gateway_url=self.gateway_url)
+                    if a.type in ("app.update", "app.rollback") else None)
         token = new_agent_token()
         # Every install is a new identity: grants made to an earlier holder of the id never carry over.
         self.retire_agent(spec.principal_id, "app.install")
@@ -1855,9 +2024,16 @@ class ActionService:
             if self.credentials is not None and self.credentials.delete(app_id):
                 self.audit.append("app.credentials.deleted", None, a.id, {"app_id": app_id})
             return
-        app = self.catalog.get(app_id)
+        app, _, _ = self._target(a.type, a.params) if a.type == "app.rollback" else (self.catalog.get(app_id), None, None)
         runtime = self.repo.get_runtime(app_id)
-        if a.type in ("app.install", "app.update") and app is not None:
+        if a.type == "app.rollback" and app is not None:
+            md = app.manifest.get("metadata") or {}
+            obj = ((a.plan or {}).get("objects") or [{}])[0] or {}
+            self.repo.set_runtime(
+                app_id, now, version=str(md["version"]) if md.get("version") is not None else None,
+                bundle_sha256=lc.bundle_sha256(app), previous_version=runtime.version if runtime else None,
+                settings=dict(obj.get("settings") or {}))
+        elif a.type in ("app.install", "app.update") and app is not None:
             md = app.manifest.get("metadata") or {}
             version = str(md.get("version")) if md.get("version") is not None else None
             self.repo.set_runtime(

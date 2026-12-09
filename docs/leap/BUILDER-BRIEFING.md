@@ -13,7 +13,7 @@ OneMind is an appliance OS: a read-only root, A/B updates through RAUC, health-g
 
 1. **Run the WHOLE unit suite**, not only your test file: `python3 -I -m unittest discover -s test/unit`. Many repo-wide checks live there (unit hardening, services registry, pins, pre-registration). Most "round 2" reds came from skipping this.
    - **Run it on Linux with `ONEMIND_REQUIRE_SYSTEMD_ANALYZE=1`**, as CI does. On a Mac `systemd-analyze` is missing, so `test_unit_security.py` skips the hardening test silently and a green Mac run proves nothing for item 2.
-   - Three suites need the gateway's Python and skip under system Python: CI runs `test_firstboot.py`, `test_rescue_install.py` and `test_starting.py` with `core/.venv/bin/python -I -m unittest discover -s test/unit -p '<file>'` (after `uv sync --project core --frozen --python 3.12`; see `.github/workflows/ci.yml`).
+   - Three suites need the gateway's Python and skip under system Python: CI runs `test_firstboot.py`, `test_rescue_install.py` and `test_starting.py` with `core/.venv/bin/python -I -m unittest discover -s test/unit -p '<file>'` (after `uv sync --project core --frozen --python 3.13`; see `.github/workflows/ci.yml`).
 2. **New or changed systemd unit?**
    - It must pass `test/unit/test_unit_security.py`: sandbox it (`ProtectSystem=strict`, minimal `ReadWritePaths`, `NoNewPrivileges`, `CapabilityBoundingSet`, `RestrictAddressFamilies`, `ProtectKernel*`, `SystemCallFilter=@system-service`). Never raise `DEFAULT_CEILING`; add a `CEILINGS` entry only with a written reason.
    - Add its card to `os/rootfs/layers/onemind/usr/lib/onemind/services.yaml` (checked by `test/unit/test_services_registry.py`).
@@ -66,3 +66,6 @@ OneMind is an appliance OS: a read-only root, A/B updates through RAUC, health-g
 ## Reading reviews
 
 The Opus review is the merge gate. Fix **every** item it lists, including the "should fix" ones, and answer each in your push summary. Do not push wording changes after an approval without asking for a re-review. (Gate practice, not enforced in the repo: the gate skips a PR with commits newer than its last approval.)
+
+## Debian native first (founder rule, 2026-12-06)
+If Debian 13 ships a package or a built-in systemd or kernel feature for an OS-level need, use it and wire it (name each package; recommends are off). Build our own only when there is no native way, and say why in the PR. Reviewers send back custom code that duplicates a Debian package.

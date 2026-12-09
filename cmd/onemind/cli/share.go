@@ -75,7 +75,9 @@ func shareCommands(a *App) []*cobra.Command {
 			}
 			return a.withJSONOrText(v, func(w io.Writer, v any) error {
 				m := obj(v)
-				return kv(w, [][2]string{{"sent to", sanitize(str(m["to"]))}, {"as", sanitize(str(m["verb"]))}, {"link", sanitize(str(m["link"]))}})
+				// The gateway records and announces the hand-off (share.sent), but no app acts on it by itself yet.
+				return kv(w, [][2]string{{"sent to", sanitize(str(m["to"]))}, {"as", sanitize(str(m["verb"]))}, {"link", sanitize(str(m["link"]))},
+					{"picked up", "not yet: no app acts on a share by itself; open the object in the app"}})
 			})
 		},
 	}

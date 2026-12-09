@@ -110,7 +110,7 @@ class OpenCommand(unittest.TestCase):
             raise Handed  # a real execv never returns
 
         env = {"ONEMIND_DESKTOP_PROFILE": "/run/user/965/x/browser", "XDG_RUNTIME_DIR": "/run/user/965"}
-        url = "http://127.0.0.1:8080/approvals?kiosk=1"
+        url = "http://localhost:8080/approvals?kiosk=1"
         for mode in ("desktop", "kiosk"):
             with patch.object(sys, "argv", [str(DESKTOP), "open", "approvals"]), \
                     patch.dict(os.environ, {**env, "ONEMIND_DESKTOP_MODE": mode}), \
@@ -128,8 +128,8 @@ class OpenCommand(unittest.TestCase):
 
     def test_only_the_three_known_screens_can_be_opened(self):
         url = self.desktop["open_url"]
-        self.assertEqual(url("launchpad"), "http://127.0.0.1:8080/?kiosk=1&open=launchpad")
-        self.assertEqual(url("spaces"), "http://127.0.0.1:8080/spaces?kiosk=1")
+        self.assertEqual(url("launchpad"), "http://localhost:8080/?kiosk=1&open=launchpad")
+        self.assertEqual(url("spaces"), "http://localhost:8080/spaces?kiosk=1")
         for bad in ("approve", "http://evil.example/", "../x", ""):
             with self.assertRaises(SystemExit):
                 url(bad)

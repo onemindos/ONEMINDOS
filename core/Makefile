@@ -1,7 +1,7 @@
 # OneMind Core gateway. Run from the repo root as `make -C core <target>`.
-# Needs uv (https://docs.astral.sh/uv/); uv fetches Python 3.12 by itself.
+# Needs uv (https://docs.astral.sh/uv/); uv fetches Python 3.13 by itself (the image runs Debian 13's python3 3.13).
 
-PY        ?= 3.12
+PY        ?= 3.13
 IMAGE     ?= onemind-core:dev
 # Extra pytest flags, passed to both `test` and `test-integration`. CI runs
 # `PYTEST_ARGS="-n auto --dist loadgroup --durations=20"` (pytest-xdist on every core, CI-03 #228);

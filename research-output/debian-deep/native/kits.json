@@ -1,0 +1,1969 @@
+{
+  "schema": "onemind.kit-registry/draft-1",
+  "generated": "2026-12-07",
+  "status": "research draft, not a decision; sizes are Installed-Size of direct packages from the Debian 13 index (dependencies not counted); licences from the area files, not legal advice",
+  "base_image_additions_excluded": [
+    "age",
+    "alsa-utils",
+    "apparmor-utils",
+    "auditd",
+    "babeld",
+    "batctl",
+    "bind9-dnsutils",
+    "bolt",
+    "btrfs-compsize",
+    "can-utils",
+    "clinfo",
+    "cliphist",
+    "conntrack",
+    "debian-security-support",
+    "debsecan",
+    "debsums",
+    "digitemp",
+    "earlyoom",
+    "evtest",
+    "exfatprogs",
+    "fd-find",
+    "ffmpeg",
+    "firmware-ath9k-htc",
+    "firmware-linux-free",
+    "firmware-mediatek",
+    "firmware-sof-signed",
+    "fonts-jetbrains-mono",
+    "fonts-liberation",
+    "fonts-noto-color-emoji",
+    "fonts-noto-core",
+    "gddrescue",
+    "git",
+    "gphoto2",
+    "gpiod",
+    "gpsd-tools",
+    "gstreamer1.0-pipewire",
+    "gstreamer1.0-plugins-base",
+    "gstreamer1.0-plugins-good",
+    "gstreamer1.0-tools",
+    "hdparm",
+    "hunspell",
+    "hunspell-en-us",
+    "hwinfo",
+    "i2c-tools",
+    "iio-sensor-proxy",
+    "iperf3",
+    "irqbalance",
+    "kiwix-tools",
+    "libarchive-tools",
+    "libgphoto2-6t64",
+    "libheif1",
+    "libinput-tools",
+    "libkiwix14",
+    "libnotify-bin",
+    "libpam-u2f",
+    "libvulkan1",
+    "libzim9",
+    "linuxptp",
+    "lldpd",
+    "lshw",
+    "lsof",
+    "lxpolkit",
+    "manpages",
+    "mbpoll",
+    "mdns-scan",
+    "mosquitto-clients",
+    "multimon-ng",
+    "ntfs-3g",
+    "nvtop",
+    "ocl-icd-libopencl1",
+    "par2",
+    "picocom",
+    "pipewire-alsa",
+    "pps-tools",
+    "python3-libgpiod",
+    "python3-pymodbus",
+    "python3-serial",
+    "python3-smbus",
+    "qpdf",
+    "ripgrep",
+    "rtl-433",
+    "sane-airscan",
+    "sane-utils",
+    "slurp",
+    "spi-tools",
+    "strace",
+    "swappy",
+    "systemd-container",
+    "systemd-journal-remote",
+    "tcpdump",
+    "tesseract-ocr",
+    "tesseract-ocr-eng",
+    "testdisk",
+    "tmux",
+    "traceroute",
+    "tree",
+    "upower",
+    "usbguard",
+    "v4l-utils",
+    "vnstat",
+    "vulkan-tools",
+    "wdisplays",
+    "wf-recorder",
+    "wlsunset",
+    "wob",
+    "xdg-terminal-exec",
+    "xdg-user-dirs",
+    "xxd",
+    "zbar-tools"
+  ],
+  "kits": [
+    {
+      "id": "ai-local-core",
+      "name": "Local AI Core",
+      "area": "ai-llm",
+      "description": "Talk to a local model, search by meaning, small machine learning; also the gateway's Python AI layer.",
+      "packages": [
+        "python3-numpy",
+        "python3-onnxruntime",
+        "libonnxruntime1.21",
+        "python3-safetensors",
+        "python3-sentencepiece",
+        "libsentencepiece0",
+        "python3-tiktoken",
+        "python3-ollama",
+        "python3-openai",
+        "python3-httpx",
+        "python3-pydantic",
+        "python3-hnswlib",
+        "python3-faiss",
+        "python3-sklearn",
+        "python3-sklearn-lib"
+      ],
+      "size_mb": 121.47,
+      "licences": [
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "MIT",
+        "PostgreSQL"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none (CPU)",
+      "source_file": "research-output/debian-deep/native/areas/ai-llm.md",
+      "already_in_image": [
+        "sqlite3"
+      ],
+      "requires": [
+        "data-bus (optional, for pgvector in PostgreSQL)"
+      ]
+    },
+    {
+      "id": "ai-senses",
+      "name": "Ears, Eyes and Voice",
+      "area": "ai-llm",
+      "description": "Offline OCR, searchable PDFs, camera vision basics, simple speech in and out.",
+      "packages": [
+        "libtesseract5",
+        "python3-opencv",
+        "python3-pil",
+        "facedetect",
+        "flite",
+        "pocketsphinx",
+        "pocketsphinx-en-us",
+        "sox"
+      ],
+      "size_mb": 51.91,
+      "licences": [
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "GPL-3.0-or-later",
+        "GPL-2.0-or-later",
+        "MPL-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "offline pack (.deb set on /data or USB)",
+      "hardware_needs": "microphone or camera optional",
+      "source_file": "research-output/debian-deep/native/areas/ai-llm.md",
+      "notes": "tesseract-ocr, tesseract-ocr-eng and zbar-tools are in the base image; espeak-ng is already in the image",
+      "already_in_image": [
+        "espeak-ng"
+      ],
+      "requires": [
+        "print-scan-ocr (optional, searchable PDFs)"
+      ]
+    },
+    {
+      "id": "gpu-compute",
+      "name": "GPU Compute (open drivers)",
+      "area": "ai-llm + hardware-base",
+      "description": "Vulkan and OpenCL for AMD and Intel GPUs, GPU health tools; no closed code.",
+      "packages": [
+        "mesa-vulkan-drivers",
+        "pocl-opencl-icd",
+        "rocm-opencl-icd",
+        "rocminfo",
+        "amd-smi",
+        "intel-gpu-tools",
+        "radeontop",
+        "mesa-opencl-icd",
+        "mesa-utils-bin",
+        "vdpauinfo"
+      ],
+      "size_mb": 236.52,
+      "licences": [
+        "MIT",
+        "Apache-2.0",
+        "GPL-2.0",
+        "GPL-3.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "AMD or Intel GPU (rocm-opencl-icd and amd-smi on AMD only)",
+      "source_file": "research-output/debian-deep/native/areas/ai-llm.md; research-output/debian-deep/native/areas/hardware-base.md",
+      "notes": "merged from ai-llm Kit 3 and hardware-base Kit 3; loader and diagnostics (libvulkan1, vulkan-tools, clinfo, nvtop, ocl-icd-libopencl1) are base. NVIDIA is a separate opt-in board image, not a kit"
+    },
+    {
+      "id": "ai-workbench",
+      "name": "AI Workbench",
+      "area": "ai-llm",
+      "description": "Train and tinker: CPU PyTorch, notebooks, data science.",
+      "packages": [
+        "libtorch2.6",
+        "python3-torch",
+        "python3-torchvision",
+        "python3-torchaudio",
+        "jupyter-notebook",
+        "python3-ipykernel",
+        "python3-pandas",
+        "python3-scipy",
+        "python3-matplotlib",
+        "python3-nltk",
+        "debgpt",
+        "files-to-prompt"
+      ],
+      "size_mb": 493.1,
+      "licences": [
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "MIT",
+        "BSL-1.0",
+        "LGPL-3.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "offline pack (.deb set on /data or USB) or app container (Market, k3s)",
+      "hardware_needs": "4 GB RAM or more recommended (UNVERIFIED)",
+      "source_file": "research-output/debian-deep/native/areas/ai-llm.md"
+    },
+    {
+      "id": "robot-brain-ros1",
+      "name": "Robot Brain (ROS 1 + motion) - catalog only",
+      "area": "robotics",
+      "description": "ROS 1 base, URDF, path planning, arm maths, collision and physics libraries. Robotics build work is parked.",
+      "packages": [
+        "ros-base",
+        "python3-rosbags",
+        "rviz",
+        "python3-tf2-ros",
+        "python3-pykdl",
+        "ros-robot-state-publisher",
+        "joint-state-publisher",
+        "liburdfdom-tools",
+        "libompl17",
+        "ompl-demos",
+        "liborocos-kdl1.5",
+        "libfcl0.7",
+        "libccd2",
+        "libbullet3.24t64",
+        "libode8t64",
+        "libmujoco2.2.2"
+      ],
+      "size_mb": 31.21,
+      "licences": [
+        "BSD-3-Clause",
+        "LGPL-2.1-or-later",
+        "LGPL-3.0",
+        "Apache-2.0",
+        "Zlib"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); robot runtime in an app container",
+      "hardware_needs": "robot hardware (parked)",
+      "source_file": "research-output/debian-deep/native/areas/robotics.md",
+      "notes": "ROS 1 only; ros-base is a metapackage, real closure UNVERIFIED"
+    },
+    {
+      "id": "robot-eyes-3d",
+      "name": "Robot Eyes (3D and vision) - catalog only",
+      "area": "robotics",
+      "description": "Pi and robot cameras, AprilTags, point clouds, 3D maps, depth cameras.",
+      "packages": [
+        "apriltag",
+        "pcl-tools",
+        "python3-open3d",
+        "octomap-tools",
+        "octovis",
+        "libopenni2-0",
+        "libfreenect-bin"
+      ],
+      "size_mb": 48.77,
+      "licences": [
+        "BSD-3-Clause",
+        "MIT",
+        "Apache-2.0",
+        "GPL-2.0",
+        "UNVERIFIED (libcamera)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) or app container (Market, k3s)",
+      "hardware_needs": "camera or depth sensor",
+      "source_file": "research-output/debian-deep/native/areas/robotics.md",
+      "notes": "libopenni2-0 has an NVIDIA licence component; colmap excluded (AGPL-3+ file)",
+      "requires": [
+        "ai-senses",
+        "cameras-capture"
+      ]
+    },
+    {
+      "id": "factory-floor",
+      "name": "Factory Floor (PLC + real-time) - catalog only",
+      "area": "robotics",
+      "description": "OPC UA, Siemens S7, IEC 60870 tools, real-time test tools. RT kernel stays the x86_64-efi-rt board image; LinuxCNC offline pack only.",
+      "packages": [
+        "libopen62541-1.4-tools",
+        "libsnap7-1",
+        "liblib60870-2",
+        "rt-tests",
+        "rtkit"
+      ],
+      "size_mb": 10.49,
+      "licences": [
+        "MPL-2.0",
+        "LGPL-3.0-or-later",
+        "GPL-3.0",
+        "GPL-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "industrial network (parked)",
+      "source_file": "research-output/debian-deep/native/areas/robotics.md",
+      "notes": "linux-image-6.12.117+deb13-rt-amd64 (106.39 MB) is the separate rt board; linuxcnc-uspace (86.59 MB) offline pack only; mbpoll, python3-pymodbus and linuxptp are base"
+    },
+    {
+      "id": "field-bus",
+      "name": "Field Bus (CAN, 1-Wire, KNX, IIO, serial servers)",
+      "area": "robotics + iot-home",
+      "description": "Wiring beyond the base tools: Python CAN, SPI, Modbus library, 1-Wire, KNX, industrial I/O, CoAP.",
+      "packages": [
+        "python3-can",
+        "libsocketcan2",
+        "python3-smbus2",
+        "python3-spidev",
+        "libmodbus5",
+        "owfs",
+        "owfs-fuse",
+        "libiio-utils",
+        "iiod",
+        "ser2net",
+        "knxd",
+        "libcoap3-bin"
+      ],
+      "size_mb": 4.17,
+      "licences": [
+        "LGPL-3.0",
+        "GPL-2.0",
+        "LGPL-2.1-or-later",
+        "GPL-2.0-or-later",
+        "BSD-2-Clause"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "CAN, 1-Wire, KNX or USB-serial adapter",
+      "source_file": "research-output/debian-deep/native/areas/robotics.md; research-output/debian-deep/native/areas/iot-home.md",
+      "notes": "merged robotics Kit 1 and iot-home Kit 4; ser2net opens serial ports to the network (security decision); knxd has AGPL-3.0+ on two m4 build files only"
+    },
+    {
+      "id": "maker-bench",
+      "name": "Maker Bench (flash microcontrollers)",
+      "area": "iot-home",
+      "description": "Flash and talk to ESP32, AVR, STM32 and MicroPython boards.",
+      "packages": [
+        "esptool",
+        "micropython",
+        "micropython-mpremote",
+        "dfu-util",
+        "avrdude",
+        "openocd",
+        "stlink-tools"
+      ],
+      "size_mb": 12.95,
+      "licences": [
+        "GPL-2.0-or-later",
+        "MIT",
+        "BSD-3-Clause"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "USB microcontroller board",
+      "source_file": "research-output/debian-deep/native/areas/iot-home.md"
+    },
+    {
+      "id": "hardware-diagnostics",
+      "name": "Hardware Diagnostics and Modems",
+      "area": "hardware-base",
+      "description": "USB hubs, LTE modems, HDMI-CEC, stress and memory tests, performance counters.",
+      "packages": [
+        "uhubctl",
+        "usb-modeswitch",
+        "libqmi-utils",
+        "libmbim-utils",
+        "modemmanager",
+        "cec-utils",
+        "stress-ng",
+        "memtester",
+        "linux-perf",
+        "sysstat"
+      ],
+      "size_mb": 43.0,
+      "licences": [
+        "GPL-2.0",
+        "GPL-2.0-or-later",
+        "LGPL-2.1-or-later"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/hardware-base.md",
+      "notes": "from hardware-base Kit 4 without the base tools (can-utils, i2c-tools) and dfu-util (Maker Bench)"
+    },
+    {
+      "id": "electronics-bench",
+      "name": "Electronics Bench (design and test)",
+      "area": "health-emergency",
+      "description": "KiCad PCB design, circuit simulation, logic analyser, lab instruments.",
+      "packages": [
+        "kicad",
+        "kicad-symbols",
+        "kicad-footprints",
+        "kicad-templates",
+        "ngspice",
+        "gerbv",
+        "gtkwave",
+        "sigrok-cli",
+        "pulseview",
+        "libsigrok4t64",
+        "libsigrokdecode4",
+        "sigrok-firmware-fx2lafw",
+        "python3-pyvisa",
+        "lxi-tools"
+      ],
+      "size_mb": 581.59,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "BSD-3-Clause",
+        "CC-BY-SA-4.0 (with exception, libraries)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "screen; logic analyser optional",
+      "source_file": "research-output/debian-deep/native/areas/health-emergency.md",
+      "notes": "flashing tools live in Maker Bench; kicad-packages3d (4789 MB) optional offline pack"
+    },
+    {
+      "id": "make-and-print",
+      "name": "Make and Print (CAD, slicing)",
+      "area": "health-emergency",
+      "description": "3D CAD, slicing for 3D printers, mesh repair.",
+      "packages": [
+        "openscad",
+        "openscad-mcad",
+        "freecad",
+        "freecad-common",
+        "freecad-python3",
+        "prusa-slicer",
+        "cura-engine",
+        "meshlab",
+        "admesh",
+        "python3-opencamlib"
+      ],
+      "size_mb": 336.91,
+      "licences": [
+        "LGPL-2.0-or-later",
+        "GPL-2.0-or-later",
+        "AGPL-3.0 (prusa-slicer, cura-engine)",
+        "MPL-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "screen; 3D printer optional",
+      "source_file": "research-output/debian-deep/native/areas/health-emergency.md",
+      "notes": "contains AGPL-3 programs: ship unmodified, separate programs, source link shown"
+    },
+    {
+      "id": "home-bridge",
+      "name": "Home Bridge",
+      "area": "iot-home",
+      "description": "MQTT broker and the Python libraries for Zigbee, ESPHome, Bluetooth LE, mDNS, 433 MHz and Thread; the hubs stay app containers.",
+      "packages": [
+        "mosquitto",
+        "python3-paho-mqtt",
+        "python3-zigpy",
+        "python3-zigpy-znp",
+        "python3-zigpy-deconz",
+        "python3-zigpy-zigate",
+        "python3-aioesphomeapi",
+        "python3-bleak",
+        "python3-zeroconf",
+        "python3-python-otbr-api",
+        "wpan-tools"
+      ],
+      "size_mb": 3.99,
+      "licences": [
+        "EPL-2.0 OR EDL-1.0",
+        "EPL-1.0 OR BSD-3-Clause",
+        "GPL-3.0-or-later",
+        "MIT",
+        "LGPL-2.1-or-later",
+        "UNVERIFIED (otbr-api, zigpy radios)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "offline pack (.deb set on /data or USB) via signed tool pack (systemd-sysext)",
+      "hardware_needs": "Zigbee, Bluetooth or Thread dongle optional",
+      "source_file": "research-output/debian-deep/native/areas/iot-home.md",
+      "notes": "rtl-433 moved to the base image; zigpy is GPL-3: keep behind a process boundary"
+    },
+    {
+      "id": "power-energy",
+      "name": "Power and Energy",
+      "area": "iot-home",
+      "description": "UPS over network and Modbus, battery facts, solar inverters and forecasts.",
+      "packages": [
+        "nut-snmp",
+        "nut-modbus",
+        "nut-xml",
+        "python3-nut",
+        "solarpowerlog",
+        "python3-pysma",
+        "python3-forecast-solar",
+        "python3-aiosolaredge",
+        "prometheus-mqtt-exporter"
+      ],
+      "size_mb": 17.56,
+      "licences": [
+        "GPL-2.0",
+        "GPL-3.0",
+        "GPL-3.0-or-later",
+        "UNVERIFIED (pysma, forecast-solar, aiosolaredge, exporter)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "UPS, inverter or meter",
+      "source_file": "research-output/debian-deep/native/areas/iot-home.md",
+      "notes": "upower, mbpoll, python3-pymodbus are base; nut-client and nut-server already in the image"
+    },
+    {
+      "id": "radio-packet-aprs",
+      "name": "Packet and APRS (headless)",
+      "area": "radio-mesh",
+      "description": "APRS digipeater and iGate, packet nodes, Winlink email over radio.",
+      "packages": [
+        "aprx",
+        "aprsdigi",
+        "uronode",
+        "linpac",
+        "pat",
+        "python3-aprslib",
+        "python3-pyhamtools",
+        "hamradio-files"
+      ],
+      "size_mb": 16.81,
+      "licences": [
+        "BSD-3-Clause",
+        "GPL-2.0",
+        "GPL-2.0-or-later",
+        "MIT",
+        "UNVERIFIED (linpac)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "radio + sound interface; transmit needs the owner's amateur licence",
+      "source_file": "research-output/debian-deep/native/areas/radio-mesh.md"
+    },
+    {
+      "id": "radio-digital-voice",
+      "name": "Digital Modes and Voice (screen)",
+      "area": "radio-mesh",
+      "description": "FT8, JS8, fldigi, FreeDV digital voice, radio programming, SSTV.",
+      "packages": [
+        "fldigi",
+        "flrig",
+        "flmsg",
+        "flamp",
+        "flwrap",
+        "wsjtx",
+        "wsjtx-data",
+        "js8call",
+        "freedv",
+        "codec2",
+        "libcodec2-1.2",
+        "chirp",
+        "qsstv"
+      ],
+      "size_mb": 90.35,
+      "licences": [
+        "GPL-3.0",
+        "GPL-3.0-or-later",
+        "LGPL-2.1",
+        "GPL-2.0-or-later"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "screen, radio + sound interface; transmit needs owner licence and tap",
+      "source_file": "research-output/debian-deep/native/areas/radio-mesh.md"
+    },
+    {
+      "id": "radio-sdr-satellites",
+      "name": "SDR and Satellites",
+      "area": "radio-mesh",
+      "description": "Software radio, spectrum view, aircraft tracking, weather-satellite pictures.",
+      "packages": [
+        "gnuradio",
+        "gr-osmosdr",
+        "gqrx-sdr",
+        "cubicsdr",
+        "hackrf",
+        "airspy",
+        "soapysdr-module-hackrf",
+        "soapysdr0.8-module-hackrf",
+        "inspectrum",
+        "readsb",
+        "gpredict",
+        "gr-satellites",
+        "satdump",
+        "satdump-data"
+      ],
+      "size_mb": 108.15,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "LGPL-3.0-or-later",
+        "BSD-2-Clause"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "SDR dongle (RTL-SDR, HackRF, Airspy)",
+      "source_file": "research-output/debian-deep/native/areas/radio-mesh.md",
+      "notes": "gnuradio real closure UNVERIFIED (Python, Qt, NumPy; likely several hundred MB); split SDR and satellites if too big"
+    },
+    {
+      "id": "private-network-mesh",
+      "name": "Private Network and Mesh",
+      "area": "radio-mesh",
+      "description": "Overlay mesh (Yggdrasil), Tor and I2P, censorship bypass, Meshtastic client. Every service off until the owner approves.",
+      "packages": [
+        "alfred",
+        "yggdrasil",
+        "tor",
+        "torsocks",
+        "obfs4proxy",
+        "snowflake-client",
+        "nyx",
+        "i2pd",
+        "python3-meshtastic"
+      ],
+      "size_mb": 73.32,
+      "licences": [
+        "LGPL-3.0",
+        "BSD-3-Clause",
+        "GPL-2.0-or-later",
+        "BSD-2-Clause",
+        "GPL-3.0-only",
+        "MIT"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none; LoRa radio optional",
+      "source_file": "research-output/debian-deep/native/areas/radio-mesh.md",
+      "notes": "babeld and batctl are base; python3-meshtastic is GPL-3.0-only, run as a separate process",
+      "requires": [
+        "home-bridge (optional, python3-bleak for Bluetooth radios)"
+      ]
+    },
+    {
+      "id": "time-position-survey",
+      "name": "Time and Position: survey add-on",
+      "area": "gps-maps",
+      "description": "Centimetre GNSS processing, GPS sharing, track conversion.",
+      "packages": [
+        "rtklib",
+        "gnss-share",
+        "gpsbabel",
+        "python3-gpxpy"
+      ],
+      "size_mb": 13.72,
+      "licences": [
+        "BSD-2-Clause",
+        "GPL-3.0-or-later",
+        "GPL-2.0-or-later",
+        "LGPL-2.1-or-later",
+        "IERS-Conventions-Software (UNVERIFIED terms)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "GNSS receiver",
+      "source_file": "research-output/debian-deep/native/areas/gps-maps.md",
+      "notes": "core (gpsd-tools, pps-tools, linuxptp) is base; gpsd and chrony already in the image"
+    },
+    {
+      "id": "map-maker",
+      "name": "Map Maker",
+      "area": "gps-maps",
+      "description": "Turn OpenStreetMap data into vector tile packs on the box; projections and GPS file formats.",
+      "packages": [
+        "gdal-bin",
+        "python3-gdal",
+        "libgdal36",
+        "gdal-data",
+        "proj-bin",
+        "proj-data",
+        "libproj25",
+        "python3-pyproj",
+        "python3-shapely",
+        "python3-mercantile",
+        "libsqlite3-mod-spatialite",
+        "spatialite-bin",
+        "tilemaker",
+        "tippecanoe",
+        "osmium-tool",
+        "osmctools",
+        "osm2pgsql"
+      ],
+      "size_mb": 95.97,
+      "licences": [
+        "MIT",
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "LGPL-2.1-or-later",
+        "FTWPL"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); also a build-worker container",
+      "hardware_needs": "4 GB RAM or more for big extracts (UNVERIFIED)",
+      "source_file": "research-output/debian-deep/native/areas/gps-maps.md",
+      "notes": "OSM data is ODbL (attribution and share-alike on the data)",
+      "already_in_image": [
+        "sqlite3"
+      ]
+    },
+    {
+      "id": "gis-workstation",
+      "name": "GIS Workstation",
+      "area": "gps-maps",
+      "description": "QGIS and GRASS desktop GIS plus PostGIS and pgRouting spatial database (native routing fallback).",
+      "packages": [
+        "qgis",
+        "qgis-common",
+        "qgis-providers",
+        "qgis-providers-common",
+        "qgis-plugin-grass",
+        "qgis-provider-grass",
+        "grass-core",
+        "grass-gui",
+        "postgis",
+        "postgresql-17-postgis-3",
+        "postgresql-17-pgrouting",
+        "osm2pgrouting"
+      ],
+      "size_mb": 253.87,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "LGPL",
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "CC-BY-SA (docs/data)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "app container (Market, k3s) or offline pack (.deb set on /data or USB); database part could be a sysext",
+      "hardware_needs": "screen; 8 GB RAM recommended (UNVERIFIED)",
+      "source_file": "research-output/debian-deep/native/areas/gps-maps.md"
+    },
+    {
+      "id": "tile-server",
+      "name": "Tile Server add-on",
+      "area": "gps-maps",
+      "description": "Classic raster tile server and WMS proxy (low priority: PMTiles + MapLibre already draw the map).",
+      "packages": [
+        "renderd",
+        "openstreetmap-carto",
+        "openstreetmap-carto-common",
+        "mapnik-utils",
+        "libmapnik4.0",
+        "mapproxy",
+        "python3-mapproxy"
+      ],
+      "size_mb": 38.92,
+      "licences": [
+        "GPL-2.0-or-later",
+        "LGPL-2.1-or-later",
+        "Apache-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "app container (Market, k3s)",
+      "hardware_needs": "PostGIS database",
+      "source_file": "research-output/debian-deep/native/areas/gps-maps.md",
+      "requires": [
+        "gis-workstation"
+      ]
+    },
+    {
+      "id": "weather-data",
+      "name": "Weather Data",
+      "area": "gps-maps",
+      "description": "Read forecast files (GRIB, NetCDF) delivered by USB or mesh; METAR; sun and moon times.",
+      "packages": [
+        "libeccodes0",
+        "libeccodes-data",
+        "libeccodes-tools",
+        "python3-eccodes",
+        "python3-cfgrib",
+        "python3-metpy",
+        "python3-xarray",
+        "python3-netcdf4",
+        "cdo",
+        "nco",
+        "metar",
+        "python3-astral",
+        "python3-skyfield"
+      ],
+      "size_mb": 92.52,
+      "licences": [
+        "Apache-2.0",
+        "MIT",
+        "GPL-3.0 (some eccodes files)",
+        "BSD-3-Clause",
+        "GPL-2.0",
+        "UNVERIFIED (nco, xarray, skyfield)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); GRIB files as offline pack",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/gps-maps.md"
+    },
+    {
+      "id": "library",
+      "name": "Library",
+      "area": "knowledge",
+      "description": "Offline books and Wikipedia-style ZIM files; e-book manager and reader with speech.",
+      "packages": [
+        "zim-tools",
+        "python3-libzim",
+        "foliate",
+        "calibre",
+        "calibre-bin",
+        "ebook-speaker"
+      ],
+      "size_mb": 84.53,
+      "licences": [
+        "GPL-3.0-or-later",
+        "LGPL-2.1-or-later",
+        "CC-BY-SA (data files)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); ZIM and book files as offline pack",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/knowledge.md",
+      "notes": "kiwix-tools, libkiwix14, libzim9 are base"
+    },
+    {
+      "id": "office-notes",
+      "name": "Office and Notes",
+      "area": "knowledge",
+      "description": "LibreOffice Writer, Calc, Impress, PDF viewer, handwriting notes, outliner, Markdown editor.",
+      "packages": [
+        "libreoffice-writer",
+        "libreoffice-calc",
+        "libreoffice-impress",
+        "libreoffice-core",
+        "libreoffice-common",
+        "libreoffice-gtk3",
+        "libreoffice-help-en-us",
+        "fonts-crosextra-carlito",
+        "fonts-crosextra-caladea",
+        "evince",
+        "xournalpp",
+        "cherrytree",
+        "ghostwriter"
+      ],
+      "size_mb": 286.94,
+      "licences": [
+        "MPL-2.0",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "LGPL",
+        "OFL-1.1"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); headless -nogui variant (169.27 MB) for server-side conversion",
+      "hardware_needs": "screen (desktop boards)",
+      "source_file": "research-output/debian-deep/native/areas/knowledge.md"
+    },
+    {
+      "id": "print-scan-ocr",
+      "name": "Print, Scan and OCR",
+      "area": "knowledge + hardware-base",
+      "description": "Printer drivers, scanning app, PDF tools and OCR beyond the driverless base.",
+      "packages": [
+        "simple-scan",
+        "img2pdf",
+        "pdfarranger",
+        "ghostscript",
+        "printer-driver-gutenprint",
+        "printer-driver-brlaser",
+        "printer-driver-escpr",
+        "printer-driver-cups-pdf",
+        "printer-driver-hpcups",
+        "hplip-data",
+        "system-config-printer",
+        "printer-driver-ptouch",
+        "printer-driver-dymo",
+        "foomatic-db-compressed-ppds",
+        "ocrmypdf",
+        "unpaper"
+      ],
+      "size_mb": 24.21,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "LGPL-3.0-or-later",
+        "MPL-2.0",
+        "AGPL-3.0-or-later (ghostscript)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); extra OCR languages as offline pack",
+      "hardware_needs": "printer or scanner",
+      "source_file": "research-output/debian-deep/native/areas/knowledge.md; research-output/debian-deep/native/areas/hardware-base.md",
+      "notes": "merged knowledge K3 and hardware-base Kit 2; ghostscript AGPL-3+ is already pulled by cups-filters, keep unmodified"
+    },
+    {
+      "id": "learn-language",
+      "name": "Learn and Language",
+      "area": "knowledge",
+      "description": "Children's learning, typing tutors, flashcards, offline dictionaries and translation.",
+      "packages": [
+        "gcompris-qt",
+        "gcompris-qt-data",
+        "tuxmath",
+        "tuxmath-data",
+        "tuxtype",
+        "tuxtype-data",
+        "tuxpaint",
+        "klavaro",
+        "gtypist",
+        "tipp10",
+        "kwordquiz",
+        "mnemosyne",
+        "dict",
+        "dictd",
+        "dict-gcide",
+        "dict-wn",
+        "dict-freedict-eng-spa",
+        "goldendict-ng",
+        "sdcv",
+        "apertium",
+        "apertium-apy",
+        "apertium-eng-spa",
+        "apertium-spa-cat",
+        "hunspell-es"
+      ],
+      "size_mb": 190.29,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "CC-BY-SA (data)",
+        "GPL-2.0",
+        "AGPL-3.0 (mnemosyne)",
+        "UNVERIFIED (dict-gcide, FreeDict)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); more language pairs as offline pack",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/knowledge.md",
+      "notes": "mnemosyne is AGPL-3: optional, kwordquiz is the default"
+    },
+    {
+      "id": "box-guard",
+      "name": "Box Guard",
+      "area": "security",
+      "description": "Brute-force banning, file-integrity baseline, hardening report, example AppArmor profiles.",
+      "packages": [
+        "fail2ban",
+        "aide",
+        "aide-common",
+        "lynis",
+        "apparmor-profiles",
+        "python3-systemd"
+      ],
+      "size_mb": 5.21,
+      "licences": [
+        "GPL-2.0",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) plus confext",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/security.md",
+      "notes": "usbguard, auditd, apparmor-utils, debsums, debsecan, debian-security-support are base"
+    },
+    {
+      "id": "owner-keys-vault",
+      "name": "Owner Keys and Vault",
+      "area": "security",
+      "description": "YubiKey and smart-card tools, OpenPGP, password stores, Shamir secret sharing, authenticator codes.",
+      "packages": [
+        "yubikey-manager",
+        "yubico-piv-tool",
+        "pcscd",
+        "scdaemon",
+        "opensc",
+        "gnupg",
+        "sq",
+        "pass",
+        "keepassxc-full",
+        "ssss",
+        "libgfshare-bin",
+        "oathtool"
+      ],
+      "size_mb": 57.82,
+      "licences": [
+        "BSD-2-Clause",
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "GPL-3.0-or-later",
+        "LGPL-2.1-or-later",
+        "LGPL-2.0-or-later",
+        "GPL-2.0 OR GPL-3.0",
+        "UNVERIFIED (yubico-piv-tool, libgfshare-bin, oathtool)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) (keys core); KeePassXC in the desktop layer",
+      "hardware_needs": "YubiKey or smart card",
+      "source_file": "research-output/debian-deep/native/areas/security.md",
+      "notes": "libpam-u2f and age are base"
+    },
+    {
+      "id": "sovereign-boot-tpm",
+      "name": "Sovereign Boot and TPM",
+      "area": "security",
+      "description": "Sign boot files with the owner's keys, enrol Secure Boot keys, seal disk keys to TPM or a Tang box.",
+      "packages": [
+        "sbsigntool",
+        "efitools",
+        "mokutil",
+        "systemd-ukify",
+        "clevis",
+        "clevis-luks",
+        "clevis-tpm2",
+        "tang",
+        "cryptsetup-nuke-password"
+      ],
+      "size_mb": 1.95,
+      "licences": [
+        "GPL-3.0-or-later WITH OpenSSL-exception",
+        "GPL-2.0-or-later",
+        "LGPL-2.1-or-later",
+        "GPL-3.0-or-later",
+        "UNVERIFIED (cryptsetup-nuke-password)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext), sovereign mode or ceremony rescue image only",
+      "hardware_needs": "TPM 2.0, UEFI Secure Boot",
+      "source_file": "research-output/debian-deep/native/areas/security.md",
+      "notes": "tpm2-tools already in the image; cryptsetup-nuke-password is destructive and needs the human-approval path"
+    },
+    {
+      "id": "rescue-recovery-wipe",
+      "name": "Rescue, Recovery and Wipe",
+      "area": "storage-backup + security",
+      "description": "Copy a dying disk, recover files, test disks, securely wipe, forensic and malware checks.",
+      "packages": [
+        "safecopy",
+        "ddrutility",
+        "fio",
+        "duf",
+        "ddrescueview",
+        "nwipe",
+        "secure-delete",
+        "foremost",
+        "sleuthkit",
+        "yara",
+        "rkhunter",
+        "chkrootkit",
+        "unhide",
+        "clamav",
+        "clamav-freshclam",
+        "libclamav12"
+      ],
+      "size_mb": 54.75,
+      "licences": [
+        "GPL-2.0",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "BSD-3-Clause",
+        "Apache-2.0",
+        "CPL-1.0",
+        "UNVERIFIED (duf, unhide)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "rescue image + signed tool pack (systemd-sysext); offline pack on USB",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/storage-backup.md; research-output/debian-deep/native/areas/security.md",
+      "notes": "merged storage Rescue and Recovery and security Kit 4; gddrescue, testdisk, par2, hdparm are base; ClamAV signatures come from outside (offline feed needed)"
+    },
+    {
+      "id": "backup-choices",
+      "name": "Backup Choices",
+      "area": "storage-backup",
+      "description": "More backup engines next to our pinned restic; restic REST server for box-to-box append-only backups.",
+      "packages": [
+        "borgbackup",
+        "borgmatic",
+        "duplicity",
+        "rclone",
+        "restic-rest-server"
+      ],
+      "size_mb": 76.87,
+      "licences": [
+        "BSD-3-Clause",
+        "GPL-3.0-or-later",
+        "GPL-2.0-or-later",
+        "MIT",
+        "BSD-2-Clause"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) (rclone as its own pack)",
+      "hardware_needs": "second disk or second box",
+      "source_file": "research-output/debian-deep/native/areas/storage-backup.md",
+      "notes": "rclone 1.60.1 is old (forky 1.75.2)"
+    },
+    {
+      "id": "pool-space",
+      "name": "Pool and Space",
+      "area": "storage-backup",
+      "description": "Many disks into one pool, parity, dedupe, btrfs snapshot shipping.",
+      "packages": [
+        "mdadm",
+        "lvm2",
+        "mergerfs",
+        "snapraid",
+        "duperemove",
+        "jdupes",
+        "btrbk"
+      ],
+      "size_mb": 7.6,
+      "licences": [
+        "GPL-2.0-or-later",
+        "LGPL-2.1",
+        "ISC",
+        "GPL-3.0-or-later",
+        "GPL-2.0",
+        "MIT"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "two or more disks",
+      "source_file": "research-output/debian-deep/native/areas/storage-backup.md"
+    },
+    {
+      "id": "share-sync-vault",
+      "name": "Share, Sync and Vault",
+      "area": "storage-backup",
+      "description": "NFS shares, WebDAV and SSH mounts, automount, encrypted folders, Mac/exFAT disks, fast file search.",
+      "packages": [
+        "nfs-kernel-server",
+        "davfs2",
+        "sshfs",
+        "autofs",
+        "gocryptfs",
+        "exfat-fuse",
+        "hfsplus",
+        "plocate",
+        "recollcmd"
+      ],
+      "size_mb": 14.52,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "MIT",
+        "UNVERIFIED (sshfs, autofs, hfsplus, exfat-fuse)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/storage-backup.md",
+      "notes": "Syncthing stays a Market app container"
+    },
+    {
+      "id": "local-network-services",
+      "name": "Local Network Services",
+      "area": "network-server",
+      "description": "DHCP and local names, Wi-Fi access point for field devices, a private certificate authority.",
+      "packages": [
+        "dnsmasq",
+        "dnsmasq-base",
+        "hostapd",
+        "kea-dhcp4-server",
+        "kea-ctrl-agent",
+        "easy-rsa",
+        "bridge-utils"
+      ],
+      "size_mb": 6.06,
+      "licences": [
+        "GPL-2.0 OR GPL-3.0",
+        "BSD-3-Clause OR GPL-2.0",
+        "MPL-2.0",
+        "GPL-2.0-or-later",
+        "UNVERIFIED (bridge-utils)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) plus offline pack (.deb set on /data or USB)",
+      "hardware_needs": "Wi-Fi card for access point",
+      "source_file": "research-output/debian-deep/native/areas/network-server.md"
+    },
+    {
+      "id": "data-bus",
+      "name": "Data and Message Bus",
+      "area": "network-server",
+      "description": "A real SQL database, vector search, database backups and a cache for the owner's own projects.",
+      "packages": [
+        "postgresql-17",
+        "postgresql-17-pgvector",
+        "pgbackrest",
+        "valkey-server",
+        "valkey-tools",
+        "litecli"
+      ],
+      "size_mb": 66.35,
+      "licences": [
+        "PostgreSQL",
+        "MIT",
+        "BSD-3-Clause",
+        "UNVERIFIED (litecli)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); per-app databases stay in app containers",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/network-server.md",
+      "notes": "mosquitto lives in Home Bridge; use Valkey, never Redis 8 (RSALv2/SSPL/AGPL)"
+    },
+    {
+      "id": "watch-alert",
+      "name": "Watch and Alert",
+      "area": "network-server",
+      "description": "History graphs and alerts on the box, offline.",
+      "packages": [
+        "prometheus",
+        "prometheus-alertmanager",
+        "prometheus-blackbox-exporter",
+        "prometheus-snmp-exporter"
+      ],
+      "size_mb": 167.14,
+      "licences": [
+        "Apache-2.0",
+        "MIT"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) or app container (Market, k3s)",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/network-server.md",
+      "notes": "prometheus-node-exporter already in the image; Grafana stays a Market app"
+    },
+    {
+      "id": "containers-vms",
+      "name": "Containers and Virtual Machines",
+      "area": "network-server",
+      "description": "Ordinary containers outside k3s and full virtual machines (a lab inside the box).",
+      "packages": [
+        "podman",
+        "crun",
+        "netavark",
+        "aardvark-dns",
+        "passt",
+        "skopeo",
+        "podman-compose",
+        "qemu-system-x86",
+        "qemu-utils",
+        "ovmf",
+        "swtpm",
+        "virtiofsd",
+        "libvirt-daemon-system",
+        "libvirt-clients"
+      ],
+      "size_mb": 227.62,
+      "licences": [
+        "Apache-2.0",
+        "GPL-3.0-or-later (crun, with exception)",
+        "GPL-2.0",
+        "LGPL-2.1-or-later",
+        "BSD-2-Clause-Patent",
+        "UNVERIFIED (podman-compose)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "CPU with KVM (Dell AIO, R530)",
+      "source_file": "research-output/debian-deep/native/areas/network-server.md",
+      "notes": "incus is the alternative engine; do not run both"
+    },
+    {
+      "id": "terminal-pro",
+      "name": "Terminal Pro",
+      "area": "desktop-custom + developer",
+      "description": "A pleasant power-user terminal: shells, prompt, fuzzy find, jump, monitors, extra terminals and fonts, shell checks.",
+      "packages": [
+        "fish",
+        "starship",
+        "fzf",
+        "zoxide",
+        "bat",
+        "btop",
+        "fastfetch",
+        "lf",
+        "atuin",
+        "foot-themes",
+        "tmux-themepack-jimeh",
+        "fonts-firacode",
+        "fonts-cascadia-code",
+        "alacritty",
+        "kitty",
+        "zsh",
+        "git-delta",
+        "tig",
+        "direnv",
+        "shellcheck",
+        "shfmt",
+        "moreutils",
+        "parallel",
+        "hyperfine",
+        "tokei",
+        "just",
+        "entr",
+        "universal-ctags",
+        "mosh",
+        "asciinema",
+        "mc"
+      ],
+      "size_mb": 172.37,
+      "licences": [
+        "MIT",
+        "ISC",
+        "Apache-2.0",
+        "Unlicense",
+        "GPL-2.0 (fish)",
+        "GPL-3.0-or-later (kitty, shellcheck)",
+        "OFL-1.1",
+        "WTFPL"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/desktop-custom.md; research-output/debian-deep/native/areas/developer.md",
+      "notes": "merged desktop Kit 1 and developer Kit 1; tmux, ripgrep, fd-find, git and fonts-jetbrains-mono are base; eza (EUPL-1.2) left out on purpose"
+    },
+    {
+      "id": "look-theme",
+      "name": "Look and Theme",
+      "area": "desktop-custom",
+      "description": "Icon, GTK and Qt themes, cursors, theme tools, wallpaper setter.",
+      "packages": [
+        "papirus-icon-theme",
+        "arc-theme",
+        "orchis-gtk-theme",
+        "breeze-gtk-theme",
+        "dmz-cursor-theme",
+        "qt6ct",
+        "qt-style-kvantum",
+        "qt6-style-kvantum",
+        "qt-style-kvantum-themes",
+        "adwaita-qt6",
+        "nwg-look",
+        "azote",
+        "swaybg",
+        "fonts-inter-variable"
+      ],
+      "size_mb": 231.61,
+      "licences": [
+        "GPL-3.0",
+        "GPL-3.0-or-later",
+        "LGPL-2.1-or-later",
+        "GPL-2.0-or-later",
+        "OFL-1.1",
+        "Apache-2.0",
+        "CC-BY-SA-4.0 (Orchis parts)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); theme files as a data-only Spaces kit",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/desktop-custom.md"
+    },
+    {
+      "id": "access-input",
+      "name": "Access and Input",
+      "area": "desktop-custom",
+      "description": "Screen reader, braille, magnifiers, on-screen keyboard, dyslexia-friendly fonts, input methods for Japanese, Korean and Chinese.",
+      "packages": [
+        "orca",
+        "speech-dispatcher",
+        "brltty",
+        "kmag",
+        "magnus",
+        "wvkbd",
+        "fonts-atkinson-hyperlegible",
+        "fonts-opendyslexic",
+        "fcitx5",
+        "fcitx5-frontend-gtk3",
+        "fcitx5-frontend-gtk4",
+        "fcitx5-frontend-qt6",
+        "fcitx5-config-qt",
+        "fcitx5-mozc",
+        "fcitx5-hangul",
+        "fcitx5-chinese-addons",
+        "fcitx5-anthy",
+        "fonts-noto-cjk"
+      ],
+      "size_mb": 149.66,
+      "licences": [
+        "LGPL-2.1-or-later",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "BSD-3-Clause",
+        "CC-BY-3.0",
+        "OFL-1.1",
+        "UNVERIFIED (brltty, kmag, magnus)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); CJK fonts as offline pack",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/desktop-custom.md"
+    },
+    {
+      "id": "power-desktop",
+      "name": "Power Desktop (tiling choice)",
+      "area": "desktop-custom",
+      "description": "Tiling desktops: sway set from Debian 13, Hyprland set from trixie-backports; one pack per compositor, picked at the greeter.",
+      "packages": [
+        "sway",
+        "swayosd",
+        "sway-notification-center",
+        "autotiling",
+        "rofi",
+        "wlogout",
+        "swayimg",
+        "grimshot",
+        "swaysome",
+        "hyprland (trixie-backports)",
+        "hyprlock (trixie-backports)",
+        "hypridle (trixie-backports)",
+        "hyprpaper (trixie-backports)",
+        "hyprpicker (trixie-backports)",
+        "hyprsunset (trixie-backports)",
+        "hyprpolkitagent (trixie-backports)",
+        "xdg-desktop-portal-hyprland (trixie-backports)",
+        "quickshell (trixie-backports)",
+        "hyprlauncher (trixie-backports)"
+      ],
+      "size_mb": 53.28,
+      "licences": [
+        "MIT",
+        "LGPL-2.1-or-later",
+        "GPL-3.0",
+        "BSD-3-Clause",
+        "LGPL-3.0-only (quickshell parts)",
+        "HPND"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext) (backports parts never in the base image)",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/desktop-custom.md"
+    },
+    {
+      "id": "laptop-tablet",
+      "name": "Laptop and Tablet",
+      "area": "hardware-base",
+      "description": "Pen tablets, fingerprint, power tuning, on-screen keyboard, touch calibration, webcam tools.",
+      "packages": [
+        "libwacom-common",
+        "fprintd",
+        "powertop",
+        "geoclue-2.0",
+        "xinput-calibrator",
+        "onboard"
+      ],
+      "size_mb": 5.9,
+      "licences": [
+        "GPL-2.0-or-later",
+        "LGPL-2.1-or-later",
+        "MIT"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "laptop or tablet",
+      "source_file": "research-output/debian-deep/native/areas/hardware-base.md",
+      "notes": "upower, iio-sensor-proxy, bolt, libinput-tools, v4l-utils are base; geoclue-2.0 must read gpsd only (it can do online Wi-Fi lookups)",
+      "requires": [
+        "cameras-capture (optional, libcamera)"
+      ]
+    },
+    {
+      "id": "cameras-capture",
+      "name": "Cameras and Capture",
+      "area": "media-nvr",
+      "description": "Plug in any camera, see it, stream it (RTSP, SRT, RTMP), record motion, alert.",
+      "packages": [
+        "libcamera-tools",
+        "libcamera-ipa",
+        "gstreamer1.0-libcamera",
+        "gstreamer1.0-rtsp",
+        "python3-gst-1.0",
+        "ustreamer",
+        "fswebcam",
+        "motion",
+        "srt-tools",
+        "libnginx-mod-rtmp"
+      ],
+      "size_mb": 9.21,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0",
+        "LGPL-2.0-or-later",
+        "BSD-2-Clause",
+        "MPL-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); Frigate stays an app container",
+      "hardware_needs": "camera",
+      "source_file": "research-output/debian-deep/native/areas/media-nvr.md",
+      "notes": "v4l-utils, ffmpeg, gstreamer1.0-tools, gphoto2 are base"
+    },
+    {
+      "id": "media-room",
+      "name": "Media Room",
+      "area": "media-nvr",
+      "description": "Players, music server, DLNA, AirPlay audio, multi-room audio, internet-radio style streaming.",
+      "packages": [
+        "mpv",
+        "vlc-bin",
+        "vlc-plugin-base",
+        "mpd",
+        "ncmpc",
+        "gerbera",
+        "gmediarender",
+        "shairport-sync",
+        "snapserver",
+        "snapclient",
+        "mkvtoolnix",
+        "icecast2"
+      ],
+      "size_mb": 63.43,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-2.0-only (gerbera)",
+        "MIT (shairport-sync)",
+        "GPL-3.0-or-later (snapcast)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "speakers or screen",
+      "source_file": "research-output/debian-deep/native/areas/media-nvr.md",
+      "notes": "patent-encumbered codecs apply (H.264, H.265, AAC); mediainfo and ffmpegthumbnailer already in the image"
+    },
+    {
+      "id": "talk-share",
+      "name": "Talk and Share",
+      "area": "media-nvr",
+      "description": "Family and crew talk offline: XMPP chat server, voice rooms, IRC, SIP, remote desktop.",
+      "packages": [
+        "prosody",
+        "prosody-modules",
+        "mumble-server",
+        "ergochat",
+        "baresip-core",
+        "linphone-cli",
+        "waypipe",
+        "freerdp3-wayland",
+        "remmina"
+      ],
+      "size_mb": 22.77,
+      "licences": [
+        "MIT",
+        "BSD-3-Clause",
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "Apache-2.0",
+        "ISC"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext)",
+      "hardware_needs": "none",
+      "source_file": "research-output/debian-deep/native/areas/media-nvr.md",
+      "notes": "coturn already in the image; avoid gomuks (AGPL-3+)",
+      "already_in_image": [
+        "wayvnc",
+        "xdg-desktop-portal-wlr"
+      ]
+    },
+    {
+      "id": "studio",
+      "name": "Studio: Audio and Photos",
+      "area": "media-nvr",
+      "description": "Recording studio and RAW photo editing.",
+      "packages": [
+        "pipewire-jack",
+        "qjackctl",
+        "ardour",
+        "audacity",
+        "darktable",
+        "rawtherapee",
+        "libraw23t64"
+      ],
+      "size_mb": 165.27,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "CC-BY-3.0",
+        "LGPL"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "offline pack (.deb set on /data or USB) or Flatpak, never base",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/media-nvr.md",
+      "requires": [
+        "ai-senses (sox)"
+      ]
+    },
+    {
+      "id": "sky-astronomy",
+      "name": "Sky and Astronomy",
+      "area": "health-emergency",
+      "description": "Planetarium, telescope control, astro photo processing, plate solving.",
+      "packages": [
+        "stellarium",
+        "stellarium-data",
+        "kstars",
+        "kstars-data",
+        "astrometry.net",
+        "siril",
+        "python3-astropy",
+        "indi-bin",
+        "gnome-weather"
+      ],
+      "size_mb": 583.64,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "MIT",
+        "BSD-3-Clause"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); star catalogs as offline pack",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/health-emergency.md",
+      "notes": "gpredict and satdump live in SDR and Satellites; python3-skyfield in Weather Data"
+    },
+    {
+      "id": "care-desk",
+      "name": "Care Desk",
+      "area": "health-emergency",
+      "description": "Sleep-apnea data, biosignal viewers, a DICOM image server, nutrition and break reminders. Not a medical device.",
+      "packages": [
+        "oscar",
+        "edfbrowser",
+        "sigviewer",
+        "orthanc",
+        "dcmtk",
+        "dcmtk-data",
+        "python3-pydicom",
+        "hunspell-en-med",
+        "cronometer",
+        "nutsqlite",
+        "workrave"
+      ],
+      "size_mb": 49.96,
+      "licences": [
+        "GPL-3.0",
+        "GPL-3.0-or-later",
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "OFFIS (DCMTK)",
+        "CPL-1.0",
+        "LGPL"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); Orthanc as an app container behind the gateway",
+      "hardware_needs": "screen",
+      "source_file": "research-output/debian-deep/native/areas/health-emergency.md",
+      "notes": "never present as a certified medical device; offline medical content comes from Kiwix packs"
+    },
+    {
+      "id": "toolchains",
+      "name": "Toolchains and Debuggers",
+      "area": "developer",
+      "description": "Compile and debug C, C++, Rust, Go, Python and Node.",
+      "packages": [
+        "build-essential",
+        "gcc-14-x86-64-linux-gnu",
+        "g++-14-x86-64-linux-gnu",
+        "cpp-14-x86-64-linux-gnu",
+        "libstdc++-14-dev",
+        "libc6-dev",
+        "binutils",
+        "dpkg-dev",
+        "make",
+        "cmake",
+        "meson",
+        "ninja-build",
+        "pkgconf",
+        "autoconf",
+        "automake",
+        "libtool",
+        "ccache",
+        "clang-19",
+        "llvm-19",
+        "lldb-19",
+        "clang-format-19",
+        "clang-tidy-19",
+        "gdb",
+        "gdbserver",
+        "valgrind",
+        "rr",
+        "golang-1.24-go",
+        "golang-1.24-src",
+        "rustc",
+        "cargo",
+        "libstd-rust-dev",
+        "python3-dev",
+        "python3-pip",
+        "python3-venv",
+        "pipx",
+        "nodejs",
+        "npm",
+        "libnode115"
+      ],
+      "size_mb": 938.33,
+      "licences": [
+        "GPL-3.0-or-later WITH GCC-exception-3.1",
+        "Apache-2.0 WITH LLVM-exception",
+        "BSD-3-Clause",
+        "MIT",
+        "Apache-2.0",
+        "GPL-2.0-or-later"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext), opt-in (about 1 GB)",
+      "hardware_needs": "x86-64; 4 GB RAM or more (UNVERIFIED)",
+      "source_file": "research-output/debian-deep/native/areas/developer.md",
+      "notes": "pip, npm, cargo and go modules fetch from outside unless Debian library packages are used"
+    },
+    {
+      "id": "package-image-builder",
+      "name": "Package and Image Builder",
+      "area": "developer",
+      "description": "Build Debian packages, root filesystems and images the way Debian does; local mirrors.",
+      "packages": [
+        "mmdebstrap",
+        "mkosi",
+        "sbuild",
+        "debhelper",
+        "dh-make",
+        "devscripts",
+        "lintian",
+        "git-buildpackage",
+        "autopkgtest",
+        "debootstrap",
+        "live-build",
+        "reprepro",
+        "apt-cacher-ng",
+        "apt-file",
+        "equivs",
+        "qemu-user-static",
+        "binfmt-support",
+        "debmirror"
+      ],
+      "size_mb": 20.88,
+      "licences": [
+        "GPL-2.0-or-later",
+        "GPL-3.0-or-later",
+        "MIT",
+        "LGPL-2.1-or-later",
+        "GPL-2.0"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); builds run in a throwaway container",
+      "hardware_needs": "needs Toolchains; about 489 MB once qemu-user-static pulls qemu-user",
+      "source_file": "research-output/debian-deep/native/areas/developer.md",
+      "notes": "qemu-utils and dpkg-dev appear in other kits",
+      "requires": [
+        "toolchains"
+      ]
+    },
+    {
+      "id": "ai-agent-workbench",
+      "name": "AI Agent Workbench",
+      "area": "developer",
+      "description": "What a coding agent needs on a box with no internet: language servers, linters, rootless containers, local-model clients, offline docs.",
+      "packages": [
+        "tree-sitter-cli",
+        "clangd-19",
+        "gopls",
+        "rust-analyzer",
+        "python3-pylsp",
+        "pylint",
+        "flake8",
+        "mypy",
+        "black",
+        "yamllint",
+        "cppcheck",
+        "conmon",
+        "fuse-overlayfs",
+        "uidmap",
+        "distrobox",
+        "python3-pytest",
+        "httpie",
+        "pgcli",
+        "manpages-dev",
+        "git-doc",
+        "glibc-doc",
+        "cppreference-doc-en-html",
+        "nodejs-doc"
+      ],
+      "size_mb": 311.68,
+      "licences": [
+        "Apache-2.0",
+        "BSD-3-Clause",
+        "MIT",
+        "GPL-2.0-or-later",
+        "GPL-3.0",
+        "LGPL-3.0",
+        "CC-BY-SA-3.0 AND GFDL (cppreference)"
+      ],
+      "components": [
+        "main"
+      ],
+      "delivery": "signed tool pack (systemd-sysext); docs as offline pack",
+      "hardware_needs": "needs Terminal Pro, Toolchains, Containers and VMs, Local AI Core",
+      "source_file": "research-output/debian-deep/native/areas/developer.md",
+      "notes": "podman stack, python3-openai, python3-ollama, debgpt, files-to-prompt, litecli, sqlite3 come from the kits it needs",
+      "already_in_image": [
+        "jq"
+      ],
+      "requires": [
+        "terminal-pro",
+        "toolchains",
+        "containers-vms",
+        "ai-local-core",
+        "data-bus"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+---
+pr: 1750
+branch: alpha/sec-batch
+---
+Eight security fixes from the endpoint audit. Revoking a host grant now takes it away from the running app (rendered again without it, or stopped when it cannot run without it; start and restart wait for a new render), and approving a host grant needs L2 like a plugin key change. Turning the mesh on, changing its provider or its control address now waits for an owner's approval (turning it off stays immediate). The app-host cookie carries its own sealed, one-hour, revocable credential instead of the person's sign-in token, and it is never accepted by the API. Seeing an app's generated login needs a fresh step-up and is audited with how it was proved. Agents and guests no longer read the household's automation rules, runs and schedules (an agent sees only its own rules' runs). The audit log is keyed with a box secret (an HMAC on every new record) and keeps a signed checkpoint, so a rewritten or cut log is reported by verify, while records written before stay verifiable. The agent budget check reads only its 24-hour window over a new index.

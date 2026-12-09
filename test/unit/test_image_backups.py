@@ -23,6 +23,17 @@ def go_pin(arch, group):
 
 
 class Pins(unittest.TestCase):
+    def test_upstream_restic_is_kept_over_debians_for_a_written_reason(self):
+        # Debian native first (2026-12-06, audit row 82): trixie ships restic 0.18.0. The image keeps upstream 0.19.1
+        # because the agent treats only exit code 3 as an incomplete backup, which 0.18 does not give for a missing
+        # source path (restic #4467). If the agent ever stops relying on that, this reason must be revisited.
+        lock = rd("os/versions.lock.yaml")
+        block = lock[lock.index("  restic:"):lock.index("  map_assets:")]
+        self.assertIn("not_debian:", block)
+        self.assertIn("#4467", block)
+        self.assertIn("exitIncomplete = 3", rd("internal", "backup", "restic.go"))
+        self.assertIn("code == exitIncomplete", rd("internal", "backup", "restic.go"))
+
     def test_restic_pins_agree_with_the_agent(self):
         fetch, lock = rd("os/rootfs/fetch-onemind.sh"), rd("os/versions.lock.yaml")
         self.assertIn("RESTIC_VERSION=" + go_pin("amd64", "version"), fetch)

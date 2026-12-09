@@ -46,6 +46,43 @@ def latest_timestamp(ts_json, archives=("debian", "debian-security")):
     return max(res[a][-1] for a in archives)
 
 
+# What apt needs from a snapshot before it can build anything: each suite's signed index and its package list.
+# trixie-updates may be empty, so only its InRelease is required.
+SERVABLE = (("debian", "trixie", True), ("debian", "trixie-updates", False), ("debian-security", "trixie-security", True))
+MAX_CANDIDATES = 12
+
+
+def servable(ts, archs, fetch=http_get, base=SNAPSHOT):
+    """True when snapshot ts serves what apt needs. A fresh import is listed in /mr/timestamp/ before all of its
+    files answer: on 2026-12-07 three new debian-security imports gave InRelease but 404 for Packages (or the
+    reverse), the picker took the newest one, and every image build of the release run died in apt."""
+    for archive, suite, need_packages in SERVABLE:
+        urls = [f"{base}/archive/{archive}/{ts}/dists/{suite}/InRelease"]
+        if need_packages:
+            urls += [f"{base}/archive/{archive}/{ts}/dists/{suite}/main/binary-{a}/Packages.xz" for a in archs]
+        for url in urls:
+            try:
+                if not fetch(url):
+                    raise ValueError("empty answer")
+            except Exception as e:
+                print(f"pick-snapshot: {ts} is not servable yet ({url}: {e})", file=sys.stderr)
+                return False
+    return True
+
+
+def newest_servable(ts_json, archs, current=None, fetch=http_get, archives=("debian", "debian-security")):
+    """The newest import time (of either archive) that is servable, never older than `current`. Tries at most
+    MAX_CANDIDATES; returns None when none of them answers."""
+    res = ts_json["result"]
+    cands = sorted({t for a in archives for t in res[a] if TS_RX.match(t)}, reverse=True)
+    if current:
+        cands = [t for t in cands if t >= current]
+    for ts in cands[:MAX_CANDIDATES]:
+        if servable(ts, archs, fetch):
+            return ts
+    return None
+
+
 def source_versions(packages_text):
     """A Packages index -> {source: highest source version present}."""
     out = {}
@@ -104,7 +141,12 @@ def pick(reports, current, archs, ts_json=None, override=None, fetch=http_get):
         ts = override
     else:
         ts_json = ts_json or json.loads(fetch(f"{SNAPSHOT}/mr/timestamp/"))
-        ts = latest_timestamp(ts_json)
+        ts = newest_servable(ts_json, archs, current, fetch)
+        if ts is None:
+            if not current:
+                raise RuntimeError("no servable snapshot among the newest imports; try again later")
+            print(f"pick-snapshot: no newer servable snapshot; staying on {current}", file=sys.stderr)
+            ts = current
     if not TS_RX.match(ts):
         raise ValueError(f"bad snapshot timestamp {ts!r}")
     if current and ts < current:

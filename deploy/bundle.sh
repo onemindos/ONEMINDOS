@@ -7,7 +7,7 @@
 #
 #   onemindd-linux-<arch>, onemind-linux-<arch>   node agent and CLI (static, from cmd/)
 #   onemind-box-recovery-linux-<arch>             hub: exact local USB recovery command
-#   gateway-runtime-linux-<arch>.tar.gz           hub: Python 3.12 + the gateway venv, built for /opt/onemind
+#   gateway-runtime-linux-<arch>.tar.gz           hub: Python 3.13 + the gateway venv, built for /opt/onemind
 #   dashboard/                                    hub: the built dashboard
 #   downloads/                                    k3s + its install.sh + airgap images, NATS, Tailscale, Headscale + restic (hub);
 #                                                 the same pinned files install.sh fetches, same sha256
@@ -169,7 +169,7 @@ if [ "$NODE_ONLY" = 0 ]; then
   # ---- 3. gateway runtime: exactly install.sh's uv step, run for /opt/onemind in a container ----
   UA=x86_64; [ "$ARCH" = arm64 ] && UA=aarch64
   fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-$UA-unknown-linux-gnu.tar.gz" "$(pick UV_SHA256)" "$WORK/uv.tgz"
-  log "gateway runtime for linux/$ARCH (uv $UV_VERSION, core/uv.lock, Python 3.12) in $BUNDLE_DEBIAN_IMAGE"
+  log "gateway runtime for linux/$ARCH (uv $UV_VERSION, core/uv.lock, Python 3.13) in $BUNDLE_DEBIAN_IMAGE"
   docker run --rm --platform "linux/$ARCH" -v "$REPO/core:/src:ro" -v "$WORK:/work" -e HOST_IDS="$HOST_IDS" \
     "$BUNDLE_DEBIAN_IMAGE" sh -ec '
       mkdir -p /tmp/uv /opt/onemind/core
@@ -179,7 +179,7 @@ if [ "$NODE_ONLY" = 0 ]; then
       cd /opt/onemind/core
       env UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_INSTALL_DIR=/opt/onemind/python UV_PROJECT_ENVIRONMENT=/opt/onemind/venv \
         UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy \
-        /tmp/uv/uv sync --frozen --no-dev --no-editable --managed-python --python 3.12 --quiet
+        /tmp/uv/uv sync --frozen --no-dev --no-editable --managed-python --python 3.13 --quiet
       # The managed Python ships its standard library without bytecode, and the gateway cannot write any
       # under /opt/onemind/python (install.sh compile_gateway_stdlib says why). Compile it into the bundle.
       /opt/onemind/venv/bin/python -I -m compileall -q -j 0 -x "/(test|tests|idlelib|lib2to3|turtledemo)/" \

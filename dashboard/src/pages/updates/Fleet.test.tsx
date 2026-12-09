@@ -23,6 +23,7 @@ function gateway(rollouts: unknown[], calls: { path: string; method: string; bod
     if (path === '/v1/os/fleet') return json(fleet);
     if (path === '/v1/os/rollouts') return json(rollouts);
     if (path === '/v1/actions' && method === 'POST') { const b = JSON.parse(String(init!.body)); return json({ id: 'act_7', type: b.type, params: b.params, state: 'awaiting_approval' }, 201); }
+    if (path === '/v1/os/rollouts/rol_aaaaaaaaaaaaaaaaaaaaaaaaaa' && method === 'GET') return json({ ...paused, nodes: { n1: { state: 'failed', reason: 'rolled back after boot' } } });
     if (path.endsWith('/cancel')) return json({ ...paused, state: 'cancelled' });
     if (path === '/v1/os/updates') return json({ nodes: [], install: { available: false } });
     if (path === '/v1/os/updates/history') return json({ events: [], requests: [] });
@@ -74,4 +75,15 @@ it('offers no rollout controls to an adult', async () => {
   await screen.findByText(/Paused: needs a decision/);
   expect(screen.queryByRole('button', { name: 'Cancel rollout' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Ask to resume' })).not.toBeInTheDocument();
+});
+
+it('shows one rollout machine by machine, by name and never by id', async () => {
+  gateway([paused], []);
+  mount('owner-demo');
+  const fleetCard = await screen.findByRole('region', { name: 'Fleet' });
+  await userEvent.setup().click(await within(fleetCard).findByRole('button', { name: 'Show each machine' }));
+  const list = await within(fleetCard).findByRole('list', { name: 'Machines in this rollout' });
+  expect(within(list).getByText('hub')).toBeInTheDocument();
+  expect(within(list).getByText(/Failed · rolled back after boot/)).toBeInTheDocument();
+  expect(list.textContent).not.toContain('n1');
 });

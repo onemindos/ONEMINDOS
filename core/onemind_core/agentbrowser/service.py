@@ -109,6 +109,14 @@ class AgentBrowser:
         acts.register_type(STEP_ACTION, FeatureAction("sensitive", self._run_step, frozenset({"person", "agent"}),
                                                       check=self._check_step))
         self.gw.events.subscribe("agents.stopped", lambda _env: self.end_all("agents_stopped"))
+        acts.agent_retired.append(self.agent_retired)
+
+    def agent_retired(self, principal_id: str, reason: str) -> None:
+        """ActionService.agent_retired listener: an agent that was cancelled, removed or lost its key keeps no
+        browser: its sessions end now, not at their 900 s limit."""
+        for s in list(self.sessions.values()):
+            if s.owner["id"] == principal_id:
+                self._end(s, "agent_retired", None)
 
     # ---- who may ----------------------------------------------------------------------------
     def _deny(self, p: Principal, what: str) -> ApiError:

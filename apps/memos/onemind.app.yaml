@@ -31,4 +31,10 @@ spec:
   web: {port: 5230}
   manifests: manifests/
   # automerge stays none until renovate.json lists this app (validate-apps check 9).
-  updates: {channel: stable, automerge: none}
+  updates:
+    channel: stable
+    automerge: none
+    # App pipeline (docs/learning/app-pipeline.md): releases are named year.month.patch (26.11.0), so the first
+    # number is a year, not a major version; follow every release from today's on.
+    track:
+      - {image: ghcr.io/usememos/memos, range: '>=26.11'}

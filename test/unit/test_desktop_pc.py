@@ -4,6 +4,7 @@ import configparser
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -26,11 +27,11 @@ class Desktop(unittest.TestCase):
         args = self.launcher["browser_args"]
         profile = Path("/run/user/965/session/browser")
         desktop = args(profile, kiosk=False)
-        self.assertIn("--app=http://127.0.0.1:8080/?kiosk=1", desktop)
+        self.assertIn("--app=http://localhost:8080/?kiosk=1", desktop)
         self.assertIn("--start-maximized", desktop)
         self.assertIn("--class=onemind-dashboard", desktop)
         kiosk = args(profile, kiosk=True)
-        self.assertEqual(kiosk[-2:], ["--kiosk", "http://127.0.0.1:8080/?kiosk=1"])
+        self.assertEqual(kiosk[-2:], ["--kiosk", "http://localhost:8080/?kiosk=1"])
         for command in (desktop, kiosk):
             self.assertIn(f"--user-data-dir={profile}", command)
             self.assertIn("--incognito", command)
@@ -57,6 +58,115 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(main(), 0)
             self.assertEqual(list(Path(runtime).iterdir()), [])
 
+    # Live bug #1849, found in the x86 lab on the signed release (2026-12-08): three settings each sent every PC's
+    # screen to the greeter (or to a blocked page) and no CI leg ran the desktop check (F36 needs FDESKTOP=1).
+    def test_greetd_can_load_pam_systemd_because_its_locked_memory_is_not_capped(self):
+        unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text().splitlines()
+        caps = next(line for line in unit if line.startswith("CapabilityBoundingSet="))
+        # greetd calls mlockall(MCL_CURRENT | MCL_FUTURE). Without CAP_IPC_LOCK the 8 MiB default limit applies and
+        # dlopen(pam_systemd.so) fails: no logind session, no XDG_RUNTIME_DIR, the session ends at once.
+        self.assertTrue("CAP_IPC_LOCK" in caps or "LimitMEMLOCK=infinity" in unit)
+
+    def test_the_greeter_sandbox_leaves_tmp_writable_for_the_xwayland_socket(self):
+        unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text().splitlines()
+        self.assertIn("ProtectSystem=strict", unit)
+        self.assertNotIn("PrivateTmp=yes", unit)            # user-manager apps must see /tmp/.X11-unix
+        writable = next(line for line in unit if line.startswith("ReadWritePaths=")).split("=", 1)[1].split()
+        self.assertIn("/tmp", writable)                      # labwc: "cannot create xwayland server" otherwise
+
+    def test_a_screen_without_a_gpu_still_gets_the_desktop_and_a_missing_session_is_named(self):
+        main = self.launcher["main"]
+        seen = {}
+
+        def launch(argv, *, env, check):
+            seen.update(env)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with tempfile.TemporaryDirectory() as runtime:
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=launch)):
+                self.assertEqual(main(), 0)
+        self.assertEqual(seen["WLR_RENDERER_ALLOW_SOFTWARE"], "1")
+        env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        with (patch.object(sys, "argv", [str(LAUNCHER)]), patch.dict(os.environ, env, clear=True),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=launch),
+              patch("sys.stderr") as err):
+            self.assertEqual(main(), 1)                      # was: KeyError traceback, lost with the session
+        self.assertIn("pam_systemd", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_the_session_uses_only_the_gpu_with_the_connected_panel(self):
+        # Live bug #1849 (Dell Inspiron 24 7459): labwc gets WLR_DRM_DEVICES naming the card that drives the panel.
+        main = self.launcher["main"]
+        seen = {}
+
+        def launch(argv, *, env, check):
+            seen["env"] = env
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with tempfile.TemporaryDirectory() as runtime:
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch.object(sys.modules["onemind_kiosk"], "panel_cards", return_value=["/dev/dri/card1"]),
+                  patch("os.geteuid", return_value=965),
+                  patch("subprocess.run", side_effect=launch)):
+                os.environ.pop("WLR_DRM_DEVICES", None)
+                self.assertEqual(main(), 0)
+        self.assertEqual(seen["env"]["WLR_DRM_DEVICES"], "/dev/dri/card1")
+
+    def test_greetd_never_falls_back_to_a_bare_sign_in_prompt(self):
+        # Live bug #1849: greetd's greeter is the safe screen; tuigreet opens only from it, on Enter.
+        config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
+        command = config["default_session"]["command"]
+        self.assertTrue(command.startswith("/usr/lib/onemind/onemind-screen --safe --sign-in /usr/bin/tuigreet "), command)
+        self.assertEqual(config["default_session"]["user"], "_greetd")
+        self.assertTrue((LAYERS / "onemind/usr/lib/onemind/onemind-screen").exists())
+
+
+class KeepScreen(unittest.TestCase):
+    """Live bug #1849: a compositor that ends or cannot start is retried, then the safe screen shows, never the greeter."""
+
+    LABWC = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
+    SAFE = "/usr/lib/onemind/onemind-screen"
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+        self.calls, self.sleeps = [], []
+
+    def keep(self, codes, durations, rounds):
+        codes, durations, now = iter(codes), iter(durations), [0.0]
+
+        def run(argv, *, env, check):
+            self.calls.append(argv)
+            if argv[0] == self.SAFE:
+                return type("ProcessResult", (), {"returncode": 0})()
+            now[0] += next(durations)
+            code = next(codes)
+            if isinstance(code, Exception):
+                raise code
+            return type("ProcessResult", (), {"returncode": code})()
+
+        with patch("sys.stderr"):
+            return self.launcher["keep_screen"](self.LABWC, {}, run=run, sleep=self.sleeps.append,
+                                                clock=lambda: now[0], rounds=rounds)
+
+    def test_quick_failures_back_off_then_show_the_safe_screen_and_try_again(self):
+        self.keep([1, 1, 1, 1], [1, 1, 1, 1], rounds=4)
+        self.assertEqual(self.calls, [self.LABWC, self.LABWC, self.LABWC, [self.SAFE, "--safe", "--for", "300"],
+                                      self.LABWC])
+        self.assertEqual(self.sleeps, [2, 5, 2])
+
+    def test_a_compositor_that_cannot_even_be_executed_counts_as_a_failure(self):
+        self.keep([FileNotFoundError("labwc"), 1, 1], [0, 1, 1], rounds=3)
+        self.assertEqual(self.calls[-1][0], self.SAFE)
+        self.assertEqual(self.sleeps, [2, 5])
+
+    def test_a_healthy_run_resets_the_count_and_a_clean_exit_ends_the_session(self):
+        self.assertEqual(self.keep([1, 1, 2, 1, 0], [1, 1, 600, 1, 600], rounds=10), 0)
+        self.assertNotIn(self.SAFE, [c[0] for c in self.calls])
+        self.assertEqual(self.sleeps, [2, 5, 2, 5])
+
     def test_greetd_auto_login_and_choices_use_the_same_unprivileged_launcher(self):
         config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
         self.assertEqual(config["terminal"], {"vt": 7, "switch": True})
@@ -80,6 +190,303 @@ class Desktop(unittest.TestCase):
                         "pipewire", "wireplumber"}
         pc_pkgs = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()
         self.assertLessEqual(desktop_pkgs, set(pc_pkgs.split()))
+
+
+class EverydayApps(unittest.TestCase):
+    """The desktop's file manager, terminal and regular browser (founder, 2026-12-06; CRITERIA-FIRSTBOOT.md F44)."""
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+
+    def test_the_regular_browser_keeps_a_profile_in_home_and_never_takes_a_url_as_a_flag(self):
+        command = self.launcher["app_command"]("browser", ["--no-sandbox", "https://example.org"], Path("/home/onemind-kiosk"))
+        self.assertEqual(command[0], "/usr/bin/chromium")
+        self.assertIn("--user-data-dir=/home/onemind-kiosk/.config/chromium", command)
+        self.assertEqual(command[-3:], ["--", "--no-sandbox", "https://example.org"])
+        for flag in ("--incognito", "--kiosk", "--app=", "--class=onemind-dashboard"):
+            self.assertFalse(any(a.startswith(flag) for a in command[:command.index("--")]), flag)
+        self.assertEqual(self.launcher["app_command"]("terminal", [], Path("/h")),
+                         ["/usr/bin/foot", "--config=/etc/xdg/onemind-foot/foot.ini"])
+        self.assertEqual(self.launcher["app_command"]("files", ["/tmp/folder"], Path("/h")), ["/usr/bin/thunar", "--", "/tmp/folder"])
+        with self.assertRaises(SystemExit):
+            self.launcher["app_command"]("shell", [], Path("/h"))
+
+    def test_apps_start_from_the_user_manager_outside_the_greeter_sandbox(self):
+        # greetd.service binds Chromium's kiosk lockdown and sets no-new-privileges for everything it starts;
+        # the regular apps start from the person's systemd user manager instead.
+        env = {"WAYLAND_DISPLAY": "wayland-0", "HOME": "/home/onemind-kiosk", "XDG_CURRENT_DESKTOP": "labwc",
+               "ONEMIND_DESKTOP_PROFILE": "/run/user/965/x/browser", "XDG_RUNTIME_DIR": "/run/user/965"}
+        seen = []
+
+        def run(argv, *, env, check):
+            seen.append(argv)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with patch("subprocess.run", side_effect=run), patch("os.execve") as execve:
+            self.assertEqual(self.launcher["launch"]("browser", ["https://example.org"], env), 0)
+        execve.assert_not_called()
+        argv = seen[0]
+        self.assertEqual(argv[:3], ["/usr/bin/systemd-run", "--user", "--collect"])
+        self.assertIn("--property=UMask=0027", argv)  # worklist 60: the gateway can read what it saves for quarantine
+        self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-0", argv)
+        self.assertIn("--setenv=HOME=/home/onemind-kiosk", argv)
+        self.assertFalse(any("ONEMIND_DESKTOP_PROFILE" in a for a in argv))    # the dashboard's private profile stays its own
+        self.assertEqual(argv[argv.index("--") + 1], "/usr/bin/chromium")
+
+    def test_without_a_user_manager_the_app_still_opens(self):
+        def run(argv, *, env, check):
+            return type("ProcessResult", (), {"returncode": 1})()
+
+        with patch("subprocess.run", side_effect=run), patch("os.execve") as execve:
+            self.launcher["launch"]("terminal", [], {"HOME": "/home/onemind-kiosk"})
+        execve.assert_called_once()
+        self.assertEqual(execve.call_args.args[0], "/usr/bin/foot")
+
+    def test_first_login_seeds_downloads_and_the_onemind_files_bookmarks(self):
+        seed = self.launcher["seed_home"]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            seed(home, home / ".config", "onemind-7k2m9q")
+            self.assertTrue((home / "Downloads").is_dir())
+            self.assertEqual((home / ".config/user-dirs.dirs").read_text(), 'XDG_DOWNLOAD_DIR="$HOME/Downloads"\n')
+            marks = (home / ".config/gtk-3.0/bookmarks").read_text().splitlines()
+            # WebDAV refuses loopback (files/webdav.py), so the bookmark names the box's LAN name, never 127.0.0.1;
+            # it is never the raw /data/onemind/files folder (that would skip Trash, versions and the index).
+            self.assertEqual(marks, [f"{(home / 'Downloads').as_uri()} Downloads",
+                                     "davs://onemind-7k2m9q.local/dav/Home OneMind Files",
+                                     "davs://onemind-7k2m9q.local/dav/Shared OneMind Shared"])
+            self.assertNotIn("/data/onemind/files", "\n".join(marks))
+            # A person's own changes are kept on the next login.
+            (home / ".config/gtk-3.0/bookmarks").write_text("file:///tmp Mine\n")
+            seed(home, home / ".config", "onemind-7k2m9q")
+            self.assertEqual((home / ".config/gtk-3.0/bookmarks").read_text(), "file:///tmp Mine\n")
+
+    def test_an_odd_host_name_gets_no_webdav_bookmark(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.launcher["seed_home"](home, home / ".config", "box name/../x")
+            self.assertNotIn("davs://", (home / ".config/gtk-3.0/bookmarks").read_text())
+
+    def test_the_desktop_session_keeps_its_lasting_home(self):
+        main = self.launcher["main"]
+        with tempfile.TemporaryDirectory() as runtime, tempfile.TemporaryDirectory() as home:
+
+            def launch(argv, *, env, check):
+                self.assertEqual(env["HOME"], home)
+                self.assertNotIn("XDG_CONFIG_HOME", env)
+                self.assertTrue((Path(home) / ".config/gtk-3.0/bookmarks").is_file())
+                return type("ProcessResult", (), {"returncode": 0})()
+
+            env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, env, clear=True),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME=home),
+                  patch("os.geteuid", return_value=965),
+                  patch("socket.gethostname", return_value="onemind-7k2m9q"),
+                  patch("subprocess.run", side_effect=launch)):
+                self.assertEqual(main(), 0)
+
+    def test_the_account_home_is_on_data_and_made_at_boot(self):
+        tmpfiles = (LAYER / "usr/lib/tmpfiles.d/onemind-desktop.conf").read_text()
+        self.assertIn("d /home/onemind-kiosk 0700 onemind-kiosk onemind-kiosk -", tmpfiles.splitlines())
+        fstab = (LAYERS / "base/etc/fstab").read_text()
+        self.assertRegex(fstab, r"(?m)^/data/state/home\s+/home\s+none\s+bind")
+        # The account comes from sysusers.d (fixed id 965, #1752); the build checks the home it gets there.
+        self.assertIn('test "$(getent passwd onemind-kiosk | cut -d: -f6)" = /home/onemind-kiosk',
+                      (ROOT / "os/rootfs/Containerfile").read_text())
+        self.assertIn('u onemind-kiosk 965 "OneMind kiosk" /home/onemind-kiosk /usr/sbin/nologin',
+                      (LAYERS / "onemind/usr/lib/sysusers.d/onemind-kiosk.conf").read_text().splitlines())
+
+    def test_packages_and_wiring(self):
+        lines = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text().splitlines()
+        pkgs = {word for line in lines for word in line.split("#", 1)[0].split()}
+        self.assertLessEqual({"thunar", "tumbler", "xfconf", "gvfs", "gvfs-backends", "gvfs-daemons", "gvfs-fuse",
+                              "glib-networking", "libnss-mdns", "xdg-desktop-portal-gtk", "foot", "xdg-utils"}, pkgs)
+        self.assertNotIn("thunar-volman", pkgs)      # plugged-in drives never open by themselves
+        portals = configparser.ConfigParser()
+        portals.read(LAYER / "etc/xdg/xdg-desktop-portal/labwc-portals.conf")
+        self.assertEqual(dict(portals["preferred"]), {"default": "none", "org.freedesktop.impl.portal.filechooser": "gtk"})
+        mime = configparser.ConfigParser()
+        mime.read(LAYER / "etc/xdg/mimeapps.list")
+        self.assertEqual(mime["Default Applications"]["inode/directory"], "thunar.desktop")
+        self.assertEqual(mime["Default Applications"]["x-scheme-handler/https"], "chromium.desktop")
+        for app, exec_ in (("chromium", "/usr/lib/onemind/onemind-desktop browser %U"),
+                           ("foot", "/usr/lib/onemind/onemind-desktop terminal")):
+            entry = configparser.ConfigParser(interpolation=None)
+            entry.read(LAYER / f"usr/local/share/applications/{app}.desktop")
+            self.assertEqual(entry["Desktop Entry"]["Exec"], exec_)
+        bar = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        rc = (LAYER / "etc/xdg/onemind-labwc/rc.xml").read_text()
+        for app in ("files", "terminal", "browser"):
+            self.assertIn(f'"on-click": "/usr/lib/onemind/onemind-desktop {app}"', bar)
+            self.assertIn(f'command="/usr/lib/onemind/onemind-desktop {app}"', rc)
+        foot = (LAYER / "etc/xdg/onemind-foot/foot.ini").read_text()
+        self.assertIn("shell=/usr/lib/onemind/onemind-shell", foot.splitlines())
+        gtk = configparser.ConfigParser()
+        gtk.read(LAYER / "etc/xdg/gtk-3.0/settings.ini")
+        self.assertEqual(gtk["Settings"]["gtk-theme-name"], "OneMind")
+        self.assertTrue((LAYER / "usr/share/themes/OneMind/gtk-3.0/gtk.css").is_file())
+
+    def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
+        """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
+        import json
+        text = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        bar = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
+        shown = []
+        for key in ("modules-left", "modules-center", "modules-right"):
+            for module in bar[key]:
+                shown += bar[module]["modules"] if module.startswith("group/") else [module]
+        # Only what matters: launchers, running windows, network, alerts, time, sign out. No battery, sound, "Local".
+        self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
+                                 "image#browser", "network", "image#alerts", "clock", "image#session"])
+        for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
+            self.assertNotIn(gone, shown)
+            self.assertNotIn(f'"{gone}"', text)
+        self.assertLessEqual(len(shown), 10)
+        commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
+        self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
+        self.assertEqual(commands["image#apps"], "/usr/bin/fuzzel")
+        self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
+        # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
+        packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()
+        for exe in ("fuzzel", "makoctl"):
+            self.assertTrue(exe in packages or "mako-notifier" in packages)
+        # Every icon the bar names is a vendored SVG on the image, none is fetched, and none sits unused.
+        icons = LAYER / "usr/share/onemind/icons"
+        paths = {name: bar[name]["path"] for name in shown if name.startswith("image#")}
+        for path in paths.values():
+            self.assertTrue(path.startswith("/usr/share/onemind/icons/") and path.endswith(".svg"), path)
+            svg = (icons / Path(path).name).read_text()
+            self.assertTrue(svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"'))
+            self.assertNotRegex(svg, r"(?i)https?://(?!www\.w3\.org/2000/svg)|<script|<image|xlink:href")
+        self.assertEqual({p.name for p in icons.glob("*.svg")}, {Path(p).name for p in paths.values()})
+        self.assertIn("MIT License", (icons / "LICENSE").read_text())
+        self.assertIn("Phosphor", (icons / "LICENSE").read_text())
+        # The same style sheet sizes the buttons for touch.
+        self.assertIn("min-width: 48px", (LAYER / "etc/xdg/waybar/onemind.css").read_text())
+        # The dashboard is also an entry in the launcher (fuzzel), with the same icon.
+        entry = configparser.ConfigParser(interpolation=None)
+        entry.read(LAYER / "usr/local/share/applications/onemind-dashboard.desktop")
+        self.assertEqual(entry["Desktop Entry"]["Exec"], "/usr/lib/onemind/onemind-desktop dashboard")
+        self.assertTrue((icons / Path(entry["Desktop Entry"]["Icon"]).name).is_file())
+
+    def test_the_terminal_shell_shows_the_cli_sign_in_until_signed_in(self):
+        shell = LAYER / "usr/lib/onemind/onemind-shell"
+        self.assertTrue(os.access(shell, os.X_OK))
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "PATH": "/usr/bin:/bin"}
+            out = subprocess.run([str(shell)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            self.assertIn("onemind login --hub http://127.0.0.1:8080", out.stdout)
+            creds = Path(home) / ".config/onemind/credentials.yaml"
+            creds.parent.mkdir(parents=True)
+            creds.write_text("schema: x\n")
+            out = subprocess.run([str(shell)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            self.assertNotIn("onemind login", out.stdout)
+        # The password-free screen account keeps its CLI credential only for the session.
+        text = shell.read_text()
+        self.assertIn('ONEMIND_CONFIG=$XDG_RUNTIME_DIR/onemind/config.yaml', text)
+
+
+class NativeApps(unittest.TestCase):
+    """Flatpak apps on the box's own screen (founder, 2026-12-06: "Flatpak should be working too")."""
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+
+    def test_the_session_puts_the_flatpak_launchers_first_on_xdg_data_dirs(self):
+        dirs = self.launcher["data_dirs"]
+        self.assertEqual(dirs(None), "/data/onemind/flatpak/exports/share:/usr/local/share:/usr/share")
+        self.assertEqual(dirs("/opt/x:/data/onemind/flatpak/exports/share:/usr/share"),
+                         "/data/onemind/flatpak/exports/share:/opt/x:/usr/share")
+        conf = (LAYERS / "onemind/etc/flatpak/installations.d/onemind.conf").read_text()
+        self.assertIn("Path=/data/onemind/flatpak", conf)   # the exports folder is that installation's
+        main = self.launcher["main"]
+        with tempfile.TemporaryDirectory() as runtime:
+            seen = {}
+
+            def launch(argv, *, env, check):
+                seen.update(env)
+                return type("ProcessResult", (), {"returncode": 0})()
+
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965),
+                  patch("subprocess.run", side_effect=launch)):
+                self.assertEqual(main(), 0)
+        self.assertTrue(seen["XDG_DATA_DIRS"].startswith("/data/onemind/flatpak/exports/share:"))
+        self.assertIn("/usr/share", seen["XDG_DATA_DIRS"].split(":"))
+
+    def test_launcher_apps_start_from_the_user_manager_with_the_approved_sandbox(self):
+        fuzzel = (LAYER / "etc/xdg/fuzzel/fuzzel.ini").read_text().splitlines()
+        self.assertIn("launch-prefix=/usr/lib/onemind/onemind-desktop run", fuzzel)
+        seen = []
+
+        def run(argv, *, env, check):
+            seen.append(argv)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        exported = ["/usr/bin/flatpak", "run", "--branch=stable", "--arch=x86_64", "--command=obsidian", "md.obsidian.Obsidian"]
+        with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
+              patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
+            self.assertEqual(self.launcher["main"](), 0)
+        argv = seen[0]
+        self.assertEqual(argv[:2], ["/usr/bin/systemd-run", "--user"])
+        self.assertEqual(argv[argv.index("--") + 1:], exported)
+        # Per-user overrides cannot widen the owner-approved sandbox: they would live in this read-only empty folder.
+        self.assertIn("--setenv=FLATPAK_USER_DIR=/usr/share/onemind-flatpak-user", argv)
+        self.assertTrue((LAYER / "usr/share/onemind-flatpak-user").is_dir())
+        self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-0", argv)
+
+    def test_an_app_is_opened_by_its_flatpak_id_only(self):
+        cmd = self.launcher["flatpak_command"]
+        self.assertEqual(cmd("md.obsidian.Obsidian"), ["/usr/bin/flatpak", "run", "md.obsidian.Obsidian"])
+        for bad in ("", "--user", "a.b", "md.obsidian.Obsidian --command=sh", "../x.y.z"):
+            with self.assertRaises(SystemExit):
+                cmd(bad)
+
+    def test_an_approved_launch_request_opens_once_and_only_while_fresh(self):
+        read = self.launcher["read_launch_request"]
+        with tempfile.TemporaryDirectory() as tmp:
+            req, state = Path(tmp) / "screen-launch", Path(tmp) / "last"
+            req.write_text("md.obsidian.Obsidian\t1700000000000000042\n")
+            now = req.stat().st_mtime
+            owned_by_root = os.stat_result((*req.stat()[:4], 0, *req.stat()[5:]))
+            with patch.object(Path, "stat", return_value=owned_by_root):
+                self.assertEqual(read(req, state, now + 5), "md.obsidian.Obsidian")
+                self.assertIsNone(read(req, state, now + 6))                    # the same nonce opens once
+                req.write_text("md.obsidian.Obsidian\t1700000000000000043\n")
+                self.assertIsNone(read(req, state, now + 500))                  # an old request opens nothing
+                for bad in ("--user\t1700000000000000044\n", "md.obsidian.Obsidian\n", "a b.c.D\t1700000000000000045\n",
+                            "md.obsidian.Obsidian\t-1\n"):
+                    req.write_text(bad)
+                    self.assertIsNone(read(req, state, now + 5), bad)
+                req.write_text("org.gimp.GIMP\t1700000000000000050\n")
+                self.assertEqual(read(req, state, now + 5), "org.gimp.GIMP")
+            # A request the session itself could have written (not owned by root) is ignored.
+            req.write_text("org.gimp.GIMP\t1700000000000000060\n")
+            if os.geteuid() != 0:
+                self.assertIsNone(read(req, state, req.stat().st_mtime + 1))
+            self.assertIsNone(read(Path(tmp) / "missing", state, now))
+
+    def test_the_path_unit_watches_the_request_and_the_session_starts_it(self):
+        path = configparser.ConfigParser()
+        path.read(LAYER / "usr/lib/systemd/user/onemind-desktop-launch.path")
+        self.assertEqual(path["Path"]["PathChanged"], "/data/onemind/desktop-session/screen-launch")
+        self.assertEqual(path["Unit"]["ConditionUser"], "onemind-kiosk")
+        service = configparser.ConfigParser()
+        service.read(LAYER / "usr/lib/systemd/user/onemind-desktop-launch.service")
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/lib/onemind/onemind-desktop launch-request")
+        self.assertEqual(service["Service"]["Type"], "oneshot")
+        autostart = (LAYER / "etc/xdg/onemind-labwc/autostart").read_text()
+        self.assertIn("systemctl --user start onemind-desktop-launch.path", autostart)
+        self.assertIn("XDG_DATA_DIRS", autostart.split("dbus-update-activation-environment", 1)[1].splitlines()[0])
+        tmpfiles = (LAYERS / "onemind/usr/lib/tmpfiles.d/onemind-flatpak.conf").read_text()
+        self.assertIn("d /data/onemind/desktop-session 0755 root root -", tmpfiles.splitlines())   # readable, not writable
+        go = (ROOT / "internal/flatpak/flatpak.go").read_text()
+        self.assertIn('ScreenLaunch = "screen-launch"', go)
 
 
 if __name__ == "__main__":

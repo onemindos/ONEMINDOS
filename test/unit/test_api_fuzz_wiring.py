@@ -289,7 +289,7 @@ class GatedRunsAreDeterministic(unittest.TestCase):
 
     def test_fuzz_job_runs_hook_regression_after_installing_locked_group(self):
         install = next(i for i, step in enumerate(self.steps)
-                       if "uv sync --locked --python 3.12 --group fuzz" in step.get("run", ""))
+                       if "uv sync --locked --python 3.13 --group fuzz" in step.get("run", ""))
         hook_test = ("tests/test_fuzz_landing_regressions.py::"
                      "test_the_fuzz_hook_lists_these_reasons_and_still_fails_any_other")
         step = next((step for step in self.steps[install + 1:] if hook_test in step.get("run", "")), None)
