@@ -31,7 +31,7 @@ const boards = [
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span>Downloads</span><span>{releases.length === 0 ? 'No signed release yet' : `${releases.length} signed`}</span></p>
+        <p class="eyebrow"><span>Downloads</span><span>{releases.length === 0 ? 'No stable release yet' : `${releases.length} signed`}</span></p>
         <h1 class="display">Images you can <span class="act">check.</span></h1>
         <p class="lede">OneMind OS only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
       </div>
@@ -44,9 +44,10 @@ const boards = [
       {releases.length === 0 ? (
         <>
           <p>
-            <strong>No signed release yet.</strong> The release key is not set up yet, so there is nothing to download here.
-            Development images from CI are on the <a href={`${REPO}/actions/workflows/image.yml`}>image workflow page</a>;
-            they are signed with throwaway keys, so use them only for testing.
+            <strong>No stable release yet.</strong> The release keys were made at the key ceremony on 7 December 2026.
+            Signed alpha builds from the nightly security channel are published as <a href={`${REPO}/releases`}>pre-releases on GitHub</a>;
+            they are for testing, not for daily use. Development images from the <a href={`${REPO}/actions/workflows/image.yml`}>image workflow page</a>
+            are signed with throwaway keys.
           </p>
           <div class="actions">
             <a class="btn btn-act" href={`${base}docs/getting-started/install/`}>Use the developer install today <span class="arr" aria-hidden="true">→</span></a>

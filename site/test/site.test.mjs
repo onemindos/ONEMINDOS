@@ -62,9 +62,9 @@ test('app and lesson counts come from the repository', () => {
   assert.equal(count(page('learn').split('The track')[1].split('</ol>')[0], '<li'), lessons.length);
 });
 
-test('no download is offered while there is no signed release', () => {
+test('no download is offered while there is no signed stable release', () => {
   const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter((r) => r.signed === true);
   const html = page('downloads');
-  if (releases.length === 0) assert.ok(html.includes('No signed release yet') && !html.includes('/releases/download/'));
+  if (releases.length === 0) assert.ok(html.includes('No stable release yet') && !html.includes('/releases/download/'));
   else assert.ok(html.includes('/releases/download/'));
 });
