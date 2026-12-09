@@ -24,7 +24,20 @@ The first signed release (0.1.20261207193752) installed on two real Dells (Inspi
 | D. Debian-native master plan | the packages, kits and patterns approved on 2026-12-07 | `research-output/debian-deep/06-NATIVE-MASTER-PLAN.md` (start here) |
 | E. Codex lanes | the lanes and models | `research-output/debian-deep/09-CODEX-LANES.md` |
 | F. Parked PRs | #1841 (firmware, GPS time; needs the size plan #70), #1842 (signed offline packs) | worklist |
+| H. Hub and nodes as one | Prove a real join (Latitude 5540 = hub, Inspiron 24 all-in-one = worker, Beelink U55 = node); finish what `docs/leap/core/IMAGES.md` lists as open: a worker joins the mesh and the NATS bus but **not the hub's k3s cluster** (workers still run their own k3s server), so the hub cannot yet place an app on a chosen box; one design review of the fabric (NATS leaf nodes, Headscale mesh, identity and join approval, k3s agent join and its health-gate variant) before more is built on it; then Home Assistant on a node as the proof | founder, 2026-12-08; `docs/leap/core/IMAGES.md` §3 and "not done yet" |
 | G. Customer pipeline pieces | Send diagnostics bundle, safe screen (done in #1851), opt-in hw-probe, supported-hardware list | `docs/learning/customer-bug-reports.md` |
+
+## Images: two tiers (founder, 2026-12-08)
+- **Tier 1, every release, gating:** `x86_64-efi` and its installer stick. Every machine the founder owns is x86, so every fix is checked on real hardware.
+- **Tier 2, weekly build-check and on demand, never gates a release:** `arm64-efi`, `vm`, `vm-do`, the cloud images, `rpi5`, `jetson-orin`, the NVIDIA and real-time x86 boards, and the light **node** image (worker or leaf only; plumbing only for now: buildable on demand, not released). PR #1859 and the node-image PR.
+
+## Hub, worker, leaf (track H), in plain words
+| | Hub | Worker | Leaf |
+|---|---|---|---|
+| What it is | the brain and front door: dashboard, sign-in, message bus server, the private mesh | a second computer that adds capacity and runs apps | a small edge device that reports in |
+| NATS | server on the box; leaf-node listener for the others | a local leaf node linked to the hub | a local leaf node linked to the hub |
+| Join | — | join code, then the owner approves on the hub | the same |
+Order for track H: (1) real join on the founder's machines from the interim release; (2) k3s agent join so the hub places apps; (3) the fabric design review; (4) Home Assistant on the Beelink node. The Beelink is reinstalled (its Home Assistant is removed; a backup file is taken first).
 
 ## The testing loop (track C), in plain words
 Every candidate build goes through the same four gates, cheapest first:
