@@ -64,6 +64,10 @@ valid:
       - {op: set, path: /spec/requires/storageFreeGb, value: 10}
       - {op: set, path: /spec/requires/devices, value: [camera]}
 invalid:
+  - name: actuation cannot be exposed as a read tool
+    ops: [{op: set, path: /spec/operations/0/effect, value: actuate}]
+  - name: approval-required operation cannot be exposed as a read tool
+    ops: [{op: set, path: /spec/operations/0/action, value: quakes.refresh}]
   - {name: unknown spec block, ops: [{op: set, path: /spec/widgets, value: {}}]}
   # #724: requires / recommends / supports.
   - {name: unknown key in requires, expect: minDiskGb, ops: [{op: set, path: /spec/requires/minDiskGb, value: 5}]}

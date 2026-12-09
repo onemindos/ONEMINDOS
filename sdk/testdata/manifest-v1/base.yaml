@@ -24,10 +24,17 @@ metadata:
   upstream: {release: "1.0.0", released_at: "2026-11-22T00:00:00Z", archived: false}
   tier: community
 spec:
+  profile: plugin
+  operations:
+    - {id: quakes.recent, http: GET /v1/quakes/recent, capability: quakes.read, effect: read, mcp: read}
+  events: [quake.strong]
+  screens: [{id: quakes, kind: schema, places: [map]}]
+  engines:
+    - {id: quake-store, adapter: "library:quake-store"}
   archs: [amd64, arm64]
   provenance:
     - {image: ghcr.io/example/plugin, kind: cosign, identity: "https://github.com/example/plugin/.github/workflows/release.yml@refs/tags/", issuer: "https://token.actions.githubusercontent.com"}
-  requires: {gpu: false, minMemoryMb: 128}
+  requires: {gpu: false, minMemoryMb: 128, kits: [map-tools]}
   recommends: {memoryMb: 256, storageFreeGb: 2}
   supports: {radios: [lora]}
   manifests: manifests/

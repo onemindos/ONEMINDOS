@@ -20,6 +20,7 @@
         "onemind.app/v1"
       ]
     },
+    "extends": {"$ref": "#/$defs/appBase"},
     "kind": {
       "const": "App"
     },
@@ -283,6 +284,11 @@
         "updates"
       ],
       "properties": {
+        "profile": {"enum": ["builtin", "container", "plugin", "desktop", "declarative"]},
+        "operations": {"$ref": "#/$defs/appOperations"},
+        "events": {"$ref": "#/$defs/appEvents"},
+        "screens": {"$ref": "#/$defs/appScreens"},
+        "engines": {"$ref": "#/$defs/appEngines"},
         "egress": {"description": "Internet egress hostnames (P9); default deny when absent or empty. Wildcards only below a registrable domain; the Go validator checks the embedded Public Suffix List.", "type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 255}},
         "permissions": {"type": "array", "uniqueItems": true, "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^(nodes:read|apps:read|actions:read:self|actions:request:app\\.(install|remove|start|stop|restart|update|configure)|alerts:raise|events:subscribe:[^\\s]+)$"}},
         "compat": {"type": "object", "additionalProperties": false, "properties": {"onemind": {"type": "string", "minLength": 1, "maxLength": 128}}, "required": ["onemind"]},
@@ -668,6 +674,7 @@
             }
           },
           "properties": {
+            "kits": {"$ref": "#/$defs/appKits"},
             "arch": {"$ref": "#/$defs/machineArch"},
             "memoryMb": {"$ref": "#/$defs/machineNeeds/properties/memoryMb"},
             "storageFreeGb": {"$ref": "#/$defs/machineNeeds/properties/storageFreeGb"},
@@ -1629,6 +1636,95 @@
     }
   },
   "$defs": {
+    "appName": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.:-]*$", "maxLength": 128},
+    "appBase": {"oneOf": [
+      {"$ref": "#/properties/metadata/properties/id"},
+      {"type": "object", "additionalProperties": false, "required": ["id", "version"],
+       "properties": {"id": {"$ref": "#/properties/metadata/properties/id"}, "version": {"type": "string", "minLength": 1}}}
+    ]},
+    "appKits": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/properties/metadata/properties/id"}},
+    "appEvents": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/appName"}},
+    "appOperations": {
+      "type": "array", "items": {
+        "type": "object", "additionalProperties": false, "required": ["id", "http", "capability", "effect"],
+        "properties": {
+          "id": {"$ref": "#/$defs/appName"},
+          "http": {"type": "string", "pattern": "^(GET|HEAD|POST|PUT|PATCH|DELETE) /v1(/[A-Za-z0-9_{}.-]+)+$"},
+          "capability": {"$ref": "#/$defs/appName"},
+          "effect": {"enum": ["read", "write", "sensitive", "destructive", "actuate"]},
+          "action": {"$ref": "#/$defs/appName"}, "mcp": {"enum": ["read", "request"]}
+        },
+        "if": {"properties": {"mcp": {"const": "read"}}, "required": ["mcp"]},
+        "then": {"properties": {"effect": {"const": "read"}}, "not": {"required": ["action"]}}
+      }
+    },
+    "appScreens": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "places"],
+      "properties": {
+        "id": {"$ref": "#/$defs/appName"}, "kind": {"enum": ["schema", "records", "code", "frame"]},
+        "places": {"type": "array", "uniqueItems": true, "minItems": 1,
+          "items": {"enum": ["launcher", "spaces", "settings", "card", "map"]}}
+      }
+    }},
+    "appEngines": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "adapter"],
+      "properties": {
+        "id": {"$ref": "#/$defs/appName"}, "adapter": {"type": "string", "minLength": 1},
+        "debian": {"type": "string", "pattern": "^[a-z0-9][a-z0-9+.-]+$"},
+        "min": {"type": "string", "minLength": 1}, "unit": {"type": "string", "minLength": 1},
+        "licence": {"type": "string", "minLength": 1}, "swap": {"type": "string", "minLength": 1},
+        "pinned": {"type": "string", "minLength": 1}, "reason": {"type": "string", "pattern": "\\S"},
+        "image": {"type": "string", "pattern": "^.+@sha256:[a-f0-9]{64}$"}
+      },
+      "oneOf": [{"required": ["debian"]}, {"required": ["pinned"]}, {"required": ["image"]},
+        {"properties": {"adapter": {"pattern": "^library:"}}, "not": {"anyOf": [
+          {"required": ["debian"]}, {"required": ["pinned"]}, {"required": ["image"]}]}}],
+      "dependentRequired": {"pinned": ["reason"], "min": ["debian"]}
+    }},
+    "builtinApp": {
+      "description": "Entry point for native manifests read from the gateway package. Market admission uses the root schema. A profile declares a format and confers no trust.",
+      "type": "object", "additionalProperties": false, "required": ["apiVersion", "kind", "metadata", "spec"],
+      "properties": {
+        "apiVersion": {"const": "onemind.app/v1"}, "kind": {"const": "App"}, "extends": {"$ref": "#/$defs/appBase"},
+        "metadata": {"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
+            "id": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/metadata/properties/id"},
+            "name": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/metadata/properties/name"},
+            "description": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/metadata/properties/description"},
+            "icon": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/icon"},
+            "color": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/color"},
+            "version": {"$ref": "#/properties/metadata/properties/version"},
+            "licence": {"type": "string", "minLength": 1}, "publisher": {"type": "string", "minLength": 1}
+        }},
+        "spec": {"type": "object", "additionalProperties": false, "required": ["profile"], "properties": {
+            "profile": {"const": "builtin"},
+            "requires": {"type": "object", "additionalProperties": false, "properties": {"kits": {"$ref": "#/$defs/appKits"}}},
+            "operations": {"$ref": "#/properties/spec/properties/operations"},
+            "events": {"$ref": "#/properties/spec/properties/events"},
+            "screens": {"$ref": "#/properties/spec/properties/screens"},
+            "engines": {"$ref": "#/properties/spec/properties/engines"},
+            "route": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/route"},
+            "panels": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/panels"},
+            "cli_group": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/cli_group"},
+            "launcherDescription": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/description"},
+            "state": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/state"},
+            "kinds": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/kinds"},
+            "roles": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/roles"},
+            "mcp_tools": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/mcp_tools"},
+            "moments": {"$ref": "https://onemindos.com/schema/onemind.builtin-app.schema.json#/properties/moments"},
+            "routes": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/routes"},
+            "search": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/search"},
+            "share": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/share"},
+            "notifications": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/notifications"},
+            "mapLayers": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/mapLayers"},
+            "cards": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/cards"},
+            "actions": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/actions"},
+            "settingsPages": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/settingsPages"},
+            "backup": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/backup"},
+            "data": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/data"},
+            "phone": {"$ref": "https://onemind.io/schema/onemind.builtin.schema.json#/properties/spec/properties/phone"}
+        }}
+      }
+    },
     "machineNeeds": {
       "description": "One strength of what an app (and later a model, engine, simulator or bridge manifest) needs from a machine (#724): spec.requires (must have), spec.recommends (runs better with) and spec.supports (can use). Vendor-neutral names only: never a vendor resource such as nvidia.com/gpu, never a host path. A fact the machine did not report is unknown, never yes or no.",
       "type": "object",
@@ -2003,6 +2099,25 @@
           }
         }
       }
+    },
+    {
+      "if": {"properties": {"spec": {"required": ["profile"], "properties": {"profile": {"const": "builtin"}}}}},
+      "then": {"properties": {"spec": {"required": ["runtime", "system"], "properties": {"runtime": {"const": "module"}}}}}
+    },
+    {
+      "if": {"properties": {"spec": {"required": ["runtime"], "properties": {"runtime": {"const": "module"}}}}},
+      "then": {"properties": {"spec": {"properties": {"profile": {"const": "builtin"}}}}}
+    },
+    {
+      "if": {"properties": {"spec": {"required": ["plugin"]}}},
+      "then": {"properties": {"spec": {"properties": {"profile": {"const": "plugin"}}}}}
+    },
+    {
+      "if": {"properties": {"spec": {"required": ["profile"], "properties": {"profile": {"const": "declarative"}}}}},
+      "then": {"properties": {"spec": {
+        "properties": {"runtime": {"const": "none"}},
+        "not": {"anyOf": [{"required": ["manifests"]}, {"required": ["agent"]}, {"required": ["plugin"]}]}
+      }}}
     },
     {
       "$comment": "#604: runtime module is in-process gateway code, only for apps on the signed system apps list.",

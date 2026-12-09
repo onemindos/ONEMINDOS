@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: onemind.app/v1
+kind: App
+metadata: {id: files, name: Files}
+extends: {id: files, version: ">=1.0 <2.0"}
+spec:
+  profile: builtin
+  operations:
+    - {id: files.list, http: GET /v1/files/list, capability: files.read, effect: read, mcp: read}
+    - {id: files.grants.request, http: POST /v1/files/grants, capability: files.share, effect: sensitive, action: files.grant, mcp: request}
+  events: [files.uploaded]
+  screens: [{id: files, kind: code, places: [launcher, spaces]}]
+  engines:
+    - {id: files-store, adapter: "library:files"}
+    - {id: samba, adapter: "host:smb", debian: samba, min: "4", unit: smbd.service, licence: GPL-3.0-or-later}
+  requires: {kits: [file-tools]}
