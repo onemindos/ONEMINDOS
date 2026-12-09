@@ -7,6 +7,8 @@ import unittest
 
 import yaml
 
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 CI = ROOT / "deploy" / "ci"
@@ -27,7 +29,14 @@ class R530Runner(unittest.TestCase):
                     self.assertEqual(step["if"], "runner.environment == 'github-hosted'")
         self.assertIn("matrix.runner == 'ubuntu-24.04'", image["image"]["runs-on"])
         self.assertIn("github.workflow != 'security-nightly'", battery["runs-on"])
-        self.assertIn("|| inputs.runner", battery["runs-on"])
+        self.assertEqual(evaluate(battery["runs-on"], "schedule", variables=EVERY_VAR_ON,
+                                  inputs={"runner": "ubuntu-24.04-arm"}), "ubuntu-24.04-arm")
+
+    def test_reusable_battery_caller_can_only_choose_a_hosted_fallback(self):
+        battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
+        for label in ("self-hosted", "onemind-r530", "ubuntu-24.04"):
+            self.assertEqual(evaluate(battery["runs-on"], "pull_request", fork=True, variables=EVERY_VAR_ON,
+                                      inputs={"runner": label}), HOSTED)
 
     def test_cleanup_is_limited_to_its_own_checkout(self):
         with tempfile.TemporaryDirectory() as temp:

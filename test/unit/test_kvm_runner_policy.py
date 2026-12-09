@@ -43,7 +43,8 @@ EXCEPTIONS = {
     ("ci.yml", "rauc-build"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
     ("ci-desktop.yml", "build"): ("matrix.os == 'ubuntu-24.04'", "matrix.os"),
     ("ui-quality.yml", "browsers"): ("matrix.browser == 'chromium'", "'ubuntu-24.04'"),
-    ("battery.yml", "battery"): ("inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly'", "inputs.runner"),
+    ("battery.yml", "battery"): ("inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly'",
+                                 "(inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04'"),
 }
 MOVED |= {("image.yml", job) for job in ("smoke", "cloud", "installer")}
 
