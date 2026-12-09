@@ -4,6 +4,12 @@ import { SCREENS } from '../../screens/registry';
 
 export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
 
+/** A Space tab stores only a screen ID, so it cannot open a route that needs parameters. */
+export function standalonePanelScreen(id: string) {
+  const screen = panelScreen(id);
+  return screen?.path.includes(':') ? undefined : screen;
+}
+
 export type SpacesDocument = components['schemas']['SpacesDocument'];
 export type Space = components['schemas']['Space'];
 export type SpaceSlot = components['schemas']['SpaceSlot'];

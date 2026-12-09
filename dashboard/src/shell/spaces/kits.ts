@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The built-in Space kits: the "New space from kit" picker and the first run's Spaces step offer the same list.
+// The built-in Space kits. First-run setup offers the kits it can open in full.
 import { uuid4 } from '@onemind/sdk';
 import type { Layout, Space } from './model';
 
@@ -17,7 +17,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Greenhouse', description: 'Cameras, machines, agents and projects', layout: 'grid', wallpaper: 'harvest', panels: [['cameras'], ['machines'], ['agents', 'notes'], ['projects']] },
   { name: 'Warehouse', description: 'Cameras, machines and projects', layout: 'main-two', wallpaper: 'lattice', panels: [['cameras'], ['machines'], ['projects', 'agents']] },
   { name: 'Property management', description: 'Projects, calendar, files and notes', layout: 'two', wallpaper: 'lattice', panels: [['projects', 'calendar'], ['files', 'notes']] },
-  { name: 'Family', description: 'Calendar, notes and rooms', layout: 'main-side', wallpaper: 'dawn', panels: [['calendar'], ['notes', 'rooms']] },
+  { name: 'Family', description: 'Photos and shared files', layout: 'main-side', wallpaper: 'dawn', panels: [['photos'], ['files']] },
   { name: 'Wellness', description: 'Wellness and notes', layout: 'two', wallpaper: 'harvest', panels: [['wellness'], ['notes']] },
   { name: 'Health', description: 'Health, activity, updates and approvals', layout: 'main-two', wallpaper: 'lattice', panels: [['health'], ['activity'], ['updates', 'approvals']] },
   { name: 'NATS Fabric', description: 'Live event stream', wallpaper: 'signal', panels: [['fabric']] },

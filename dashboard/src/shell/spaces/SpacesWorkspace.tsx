@@ -7,7 +7,7 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, SpaceKitPicker } from './SpaceKits';
@@ -35,8 +35,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
   return <div className="spaces-panels" data-layout={space.layout} style={style}>
     {space.slots.map((slot, index) => {
       const active = slot.tabs[slot.active_tab];
-      const registered = active ? panelScreen(active) : undefined;
-      const screen = registered?.path.includes(':') ? undefined : registered;
+      const screen = active ? standalonePanelScreen(active) : undefined;
       const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
