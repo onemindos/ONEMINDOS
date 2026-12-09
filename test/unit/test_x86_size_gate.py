@@ -29,8 +29,18 @@ class SizeGateTests(unittest.TestCase):
                 for args in [(self.bundle,), ("--fixture-bytes", str(size))]:
                     result = self.gate(*args)
                     self.assertEqual(result.returncode, status, result.stderr)
-                    self.assertTrue(result.stdout.startswith(annotation or ("test." if len(args) == 1 else "firstboot")))
+                    self.assertEqual(result.stdout.startswith("::"), bool(annotation))
+                    self.assertTrue(result.stdout.startswith(annotation))
                     self.assertIn(f"{size} bytes", result.stdout)
+
+    def test_one_oversized_bundle_fails_the_image_step(self):
+        self.bundle.write_bytes(bytes(11))
+        smaller = self.directory / "second.raucb"
+        smaller.write_bytes(bytes(5))
+        result = self.gate(self.bundle, smaller)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("::error::test.raucb", result.stdout)
+        self.assertIn("second.raucb: 5 bytes", result.stdout)
 
     def test_missing_or_empty_bundle_and_bad_budget(self):
         self.assertEqual(self.gate(self.bundle).returncode, 2)
