@@ -60,9 +60,7 @@ FORM = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport"
 <form method="post" action="/setup">
 {code_field}
 <fieldset><legend>Role</legend>
-<label><input type="radio" name="role" value="hub" checked> Hub: the box that runs the dashboard and the bus</label>
-<label><input type="radio" name="role" value="worker"> Worker: joins a hub and runs workloads</label>
-<label><input type="radio" name="role" value="leaf"> Leaf: an edge device that forwards to a hub</label>
+{roles}
 </fieldset>
 <label>Name <input type="text" name="name" value="OneMind" maxlength="64"></label>
 <p>Worker and leaf only. On the hub, run <code>onemind fabric ticket</code> (or Add a device on the
@@ -104,6 +102,22 @@ function hide(){c.textContent="(hidden: it was shown once)";b.disabled=true;}
 b.onclick=function(){var t=c.textContent;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
 .then(hide,function(){var r=document.createRange();r.selectNodeContents(c);var s=getSelection();s.removeAllRanges();s.addRange(r);
 document.execCommand("copy");hide();});};setTimeout(hide,120000);})();</script>"""
+
+
+ROLE_LABELS = {"hub": "Hub: the box that runs the dashboard and the bus",
+               "worker": "Worker: joins a hub and runs workloads",
+               "leaf": "Leaf: an edge device that forwards to a hub"}
+
+
+def role_field() -> str:
+    """One choice per role this image can be, the first one picked: all three on the standard image, worker and leaf
+    on a node image (fb.image_roles). A damaged role list offers nothing; posting any role is then refused."""
+    try:
+        roles = fb.image_roles()
+    except fb.ConfigError:
+        roles = ()
+    return "\n".join(f'<label><input type="radio" name="role" value="{r}"{"" if i else " checked"}> {ROLE_LABELS[r]}</label>'
+                     for i, r in enumerate(roles))
 
 
 def kiosk_field() -> str:
@@ -349,7 +363,7 @@ class Wizard(BaseHTTPRequestHandler):
         local = self._local()
         phone = phone_panel(self.gate.code, lan_address(), socket.gethostname()) if local else ""
         return FORM.format(style=STYLE, error=error, phone=phone, code_field="" if local else CODE_FIELD,
-                           kiosk_field=kiosk_field())
+                           roles=role_field(), kiosk_field=kiosk_field())
 
     def do_GET(self):
         if self._refuse_lan():

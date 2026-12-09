@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: feat/node-image-plumbing
+---
+Plumbing for a light node image (founder, 2026-12-08): a new board x86_64-efi-node that builds on demand with make image BOARD=x86_64-efi-node and is not released, not published and not offered by the installer. It is the x86_64-efi image (same kernel, signed-UKI boot route, A/B slots, RAUC, data partition and update path, with its own RAUC compatible strings) without the screen stack (desktop, kiosk, browser, greeter, sound, Bluetooth), the built-in world map, the dashboard files and the starter apps' images. A box from it can only be a worker or a leaf: the image names its roles in /usr/lib/onemind/image-roles, and first boot, onemind.conf, a cloud-init seed, the setup page and its helper refuse hub there (the standard image is unchanged and can still be every role). The board's build step stops the build if a screen program is in the image or a part a node needs is missing. How a node will be judged when one is first deployed is pre-registered in test/qemu/CRITERIA-EDGE.md section 5 (ND0 to ND8); the harness is not implemented yet and no node image has been built or booted.
