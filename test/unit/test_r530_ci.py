@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The public repo must never route PR code or production signing to the lab runner."""
+"""Image and battery routing keeps forks and production signing on hosted runners."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,14 +13,14 @@ CI = ROOT / "deploy" / "ci"
 
 
 class R530Runner(unittest.TestCase):
-    def test_x86_routes_to_the_kvm_pool_and_arm_stays_hosted(self):
+    def test_x86_routes_to_the_r530_pool_and_arm_stays_hosted(self):
         image = yaml.safe_load((WORKFLOWS / "image.yml").read_text())["jobs"]
         battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
         for job in [image[name] for name in ("scope", "image", "smoke", "dataenc", "cloud", "installer")] + [battery]:
             on = job["runs-on"]
-            self.assertIn('"self-hosted","onemind-kvm"', on)   # the pool (R530 VMs and droplets), never one machine
+            self.assertIn('"self-hosted","onemind-r530"', on)   # the dedicated R530 pool
             self.assertNotIn("r530-kvm", on)
-            self.assertIn("vars.KVM_RUNNER == 'on'", on)
+            self.assertIn("vars.R530_RUNNER == 'on'", on)
             self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", on)  # no fork PRs
             for step in job["steps"]:
                 if step.get("name") == "Free disk space":

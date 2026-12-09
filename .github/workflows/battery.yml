@@ -58,9 +58,8 @@ env:
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
   battery:
-    # CI-14: x86 + KVM on the onemind-kvm pool when KVM_RUNNER=on and the event is trusted (allow-list); the release-signing
-    # workflow (security-nightly) always stays GitHub-hosted, so a home machine never vouches for a release.
-    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || inputs.runner }}
+    # The R530 runs trusted x86 batteries. Security-nightly always uses GitHub-hosted runners.
+    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || inputs.runner }}
     timeout-minutes: 240
     steps:
       # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
@@ -88,7 +87,7 @@ jobs:
       - name: KVM (record whether this job used KVM or TCG; brief 30 §3)
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
+            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::R530 runner cannot use /dev/kvm"; exit 1; }
           elif [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

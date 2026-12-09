@@ -69,13 +69,13 @@ class CoreShards(unittest.TestCase):
         self.assertEqual(jobs["test-postgresql"]["timeout-minutes"], 60)
         self.assertEqual(cm.POSTGRES_SHARDS, 20)
 
-    def test_runner_routing_is_unchanged(self):
+    def test_runner_routing_keeps_core_on_the_r530_for_approved_runs(self):
         jobs = load("ci-core.yml")["jobs"]
         for name in ("plan", "test"):
             ro = jobs[name]["runs-on"]
-            for var in ("MQ_RUNNER", "LOCAL_RUNNER"):
-                self.assertIn(f"vars.{var} == 'on'", ro, name)
-        self.assertIn("vars.DO_RUNNER == 'on'", jobs["test"]["runs-on"])
+            self.assertIn("vars.R530_RUNNER == 'on'", ro, name)
+            self.assertIn("vars.R530_TRAIN_SHAS", ro, name)
+            self.assertIn('"self-hosted","onemind-r530"', ro, name)
         self.assertIn("merge_group", load("ci-core.yml")[True])   # yaml reads `on:` as True
 
 
