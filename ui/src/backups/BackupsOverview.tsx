@@ -86,7 +86,7 @@ export function BackupsOverview(p: BackupsOverviewProps) {
           <span>{notice.text}</span>
           {s.kit.state !== 'confirmed' && s.destinations.length > 0 && p.isOwner && (
             <Button size="sm" variant="primary" icon="lock" onClick={p.onOpenKit}>
-              Save the emergency kit
+              Save the recovery kit
             </Button>
           )}
         </div>

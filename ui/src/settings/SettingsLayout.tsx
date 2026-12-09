@@ -47,7 +47,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'automation', label: 'Automation', icon: 'flow', group: 'Apps & updates', keywords: ['rules', 'schedule', 'webhook', 'standing approval'] },
   { id: 'updates', label: 'Updates', icon: 'updates', group: 'Apps & updates', keywords: ['os', 'version', 'channel', 'rollback', 'release notes', 'slot'] },
   { id: 'storage', label: 'Storage', icon: 'disk', group: 'Storage & backups', keywords: ['disk', 'space', 'usage', 'categories'] },
-  { id: 'backups', label: 'Backups', icon: 'backups', group: 'Storage & backups', keywords: ['restore', 'snapshot', 'usb', 's3', 'emergency kit'] },
+  { id: 'backups', label: 'Backups', icon: 'backups', group: 'Storage & backups', keywords: ['restore', 'snapshot', 'usb', 's3', 'recovery kit', 'emergency kit'] },
   { id: 'devices', label: 'Devices & nodes', icon: 'nodes', group: 'Devices & radios', keywords: ['fabric', 'join', 'qr', 'hub', 'worker', 'leaf', 'add node', 'bluetooth', 'wifi', 'radio'] },
   { id: 'ai', label: 'AI', icon: 'agent', group: 'AI', keywords: ['model', 'api key', 'anthropic', 'claude', 'legacy', 'chat', 'voice', 'speech', 'assistant'] },
   { id: 'agents', label: 'Agents & MCP', icon: 'agent', group: 'AI', keywords: ['ai', 'hermes', 'mcp', 'tools', 'revoke', 'suspend'] },
@@ -57,7 +57,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'about', label: 'About & diagnostics', icon: 'info', group: 'System', keywords: ['version', 'logs', 'diagnostic bundle', 'rescue', 'support'] },
   { id: 'activity-monitor', label: 'Services & activity', icon: 'info', group: 'System', keywords: ['activity monitor', 'apps', 'services', 'cpu', 'memory', 'sessions'] },
   { id: 'care', label: 'Care', icon: 'info', group: 'System', keywords: ['box check-up', 'health', 'drift'] },
-  { id: 'recovery', label: 'Recovery and reset', icon: 'backups', group: 'System', keywords: ['restore', 'emergency kit', 'reset', 'restart', 'shutdown'] },
+  { id: 'recovery', label: 'Recovery and reset', icon: 'backups', group: 'System', keywords: ['restore', 'recovery kit', 'emergency kit', 'reset', 'restart', 'shutdown'] },
 ];
 
 export interface SettingsLayoutProps {

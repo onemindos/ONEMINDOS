@@ -14,10 +14,10 @@ it('shows the key once, requires the save before the type-back, and confirms two
   const kit = make();
   const done = vi.fn();
   render(<RecoveryKit kit={kit} onConfirmed={done} />);
-  await u.click(screen.getByRole('button', { name: /Create my emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Create my recovery kit/ }));
   expect(await screen.findByLabelText('Owner recovery key')).toHaveTextContent('ABCD-EFGH-JKLM');
   expect(screen.queryByRole('button', { name: 'Confirm my kit' })).toBeNull();
-  await u.click(screen.getByRole('button', { name: /Download emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Download recovery kit/ }));
   await u.type(screen.getByLabelText('Group 1'), 'abcd');
   await u.type(screen.getByLabelText('Group 3'), 'jklm');
   await u.click(screen.getByRole('button', { name: 'Confirm my kit' }));
@@ -34,8 +34,8 @@ it('a wrong answer is shown and nothing is marked confirmed', async () => {
   const kit = make({ confirm: vi.fn().mockRejectedValue(new Error('those groups do not match your kit')) });
   const done = vi.fn();
   render(<RecoveryKit kit={kit} onConfirmed={done} />);
-  await u.click(screen.getByRole('button', { name: /Create my emergency kit/ }));
-  await u.click(await screen.findByRole('button', { name: /Download emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Create my recovery kit/ }));
+  await u.click(await screen.findByRole('button', { name: /Download recovery kit/ }));
   await u.type(screen.getByLabelText('Group 1'), 'zzzz');
   await u.type(screen.getByLabelText('Group 3'), 'zzzz');
   await u.click(screen.getByRole('button', { name: 'Confirm my kit' }));
@@ -50,11 +50,11 @@ it('an already issued kit can be re-issued when the copy is lost, then confirmed
   const kit = make({ state: 'issued', positions: [2, 4] });
   const done = vi.fn();
   render(<RecoveryKit kit={kit} onConfirmed={done} />);
-  expect(screen.queryByRole('button', { name: /Create my emergency kit/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Create my recovery kit/ })).toBeNull();
   expect(screen.getByLabelText('Group 2')).toBeInTheDocument();
   await u.click(screen.getByRole('button', { name: /I lost my copy/ }));
   expect(await screen.findByLabelText('Owner recovery key')).toHaveTextContent('ABCD-EFGH-JKLM');
-  await u.click(screen.getByRole('button', { name: /Download emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Download recovery kit/ }));
   await u.type(screen.getByLabelText('Group 1'), 'abcd');
   await u.type(screen.getByLabelText('Group 3'), 'jklm');
   await u.click(screen.getByRole('button', { name: 'Confirm my kit' }));
@@ -69,7 +69,7 @@ it('replaces a confirmed kit and binds confirmation to the replacement page', as
     issue: vi.fn().mockResolvedValue({ ...issued, fingerprint }) });
   const done = vi.fn();
   render(<RecoveryKit kit={kit} allowReplacement onConfirmed={done} />);
-  await u.click(screen.getByRole('button', { name: 'Replace emergency kit' }));
+  await u.click(screen.getByRole('button', { name: 'Replace recovery kit' }));
   await screen.findByLabelText('Owner recovery key');
   expect(screen.queryByRole('button', { name: 'Confirm my kit' })).toBeNull();
   await u.click(screen.getByRole('button', { name: 'Print' }));
@@ -96,10 +96,10 @@ it('shows the disk recovery key beside the owner key when the box has one, and f
   URL.revokeObjectURL = vi.fn();
   const kit = make({ issue: vi.fn().mockResolvedValue({ ...issued, disk_recovery_key: 'cbdefghi-jklnrtuv' }) });
   render(<RecoveryKit kit={kit} onConfirmed={vi.fn()} />);
-  await u.click(screen.getByRole('button', { name: /Create my emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Create my recovery kit/ }));
   expect(await screen.findByLabelText('Disk recovery key')).toHaveTextContent('cbdefghi-jklnrtuv');
   expect(screen.getByText(/rescue console/)).toBeInTheDocument();
-  await u.click(screen.getByRole('button', { name: /Download emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Download recovery kit/ }));
   await u.type(screen.getByLabelText('Group 1'), 'abcd');
   await u.type(screen.getByLabelText('Group 3'), 'jklm');
   await u.click(screen.getByRole('button', { name: 'Confirm my kit' }));
@@ -110,7 +110,7 @@ it('points at the earlier kit that holds the disk key when this one does not', a
   const u = userEvent.setup();
   const kit = make({ issue: vi.fn().mockResolvedValue({ ...issued, disk_key_kit: { fingerprint: 'cafe1234cafe1234', issued_at: '2026-11-20T08:00:00Z' } }) });
   render(<RecoveryKit kit={kit} onConfirmed={vi.fn()} />);
-  await u.click(screen.getByRole('button', { name: /Create my emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Create my recovery kit/ }));
   await screen.findByLabelText('Owner recovery key');
   expect(screen.queryByLabelText('Disk recovery key')).toBeNull();
   expect(screen.getByRole('note')).toHaveTextContent(/not on this page.*2026-11-20T08:00:00Z.*cafe1234cafe1234/);
@@ -119,7 +119,7 @@ it('points at the earlier kit that holds the disk key when this one does not', a
 it('shows no disk key block on a box whose data disk is not encrypted', async () => {
   const u = userEvent.setup();
   render(<RecoveryKit kit={make()} onConfirmed={vi.fn()} />);
-  await u.click(screen.getByRole('button', { name: /Create my emergency kit/ }));
+  await u.click(screen.getByRole('button', { name: /Create my recovery kit/ }));
   await screen.findByLabelText('Owner recovery key');
   expect(screen.queryByLabelText('Disk recovery key')).toBeNull();
 });

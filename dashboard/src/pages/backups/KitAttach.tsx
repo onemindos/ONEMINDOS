@@ -58,14 +58,14 @@ export function KitAttach({ sdk, destinations }: { sdk: OneMind; destinations: {
   };
   return <Card as="section" title="Attach your kit to new destinations">
     {uncovered.length > 0 && <>
-      <p>These destinations were added after your emergency kit was printed, so the kit's key does not open them yet: {uncovered.map(label).join(', ')}. Type the printed key back to cover them. No new kit is needed.</p>
+      <p>These destinations were added after your recovery kit was printed, so the kit's key does not open them yet: {uncovered.map(label).join(', ')}. Type the printed key back to cover them. No new kit is needed.</p>
       <Button onClick={() => { setResult(undefined); setOpen(true); }}>Attach the kit…</Button>
     </>}
     {result && <p role="status">{result.done
       ? 'The kit now covers every destination.'
       : <>Your request is filed and waits for your approval. <Link to={result.action ? href.approval(result.action) : '/approvals'}>Open it in Approvals</Link></>}</p>}
     <Dialog role="alertdialog" open={open} onClose={close} title="Attach your kit to the new destinations"
-      description="Type the key printed on your emergency kit: 13 groups of 4 letters and digits, then the check group."
+      description="Type the key printed on your recovery kit: 13 groups of 4 letters and digits, then the check group."
       actions={<><Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button><Button disabled={busy || !parts} onClick={() => void send()}>{busy ? 'Attaching…' : error ? 'Try again' : 'Attach the kit'}</Button></>}>
       <TextField id="kit-attach-key" label="Printed key" type="password" autoComplete="off" value={typed} onChange={setTyped} />
       {typed.trim() !== '' && !parts && <p className="om-hint">The key is 14 groups of 4 letters and digits (A to Z, 2 to 7), the last one is the check group.</p>}

@@ -147,7 +147,7 @@ export function stepIssues(step: StepId, d: OnboardingDraft): string[] {
     if (d.passkey !== 'registered') out.push('Create a passkey. The owner signs in with it; there is no password.');
   }
   if (step === 'backups' && !d.backup.kitSaved) {
-    out.push('Save the emergency kit first. Without it nobody can recover this box.');
+    out.push('Save the recovery kit first. Without it nobody can recover this box.');
   }
   return out;
 }

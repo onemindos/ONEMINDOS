@@ -219,8 +219,8 @@ try{
   out.textContent='Type your user name and password to open the shell.';
   proof=await pwProof();
  }else if(!pk){
-  if(!atBox){out.textContent='No passkey is registered. Open this page in a browser on the box itself and type the printed emergency kit key.';return}
-  out.textContent='No passkey is registered. Type the owner recovery key from your printed emergency kit.';
+  if(!atBox){out.textContent='No passkey is registered. Open this page in a browser on the box itself and type the printed recovery kit key.';return}
+  out.textContent='No passkey is registered. Type the owner recovery key from your printed recovery kit.';
   proof=await kitProof();
  }else{
   pk.challenge=u(pk.challenge);(pk.allowCredentials||[]).forEach(c=>{c.id=u(c.id)});

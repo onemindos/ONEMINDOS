@@ -20,7 +20,7 @@ import (
 // session, passkey step-up); removing one takes power away and needs no step-up. A contact never
 // sees or approves anything: they only confirm, later, that a recovery really is the owner.
 func recoveryCommands(a *App) []*cobra.Command {
-	root := &cobra.Command{Use: "recovery", Short: "Getting back in: the printed emergency kit, recovery contacts and waits"}
+	root := &cobra.Command{Use: "recovery", Short: "Getting back in: the printed recovery kit, recovery contacts and waits"}
 	contacts := &cobra.Command{Use: "contacts", Short: "Your recovery contacts (owner only)"}
 	stepUp := recoveryStepUp
 	call := func(method, path string, body any, out any) error {
