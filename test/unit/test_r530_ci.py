@@ -16,7 +16,7 @@ class R530Runner(unittest.TestCase):
     def test_x86_routes_to_the_kvm_pool_and_arm_stays_hosted(self):
         image = yaml.safe_load((WORKFLOWS / "image.yml").read_text())["jobs"]
         battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
-        for job in [image[name] for name in ("scope", "image", "smoke", "dataenc", "cloud", "installer")] + [battery]:
+        for job in [image[name] for name in ("scope", "image", "smoke", "dataenc", "installer")] + [battery]:
             on = job["runs-on"]
             self.assertIn('"self-hosted","onemind-kvm"', on)   # the pool (R530 VMs and droplets), never one machine
             self.assertNotIn("r530-kvm", on)

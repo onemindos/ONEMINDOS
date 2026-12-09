@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# Nightly: the full Debian battery (T0-T11) on x86_64-efi (signed-UKI route), vm-do (GRUB), and the Ubuntu 26.04 hedge
+# Nightly: the full Debian battery (T0-T11) on x86_64-efi (signed-UKI route) and the Ubuntu 26.04 hedge
 # (T0-T5 on x86_64-efi only; founder override Z-38 = b: informational, blocks nothing).
+# The vm-do (DigitalOcean, GRUB) full battery is gone with the cloud images (founder, 2026-12-08: no cloud images
+# are built; CRITERIA.md section 8).
 name: nightly
 on:
   schedule:
@@ -12,11 +14,9 @@ jobs:
   debian-full:
     uses: ./.github/workflows/battery.yml
     with: {board: x86_64-efi, upto: T10, leg: debian}
-  debian-vm-do-full:
-    uses: ./.github/workflows/battery.yml
-    with: {board: vm-do, upto: T10, leg: debian}
-  # The Ubuntu leg keeps GRUB-route fixtures on x86_64-efi (CRITERIA.md section 5): with vm-do it keeps the GRUB
-  # route that vm, cloud, the GPU variant and the realtime board ship under test; debian-full runs the signed-UKI route.
+  # The Ubuntu leg keeps GRUB-route fixtures on x86_64-efi (CRITERIA.md section 5): it keeps the GRUB route that vm,
+  # the GPU variant and the realtime board ship under test (T0-T5); debian-full runs the signed-UKI route. Since the
+  # vm-do run was removed, no nightly runs T6-T10 on the GRUB route (CRITERIA.md section 8 names the follow-up).
   ubuntu-hedge:
     uses: ./.github/workflows/battery.yml
     with: {board: x86_64-efi, upto: T5, leg: ubuntu, route: grub}
