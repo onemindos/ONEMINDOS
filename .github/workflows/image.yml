@@ -188,6 +188,10 @@ jobs:
       # variant and the realtime board keep).
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
+      - name: Check x86 update bundle sizes
+        if: matrix.board == 'x86_64-efi'
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src onemind-tools:ci python3 -I os/update/size_gate.py out/image-x86_64-efi/*.raucb
       - name: Boot route (x86_64-efi signed-UKI route with its db certificate; every other board GRUB, without one)
         run: |
           if [ "${{ matrix.board }}" = x86_64-efi ]; then test -s out/image-x86_64-efi/db.crt
@@ -318,6 +322,12 @@ jobs:
       - name: Fixtures
         if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
+      - name: Measure the good x86 update bundle in the firstboot fixture
+        if: matrix.leg == 'firstboot'
+        run: |
+          bytes=$(docker run --rm -v "$PWD/out:/out:ro" onemind-tools:ci debugfs -R 'ls -p /bundles' /out/fx-x86_64-efi/bundles.img |
+            awk -F/ '$6 == "good.raucb" {print $7}')
+          docker run --rm -v "$PWD:/src:ro" onemind-tools:ci python3 -I /src/os/update/size_gate.py --fixture-bytes "$bytes"
       - name: First boot into OneMind (F0-F4)
         if: matrix.leg == 'firstboot'
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
