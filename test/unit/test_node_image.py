@@ -159,19 +159,22 @@ class Cuts(unittest.TestCase):
 
 
 class NotReleased(unittest.TestCase):
-    """On demand only: no release, per-PR or nightly workflow builds it, no channel carries it, no installer offers it."""
-    RELEASE = ("release.yml", "security-nightly.yml", "image.yml", "nightly.yml", "battery.yml", "dev-build.yml",
-               "dev-update.yml", "reproducible.yml")
+    """On demand only: the weekly tier 2 lane (boards-weekly.yml: a schedule and a hand-started build) is the one
+    workflow that builds it. No release, per-PR or nightly workflow names it, no channel carries it, no installer
+    offers it."""
 
-    def test_no_release_per_pr_or_nightly_workflow_names_it(self):
+    def test_only_the_weekly_on_demand_lane_builds_it(self):
         flows = {name: rd(".github", "workflows", name) for name in os.listdir(os.path.join(ROOT, ".github", "workflows"))}
-        self.assertTrue(set(self.RELEASE) <= set(flows), set(self.RELEASE) - set(flows))
         self.assertIn(f"board: {PC},", flows["security-nightly.yml"])       # the files read are the ones that build boards
         self.assertIn(f'"board":"{PC}"', flows["image.yml"])
-        for name, text in sorted(flows.items()):
-            # A weekly or hand-started lane (schedule, workflow_dispatch) may build it; nothing a PR or a release runs may.
-            if name in self.RELEASE or re.search(r"(?m)^\s+(pull_request|pull_request_target|push|release):", text):
-                self.assertNotIn(NODE, text, name)
+        self.assertIn("release.yml", flows)
+        self.assertEqual(sorted(name for name, text in flows.items() if NODE in text), ["boards-weekly.yml"])
+        weekly = flows["boards-weekly.yml"]
+        self.assertIsNone(re.search(r"(?m)^\s+(pull_request|pull_request_target|push|release):", weekly))
+        self.assertRegex(weekly, rf"(?m)^\s+options: \[all, .*\b{NODE}\b.*\]$")        # one board on demand, by hand
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "ci-tier2-boards.py"), "matrix",
+                            "--board", NODE], capture_output=True, text=True)
+        self.assertEqual(json.loads(r.stdout.split("=", 1)[1]), [{"board": NODE, "runner": "ubuntu-24.04", "kind": "image"}])
 
     def test_no_update_channel_trial_image_or_release_script_carries_it(self):
         self.assertNotIn(NODE, json.loads(rd("os", "update", "channel.json"))["boards"])
