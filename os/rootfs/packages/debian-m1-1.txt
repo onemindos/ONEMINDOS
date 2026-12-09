@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Atlas-Base M1.1: diagnostics and field tools from Debian main.
+clinfo vulkan-tools nvtop tesseract-ocr tesseract-ocr-eng zbar-tools
+can-utils gpiod python3-libgpiod i2c-tools python3-smbus spi-tools
+python3-serial picocom python3-pymodbus mbpoll digitemp v4l-utils
+linuxptp pps-tools gpsd-tools mosquitto-clients mdns-scan babeld batctl multimon-ng rtl-433
+tcpdump iperf3 bind9-dnsutils traceroute vnstat lldpd conntrack systemd-journal-remote systemd-container
+earlyoom irqbalance upower iio-sensor-proxy bolt lshw hwinfo libinput-tools evtest

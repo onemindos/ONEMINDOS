@@ -288,6 +288,7 @@ RUN set -eu; \
     apt-get update; \
     apt-get -y upgrade; \
     apt-get install -y $(cat /tmp/onemind/pkgs); \
+    if [ "$LEG" = debian ]; then sh /tmp/onemind/packages/debian-additions.sh; fi; \
     sh /tmp/onemind/strip-build-ssl-cert.sh /; \
     rm -rf /var/lib/apt/lists/*
 
