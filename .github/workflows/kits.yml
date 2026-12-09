@@ -2,6 +2,7 @@
 name: kits
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'kits/**'
       - 'scripts/kits/**'
@@ -23,8 +24,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: kits-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   kit-manifests:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
     timeout-minutes: 15
