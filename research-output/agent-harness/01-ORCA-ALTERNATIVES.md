@@ -70,6 +70,41 @@ What carries over for free: git worktrees and branches (Orca says it opens Condu
 
 Rule for OneMind: keep skills, prompts and task lists in the repo (not only in Orca), and never depend on Orca-only hosted features for core flow.
 
+## Zed vs Orca
+
+Zed is a code editor with an AI panel. Orca is a manager for many agents. They overlap a little.
+
+| Question | Answer | Source |
+|---|---|---|
+| Licence | The editor is GPL-3.0 (`LICENSE-GPL`); some client crates, such as `cloud_api_client`, are Apache-2.0. GitHub shows "NOASSERTION" because the repo mixes licences. The collaboration server crate (`crates/collab`) is in the repo with a GPL-3.0 text. The zed.dev website and sign-in are "a separate repo" and Zed's hosted AI service is not shown as open (UNVERIFIED) | Z1, Z2 |
+| Price | Personal: $0, "unlimited use with your API keys or external agents like Claude Agent, Codex CLI". Pro: $10/month (14-day trial), unlimited edit predictions plus $5 of hosted tokens, then API price plus 10%. Business: $30 per seat | Z3 |
+| Must you pay to run Claude Code and Codex in Zed? | **No.** Zed docs: "Zed does not charge for External Agents." Claude "owns its own authentication and billing"; Codex "owns its auth" (ChatGPT login or keys). Payment is only for Zed's own hosted models and predictions | Z4 |
+| The payment prompt you saw | Most likely the Pro trial or upgrade offer for Zed's hosted AI (UNVERIFIED: the docs do not describe the prompt). Since the free plan covers external agents, it can be skipped | Z3, Z4 |
+| Agents inside Zed | Claude, Codex, OpenCode, Copilot, Cursor, Pi, Gemini CLI, Poolside, plus custom agents over ACP (`agent_servers`). Hermes (`hermes acp`): not in Zed's page, UNVERIFIED | Z4 |
+| Limits vs the raw CLI | Zed's agent profiles and Skills do not apply to external agents. MCP servers "may be forwarded over ACP". For a raw CLI, Zed suggests a Terminal Thread | Z4 |
+| Parallel and worktrees | Yes, you can run many threads at once and start one in "a new Git worktree". The docs do not say a lead agent can start or steer other threads. That is a user action | Z5 |
+| Extensions | Guides for languages, themes, icon themes, snippets, debuggers and MCP servers. Agent servers, slash commands and skills are not listed on that page (UNVERIFIED) | Z6 |
+| Platforms | macOS 12+ (Apple Silicon .dmg), Windows (.exe), Linux by install script (glibc 2.31+ on x86_64; tested mostly on Ubuntu). Arch, Fedora, Nix, Flathub via community packages. **Not in Debian 13**: the Debian package named `zed` is an OCaml library, not this editor. Wayland and X11 both appear in the docs but with no formal support statement | Z7, Z8, Z9 |
+| SSH remote | Yes. The UI runs locally, the project runs on the remote host over SSH | Z10 |
+| Mobile | **None.** The download page lists no phone platform, and the remote docs mention no mobile or web client | Z7, Z10 |
+| Telemetry and sign-in | Crash reports and usage metrics (file extensions, features used), switchable off with `"telemetry": {"diagnostics": false, "metrics": false}`. Server-side billing data cannot be turned off when you use hosted services. The docs do not say sign-in is required for the editor | Z11 |
+
+**Orca on the same questions:** Orca's README badge lists macOS, Windows and Linux (S1). Its mobile app is React Native, source in the repo's `mobile/` folder under the root MIT licence, with iOS (App Store) and Android (Google Play and APK) builds, marked beta (S7, S8).
+
+| Need | Orca | Zed |
+|---|---|---|
+| Lead agent steers workers | Yes (CLI) | No (not documented) |
+| Several accounts per CLI | Yes | No (one login per agent) |
+| Phone | Yes | No |
+| GitHub PR flow | Yes | Partial (git panel, UNVERIFIED) |
+| Bots and automations | Yes | No |
+| MCP and skills | Yes | MCP yes; skills no for external agents |
+| Open licence | MIT | GPL-3.0 (copyleft) |
+| Linux | Yes | Yes (no Debian package) |
+| Cost | Free as far as found | Free with external agents |
+
+**Verdict:** Zed is a companion at best, not a replacement for Orca. It is a good editor to read and edit code beside the agents, and it needs no payment for that use. It misses the lead-steers-workers, multi-account and phone needs. Shipping it on OneMind OS (Debian 13) is possible through the install script or a build from source, since GPL allows redistribution, but it has no Debian package, so we would have to maintain our own build (UNVERIFIED effort).
+
 ## Open questions
 
 1. Who is Lovecast Inc. relative to Stably AI? Ask Orca, or check the company filing. This matters for who could change terms.
@@ -80,6 +115,18 @@ Rule for OneMind: keep skills, prompts and task lists in the repo (not only in O
 6. Does Happy coexist with Orca on the same machine? Untested.
 
 ## Sources
+
+- Z1 https://github.com/zed-industries/zed (LICENSE-GPL, LICENSE-APACHE, crates/collab, crates/cloud_api_client)
+- Z2 https://github.com/zed-industries/zed/blob/main/crates/collab/README.md
+- Z3 https://zed.dev/pricing
+- Z4 https://zed.dev/docs/ai/external-agents
+- Z5 https://zed.dev/docs/ai/parallel-agents
+- Z6 https://zed.dev/docs/extensions
+- Z7 https://zed.dev/download
+- Z8 https://zed.dev/docs/linux
+- Z9 https://tracker.debian.org/pkg/zed and https://sources.debian.org/api/src/zed/
+- Z10 https://zed.dev/docs/remote-development
+- Z11 https://zed.dev/docs/telemetry
 
 - S1 https://github.com/stablyai/orca (API: license, stars, forks, contributors)
 - S2 https://github.com/stablyai/orca/blob/main/LICENSE and https://github.com/stablyai/orca/blob/main/cloud/README.md
