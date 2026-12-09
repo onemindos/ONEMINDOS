@@ -68,6 +68,7 @@ def load(*, package_dir: Path, apps_dir: Path, schema_dir: Path, system: SystemL
     launchers = builtin_apps.load_registry(schema_dir, package_dir / "builtin_apps")
     native = {app_id: _launcher(entry) for app_id, entry in launchers.items()}
     unlisted = {}
+    listed_ids = system.ids()
     for path in sorted(package_dir.glob(f"*/{builtins.DESCRIPTOR}")):
         doc = yaml.safe_load(path.read_text())
         spec = doc.get("spec") if isinstance(doc, dict) else None
@@ -78,12 +79,16 @@ def load(*, package_dir: Path, apps_dir: Path, schema_dir: Path, system: SystemL
         app_id = doc["metadata"]["id"]
         if app_id != path.parent.name:
             raise ValueError(f"descriptor id {app_id!r} does not match {path.parent.name!r}")
-        if app_id not in system.ids():
+        if app_id not in listed_ids:
             unlisted[app_id] = doc
             continue
         if app_id in native:
             launcher = native[app_id]
-            for key in doc["spec"].keys() & launcher["spec"].keys():
+            # Old launchers name NATS subjects; a full manifest can also declare
+            # application events. Preserve both sets in declaration order.
+            if "events" in doc["spec"]:
+                doc["spec"]["events"] = list(dict.fromkeys(launcher["spec"]["events"] + doc["spec"]["events"]))
+            for key in (doc["spec"].keys() & launcher["spec"].keys()) - {"events"}:
                 if doc["spec"][key] != launcher["spec"][key]:
                     raise ValueError(f"{app_id}: conflicting spec.{key}")
             doc["metadata"] = launcher["metadata"] | doc["metadata"]

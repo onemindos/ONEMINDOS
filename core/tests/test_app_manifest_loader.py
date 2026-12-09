@@ -136,6 +136,19 @@ def test_market_manifest_cannot_claim_builtin_profile(tmp_path):
         snapshot(tmp_path, tmp_path / "apps")
 
 
+def test_migrating_a_signed_app_preserves_launcher_events(tmp_path):
+    doc = yaml.safe_load(FIXTURE.read_text())
+    thin = yaml.safe_load((PACKAGE / "builtin_apps/files/manifest.yaml").read_text())
+    thin["nats_subjects"] = ["onemind.event.files.changed"]
+    write(tmp_path / "builtin_apps/files/manifest.yaml", thin)
+    write(tmp_path / "files/onemind.app.yaml", doc)
+    result = snapshot(tmp_path, tmp_path / "apps")
+    spec = result.native["files"]["spec"]
+    assert spec["events"] == thin["nats_subjects"] + doc["spec"]["events"]
+    assert spec["operations"] == doc["spec"]["operations"]
+    assert spec["roles"] == thin["roles"]
+
+
 def test_market_v1_fields_do_not_replace_existing_market_checks(tmp_path):
     doc = yaml.safe_load((MARKET / "ntfy/onemind.app.yaml").read_text())
     native = yaml.safe_load(FIXTURE.read_text())
