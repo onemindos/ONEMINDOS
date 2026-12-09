@@ -2,8 +2,8 @@
 # Debian software kits
 
 The [W0-3 kit manifest](../research-output/debian-deep/09-CODEX-LANES.md#42-kit-forge)
-describes software that OneMind can package for its read-only OS. The first
-manifest proves the format with Debian's `fzf`.
+describes software that OneMind can package for its read-only OS. The example
+under `kits/examples/` uses Debian's `fzf`. Catalogue manifests go directly in `kits/`.
 [Debian package metadata](https://packages.debian.org/trixie/fzf) and
 [copyright notice](https://metadata.ftp-master.debian.org/changelogs/main/f/fzf/fzf_0.60.3-1_copyright).
 
@@ -12,8 +12,8 @@ and `python3-yaml` for the same checks as the kits workflow.
 
 ```sh
 PYTHONPATH=scripts/kits python3 -m unittest discover -s scripts/kits/tests -v
-python3 scripts/kits/validate.py kits/*.yaml
-python3 scripts/kits/resolve.py kits/*.yaml
+find kits -name '*.yaml' -type f -exec python3 scripts/kits/validate.py {} +
+find kits -name '*.yaml' -type f -exec python3 scripts/kits/resolve.py {} +
 ```
 
 Use the exact Debian binary name and archive component for each package. Copy a

@@ -37,5 +37,5 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates python3-apt python3-jsonschema python3-yaml
       - run: |
           PYTHONPATH=scripts/kits python3 -m unittest discover -s scripts/kits/tests -v
-          python3 scripts/kits/validate.py kits/*.yaml
-          python3 scripts/kits/resolve.py kits/*.yaml
+          find kits -name '*.yaml' -type f -exec python3 scripts/kits/validate.py {} +
+          find kits -name '*.yaml' -type f -exec python3 scripts/kits/resolve.py {} +

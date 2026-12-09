@@ -13,7 +13,7 @@ from validate import IN_IMAGE, INTERNET, PARKED, ROOT, SCHEMA, load, licence_rev
 
 class KitTests(unittest.TestCase):
     def setUp(self):
-        self.kit = load(ROOT / "kits/terminal-comfort.yaml")
+        self.kit = load(ROOT / "kits/examples/terminal-comfort.yaml")
 
     def test_schema(self):
         Draft202012Validator.check_schema(json.loads(SCHEMA.read_text()))
