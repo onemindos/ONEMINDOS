@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-manifest-validation
+name: Debian kit manifest validation
+description: Resolve declared software kits against the image's frozen Debian index.
+source: scripts/kits/resolve.py
+requirement: W0-3

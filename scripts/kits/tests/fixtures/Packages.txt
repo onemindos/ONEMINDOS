@@ -1,0 +1,13 @@
+Package: fzf
+Architecture: amd64
+Version: 0.60.3-1+b2
+Description: general-purpose command-line fuzzy finder
+Size: 1473536
+Installed-Size: 4458
+
+Package: nvidia-modprobe
+Architecture: amd64
+Version: 570.133.07-1
+Description: utility to load NVIDIA kernel modules and create device nodes
+Size: 21704
+Installed-Size: 66

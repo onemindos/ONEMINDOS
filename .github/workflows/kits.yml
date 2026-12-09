@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+name: kits
+on:
+  pull_request:
+    paths:
+      - 'kits/**'
+      - 'scripts/kits/**'
+      - 'sdk/schema/onemind.kit.schema.json'
+      - 'os/versions.lock.yaml'
+      - 'os/update/licence-gate.py'
+      - 'os/update/check-security.py'
+      - '.github/workflows/kits.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'kits/**'
+      - 'scripts/kits/**'
+      - 'sdk/schema/onemind.kit.schema.json'
+      - 'os/versions.lock.yaml'
+      - 'os/update/licence-gate.py'
+      - 'os/update/check-security.py'
+      - '.github/workflows/kits.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kit-manifests:
+    runs-on: ubuntu-24.04
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates python3-apt python3-jsonschema python3-yaml
+      - run: |
+          PYTHONPATH=scripts/kits python3 -m unittest discover -s scripts/kits/tests -v
+          python3 scripts/kits/validate.py kits/*.yaml
+          python3 scripts/kits/resolve.py kits/*.yaml
