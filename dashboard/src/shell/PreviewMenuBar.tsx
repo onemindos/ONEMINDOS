@@ -5,6 +5,7 @@ import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { ModeDisplay } from './modeDisplay';
+import { ModeChip } from './modes/ModeControls';
 import { href } from './routes';
 import { SpaceDisplayContext } from './spaceDisplay';
 import { routeFor } from './wm/ScreenRoutes';
@@ -34,8 +35,8 @@ interface PreviewMenuBarProps {
   front?: FrontWindow;
 }
 
-type Sheet = 'mode' | 'spaces' | 'voice' | 'stop';
-const titles: Record<Sheet, string> = { mode: 'Mode', spaces: 'Spaces', voice: 'Voice', stop: 'Stop' };
+type Sheet = 'spaces' | 'voice' | 'stop';
+const titles: Record<Sheet, string> = { spaces: 'Spaces', voice: 'Voice', stop: 'Stop' };
 
 export function PreviewMenuBar({
   workspace, onSwitchWorkspace, clock, controlCentre, notifications, account,
@@ -59,9 +60,7 @@ export function PreviewMenuBar({
   const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
     <h3 id="qs-places" className="qs-title">Go to</h3>
     <ul className="dsk-quick-list">
-      <li>{modes
-        ? <a className="dsk-quick-link" href={modes}><Icon name="gauge" size={16} /><span>{modeLabel}</span></a>
-        : <button type="button" className="dsk-quick-link" onClick={() => setSheet('mode')} aria-haspopup="dialog"><Icon name="gauge" size={16} /><span>{modeLabel}</span></button>}</li>
+      {modes && <li><a className="dsk-quick-link" href={modes}><Icon name="gauge" size={16} /><span>{modeLabel}</span></a></li>}
       <li>{spaces
         ? <a className="dsk-quick-link" href={spaces}><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></a>
         : <button type="button" className="dsk-quick-link" onClick={showSpaces} aria-haspopup="dialog"><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></button>}</li>
@@ -81,6 +80,7 @@ export function PreviewMenuBar({
         <span className="dsk-preview-wide-text">OneMind</span>
         {attention && <span className="dsk-preview-attention" aria-hidden="true" />}
       </a>
+      <ModeChip className="dsk-preview-control dsk-preview-chip dsk-preview-mode" />
       {front && <AppMenu key={front.title} {...front} />}
     </div>
     <PlaceStatus demo={demo} />
@@ -104,8 +104,6 @@ export function PreviewMenuBar({
           </Button>
         ))}
       </div>}
-      {/* TODO(spaces): read hub mode in D5, connect Legacy in D7, and open the confirmed stop panel in D8. */}
-      {sheet === 'mode' && <p>Hub modes are not connected yet.</p>}
       {sheet === 'voice' && <p>Voice is not connected yet.</p>}
       {sheet === 'stop' && <>
         <p>The Stop panel is not connected yet.</p>
