@@ -25,11 +25,12 @@ import signal
 import socket
 import ssl
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import uvicorn
 
-from .ca import BoxCA
+from .ca import RENEW_BEFORE, BoxCA
 from .config import Settings
 from .domain_tls import SCOPE_DOMAIN_KEY
 from .domains import DomainService
@@ -266,6 +267,7 @@ def configure_live_box_tls(config: uvicorn.Config, fabric: FabricService) -> Non
     box = fabric.d.box_ca
     active = (config.ssl, box.https_ips())
     last_seen = None
+    expires = None
     public_domain = config.ssl.sni_callback
 
     def select_certificate(connection, hostname, default):
@@ -274,7 +276,7 @@ def configure_live_box_tls(config: uvicorn.Config, fabric: FabricService) -> Non
             return public_domain(connection, hostname, default)
         return None
 
-    def prepare(addresses: tuple[str, ...]) -> tuple[ssl.SSLContext, tuple[str, ...]]:
+    def prepare(addresses: tuple[str, ...]) -> tuple[tuple[ssl.SSLContext, tuple[str, ...]], datetime]:
         with box.https_credentials(addresses) as cert:
             # Load a fresh context before publishing either its certificate or its addresses to clients.
             context = uvicorn.config.create_ssl_context(
@@ -285,14 +287,14 @@ def configure_live_box_tls(config: uvicorn.Config, fabric: FabricService) -> Non
             protocols = getattr(config.http_protocol_class, "alpn_protocols", None)
             if protocols:
                 context.set_alpn_protocols(protocols)
-            return context, box.https_ips()
+            return (context, box.https_ips()), cert.not_after
 
     async def refresh():
-        nonlocal active, last_seen
+        nonlocal active, last_seen, expires
         try:
             addresses = await asyncio.to_thread(fabric.d.net.lan_addrs)
-            if addresses != last_seen:
-                active = await asyncio.to_thread(prepare, addresses)
+            if addresses != last_seen or expires is None or expires - box.clock() <= RENEW_BEFORE:
+                active, expires = await asyncio.to_thread(prepare, addresses)
                 last_seen = addresses
         except Exception:
             log.exception("Could not refresh the box TLS certificate; retrying on the next address check")

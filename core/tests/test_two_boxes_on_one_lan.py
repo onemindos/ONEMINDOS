@@ -23,7 +23,7 @@ from onemind_core import ca as ca_mod
 from onemind_core import netconf, serve
 from onemind_core.ca import BoxCA
 from onemind_core.fabric import parse_join_qr
-from onemind_core.netconf import FabricSettings, NetSettings
+from onemind_core.netconf import FabricSettings, NetSettings, physical_lan_addrs
 from onemind_core.serve import https_cert
 
 BOXES = (("onemind-7k2m9q", "192.168.1.20"), ("onemind-3vx8hd", "192.168.1.21"))
@@ -36,6 +36,7 @@ OTHER_SUBNET_IP = "10.0.0.5"
 def no_kernel_route(monkeypatch):
     """Use the fixture LAN interfaces and prefixes in place of the test host network."""
     monkeypatch.setattr(netconf, "route_lan_addr", lambda destination=None: destination)
+    monkeypatch.setattr(netconf, "physical_lan_addrs", lambda: ())
     monkeypatch.setattr(ca_mod, "interface_prefixes", lambda: {})
 
 
@@ -194,12 +195,21 @@ def test_lan_addresses_are_the_setting_and_the_route_and_only_private(monkeypatc
     assert NetSettings().lan_addrs() == ()
 
 
-def test_running_gateway_moves_its_certificate_and_pairing_qrs(settings, clock, tmp_path, monkeypatch):
+def test_no_default_route_discovers_physical_interfaces_only(tmp_path, monkeypatch):
+    (tmp_path / "eth0" / "device").mkdir(parents=True)
+    (tmp_path / "cni0").mkdir()
+    monkeypatch.setattr(netconf, "interface_ipv4", {"eth0": RENEWED_IP}.__getitem__)
+    assert physical_lan_addrs(tmp_path) == (RENEWED_IP,)
+
+
+@pytest.mark.parametrize("isolated", [False, True])
+def test_running_gateway_moves_its_certificate_and_pairing_qrs(settings, clock, tmp_path, monkeypatch, isolated):
     name, old = BOXES[0]
     new = BOXES[1][1]
     clock.now = datetime.now(UTC)
     lease = [old]
-    monkeypatch.setattr(netconf, "route_lan_addr", lambda destination=None: lease[0])
+    monkeypatch.setattr(netconf, "route_lan_addr", lambda destination=None: None if isolated else lease[0])
+    monkeypatch.setattr(netconf, "physical_lan_addrs", lambda: tuple(lease))
     monkeypatch.setattr(ca_mod, "interface_prefixes", lambda: {lease[0]: 24})
     s, net, _ = start_box(settings, clock, tmp_path, name, old)
     with make_client(s, clock, peer=("127.0.0.1", 50000)) as client:
@@ -258,3 +268,44 @@ def test_running_gateway_moves_its_certificate_and_pairing_qrs(settings, clock, 
                 assert qr().hub == f"https://{name}.local"
 
         asyncio.run(exercise_listener())
+
+
+def test_running_listener_serves_renewed_leaf_on_a_stable_lease(settings, clock, tmp_path):
+    name, ip = BOXES[0]
+    clock.now = datetime.now(UTC)
+    s, net, cert_path = start_box(settings, clock, tmp_path, name, ip)
+    initial = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    with make_client(s, clock) as client:
+        config = uvicorn.Config(client.app, ssl_certfile=str(cert_path), ssl_keyfile=str(net.tls_dir / "https.key"))
+        serve.configure_live_box_tls(config, client.app.state.fabric)
+
+        async def exercise():
+            await config.callback_notify()
+            clock.now = initial.not_valid_after_utc - ca_mod.RENEW_BEFORE
+            reply = client.get("/v1/tls", headers=OWNER)
+            assert reply.status_code == 200
+            renewed_until = datetime.fromisoformat(reply.json()["not_after"])
+            assert renewed_until > initial.not_valid_after_utc
+            await config.callback_notify()
+
+            async def accept(reader, writer):
+                writer.close()
+                await writer.wait_closed()
+
+            listener = await asyncio.start_server(accept, "127.0.0.1", 0, ssl=config.ssl)
+            async with listener:
+                # The test advances the gateway clock only. Inspect the presented leaf at the simulated time.
+                inspect = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                inspect.check_hostname = False
+                inspect.verify_mode = ssl.CERT_NONE
+                _, writer = await asyncio.open_connection("127.0.0.1", listener.sockets[0].getsockname()[1],
+                                                          ssl=inspect, server_hostname=ip)
+                try:
+                    leaf = x509.load_der_x509_certificate(writer.get_extra_info("ssl_object").getpeercert(binary_form=True))
+                    assert leaf.not_valid_after_utc == renewed_until
+                    assert leaf.serial_number != initial.serial_number
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+
+        asyncio.run(exercise())
