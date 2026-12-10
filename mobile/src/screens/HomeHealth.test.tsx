@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
 import { Features, OP } from '../api/client';
+import { networkError } from '../api/errors';
 import { makeActions, makeApps } from '../api/fixtures';
 import { ApiError, type Action, type CatalogApp } from '../api/types';
 import { HubDataProvider } from '../data';
@@ -49,7 +50,7 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-async function mount(ui: ReactNode, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.status, OP.events]) {
+async function mount(ui: ReactNode, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.status, OP.events], connection = LIVE) {
   const api = v0Api({
     features: async () => new Features(ops, 'openapi'),
     me: async () => OWNER_ME,
@@ -57,8 +58,8 @@ async function mount(ui: ReactNode, over: Parameters<typeof v0Api>[0] = {}, ops:
     eventsEndpoint: () => ({ url: 'https://hub.example/v1/events', bearer: () => 't' }),
     ...over,
   });
-  const deps: SessionDeps = { load: async () => LIVE, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
-  await render(
+  const deps: SessionDeps = { load: async () => connection, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
+  const view = await render(
     <SessionProvider deps={deps}>
       <Gate>
         <HubDataProvider intervalMs={0}>
@@ -67,7 +68,7 @@ async function mount(ui: ReactNode, over: Parameters<typeof v0Api>[0] = {}, ops:
       </Gate>
     </SessionProvider>,
   );
-  return api;
+  return { api, view };
 }
 
 const kuma = (over: Partial<CatalogApp> = {}): CatalogApp => ({ ...makeApps().find((a) => a.id === 'uptime-kuma')!, ...over });
@@ -119,6 +120,30 @@ it('omits the Needs you card when no hub request waits', async () => {
   expect(screen.queryByTestId('pending-card')).toBeNull();
 });
 
+it('remembers the box on Home after restarting offline and reveals diagnostics only on request', async () => {
+  const box = { ...LIVE, hubUrl: 'https://saved-box.example' };
+  const diagnostic = 'fetch failed: java.net.ConnectException: Failed to connect to hub.example';
+  const instance = { name: 'Workshop OneMind', version: '0.1.0', hub_node_id: 'workshop' };
+  const { view: online } = await mount(<HomeScreen />, { instance: async () => instance }, [OP.me], box);
+  expect(await screen.findByText(instance.name)).toBeTruthy();
+  await online.unmount();
+
+  const fail = { instance: async () => { throw networkError(new Error(diagnostic)); } };
+  const { view: offline } = await mount(<HomeScreen />, fail, [OP.me], box);
+  expect(await screen.findByText(/Workshop OneMind · Last seen/)).toBeTruthy();
+  expect(screen.getByText(/Can't reach your box right now\. Showing what was saved, last updated .*Check your connection/)).toBeTruthy();
+  expect(screen.queryByText(diagnostic)).toBeNull();
+  await fireEvent.press(screen.getByRole('button', { name: 'Details' }));
+  expect(screen.getByText(diagnostic)).toBeTruthy();
+  await fireEvent.press(screen.getByRole('button', { name: 'Hide details' }));
+  expect(screen.queryByText(diagnostic)).toBeNull();
+  await offline.unmount();
+
+  await mount(<HomeScreen />, fail, [OP.me], { ...LIVE, hubUrl: 'https://other-box.example' });
+  expect(await screen.findByText("Can't reach your box right now. Check your connection and try again.")).toBeTruthy();
+  expect(screen.queryByText(/Workshop OneMind/)).toBeNull();
+});
+
 describe('Home health card', () => {
   it('renders an unknown source as Unknown, never OK', async () => {
     await mount(<HealthCard />, { status: async () => status as never });
@@ -131,7 +156,7 @@ describe('Home health card', () => {
 
   it('keeps the last data and says so when a refresh fails', async () => {
     let n = 0;
-    const api = await mount(<HealthCard />, {
+    const { api } = await mount(<HealthCard />, {
       status: async () => {
         if (n++ === 0) return status as never;
         throw new ApiError(503, 'unavailable', 'down');

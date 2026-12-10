@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Contour } from './Contour';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { ActionState, NodeStatus, PrincipalKind } from '../api/types';
+import { errorDetail, refreshMessage } from '../api/errors';
+import type { ActionState, ApiError, NodeStatus, PrincipalKind } from '../api/types';
 import { useHubData } from '../data';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo } from '../lib/time';
@@ -11,7 +12,7 @@ import { READING_WIDTH } from './layout';
 import { font, radiusControl, space, touchTarget, useTheme, type Palette } from './theme';
 
 /** `wide`: the screen lays out its own panes and wants the whole window; otherwise a wide window keeps a reading column. */
-export function Screen({ children, testID, wide }: { children: ReactNode; testID?: string; wide?: boolean }) {
+export function Screen({ children, testID, wide, savedAt }: { children: ReactNode; testID?: string; wide?: boolean; savedAt?: number }) {
   const t = useTheme();
   const { refreshing, reload } = useHubData();
   return (
@@ -24,7 +25,7 @@ export function Screen({ children, testID, wide }: { children: ReactNode; testID
           ...(wide ? null : { width: '100%', maxWidth: READING_WIDTH, alignSelf: 'center' }) }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={t.muted} />}
       >
-        <DataAge />
+        <DataAge savedAt={savedAt} />
         <SyncBanner />
         {children}
       </ScrollView>
@@ -33,18 +34,31 @@ export function Screen({ children, testID, wide }: { children: ReactNode; testID
 }
 
 /** Says plainly when what is on screen is not current (failed refresh). */
-export function DataAge() {
+export function DataAge({ savedAt }: { savedAt?: number } = {}) {
   const t = useTheme();
   const { error, fetchedAt } = useHubData();
   if (!error) return null;
-  const age = fetchedAt ? formatAgo(Math.floor((Date.now() - fetchedAt) / 1000)) : undefined;
+  const updated = fetchedAt ?? savedAt;
+  const age = updated === undefined ? undefined : formatAgo(Math.max(0, Math.floor((Date.now() - updated) / 1000)));
   return (
-    <View style={[s.note, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]} accessibilityRole="alert">
-      <Text style={{ color: t.warn, fontWeight: '600' }}>Could not refresh from the hub</Text>
-      <Text style={{ color: t.warn }}>
-        {error.message}
-        {age ? `. Showing data from ${age}; it may be out of date.` : '.'}
-      </Text>
+    <View style={[s.note, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]}>
+      <Text accessibilityRole="alert" style={{ color: t.warn }}>{refreshMessage(error, age)}</Text>
+      <ErrorDetails error={error} />
+    </View>
+  );
+}
+
+export function ErrorDetails({ error }: { error: ApiError }) {
+  const t = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        onPress={() => setExpanded(!expanded)}
+        style={{ alignSelf: 'flex-start', justifyContent: 'center', minHeight: touchTarget }}>
+        <Text style={{ color: t.text }}>{expanded ? 'Hide details' : 'Details'}</Text>
+      </Pressable>
+      {expanded && <P muted small>{errorDetail(error)}</P>}
     </View>
   );
 }
