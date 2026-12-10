@@ -9,7 +9,7 @@ import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BoxesSection } from '../boxes/BoxesSection';
 import { useHubData, useNow } from '../data';
-import { connectionPath, type PathKind } from '../lib/path';
+import { connectionPath, hubReachability, type PathKind } from '../lib/path';
 import { formatAgo } from '../lib/time';
 import type { RootParams } from '../nav';
 import { NeedsYouPill } from '../needs/NeedsYou';
@@ -20,8 +20,8 @@ import { Button, H2, P } from '../ui/bits';
 import { font, radius, space, touchTarget, useTheme, type Palette } from '../ui/theme';
 
 /** Green on the home network, blue on the mesh, amber on the internet address, grey when unknown or unreachable. */
-function dotColor(kind: PathKind, offline: boolean, t: Palette): string {
-  if (offline) return t.muted;
+function dotColor(kind: PathKind, connected: boolean, t: Palette): string {
+  if (!connected) return t.muted;
   return { lan: t.ok, mesh: t.info, outside: t.warn, unknown: t.muted }[kind];
 }
 
@@ -33,14 +33,15 @@ export function BoxButton() {
   const { instance, lastSeenBox, error, fetchedAt } = useHubData();
   const [open, setOpen] = useState(false);
   const path = connectionPath(connection.hubUrl);
-  const offline = error !== undefined;
+  const reachability = hubReachability(error !== undefined, fetchedAt);
+  const offline = reachability === 'offline';
   const here = boxes.find((b) => { try { return new URL(b.hubUrl).origin === new URL(connection.hubUrl).origin; } catch { return false; } });
   const name = lastSeenBox?.name ?? instance?.name ?? here?.label ?? 'Your box';
   const seenAt = lastSeenBox?.at ?? fetchedAt;
   const lastSeen = offline && seenAt !== undefined ? formatAgo(Math.max(0, Math.floor((now - seenAt) / 1000))) : undefined;
   const state = offline
     ? `not reachable${lastSeen ? `, last seen ${lastSeen}` : ''}`
-    : path.label;
+    : reachability === 'checking' ? 'checking connection' : path.label;
   return (
     <>
       <Pressable
@@ -50,7 +51,7 @@ export function BoxButton() {
         onPress={() => setOpen(true)}
         style={{ minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1 }}
       >
-        <View testID="path-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(path.kind, offline, t) }} />
+        <View testID="path-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(path.kind, reachability === 'connected', t) }} />
         <View style={{ flexShrink: 1 }}>
           <Text numberOfLines={1} style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{name}</Text>
           {lastSeen && <Text style={{ color: t.muted, fontSize: font.xs }}>Last seen {lastSeen}</Text>}
@@ -61,7 +62,7 @@ export function BoxButton() {
         <Pressable accessibilityLabel="Close boxes" onPress={() => setOpen(false)} style={{ flex: 1, backgroundColor: '#00000066' }} />
         <View testID="box-sheet" style={{ maxHeight: '75%', backgroundColor: t.bg, padding: space.lg, gap: space.md, borderTopLeftRadius: radius, borderTopRightRadius: radius }}>
           <H2>Your boxes</H2>
-          <P muted small>{offline ? `This box is ${state}.` : `${path.label}. ${path.detail}`}</P>
+          <P muted small>{reachability === 'connected' ? `${path.label}. ${path.detail}` : `This box is ${state}.`}</P>
           <ScrollView contentContainerStyle={{ gap: space.md }}>
             <BoxesSection canAdd />
           </ScrollView>
