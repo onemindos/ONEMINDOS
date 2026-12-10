@@ -4,7 +4,7 @@
 Setup address and a QR code of it, the role, and whether OneMind is ready. An owner can temporarily
 show a one-use phone pairing QR from the console. The phone still signs into its own account after pairing.
 The owner token is shown once on the setup page (onemind_setup.py), never here. It changes no file: it reads
-files, asks the local gateway or the setup wizard for /healthz and writes only to terminals. Run by onemind-screen.service on tty1.
+files, probes local gateway, setup or NATS health and writes only to terminals. Run by onemind-screen.service on tty1.
 
 It also shows the box confirmation code (D-028, N-1 b): a 6-digit code the gateway writes to
 /data/onemind/gateway/box-code.json when an L2 approval needs a person standing at the box. It is good
@@ -18,7 +18,7 @@ row 60): byte mode, error level L or M, versions 1-7 (up to 154 bytes). It print
 draws it with terminal blocks; the setup wizard draws the same matrix as SVG (onemind_setup.qr_svg). Without
 qrencode the screen shows the address as text only. test/unit/test_screen.py pins what qrencode prints.
 """
-import json, os, select, socket, subprocess, sys, time, urllib.request
+import json, os, re, select, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
@@ -87,22 +87,65 @@ def addresses():
             for a in link.get("addr_info", []) if a.get("family") == "inet"]
 
 
-def _get(url):
+def _get(url, limit=200):
     try:
         with urllib.request.urlopen(url, timeout=2) as r:
-            return r.status, r.read(200).decode("utf-8", "replace")
+            return r.status, r.read(limit).decode("utf-8", "replace")
     except (OSError, ValueError):
         return None, ""
 
 
-def gather(root="/"):
-    j = lambda *p: os.path.join(root, *p)
-    state = None
+def _read_object(path):
     try:
-        with open(j("data", "onemind", "firstboot", "state.json")) as f:
+        with open(path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, ValueError):
-        pass
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _hub_name(url):
+    try:
+        host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:
+        return None
+    return host if host and (fb.HOSTNAME_RE.fullmatch(host) or fb._is_ip(host)) else None
+
+
+def _leaf_link_up():
+    # Same loopback monitor and connection test as internal/leaf/supervise.go.
+    status, body = _get("http://127.0.0.1:8222/leafz", limit=1 << 20)
+    if status != 200:
+        return False
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return False
+    if not isinstance(doc, dict):
+        return False
+    count, leafs = doc.get("leafnodes"), doc.get("leafs")
+    return type(count) is int and count > 0 and isinstance(leafs, list) and bool(leafs)
+
+
+def _worker_status(paths, role):
+    fabric = _read_object(paths.fabric_state)
+    if fabric.get("schema") == "onemind.fabric.state/v1" and fabric.get("role") == role:
+        return {"joined": True, "hub": _hub_name(fabric.get("hub_url")), "link_up": _leaf_link_up()}
+    try:
+        with open(paths.join_match_code, encoding="ascii") as f:
+            code = f.read(16).strip()
+    except (OSError, ValueError):
+        return {}
+    return {"match_code": code} if re.fullmatch(fb.MATCH_CODE, code) else {}
+
+
+def gather(root="/"):
+    j = lambda *p: os.path.join(root, *p)
+    paths = fb.Paths(root)
+    state = _read_object(paths.state)
+    info = {"host": socket.gethostname(), "addrs": addresses(), "role": state.get("role"), "name": state.get("name")}
+    if info["role"] in ("worker", "leaf"):
+        return {**info, **_worker_status(paths, info["role"])}
     tls = False
     try:
         with open(j("data", "onemind", "etc", "gateway.env")) as f:
@@ -136,17 +179,30 @@ def gather(root="/"):
             phone = payload
     except (OSError, KeyError, ValueError, TypeError):
         pass
-    return {"tls": tls, "setup_code": code, "box_code": box, "phone_pair": phone, "host": socket.gethostname(), "addrs": addresses(),
-            "role": state.get("role") if isinstance(state, dict) else None,
-            "name": state.get("name") if isinstance(state, dict) else None,
+    return {**info, "tls": tls, "setup_code": code, "box_code": box, "phone_pair": phone,
             "setup_open": status == 200 and body.strip() == "setup",
             "ready": status == 200 and body.strip() != "setup"}
 
 
+def worker_view(info, show_match=True):
+    role = info["role"].upper()
+    lines = [f"Address: {info['addrs'][0]}" if info["addrs"] else "Waiting for a network address.", ""]
+    if info.get("joined"):
+        link = "up" if info.get("link_up") else "down"
+        return f"ONEMIND {role} JOINED", [*lines, f"Hub: {info.get('hub') or 'Address unavailable'}", f"Hub link: {link}"], None
+    code = info.get("match_code")
+    if show_match and code:
+        lines.append(f"Match code: {code}")
+    lines.append("Approve this box in Approvals on the hub's dashboard.")
+    return f"ONEMIND {role} WAITING TO JOIN", lines, None
+
+
 def view(info):
     """(headline, lines, url or None) for the facts in `info`. A pure function: the tests call it."""
-    addr = info["addrs"][0] if info["addrs"] else None
     role = info.get("role")
+    if role in ("worker", "leaf"):
+        return worker_view(info)
+    addr = info["addrs"][0] if info["addrs"] else None
     setup = info["setup_open"] or (role is None and not info["ready"])
     # Plain HTTP :8080 is only the setup wizard. Once set up on a hub (ONEMIND_NET_TLS=1, H-05) the gateway
     # serves the LAN over HTTPS on :443 and :8080 is loopback only, so the screen must never point at it.
@@ -165,10 +221,6 @@ def view(info):
                  *([f"Setup code (the page asks for it): {info['setup_code']}", ""] if info.get("setup_code") else []),
                  "Choose what this box is. The page then shows your owner token ONCE:",
                  "copy it. It is never shown on this screen."]
-    elif role in ("worker", "leaf"):
-        head = f"ONEMIND {role.upper()}" if info["ready"] else "ONEMIND IS STARTING"
-        lines = [f"This box is a {role} of a OneMind hub.", "", "Manage it from the hub's dashboard."]
-        url = None
     elif info["ready"]:
         head = "ONEMIND IS RUNNING"
         lines = ["Open the dashboard on a phone or computer on this network:", "",
@@ -221,11 +273,15 @@ SAFE_USAGE = "Usage: onemind-screen [--safe [--for SECONDS] [--sign-in COMMAND..
 
 
 def safe_view(info):
-    """(lines, url for the QR or None) for the safe screen. A pure function of the box name, its addresses and
-    whether setup is still open; any secret in `info` is ignored. The safe screen may run unprivileged, where
-    state.json and gateway.env are unreadable, so only an open setup wizard (plain HTTP :8080) changes the scheme:
-    every set-up box serves the network over HTTPS (H-05)."""
+    """(lines, URL for the QR or None) for the safe screen. It ignores codes and points workers and leaves to the hub.
+    The safe screen may run unprivileged, where state.json and gateway.env are unreadable. Use HTTPS (H-05) for
+    hubs and the fallback, or plain HTTP :8080 while the setup wizard is open."""
     host, addrs = info["host"], info["addrs"]
+    if info.get("role") in ("worker", "leaf"):
+        head, lines, _ = worker_view(info, show_match=False)
+        if info.get("joined"):
+            lines.extend(["", "Open the hub's dashboard to manage this box."])
+        return [f"Box: {info.get('name') or host}", "", head, *lines], None
     if info["setup_open"]:
         names = [f"http://{host}.local:{PORT}/", *(f"http://{a}:{PORT}/" for a in addrs)]
     else:
@@ -241,7 +297,7 @@ def safe_view(info):
 def render_safe(info):
     lines, url = safe_view(info)
     out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{SAFE_HEAD}\x1b[0m", ""] + ["  " + line for line in lines]
-    rows = qr_lines(url)
+    rows = qr_lines(url) if url else []
     if rows:
         out += [""] + ["  " + row for row in rows]
     return "\n".join(out) + "\n"

@@ -6,7 +6,10 @@ not a hand-written encoder. These tests feed the screen what qrencode 4.1.1 real
 (fixtures/qrencode-4.1.1.json) and, where qrencode is installed, check the real tool still prints exactly that.
 CI installs it and sets ONEMIND_REQUIRE_QRENCODE=1, so there the real-tool checks never skip."""
 import hashlib, importlib.util, json, os, re, shutil, subprocess, unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
+from urllib.parse import urlencode
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -204,14 +207,123 @@ class View(unittest.TestCase):
         self.assertIn("hub", "\n".join(lines))
 
     def test_the_screen_never_shows_a_token(self):
-        for facts in (FACTS, {**FACTS, "setup_open": True}, {**FACTS, "role": "hub", "ready": True}):
-            out = sc.render(facts)
-            self.assertNotRegex(out, r"(?i)owner token:|join_token|[A-Za-z0-9_-]{32,}")
-            self.assertIn("never shown on this screen", sc.render({**FACTS, "setup_open": True}))
+        for facts in (FACTS, {**FACTS, "setup_open": True}, {**FACTS, "role": "hub", "ready": True},
+                      {**FACTS, "role": "worker"}, {**FACTS, "role": "leaf", "joined": True}):
+            with self.subTest(facts=facts):
+                out = sc.render(facts)
+                self.assertNotRegex(out, r"(?i)owner token:|join_token|[A-Za-z0-9_-]{32,}")
+                self.assertIn("never shown on this screen", sc.render({**FACTS, "setup_open": True}))
 
     def test_render_includes_the_qr_only_with_an_address(self):
         self.assertIn("\x1b[30;47m", sc.render({**FACTS, "setup_open": True}))
         self.assertNotIn("\x1b[30;47m", sc.render({**FACTS, "addrs": [], "setup_open": True}))
+
+
+class WorkerScreen(unittest.TestCase):
+    def setUp(self):
+        recorded_qrencode(self)
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.paths = sc.fb.Paths(self.root)
+
+    def write(self, path, text):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def role(self, role="worker"):
+        self.write(self.paths.state, json.dumps({"role": role, "name": "Workshop box"}))
+
+    def joined(self, role="worker", hub="https://hub.example.test:443/"):
+        self.write(self.paths.fabric_state, json.dumps({"schema": "onemind.fabric.state/v1", "role": role,
+                                                        "hub_url": hub,
+                                                        "joined_at": "2026-12-08T00:00:00Z"}))
+
+    def gather(self, leafz=(None, "")):
+        def get(url, **kwargs):
+            return leafz if url == "http://127.0.0.1:8222/leafz" else (None, "")
+
+        with mock.patch.object(sc, "_get", side_effect=get), \
+                mock.patch.object(sc, "addresses", return_value=FACTS["addrs"]), \
+                mock.patch.object(sc.socket, "gethostname", return_value=FACTS["host"]):
+            return sc.gather(self.root)
+
+    def test_worker_waiting_for_approval(self):
+        self.role()
+        self.assertNotIn("Match code", sc.render(self.gather()))
+        self.write(self.paths.join_match_code, "K7-4QXZ\n")
+        text = sc.render(self.gather())
+        for line in ("ONEMIND WORKER WAITING TO JOIN", "Workshop box", "192.0.2.10", "Match code: K7-4QXZ",
+                     "Approve this box in Approvals on the hub's dashboard."):
+            self.assertIn(line, text)
+
+    def test_joined_worker_with_link_up(self):
+        self.role()
+        self.joined()
+        text = sc.render(self.gather((200, '{"leafnodes": 1, "leafs": [{"name": "hub", "rtt": "1ms"}]}')))
+        for line in ("ONEMIND WORKER JOINED", "Hub: hub.example.test", "Workshop box", "192.0.2.10", "Hub link: up"):
+            self.assertIn(line, text)
+
+    def test_joined_worker_with_link_down(self):
+        self.role()
+        self.joined()
+        for probe in ((200, '{"leafnodes": 0}'), (None, ""), (200, "invalid response")):
+            with self.subTest(probe=probe):
+                text = sc.render(self.gather(probe))
+                self.assertIn("ONEMIND WORKER JOINED", text)
+                self.assertIn("Hub link: down", text)
+
+    def test_joined_leaf(self):
+        self.role("leaf")
+        self.joined("leaf", hub="https://192.0.2.20/")
+        text = sc.render(self.gather())
+        self.assertIn("ONEMIND LEAF JOINED", text)
+        self.assertIn("Hub: 192.0.2.20", text)
+
+    def test_the_screen_omits_sensitive_join_data(self):
+        self.role()
+        self.write(self.paths.join_match_code, "7KQ4-M2XP-9D3F\n")
+        text = sc.render(self.gather())
+        self.assertNotIn("Match code", text)
+        self.assertNotIn("7KQ4-M2XP-9D3F", text)
+        userinfo, query_value = "example-userinfo", "example-query-value"
+        query = urlencode({"token": query_value})
+        self.joined(hub=f"https://account:{userinfo}@hub.example.test/?{query}")
+        text = sc.render(self.gather())
+        self.assertIn("Hub: hub.example.test", text)
+        for value in (userinfo, query_value, "7KQ4-M2XP-9D3F"):
+            self.assertNotIn(value, text)
+
+    def test_firstboot_publishes_only_the_active_match_code(self):
+        self.role()
+        ticket = "onemind-join:v1?code=7KQ4-M2XP-9D3F&ca=" + "a" * 64 + "&hub=https%3A%2F%2Fhub.example.test"
+        self.write(self.paths.join_code, ticket + "\n")
+
+        def stream(argv, env, show):
+            show("Code        7KQ4-M2XP-9D3F   <- check this matches the card on your phone")
+            self.assertNotIn("Match code", sc.render(self.gather()))
+            show("Code        K7-4QXZ   <- check this matches the card on your phone")
+            self.assertIn("Match code: K7-4QXZ", sc.render(self.gather()))
+            if approved:
+                show("Approved.")
+                self.assertNotIn("Match code", sc.render(self.gather()))
+            return 1
+
+        with mock.patch.object(sc.fb, "run_stream", side_effect=stream), \
+                mock.patch.object(sc.fb, "log"), mock.patch.object(sc.fb, "console"):
+            for approved in (False, True):
+                with self.subTest(approved=approved):
+                    self.assertEqual(sc.fb.join(self.paths), 1)
+                    self.assertFalse(Path(self.paths.join_match_code).exists())
+
+    def test_unreadable_role_keeps_the_setup_screen(self):
+        self.joined()
+        for content in (b"not json", b"\xff"):
+            with self.subTest(content=content):
+                Path(self.paths.state).parent.mkdir(parents=True, exist_ok=True)
+                Path(self.paths.state).write_bytes(content)
+                self.assertIn("FINISH SETUP", sc.render(self.gather()))
 
 
 class BoxCode(unittest.TestCase):
@@ -375,24 +487,36 @@ class SafeScreen(unittest.TestCase):
         self.assertIn("   (no network address yet: plug in the network cable)", lines)
 
     def test_it_never_shows_a_secret(self):
-        text = sc.render_safe(self.info(setup_open=True, **self.SECRETS))
-        for secret in ("SETUP-7Q2K", "481516", "PAIRCODE", "token"):
-            self.assertNotIn(secret, text)
+        for role in (None, "hub", "worker", "leaf"):
+            with self.subTest(role=role):
+                text = sc.render_safe(self.info(role=role, setup_open=True, match_code="K7-4QXZ", **self.SECRETS))
+                for secret in ("SETUP-7Q2K", "481516", "PAIRCODE", "token", "K7-4QXZ"):
+                    self.assertNotIn(secret, text)
+
+    def test_joined_worker_safe_screen_points_to_the_hub(self):
+        info = self.info(role="worker", joined=True, hub="hub.example.test", link_up=True)
+        text = sc.render_safe(info)
+        self.assertIn("THE SCREEN COULD NOT START", text)
+        self.assertIn("Hub: hub.example.test", text)
+        self.assertIn("Hub link: up", text)
+        self.assertIn("Open the hub's dashboard to manage this box.", text)
+        self.assertEqual(self.fake.calls, [])
 
     def run_safe(self, args, wait, gather=None, stdin=None):
         import tempfile
-        out = tempfile.NamedTemporaryFile("r", delete=False)
-        self.addCleanup(os.unlink, out.name)
+        with tempfile.NamedTemporaryFile(delete=False) as out:
+            path = Path(out.name)
+        self.addCleanup(path.unlink)
         ticks = iter(range(0, 10_000, 5))
         execv = mock.Mock(side_effect=RuntimeError("exec"))
-        with mock.patch.dict(os.environ, ONEMIND_SCREEN_TTY=out.name), \
+        with mock.patch.dict(os.environ, ONEMIND_SCREEN_TTY=str(path)), \
                 mock.patch.object(sc.sys, "stdin", stdin or mock.Mock(isatty=lambda: False)):
             try:
                 code = sc.safe_main(args, gather=gather or (lambda: self.info(setup_open=True, **self.SECRETS)),
                                     clock=lambda: next(ticks), wait=wait, execv=execv)
             except RuntimeError:
                 code = "exec"
-        return code, open(out.name).read(), execv
+        return code, path.read_text(encoding="utf-8"), execv
 
     def test_main_draws_it_without_the_secrets_gather_found_and_returns_after_the_time(self):
         waits = []
