@@ -230,6 +230,15 @@ for file in onemind/manifests/offline-maps-packs-pv.yaml onemind/offline_maps_re
   install -m0644 "$REPO/$path" "$OUT/src/$path"
 done
 
+# Build the same client as the image. The offline box verifies and installs these bytes without a toolchain.
+install -m0644 "$REPO/os/rootfs/build-tailscale.sh" "$OUT/src/os/rootfs/build-tailscale.sh"
+if [ "$GO_MODE" = local ]; then
+  TS_VERIFY=1 sh "$REPO/os/rootfs/build-tailscale.sh" "$ARCH" "$OUT/src/out/tailscale-$ARCH"
+else
+  docker run --rm -v "$REPO:/src:ro" -v "$OUT:/out" --user "$HOST_IDS" -e HOME=/tmp \
+    "$BUNDLE_GO_IMAGE" sh /src/os/rootfs/build-tailscale.sh "$ARCH" "/out/src/out/tailscale-$ARCH"
+fi
+
 # ---- 6. BUNDLE.txt + SHA256SUMS -------------------------------------------------------------
 cat > "$OUT/BUNDLE.txt" <<EOF
 # OneMind offline bundle (deploy/bundle.sh). deploy/install.sh --bundle checks SHA256SUMS first.

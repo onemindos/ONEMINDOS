@@ -338,6 +338,10 @@ if [ -n "$BUNDLE" ]; then
     log "bundle: ok (commit $(sed -n 's/^commit=//p' "$BUNDLE/BUNDLE.txt"))"
   fi
   # Explicit --onemindd-bin / --dashboard-dist still win.
+  if [ "$DRY_RUN" = 0 ]; then
+    sh "$SRC/os/rootfs/build-tailscale.sh" "$ARCH" "$BUNDLE/src/out/tailscale-$ARCH" --verify-only ||
+      die "offline bundle lacks the pinned hardened mesh client; rebuild with deploy/bundle.sh"
+  fi
   [ -n "$ONEMINDD_BIN" ] || ONEMINDD_BIN="$BUNDLE/onemindd-linux-$ARCH"
   if [ "$ROLE" = hub ]; then
     if [ -z "$BOX_RECOVERY_BIN" ] && [ -x "$BUNDLE/onemind-box-recovery-linux-$ARCH" ]; then
@@ -427,6 +431,7 @@ memory_cgroup_check() {
 # avahi + libnss-mdns: NAME.local and <app>.NAME.local (NETWORKING.md §9.1); sqlite3: Headscale backups.
 APT_PKGS="ca-certificates curl tar gzip iproute2 unattended-upgrades needrestart apt-listchanges avahi-daemon avahi-utils libnss-mdns sqlite3 nftables"
 # Node-only installs have no gateway venv. The system Python signs the local NATS NKey challenge.
+if [ -z "$BUNDLE" ] && [ ! -d "$SRC/out/tailscale-$ARCH" ]; then APT_PKGS="$APT_PKGS git"; fi
 if [ "$ROLE" = node ]; then APT_PKGS="$APT_PKGS python3-cryptography"; fi
 apt_security_conf() {
   if [ "${ID:-}" = ubuntu ]; then
@@ -772,7 +777,8 @@ nats_leaf_install() {  # node
 # ------------------------------------------------------------------------------------------
 tailscale_install() {
   local tgz="tailscale_${TAILSCALE_VERSION}_$ARCH.tgz" d
-  [ "$DRY_RUN" = 1 ] && step "Mesh client: Tailscale $TAILSCALE_VERSION (static tarball, sha256-pinned; no log upload)"
+  local builder="$SRC/os/rootfs/build-tailscale.sh" client="$SRC/out/tailscale-$ARCH" restart=0
+  [ "$DRY_RUN" = 1 ] && step "Mesh client: OneMind Tailscale $TAILSCALE_VERSION (hardened image binaries, sha256-pinned)"
   # The mesh client must be OneMind's own. On a machine that already runs Tailscale (its own package,
   # or logged in to another network), `tailscale up --reset` below would log it out of that network,
   # possibly cutting the SSH session running this script, and --uninstall would delete its state.
@@ -788,14 +794,25 @@ tailscale_install() {
     plan "install tailscale, tailscaled and tailscaled.service (never replacing a Tailscale client this machine already had); SSL_CERT_FILE = the box CA; $ETC/mesh-no-tailscale-inc.nft (no packet to Tailscale Inc)"
     return 0
   fi
-  if ! /usr/sbin/tailscaled --version 2>/dev/null | head -1 | grep -qxF "$TAILSCALE_VERSION"; then
-    d="$CACHE/tailscale_${TAILSCALE_VERSION}_$ARCH"; rm -rf "$d"
-    tar -xzf "$CACHE/$tgz" -C "$CACHE"
-    install -m0755 "$d/tailscale" /usr/bin/tailscale
-    install -m0755 "$d/tailscaled" /usr/sbin/tailscaled
-    install -m0644 "$d/systemd/tailscaled.service" /etc/systemd/system/tailscaled.service
-    rm -rf "$d"
+  if [ -n "$BUNDLE" ]; then
+    client="$BUNDLE/src/out/tailscale-$ARCH"
+  elif [ ! -d "$client" ]; then
+    client="$CACHE/onemind-tailscale-$ARCH"
+    if ! sh "$builder" "$ARCH" "$client" --verify-only >/dev/null 2>&1; then
+      TS_VERIFY=1 sh "$builder" "$ARCH" "$client"
+    fi
   fi
+  sh "$builder" "$ARCH" "$client" --verify-only || die "hardened mesh client missing or different from the image pin"
+  # An upstream daemon reports the same version. Replace it on upgrade, preserving its state and socket.
+  if ! cmp -s "$client/tailscaled" /usr/sbin/tailscaled; then
+    systemctl is-active --quiet tailscaled && restart=1
+    install -m0755 "$client/tailscaled" /usr/sbin/tailscaled
+  fi
+  cmp -s "$client/tailscale" /usr/bin/tailscale || install -m0755 "$client/tailscale" /usr/bin/tailscale
+  d=$(mktemp -d "$CACHE/tailscale-unit.XXXXXX")
+  tar -xzf "$CACHE/$tgz" -C "$d" "tailscale_${TAILSCALE_VERSION}_$ARCH/systemd/tailscaled.service"
+  install -m0644 "$d/tailscale_${TAILSCALE_VERSION}_$ARCH/systemd/tailscaled.service" /etc/systemd/system/tailscaled.service
+  rm -rf "$d"
   printf '# Written by deploy/install.sh (NETWORKING.md S12: no log upload to Tailscale Inc)\nPORT="41641"\nFLAGS="--no-logs-no-support"\n' > /etc/default/tailscaled
   install -d -m0755 /etc/systemd/system/tailscaled.service.d
   cat > /etc/systemd/system/tailscaled.service.d/onemind.conf <<'EOF'
@@ -834,6 +851,7 @@ EOF
   install -m0644 "$SRC/os/rootfs/layers/onemind/usr/lib/onemind/mesh-no-tailscale-inc.nft" "$ETC/mesh-no-tailscale-inc.nft"
   systemctl daemon-reload
   systemctl enable tailscaled >/dev/null 2>&1
+  if [ "$restart" = 1 ]; then systemctl try-restart tailscaled; fi
 }
 
 hs() { "$BIN/headscale" -c "$ETC/headscale/config.yaml" "$@"; }
