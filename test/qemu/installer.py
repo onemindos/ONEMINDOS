@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, USB installer (I1-I5, and I7 in the same run). Criteria: test/qemu/CRITERIA-INSTALLER.md
+"""OneMind QEMU battery, USB installer (I1-I5, I7 and I9). Criteria: test/qemu/CRITERIA-INSTALLER.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
 Two disks: the installer stick (`make installer`, USB mass storage, copy-on-write so the file never
@@ -13,6 +13,7 @@ hub serves the LAN over HTTPS only: with ONEMIND_NET_TLS=1 the gateway binds pla
   python3 -I installer.py --stick-dir DIR --image-dir DIR --work DIR --log serial.log [--results r.json]
 """
 import argparse, importlib.util, json, os, platform, re, ssl, struct, subprocess, sys, time
+from html.parser import HTMLParser
 import urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,18 +83,53 @@ class InstVM(battery.VM):
         threading.Thread(target=self._reader, daemon=True).start()
 
 
-def http(method, path, token=None, data=None, timeout=20, hub=False):
+def http(method, path, token=None, data=None, timeout=20, hub=False, *, javascript=False):
     """hub=True: the installed hub's gateway over HTTPS; otherwise the installer's page."""
     req = urllib.request.Request((HUB if hub else URL) + path, method=method, data=data)
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=NO_VERIFY if hub else None) as r:
+            if javascript and r.headers.get_content_type() not in ("text/javascript", "application/javascript"):
+                return 0, ""
             return r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         return e.code, e.read().decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as e:
         return 0, str(e)
+
+
+class DashboardEntry(HTMLParser):
+    """Find a same-origin module in the dashboard's production assets."""
+
+    def __init__(self):
+        super().__init__()
+        self.path = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        src = attrs.get("src") or ""
+        if tag == "script" and attrs.get("type") == "module" and re.fullmatch(r"/assets/[\w.-]+\.js", src):
+            self.path = src
+
+
+def lan_setup_ready(root_code, root_body):
+    """Check the browser's LAN inputs without requesting a code or creating an owner (I9)."""
+    status_code, body = http("GET", "/v1/auth/setup/status", hub=True)
+    try:
+        status = json.loads(body)
+    except ValueError:
+        status = None
+    unclaimed = isinstance(status, dict) and status.get("state") == "unclaimed"
+    screen = isinstance(status, dict) and status.get("screen") is True
+    entry = DashboardEntry()
+    if root_code == 200:
+        entry.feed(root_body)
+    js_code, js_body = http("GET", entry.path, hub=True, javascript=True) if entry.path else (0, "")
+    js_loaded = js_code == 200 and bool(js_body.strip())
+    ok = root_code == 200 and status_code == 200 and unclaimed and screen and js_loaded
+    return ok, (f"root={root_code} setup_status={status_code} unclaimed={unclaimed} screen={screen} "
+                f"dashboard_module={bool(entry.path)} module_http={js_code} module_loaded={js_loaded}")
 
 
 def poll(method, path, until, timeout, token=None, guard=None, hub=False):
@@ -313,6 +349,8 @@ def main():
                and noauth == 401 and rst == 200 and "<html" in rbody.lower(),
                f"boot={how} '{first[:90]}' tokens_printed={len(toks)} gate={g} healthz={hz} nodes={nodes} "
                f"unauth={noauth} root={rst} t={time.time() - t0:.0f}s")
+        ok9, detail9 = lan_setup_ready(rst, rbody)
+        record("I9", ok9, detail9)
         vm.kill()
         ok4, d4 = check_layout(target, image)
         record("I4", ok4, d4)
