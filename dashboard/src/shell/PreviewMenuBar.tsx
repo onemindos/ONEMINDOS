@@ -44,7 +44,8 @@ export function PreviewMenuBar({
   const [sheet, setSheet] = useState<Sheet>();
   const close = () => setSheet(undefined);
   const showSpaces = () => setSheet('spaces');
-  const spaceName = useContext(SpaceDisplayContext) ?? (workspace === 0 ? 'Home' : `Workspace ${workspace + 1}`);
+  const savedSpaceName = useContext(SpaceDisplayContext);
+  const spaceName = savedSpaceName ?? (workspace === 0 ? 'Home' : `Workspace ${workspace + 1}`);
   const modeName = useContext(ModeDisplay);
   const modeLabel = modeName ? `Mode: ${modeName}` : 'Mode';
   // Demo data has no saved spaces to open, so the bar keeps its own workspace chooser there.
@@ -54,8 +55,7 @@ export function PreviewMenuBar({
   const ask = routeFor('/ask') ? '/ask' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
 
-  // The bar keeps only what matters at a glance: you (the app menu), the network, alerts and approvals, the time,
-  // STOP and the person. Everything else lives in the quick-settings panel (Control centre).
+  // The active Space stays beside the window menu. Other shortcuts live in Control Centre.
   const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
     <h3 id="qs-places" className="qs-title">Go to</h3>
     <ul className="dsk-quick-list">
@@ -81,6 +81,10 @@ export function PreviewMenuBar({
         <span className="dsk-preview-wide-text">OneMind</span>
         {attention && <span className="dsk-preview-attention" aria-hidden="true" />}
       </a>
+      {spaces && savedSpaceName && <a className="dsk-preview-control dsk-preview-current" href={spaces}
+        aria-label={`Switch Spaces, current Space: ${savedSpaceName}`} aria-haspopup="dialog" title={savedSpaceName}>
+        <span>{savedSpaceName}</span><Icon name="apps" size={14} aria-hidden="true" />
+      </a>}
       {front && <AppMenu key={front.title} {...front} />}
     </div>
     <PlaceStatus demo={demo} />
