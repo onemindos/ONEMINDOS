@@ -3,15 +3,15 @@ schema: onemind.kit/v1
 id: hardware-diagnostics
 version: "1.0.0"
 name: "Hardware Diagnostics and Modems"
-description: "USB hubs, LTE modems, HDMI-CEC, stress and memory tests, performance counters."
+description: "USB hub and LTE modem diagnostics, HDMI-CEC utilities, stress and memory tests, performance counters."
 delivery: sysext
 os_match: {id: onemind, version_id: ">=0.1", level: 1}
 packages:
+  # ModemManager needs polkit for D-Bus authorization. An approved delivery path is pending.
   - {name: uhubctl, section: main, description_contains: "USB hub per-port power control"}
   - {name: usb-modeswitch, section: main, description_contains: "mode switching tool for controlling \"flip flop\" USB devices"}
   - {name: libqmi-utils, section: main, description_contains: "Utilities to use the QMI protocol from the command line"}
   - {name: libmbim-utils, section: main, description_contains: "Utilities to use the MBIM protocol from the command line"}
-  - {name: modemmanager, section: main, description_contains: "D-Bus service for managing modems"}
   - {name: cec-utils, section: main, description_contains: "USB CEC Adaptor communication Library (utility programs)"}
   - {name: stress-ng, section: main, description_contains: "tool to load and stress a computer"}
   - {name: memtester, section: main, description_contains: "Utility for testing the memory subsystem"}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 id: kit-hardware-diagnostics
-summary: "USB hubs, LTE modems, HDMI-CEC, stress and memory tests, performance counters."
+summary: "USB hub and LTE modem diagnostics, HDMI-CEC utilities, stress and memory tests, performance counters."
 lives: kits/hardware-diagnostics.yaml
 reach:
   cli: "Validate the manifest with python3 scripts/kits/validate.py kits/hardware-diagnostics.yaml"
