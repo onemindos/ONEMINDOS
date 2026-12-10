@@ -19,7 +19,7 @@ export function EmptyState({ title, hint, children, testID }: { title: string; h
   );
 }
 
-function useInputStyle() {
+export function useInputStyle() {
   const t = useTheme();
   return { color: t.text, borderColor: t.border, borderWidth: 1, borderRadius: radiusControl, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: touchTarget, fontSize: font.md };
 }
