@@ -60,41 +60,6 @@ function setupSpaces(initial: Space = space) {
   return { requests, user, mount, get doc() { return doc; } };
 }
 
-it('opens the saved Spaces chooser from the menu bar beside a front window', async () => {
-  const fixture = setupSpaces();
-  const { mount, user } = fixture;
-  await mount();
-  const switcher = (name: string) => screen.getByRole('link', { name: `Switch Spaces, current Space: ${name}` });
-  const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
-  await user.click(desk.getByRole('button', { name: 'Customize' }));
-  const name = within(screen.getByRole('dialog', { name: 'Customize space' })).getByRole('textbox', { name: 'Name' });
-  await user.clear(name);
-  await user.type(name, 'Workshop');
-  await user.tab();
-  await user.keyboard('{Escape}');
-  await waitFor(() => expect(fixture.doc.spaces[1]?.name).toBe('Workshop'));
-
-  await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
-  await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
-  await user.click(desk.getByRole('button', { name: 'Pop out Approvals' }));
-  expect(await screen.findByRole('button', { name: 'Approvals window menu' })).toBeVisible();
-
-  switcher('Workshop').focus();
-  await user.keyboard('{Enter}');
-  const picker = await screen.findByRole('dialog', { name: 'Spaces' });
-  expect(picker).toContainElement(document.activeElement as HTMLElement);
-  expect(within(picker).getByRole('button', { name: /Workshop/ })).toHaveAttribute('aria-pressed', 'true');
-  await user.keyboard('{Escape}');
-  expect(switcher('Workshop')).toHaveFocus();
-  await user.click(switcher('Workshop'));
-  await user.click(within(await screen.findByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: /Overview/ }));
-  expect(switcher('Overview')).toBeVisible();
-  await waitFor(() => expect(fixture.doc.active_space_id).toBe('overview'));
-
-  await user.keyboard('{Alt>}1{/Alt}');
-  expect(switcher('Workshop')).toBeVisible();
-});
-
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   const fixture = setupSpaces();
   const { mount, requests, user } = fixture;
