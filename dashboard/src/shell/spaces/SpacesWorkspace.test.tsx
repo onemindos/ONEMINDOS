@@ -32,14 +32,14 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space) {
+function setupSpaces(initial: Space = space, other?: (path: string) => Response | undefined) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json([]);
-    if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
+    if (path !== '/v1/me/spaces') return other?.(path) ?? Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
       requests.push(match ?? 'missing');
@@ -59,6 +59,38 @@ function setupSpaces(initial: Space = space) {
   }
   return { requests, user, mount, get doc() { return doc; } };
 }
+
+it('installs Spirit with the existing Clock and private Notes screens', async () => {
+  const localNote = {
+    id: '00000000-0000-4000-8000-000000000001', kind: 'note', title: 'Private reflection',
+    body: 'A note saved on this hub.', tags: [], author: 'owner', shared_roles: [], shared_agents: [],
+  };
+  const fixture = setupSpaces(space, path => {
+    if (path === '/v1/builtin-apps') return Response.json([
+      { id: 'clock', name: 'Clock', state: 'records', route: '/apps/clock' },
+      { id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' },
+    ]);
+    if (path === '/v1/builtin-apps/clock/records') return Response.json([]);
+    if (path === '/v1/builtin-apps/notes/records') return Response.json([localNote]);
+  });
+  await fixture.mount();
+  await fixture.user.click(await screen.findByRole('button', { name: 'Spaces' }));
+  await fixture.user.click(screen.getByRole('button', { name: 'New space from kit' }));
+  await fixture.user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /Spirit/ }));
+
+  const clock = within(await screen.findByRole('region', { name: 'Panel 1' }));
+  expect(await clock.findByRole('heading', { name: 'Clock' })).toBeVisible();
+  await fixture.user.selectOptions(clock.getByLabelText('Type'), 'timer');
+  expect(clock.getByLabelText('Minutes')).toBeVisible();
+  const notes = within(screen.getByRole('region', { name: 'Panel 2' }));
+  expect(await notes.findByRole('link', { name: 'Private reflection' })).toBeVisible();
+
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({
+    name: 'Spirit', layout: 'two', slots: [{ tabs: ['clock'] }, { tabs: ['notes'] }],
+  }));
+  expect(fixture.doc.spaces.slice(0, 2)).toEqual([overview, space]);
+  expect(JSON.stringify(fixture.doc)).not.toContain(localNote.title);
+});
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   const fixture = setupSpaces();
@@ -157,7 +189,7 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.keyboard('{Escape}');
 
   const kits = await openKits();
-  expect(kits.getAllByRole('button', { name: /operations|greenhouse|warehouse|property management|family|wellness|health|nats fabric|desk work|full desktop|blank/i })).toHaveLength(11);
+  expect(kits.getAllByRole('button', { name: /operations|greenhouse|warehouse|property management|family|wellness|health|nats fabric|desk work|spirit|full desktop|blank/i })).toHaveLength(12);
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
