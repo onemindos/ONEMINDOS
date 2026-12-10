@@ -7,6 +7,7 @@ import { AccessibilityInfo, ActivityIndicator, Image, StyleSheet, View } from 'r
 const holdNativeSplash = SplashScreen.preventAutoHideAsync().catch(() => false);
 const startedAt = performance.now();
 export const NATIVE_SPLASH_LIMIT_MS = 2500;
+export const APP_LAUNCH_LIMIT_MS = 10_000;
 let dismissing: Promise<void> | undefined;
 let launchFinished = false;
 
@@ -19,19 +20,25 @@ export function LaunchHandoff({ waiting = false, children }: { waiting?: boolean
   const [finished, setFinished] = useState(() => launchFinished);
   useEffect(() => {
     if (finished) return;
-    if (waiting) {
-      // A slow or unreachable box can leave the native screen up while requests time out.
-      const remaining = Math.max(0, NATIVE_SPLASH_LIMIT_MS - (performance.now() - startedAt));
-      const timer = setTimeout(() => { void dismissNativeSplash(); }, remaining);
-      return () => clearTimeout(timer);
-    }
     let active = true;
-    void dismissNativeSplash().then(() => {
+    const reveal = () => {
       if (!active) return;
       launchFinished = true;
       setFinished(true);
-    });
-    return () => { active = false; };
+    };
+    const elapsed = performance.now() - startedAt;
+    const nativeTimer = setTimeout(() => { void dismissNativeSplash(); }, Math.max(0, NATIVE_SPLASH_LIMIT_MS - elapsed));
+    const appTimer = setTimeout(() => {
+      // Repeated refreshes can supersede each other. Navigation must work while the data is still loading.
+      void dismissNativeSplash();
+      reveal();
+    }, Math.max(0, APP_LAUNCH_LIMIT_MS - elapsed));
+    if (!waiting) void dismissNativeSplash().then(reveal);
+    return () => {
+      active = false;
+      clearTimeout(nativeTimer);
+      clearTimeout(appTimer);
+    };
   }, [finished, waiting]);
   return finished ? <>{children}</> : <LaunchLoader />;
 }
