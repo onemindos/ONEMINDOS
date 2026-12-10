@@ -253,6 +253,41 @@ describe('Approvals screen: owner on a local box without a passkey', () => {
 });
 
 describe('Approvals screen: approval key (#703)', () => {
+  it.each([false, true])('selects a safe approval path on a local box with only the phone key (physical: %s)', async (physical) => {
+    const k = fakeKey();
+    const approveOptions = jest.fn();
+    const deny = jest.fn(v0Api().deny);
+    const a = {
+      ...makeActions(Date.now())[0]!,
+      risk: physical ? 'actuate' as const : undefined,
+      approval: { physical, hold: physical },
+    };
+    const api = v0Api({
+      features: async () => new Features([OP.me, OP.approveOptions, OP.approverKeys], 'openapi'),
+      me: async () => ({ ...owner(0), totp: true }),
+      actions: async () => [a],
+      approverKeyRegister: jest.fn(async () => ({ key_id: 'ak_local', label: 'Phone', key_kind: 'hardware-reported', fingerprint: 'sha256:f', created_at: '', last_used_at: null, revoked_at: null })),
+      approveOptions,
+      deny,
+    });
+    const hubUrl = physical ? 'https://physical-box.local' : 'https://digital-box.local';
+    const card = await renderApprovals(deps({ mode: 'live', hubUrl, token: 'test' }, () => api), k.native);
+    await fireEvent.press(await screen.findByTestId('approval-key-setup'));
+    await screen.findByTestId('approval-key-remove');
+    const approve = within(card).getByTestId('approve-act-0001');
+    if (physical) {
+      expect(within(card).getByText(/Review this request in the box dashboard/)).toBeTruthy();
+      expect(approve).toBeDisabled();
+      await fireEvent(approve, 'longPress');
+    } else {
+      expect(approve).toHaveTextContent(/^Approve$/);
+      expect(approve).toBeEnabled();
+    }
+    expect(approveOptions).not.toHaveBeenCalled();
+    await fireEvent.press(within(card).getByTestId('deny-act-0001'));
+    expect(deny).toHaveBeenCalledTimes(1);
+  });
+
   it('an owner sets up the key, then approving signs the plan inside the biometric prompt', async () => {
     const k = fakeKey();
     k.native.status.mockReturnValue({ biometrics: 'ok', strongBoxAvailable: true, publicKey: null as unknown as string });
@@ -291,7 +326,8 @@ describe('Approvals screen: approval key (#703)', () => {
       { ...base, id: 'act-p', risk: 'actuate' as const },
     ]);
     const api = v0Api({
-      features: async () => new Features([OP.approveOptions, OP.approverKeys], 'openapi'),
+      features: async () => new Features([OP.me, OP.approveOptions, OP.approverKeys], 'openapi'),
+      me: async () => owner(1),
       approverKeyRegister: jest.fn(async () => ({ key_id: 'ak_3', label: 'p', key_kind: 'hardware-reported', fingerprint: 'f', created_at: '', last_used_at: null, revoked_at: null })),
       actions,
     });
