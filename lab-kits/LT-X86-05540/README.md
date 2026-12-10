@@ -4,6 +4,8 @@
 **Id note:** `LT-X86-02` is already taken in `research-output/22-HARDWARE-LAB-TEST-PLAN.md` (ten power pulls), and no planned id exists for a client test, so this kit uses the sprint id `LT-X86-05540`. Rename it if Zeus prefers another.
 **Criteria:** this kit has no row in 22, so the pass rules are in this file ([§ Pass / fail](#pass--fail)), written before the run.
 
+The separate [PXE installer lab proof](PXE-INSTALLER.md) records the VM 708 result and how to rebuild its network wrapper.
+
 > **Explain it like I'm the founder.** Until now the Dell was only a test *server* (RAUC, Secure Boot, power pulls). But most people will meet OneMind from a **laptop**: pair it with the hub, open the dashboard, approve a request, close the lid, plug in a dock, lose the internet. This kit checks that laptop life. The laptop is the client; the hub is any OneMind box already running (the Beelink, a VM). The kit **never installs anything on the Dell's internal disk**: Windows stays for the desktop-app leg, and a Debian 13 live USB (D-007) covers the Linux leg. AI never actuates here: the only thing you do to the hub is look at it and approve a request yourself.
 
 ## What you need
