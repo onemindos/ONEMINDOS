@@ -72,7 +72,10 @@ class GatewaySandboxRules(unittest.TestCase):
     """core's kubernetes executor needs sdk/policy/app-objects.yaml at start; without it the gateway
     exits and every firstboot/installer/cloud battery sees healthz=000."""
     def test_rules_ship_in_the_image_and_the_build_context(self):
-        self.assertIn("COPY sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml", rd("os", "rootfs", "Containerfile"))
+        self.assertIn(
+            "COPY --chmod=644 sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml",
+            rd("os", "rootfs", "Containerfile").splitlines(),
+        )
         self.assertIn("!sdk/policy/", rd(".dockerignore"))
         self.assertIn("sdk/policy/app-objects.yaml", rd("os", "boards", "jetson-orin", "make-layer.sh"))
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "sdk", "policy", "app-objects.yaml")))
@@ -138,7 +141,10 @@ class BrandBootSplash(unittest.TestCase):
     """The brand Plymouth theme is in the image and its initramfs; the splash never touches the serial console."""
     def test_theme_is_installed_before_the_initramfs_is_built(self):
         cf = rd("os", "rootfs", "Containerfile")
-        self.assertIn("COPY brand/generated/os/plymouth/onemind/ /usr/share/plymouth/themes/onemind/", cf)
+        stage = "COPY brand/generated/os/plymouth/onemind/ /image-context/plymouth/"
+        install = "COPY --from=image-context /image-context/plymouth/ /usr/share/plymouth/themes/onemind/"
+        self.assertLess(cf.index(stage), cf.index(install))
+        self.assertLess(cf.index(install), cf.index("plymouth-set-default-theme onemind"))
         self.assertLess(cf.index("plymouth-set-default-theme onemind"), cf.index("update-initramfs -u"))
         # the initramfs hook needs the label plugin and fontconfig, or update-initramfs fails
         self.assertIn("\nplymouth plymouth-label fontconfig fonts-dejavu-core\n", rd("os", "rootfs", "packages", "debian-common.txt"))
@@ -149,7 +155,8 @@ class BrandBootSplash(unittest.TestCase):
     def test_logo_is_the_one_the_brand_names(self):
         env = rd("brand", "generated", "os", "brand.env")
         logo = re.search(r'ONEMIND_BRAND_BOOT_LOGO="([^"]+)"', env).group(1)
-        self.assertIn(f"COPY {logo} /usr/share/plymouth/themes/onemind/logo.png", rd("os", "rootfs", "Containerfile"))
+        self.assertIn(f"COPY --chmod=644 {logo} /usr/share/plymouth/themes/onemind/logo.png",
+                      rd("os", "rootfs", "Containerfile").splitlines())
         self.assertTrue(os.path.isfile(os.path.join(ROOT, *logo.split("/"))))
         self.assertIn("ImageDir=/usr/share/plymouth/themes/onemind", rd("brand", "generated", "os", "plymouth", "onemind", "onemind.plymouth"))
 

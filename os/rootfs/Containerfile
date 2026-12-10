@@ -253,6 +253,17 @@ RUN set -eu; \
       -x '/(test|tests|idlelib|lib2to3|turtledemo|site-packages/pip/_vendor/.*/tests)/' \
       $std /usr/lib/onemind/gateway/venv/lib
 
+# Git tracks executable files, but checkout umask still determines the modes of public files and directories.
+# Set the image context modes before COPY can replace shared runtime directories such as /etc and /usr/bin.
+FROM --platform=$BUILDPLATFORM ${BASE} AS image-context
+ARG BOARD=x86_64-efi
+COPY os/rootfs/layers/ /image-context/layers/
+COPY os/boards/${BOARD}/rootfs/ /image-context/board/
+COPY sdk/schema/ /image-context/sdk-schema/
+COPY apps/ /image-context/apps/
+COPY brand/generated/os/plymouth/onemind/ /image-context/plymouth/
+RUN chmod -R u=rwX,go=rX /image-context
+
 # ---------------------------------------------------------------- the OS tree
 FROM base AS rootfs
 # SOURCE_DATE_EPOCH (reproducible-builds.org): the snapshot's own timestamp, passed by `make rootfs` and
@@ -267,14 +278,14 @@ COPY os/rootfs/packages/ /tmp/onemind/packages/
 COPY os/rootfs/firmware/ /tmp/onemind/firmware/
 COPY os/boards/${BOARD}/ /tmp/onemind/board/
 # NetworkManager boards (board.yaml `network: networkmanager`): the layer is applied in the RUN below, only for them.
-COPY os/rootfs/layers/networkmanager/ /tmp/onemind/networkmanager/
-COPY os/rootfs/layers/desktop-pc/ /tmp/onemind/desktop-pc/
+COPY --from=image-context /image-context/layers/networkmanager/ /tmp/onemind/networkmanager/
+COPY --from=image-context /image-context/layers/desktop-pc/ /tmp/onemind/desktop-pc/
 # Watchdog drivers must be listed before the kernel's initramfs is generated.
-COPY os/rootfs/layers/base/usr/share/initramfs-tools/ /usr/share/initramfs-tools/
+COPY --from=image-context /image-context/layers/base/usr/share/initramfs-tools/ /usr/share/initramfs-tools/
 # Brand boot splash (brand/generated/os/plymouth; logo = ONEMIND_BRAND_BOOT_LOGO in brand.env). It must be in
 # place before update-initramfs below, which puts the theme into the initramfs.
-COPY brand/generated/os/plymouth/onemind/ /usr/share/plymouth/themes/onemind/
-COPY brand/logo/png/on-dark/onemind-mark-on-dark-256.png /usr/share/plymouth/themes/onemind/logo.png
+COPY --from=image-context /image-context/plymouth/ /usr/share/plymouth/themes/onemind/
+COPY --chmod=644 brand/logo/png/on-dark/onemind-mark-on-dark-256.png /usr/share/plymouth/themes/onemind/logo.png
 COPY os/rootfs/sources/strip-build-ssl-cert.sh /tmp/onemind/strip-build-ssl-cert.sh
 RUN set -eu; \
     arch_pkgs=/tmp/onemind/packages/${LEG}-${TARGETARCH}.txt; \
@@ -322,13 +333,13 @@ RUN /tmp/onemind/fetch-k3s.sh "${TARGETARCH}" /
 # Gate, handler and the base layer's config files, then the board's own files.
 COPY --chmod=755 os/gate/onemind-health-gate os/gate/onemind-k3s-check os/gate/onemind-leaf-check os/gate/onemind-local-api-respond \
      os/rauc/handlers/rauc-pre-install /usr/lib/onemind/
-COPY os/gate/onemind-health-gate.service os/gate/onemind-local-api.service /usr/lib/systemd/system/
+COPY --chmod=644 os/gate/onemind-health-gate.service os/gate/onemind-local-api.service /usr/lib/systemd/system/
 # Recovery mode when the data partition cannot be used (os/recovery/README.md).
 COPY --chmod=755 os/recovery/onemind-data-check os/recovery/onemind-recovery os/recovery/onemind-recovery-respond \
      /usr/lib/onemind/
-COPY os/recovery/onemind-data-check.service os/recovery/onemind-recovery.target os/recovery/onemind-recovery.service \
+COPY --chmod=644 os/recovery/onemind-data-check.service os/recovery/onemind-recovery.target os/recovery/onemind-recovery.service \
      os/recovery/onemind-recovery-web.service os/recovery/onemind-factory-reset.service /usr/lib/systemd/system/
-COPY os/rootfs/layers/base/ /
+COPY --from=image-context /image-context/layers/base/ /
 # OneMind layer (docs/leap/core/IMAGES.md): agent + CLI, NATS, gateway venv, dashboard, catalog,
 # first boot. Every role unit ships disabled; onemind-firstboot starts them once the box has a role.
 COPY --from=onemind-go /out/onemindd /out/onemind /out/onemind-box-recovery /usr/bin/
@@ -344,17 +355,17 @@ COPY --from=onemind-fetch /opt/headscale/headscale /usr/bin/headscale
 COPY --from=onemind-fetch /opt/restic/restic /usr/lib/onemind/restic
 COPY --from=onemind-gateway /usr/lib/onemind/gateway/ /usr/lib/onemind/gateway/
 COPY --from=onemind-dashboard /src/dashboard/dist/ /usr/lib/onemind/dashboard/
-COPY sdk/schema/ /usr/lib/onemind/sdk/schema/
-COPY sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml
-COPY apps/ /usr/lib/onemind/apps/
+COPY --from=image-context /image-context/sdk-schema/ /usr/lib/onemind/sdk/schema/
+COPY --chmod=644 sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml
+COPY --from=image-context /image-context/apps/ /usr/lib/onemind/apps/
 # The starter apps' images and their index (the starter-images stage); k3s.service links them for import.
 COPY --from=starter-images /out/ /usr/lib/onemind/starter-images/
-COPY os/rootfs/layers/onemind/ /
-COPY os/rootfs/layers/machines/ /
+COPY --from=image-context /image-context/layers/onemind/ /
+COPY --from=image-context /image-context/layers/machines/ /
 COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/
 COPY --from=basemap-fetch /opt/maps/ /usr/lib/onemind/maps/
-COPY os/boards/${BOARD}/rootfs/ /
-COPY os/rootfs/layers/debian-services/ /tmp/onemind/debian-services/
+COPY --from=image-context /image-context/board/ /
+COPY --from=image-context /image-context/layers/debian-services/ /tmp/onemind/debian-services/
 COPY os/recovery/onemind-data-check-order /tmp/onemind/
 # Printing (Step 3, docs/learning/printing.md): the OneMind cupsd.conf is the image default and the seed for the copy on
 # /data; the bind-mount points exist; cupsd runs from boot; cups-browsed is not installed (checked), so no queue is

@@ -181,7 +181,7 @@ class KeepScreen(unittest.TestCase):
 
     def test_native_desktop_is_packaged_only_for_the_pc_screen_board(self):
         rootfs = (ROOT / "os/rootfs/Containerfile").read_text()
-        self.assertIn("COPY os/rootfs/layers/desktop-pc/ /tmp/onemind/desktop-pc/", rootfs)
+        self.assertIn("COPY --from=image-context /image-context/layers/desktop-pc/ /tmp/onemind/desktop-pc/", rootfs)
         scripts = list((ROOT / "os/boards").glob("*/post-install.sh"))
         installers = [p.parent.name for p in scripts if "cp -a /tmp/onemind/desktop-pc/. /" in p.read_text()]
         self.assertEqual(installers, ["x86_64-efi"])
