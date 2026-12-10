@@ -30,6 +30,7 @@ class PlaceBody(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
+    create_only: bool = Field(default=False, description="Refuse to replace an existing position.")
 
     @model_validator(mode="after")
     def real_position(self) -> Self:
@@ -103,11 +104,16 @@ class MapTwinStore(SqlRepository):
             return [TwinPlace(key=r.key, lat=r.lat, lon=r.lon, set_at=iso(r.set_at))
                     for r in s.scalars(select(PlaceRow).order_by(PlaceRow.key))]
 
-    def place(self, key: str, body: PlaceBody, by: str, now: datetime) -> TwinPlace:
+    def place(self, key: str, body: PlaceBody, by: str, now: datetime) -> TwinPlace | None:
         values = {"lat": body.lat, "lon": body.lon, "set_by": by, "set_at": now}
         with self.db.session.begin() as s:
             stmt = self.db.insert()(PlaceRow).values(key=key, **values)
-            s.execute(stmt.on_conflict_do_update(index_elements=[PlaceRow.key], set_=values))
+            if body.create_only:
+                created = s.scalar(stmt.on_conflict_do_nothing(index_elements=[PlaceRow.key]).returning(PlaceRow.key))
+                if created is None:
+                    return None
+            else:
+                s.execute(stmt.on_conflict_do_update(index_elements=[PlaceRow.key], set_=values))
         return TwinPlace(key=key, lat=body.lat, lon=body.lon, set_at=iso(now))
 
     def unplace(self, key: str) -> bool:

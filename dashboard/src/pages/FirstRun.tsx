@@ -34,6 +34,7 @@ import { useSignedIn } from '../session';
 import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
+import { placeThing } from './map/twin';
 import { saveHomePrefs } from '../data/brief';
 import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
 import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
@@ -151,9 +152,10 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   const onSaveLocation = mock ? undefined : async (draft: OnboardingDraft): Promise<SavedPlace> => {
     const body = firstSite(draft);
     if (!body) throw new Error('Give the place a position first.');
+    let place: SavedPlace;
     try {
       const saved = await viaSdk(() => sdk.call<GeoSite>({ method: 'POST', path: '/v1/sites', body }));
-      return placeOf('saved', saved ?? body);
+      place = placeOf('saved', saved ?? body);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 409)) throw e;
       // A site with this ID is already on the box (a reload, a second browser): it is kept as it is, and
@@ -161,8 +163,17 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       const sites = await viaSdk(() => sdk.call<GeoSite[]>({ method: 'GET', path: '/v1/sites' }));
       const existing = sites.find((s) => s.id === body.id);
       if (!existing) throw e;
-      return placeOf('exists', existing);
+      place = placeOf('exists', existing);
     }
+    if (place.location) {
+      const { lat, lon } = place.location;
+      try {
+        await placeThing(sdk, 'box', lat, lon, { createOnly: true });
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 409 && e.reason === 'map_position_exists')) throw e;
+      }
+    }
+    return place;
   };
   const onSaveSpace = mock ? undefined : async (kit: string, place?: SavedPlace) => {
     const { spaces, etag } = await viaSdk(() => sdk.me.spaces.get());
