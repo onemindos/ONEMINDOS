@@ -7,7 +7,7 @@ import { Image, Pressable, Text, View } from 'react-native';
 import { OP } from '../api/client';
 import type { PhotoItem, PhotoLevel } from '../api/types';
 import { formatBytes, requestError } from '../lib/manage';
-import { useLoad } from '../lib/useLoad';
+import { useLoad, type Loaded } from '../lib/useLoad';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { Badge, Button, Card, H1, H2, Loading, Notice, P, Screen, s } from '../ui/bits';
@@ -21,8 +21,10 @@ const LEVEL: Record<PhotoLevel, { label: string; tone: 'ok' | 'warn' }> = {
   in_verified_backup: { label: 'In a backup, restore-checked', tone: 'ok' },
 };
 
-function emptyLibraryHint(backup: PhotoBackupState, libraryOff: boolean) {
-  if (libraryOff) return 'Photos is turned off on this box.';
+function emptyLibraryHint(backup: PhotoBackupState, sw: Loaded<{ enabled: boolean } | undefined>) {
+  if (sw.loading) return 'Checking whether Photos is turned on.';
+  if (sw.error || !sw.data) return 'The Photos switch status is unavailable.';
+  if (!sw.data.enabled) return 'Photos is turned off on this box.';
   switch (backup.availability.state) {
     case 'checking': return 'Checking whether this phone can send photos.';
     case 'not_in_catalog': return 'This box does not offer phone backup. Photos already received by the library can still be viewed here.';
@@ -72,7 +74,7 @@ export function PhotoLibraryScreen() {
   }
 
   if (first.loading) return <Loading what="photos" />;
-  const sv = sw.data;
+  const sv = sw.error ? undefined : sw.data;
   const thumb = (id: string) => api.photoThumbnailRequest!(id, 256);
   return (
     <Screen testID="photo-library">
@@ -94,8 +96,8 @@ export function PhotoLibraryScreen() {
       {!first.error && items.length === 0 ? (
         <Card>
           <H2>No photos on the box yet</H2>
-          <P muted>{emptyLibraryHint(backup, sv?.enabled === false)}</P>
-          {sv?.enabled !== false && backup.availability.state === 'ok' ? (
+          <P muted>{emptyLibraryHint(backup, sw)}</P>
+          {sv?.enabled && backup.availability.state === 'ok' ? (
             <Button label="Photo backup settings" variant="secondary" onPress={() => nav.navigate('PhotoBackup')} />
           ) : null}
         </Card>
