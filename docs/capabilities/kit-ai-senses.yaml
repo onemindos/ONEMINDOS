@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-ai-senses
+summary: "Offline speech tools, camera vision libraries, and the Tesseract OCR library."
+lives: kits/ai-senses.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/ai-senses.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include Apache-2.0, BSD-3-Clause, GPL-3.0-or-later, GPL-2.0-or-later, MPL-2.0"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/ai-senses.yaml
