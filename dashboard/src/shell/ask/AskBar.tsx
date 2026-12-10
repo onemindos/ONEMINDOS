@@ -43,8 +43,20 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
+
+  function replaceInput(text: string) {
+    request.current?.abort();
+    request.current = undefined;
+    setValue(text);
+    setSearching(false);
+    setResults([]);
+    setPlaces([]);
+    setError('');
+    setPending(undefined);
+  }
+
   // Push-to-talk fills the field with what was heard. Nothing is sent until the person presses Search.
-  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => { setValue(heard.slice(0, 200)); setError(''); });
+  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => replaceInput(heard.slice(0, 200)));
   useTalkKey(talk);
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
@@ -238,7 +250,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <LegacyMark size={24} />
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
-        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setPlaces([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
+        onChange={event => replaceInput(event.currentTarget.value)} />
       <VoiceMic talk={talk} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>

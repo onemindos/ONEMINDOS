@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { SpacesDocument } from '@onemind/sdk';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/helpers';
 import { newSpacesDocument, spacesResponse } from '../../test/spacesHub';
+import * as speech from '../voice/usePushToTalk';
 import { layoutCommand, runLayoutCommand } from './layoutCommands';
 
 function shortcut() {
@@ -28,7 +29,10 @@ async function ask() {
   return { dialog, field };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it('keeps the Spaces-only routes and the Ask shortcut off in the demo browser until Spaces is turned on', async () => {
   renderApp({ token: 'owner-demo', route: '/legacy' });
@@ -146,10 +150,15 @@ function placeWorkspace(canSave = true) {
   ];
   let doc = newSpacesDocument({ active_space_id: 'home' });
   let revision = 1;
+  let siteReads = 0;
+  let readSites: () => Response | Promise<Response> = () => Response.json(sites);
   const writes: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
-    if (path === '/v1/sites') return Response.json(sites);
+    if (path === '/v1/sites') {
+      siteReads++;
+      return readSites();
+    }
     if (path !== '/v1/me/spaces') return Response.json({}, { status: 404 });
     if (init?.method === 'PUT') {
       writes.push(path);
@@ -161,7 +170,10 @@ function placeWorkspace(canSave = true) {
     return Response.json(doc, { headers: { ETag: `"${revision}"` } });
   }));
   renderApp({ token: 'owner-demo', mock: false });
-  return { writes, get doc() { return doc; } };
+  return {
+    writes, sites, get doc() { return doc; }, get siteReads() { return siteReads; },
+    setSiteRead(read: typeof readSites) { readSites = read; },
+  };
 }
 
 it('opens a named place through Spaces and reuses the saved workspace', async () => {
@@ -189,6 +201,49 @@ it('asks which place the owner meant and only writes after they pick one', async
   await user.click(choices.getByRole('button', { name: /Barn.*South farm/ }));
   await waitFor(() => expect(fixture.doc.spaces.find(space => space.id === fixture.doc.active_space_id)?.place_id).toBe('south-barn'));
   expect(fixture.doc.spaces.some(space => space.place_id === 'north-barn')).toBe(false);
+});
+
+function dictateLayout() {
+  vi.spyOn(speech, 'usePushToTalk').mockImplementation((_api, _labels, onText) => ({
+    supported: true, state: 'idle', note: '', start: () => {}, stop: () => onText('Layout grid'),
+  }));
+}
+
+it('cancels a pending place lookup when dictation replaces the request', async () => {
+  dictateLayout();
+  const fixture = placeWorkspace();
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  await waitFor(() => expect(fixture.siteReads).toBeGreaterThan(0));
+  let answer!: (response: Response) => void;
+  const lookup = new Promise<Response>(resolve => { answer = resolve; });
+  fixture.setSiteRead(() => lookup);
+  const { dialog, field } = await ask();
+  await user.type(field, 'Make a Space for north-barn{Enter}');
+  expect(within(dialog).getByRole('button', { name: 'Searching…' })).toBeDisabled();
+
+  fireEvent.pointerUp(within(dialog).getByRole('button', { name: /hold to talk/i }));
+  expect(field).toHaveValue('Layout grid');
+  expect(within(dialog).getByRole('button', { name: 'Search' })).toBeEnabled();
+  await act(async () => answer(Response.json(fixture.sites)));
+  expect(dialog).toBeVisible();
+  expect(fixture.doc.active_space_id).toBe('home');
+  expect(fixture.writes).toEqual([]);
+});
+
+it('clears displayed place choices when dictation replaces the request', async () => {
+  dictateLayout();
+  const fixture = placeWorkspace();
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  const { dialog, field } = await ask();
+  await user.type(field, 'Make a Space for Barn{Enter}');
+  expect(await within(dialog).findByRole('list', { name: 'Matching places' })).toBeVisible();
+
+  fireEvent.pointerUp(within(dialog).getByRole('button', { name: /hold to talk/i }));
+  expect(field).toHaveValue('Layout grid');
+  expect(within(dialog).queryByRole('list', { name: 'Matching places' })).not.toBeInTheDocument();
+  expect(fixture.writes).toEqual([]);
 });
 
 it('reports the gateway refusing a Space save', async () => {
