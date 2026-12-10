@@ -12,7 +12,7 @@ Use this console to observe the Dell boot failure in #1951. Intel Active Managem
 
 ## Enroll the Dell
 
-1. On the lab LAN or approved Tailscale subnet route, open `https://<meshcentral-lan-ip>/`. Verify the presented certificate with the lab operator. Select **Create Account** and create the first account.
+1. On the lab LAN or approved Tailscale subnet route, open `https://<meshcentral-lan-ip>/`. Verify the presented certificate with the lab operator. Select **Create one**, fill in the form, and select **Create Account**.
 2. Under **My Devices**, select **Add Device Group**. Set **Type** to **Intel AMT only, no agent**, name the group **Intel AMT only**, and select **OK**.
 3. Beside the new group, select **Add Local**. In **Device Name**, enter `Latitude 5540`. In **Hostname**, enter the Dell's AMT IP address without a port. In **Username**, enter `admin`. The owner types the AMT credential directly into **Password**.
 4. Under **Security**, select **TLS security required**, then select **OK**. MeshCentral uses TCP 16993 for this direct TLS connection.
