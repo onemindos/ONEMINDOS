@@ -9,6 +9,7 @@ import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { PhotoLibraryScreen } from './PhotoLibraryScreen';
+import type { Availability } from './discovery';
 import { PhotoBackupContext } from './context';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -19,7 +20,7 @@ function Gate({ children }: { children: ReactNode }) {
 }
 const ITEM = { id: 'p1', file_name: 'IMG_1.jpg', level: 'in_verified_backup' as const, size: 2_000_000, taken_at: '2026-12-01T10:00:00Z' };
 
-async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.photosLibrary, OP.photosPins, OP.photosSwitch]) {
+async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.photosLibrary, OP.photosPins, OP.photosSwitch], availability: Availability = { state: 'not_in_catalog' }) {
   const api = v0Api({
     features: async () => new Features(ops, 'openapi'), me: async () => OWNER, actions: async () => [],
     photosLibrary: async () => ({ items: [ITEM], next_cursor: null }), photoDetails: async () => ({ width: 4000, height: 3000 }),
@@ -27,7 +28,7 @@ async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP
     ...over,
   });
   const deps: SessionDeps = { load: async () => LIVE, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
-  const backup = { ledger: { sourceId: 'src1' } } as never;
+  const backup = { ledger: { sourceId: 'src1' }, availability, settings: { enabled: false } } as never;
   await render(
     <SessionProvider deps={deps}>
       <Gate>
@@ -55,6 +56,22 @@ describe('Photos on the box', () => {
   it('says plainly when nothing is on the box yet', async () => {
     await mount({ photosLibrary: async () => ({ items: [], next_cursor: null }) });
     expect(await screen.findByText(/No photos on the box yet/)).toBeTruthy();
+  });
+
+  it.each([
+    [{ state: 'not_in_catalog' } as const, false],
+    [{ state: 'not_running', status: 'stopped' } as const, false],
+    [{ state: 'needs_https', hubUrl: 'http://box.example' } as const, false],
+    [{ state: 'ok', baseUrl: 'https://hub.example' } as const, true],
+  ])('offers backup setup only when the library and phone receiver are available (%j)', async (availability, canSend) => {
+    await mount({
+      photosLibrary: async () => ({ items: [], next_cursor: null }),
+      photosSwitch: async () => ({ enabled: true, can_change: true, operator_off: false, owner_switch_on: true, pending_action_id: null }),
+    }, undefined, availability);
+    expect(await screen.findByText('No photos on the box yet')).toBeTruthy();
+    expect(await screen.findByText('On')).toBeTruthy();
+    expect(!!screen.queryByText(/Turn on photo backup/)).toBe(canSend);
+    expect(!!screen.queryByRole('button', { name: 'Photo backup settings' })).toBe(canSend);
   });
 
   it('counts photos with a place and what this phone sent', async () => {
