@@ -302,3 +302,37 @@ it('opens the same New space dialog on Overview and in the chooser, and saves on
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Full desktop', kind: 'desktop', slots: [] }));
   expect(fixture.doc.active_space_id).toBe(fixture.doc.spaces[3]?.id);
 });
+
+it('opens Home panels beside an existing full desktop and keeps its named layout', async () => {
+  const oldHome: Space = { ...space, name: 'Home', kind: 'desktop', saved_layouts: [{
+    ...space, id: 'evening', name: 'Evening', kind: 'desktop', windows: [],
+  }] };
+  const fixture = setupSpaces(oldHome);
+  const { mount, user } = fixture;
+  await mount();
+  const desktop = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  await user.click(desktop.getByRole('button', { name: 'Spaces' }));
+  await user.click(screen.getByRole('button', { name: 'New space from kit' }));
+  const kits = within(screen.getByRole('dialog', { name: 'New space from kit' }));
+  expect(kits.getByRole('button', { name: /^Full desktop/ })).toBeVisible();
+  await user.click(kits.getByRole('button', { name: /^Home panels/ }));
+
+  const devices = within(await desktop.findByRole('region', { name: 'Panel 1' }));
+  expect(await devices.findByRole('heading', { name: 'Devices' })).toBeVisible();
+  const approvals = within(desktop.getByRole('region', { name: 'Panel 2' }));
+  expect(await approvals.findByRole('heading', { name: 'Approvals' })).toBeVisible();
+  const brief = within(desktop.getByRole('region', { name: 'Panel 3' }));
+  expect(await brief.findByRole('heading', { name: 'Briefing' })).toBeVisible();
+  await user.click(brief.getByRole('button', { name: 'Legacy' }));
+  expect(await brief.findByRole('heading', { name: 'Legacy' })).toBeVisible();
+
+  await user.click(desktop.getByRole('button', { name: 'Spaces' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: /^Home(?:\s*⌥\d+)?$/ }));
+  expect(await desktop.findByRole('button', { name: 'Edit Home and dock' })).toBeVisible();
+  expect(desktop.getByRole('option', { name: /^Evening\b/ })).toHaveValue('evening');
+  await waitFor(() => {
+    expect(fixture.doc.spaces).toHaveLength(3);
+    expect(fixture.doc.active_space_id).toBe(oldHome.id);
+  });
+  expect(fixture.doc.spaces[1]).toEqual(oldHome);
+});

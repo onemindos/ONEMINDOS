@@ -320,6 +320,25 @@ it('only offers starter Spaces whose tabs can open on the desktop', () => {
   expect(() => withFirstSpace(spacesDoc, 'desk-work', null)).toThrow(/not offered/);
 });
 
+it('offers Home panels and Full desktop as different first-run choices', () => {
+  expect(FIRST_RUN_KITS).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'home-panels', name: 'Home panels' }),
+    expect.objectContaining({ id: 'full-desktop', name: 'Full desktop' }),
+  ]));
+  const home = withFirstSpace(spacesDoc, 'home-panels', 'home-site').doc;
+  const desktop = withFirstSpace(spacesDoc, 'full-desktop', 'home-site').doc;
+  expect(home.spaces[1]).toMatchObject({
+    id: home.active_space_id,
+    kind: 'panels',
+    place_id: 'home-site',
+    layout: 'main-two',
+    slots: [{ tabs: ['devices'] }, { tabs: ['approvals'] }, { tabs: ['overview', 'legacy'] }],
+  });
+  expect(desktop.spaces[1]).toMatchObject({
+    id: desktop.active_space_id, kind: 'desktop', place_id: 'home-site', slots: [],
+  });
+});
+
 it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
   expect(FIRST_RUN_KITS.find((k) => k.id === 'health')).toMatchObject({ name: 'Health' });
   const { doc, name } = withFirstSpace(spacesDoc, 'health', 'rivera-home');
