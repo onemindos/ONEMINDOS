@@ -120,6 +120,31 @@ it('persists a confirmed empty map when storage becomes ready after disconnect',
   expect(mockSave).toHaveBeenCalledWith('map', {});
 });
 
+it('saves the newer confirmed map if it replaces a pending empty map before storage opens', async () => {
+  mockReady = false;
+  const first = await render(<Probe />);
+  await act(async () => {
+    streams[0]!.onState?.('open');
+    streams[0]!.onEvent(snapshot);
+    streams[0]!.onState?.('retrying');
+    streams[0]!.onState?.('open');
+    streams[0]!.onEvent(value);
+    streams[0]!.onEvent({ ...snapshot, data: { count: 1, state: 'ready' } });
+    streams[0]!.onState?.('retrying');
+  });
+  expect(text()).toBe('lock.door|live|retrying');
+  expect(mockSave).not.toHaveBeenCalled();
+
+  mockReady = true;
+  await first.rerender(<Probe />);
+  await first.unmount();
+  await render(<Probe />);
+  await act(async () => { streams[1]!.onState?.('retrying'); });
+  expect(text()).toMatch(/^lock\.door\|\d+\|retrying$/);
+  expect(mockSave).toHaveBeenCalledTimes(1);
+  expect(mockSave).toHaveBeenCalledWith('map', expect.objectContaining({ 'lock.door': expect.anything() }));
+});
+
 it('shows nothing when no copy was saved', async () => {
   mockCopy = undefined;
   await render(<Probe />);
