@@ -27,7 +27,7 @@ export function PathBadge({ hubUrl }: { hubUrl: string }) {
   );
 }
 
-export function BoxesSection({ canAdd }: { canAdd?: boolean }) {
+export function BoxesSection({ canAdd, savedOnly }: { canAdd?: boolean; savedOnly?: boolean }) {
   const t = useTheme();
   const { boxes, session, switchBox, startAddBox } = useSession();
   const [busy, setBusy] = useState<string>();
@@ -59,7 +59,7 @@ export function BoxesSection({ canAdd }: { canAdd?: boolean }) {
                 <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{b.label}</Text>
                 <P muted small>{new URL(b.hubUrl).host}</P>
               </View>
-              {current && here ? (
+              {current && here && !savedOnly ? (
                 <PathBadge hubUrl={here} />
               ) : (
                 <Badge label={`Saved address · ${connectionPath(b.addresses[0] ?? b.hubUrl).label}`} />
