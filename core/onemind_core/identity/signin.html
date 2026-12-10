@@ -16,6 +16,8 @@
   label { display: block; font-size: 14px; color: var(--muted); margin: 8px 0 4px; }
   input { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
   button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  #password-mismatch:empty { margin: 0; }
   #msg { min-height: 1.5em; color: var(--muted); } [hidden] { display: none; }
 </style>
 </head>
@@ -61,7 +63,9 @@
     <label for="st">Box code or install owner token</label><input id="st" type="password" autocomplete="off">
     <label for="su">Username</label><input id="su" autocomplete="username">
     <label for="sp">Password (at least 12 characters)</label><input id="sp" type="password" autocomplete="new-password">
-    <button id="setupbtn">Create the owner account</button></section>
+    <label for="sp-confirm">Confirm password</label><input id="sp-confirm" type="password" autocomplete="new-password" aria-describedby="password-mismatch">
+    <p id="password-mismatch" role="status"></p>
+    <button id="setupbtn" disabled>Create the owner account</button></section>
 </main>
 <script>
 "use strict";
@@ -115,13 +119,29 @@ $("pwlogin").onclick = () => api("/v1/auth/login", { username: $("u").value, pas
   .then(() => { say("Signed in."); refresh(); }, (e) => say(e.message));
 $("show-code").onclick = () => api("/v1/auth/setup/options")
   .then((r) => { setupChallenge = r.challenge_id; say("Enter the six-digit code on the box."); }, (e) => say(e.message));
+function updateSetupPasswords() {
+  const password = $("sp").value, confirmation = $("sp-confirm").value;
+  const mismatch = confirmation !== "" && password !== confirmation;
+  const matches = password !== "" && password === confirmation;
+  $("sp-confirm").setAttribute("aria-invalid", String(mismatch));
+  $("password-mismatch").textContent = mismatch ? "Passwords do not match." : "";
+  $("setupbtn").disabled = !matches;
+  return matches;
+}
+for (const id of ["sp", "sp-confirm"]) {
+  $(id).addEventListener("input", updateSetupPasswords);
+  $(id).addEventListener("change", updateSetupPasswords);
+}
+updateSetupPasswords();
 $("setupbtn").onclick = async () => {
+  if (!updateSetupPasswords()) return;
   const body = { username: $("su").value, password: $("sp").value };
   const headers = setupChallenge ? {} : { Authorization: "Bearer " + $("st").value };
   if (setupChallenge) Object.assign(body, { challenge_id: setupChallenge, box_code: $("st").value });
   try {
     await api("/v1/auth/setup", body, headers);
-    $("st").value = ""; $("sp").value = "";
+    $("st").value = ""; $("sp").value = ""; $("sp-confirm").value = "";
+    updateSetupPasswords();
     await refresh();
   } catch (e) { say(e.message); }
 };
