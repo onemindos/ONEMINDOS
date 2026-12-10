@@ -60,7 +60,7 @@ describe('summarize', () => {
 
   it('refuses plain HTTP and missing Photos with a reason', () => {
     expect(summarize({ ...base, availability: { state: 'needs_https', hubUrl: 'http://x' } })).toMatchObject({ headline: 'Backup needs a secure connection', tone: 'bad' });
-    expect(summarize({ ...base, availability: { state: 'not_installed' } }).cannotRun).toBe('Photos is not installed');
+    expect(summarize({ ...base, availability: { state: 'not_installed' } }).cannotRun).toBe('The photo backup receiver is not installed');
     expect(summarize({ ...base, permission: 'denied' }).headline).toBe('OneMind cannot see your photos');
   });
 });
@@ -70,6 +70,12 @@ function Gate({ children }: { children: ReactNode }) {
 }
 
 describe('PhotoBackupScreen', () => {
+  it('describes unavailable phone backup without claiming the photo library is missing', () => {
+    const view = summarize({ ...base, availability: { state: 'not_in_catalog' } });
+    expect(view.headline).toBe('Phone photo backup is unavailable');
+    expect(view.lines).toContain('This box does not accept photo backups from this phone.');
+  });
+
   it('shows status, live progress and the box coverage', async () => {
     const value: PhotoBackupState = {
       ...base,
