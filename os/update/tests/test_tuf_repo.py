@@ -206,6 +206,52 @@ class Channel(unittest.TestCase):
         with self.assertRaises(SystemExit):                       # anti-rollback: not older than listed
             self.build("r4", [release(self.rel, "vm", "0.1.2")], prev="r3")
 
+    def test_storage_bridge_required_and_retained(self):
+        from pathlib import Path
+
+        def record(ver, mode, floor=None):
+            path = Path(release(self.rel, "vm", ver))
+            data = json.loads(path.read_text())
+            location = {"base": "https://downloads.example.org", "mode": mode}
+            if floor:
+                location["bridge_version"] = floor
+            data.update(bundle_store=location, min_from_version=floor or "0.1.0")
+            path.write_text(json.dumps(data))
+            return str(path)
+
+        bridge = record("0.1.1", "dual")
+        future = record("0.1.2", "external", "0.1.1")
+        with self.assertRaisesRegex(SystemExit, "dual-hosted bridge"):
+            self.build("unbridged", [future])
+        self.build("bridge", [bridge])
+        invalid = Path(future)
+        good = invalid.read_text()
+        invalid.write_text(json.dumps({**json.loads(good), "min_from_version": "0.1.2"}))
+        with self.assertRaisesRegex(SystemExit, "bridge version floor"):
+            self.build("stranded", [future], prev="bridge")
+        invalid.write_text(good)
+        result = self.build("next", [future], prev="bridge", keep=1)
+        self.assertEqual(len([p for p in result["files"] if p.startswith("vm/0.1.1/")]), 3)
+        repo = Path(self.d, "next")
+        self.assertEqual(tr.verify(str(repo), self.root, allow_absent=True, require_version="0.1.2")[1], [])
+        with self.assertRaisesRegex(SystemExit, "GitHub recovery"):
+            self.build("premature", [release(self.rel, "vm", "0.1.3")], prev="next")
+        recovery = record("0.1.3", "recovery")
+        self.build("return", [recovery], prev="next", keep=1)
+        self.build("github", [release(self.rel, "vm", "0.1.4")], prev="return", keep=1)
+        final = self.build("later", [release(self.rel, "vm", "0.1.5")], prev="github", keep=1)
+        self.assertEqual(len([p for p in final["files"] if p.startswith("vm/0.1.3/")]), 3)
+        final_targets = json.loads(Path(self.d, "later", "targets.json").read_text())["signed"]["targets"]
+        latest = final_targets["vm/0.1.5/onemind-vm-0.1.5.raucb"]["custom"]
+        self.assertEqual(latest["min_from_version"], "0.1.3")
+        self.assertEqual(latest["github_recovery_version"], "0.1.3")
+        promoted = Path(release(self.rel, "vm", "0.1.5"))
+        promoted.write_text(json.dumps({**json.loads(promoted.read_text()), "github_recovery_version": "0.1.3"}))
+        with self.assertRaisesRegex(SystemExit, "promote the signed GitHub recovery"):
+            self.build("stable-no-recovery", [str(promoted)])
+        (repo / "onemind-vm-0.1.2.raucb").unlink()
+        self.assertTrue(tr.verify(str(repo), self.root, allow_absent=True, require_version="0.1.2")[1])
+
     def test_a_board_that_leaves_the_release_does_not_break_the_channel(self):
         # 2026-12-08: the nightly stopped building vm-do (no cloud images). The next build has fewer boards than the
         # channel lists. It must still build and verify; the departed board gets no new target, and what the channel

@@ -74,6 +74,9 @@ from tuf.api.metadata import (Metadata, MetaFile, Root, Snapshot, TargetFile, Ta
 from tuf.api.serialization.json import JSONSerializer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bundle_store  # noqa: E402
+
 CONF = json.load(open(os.path.join(HERE, "channel.json")))
 EXPIRY = CONF["expiry_days"]
 REFRESH = CONF["refresh_within_days"]
@@ -700,6 +703,41 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                  and _vkey(tf.custom.get("version", "")) >= _vkey(ver)]
         if newer:
             raise SystemExit(f"{board} {ver}: the channel already lists {newer}; versions must increase (anti-rollback)")
+        storage = rel.get("bundle_store")
+        if storage is not None and (storage.get("mode") not in ("dual", "external", "recovery")
+                                    or not bundle_store.https_base(storage.get("base", ""))):
+            raise SystemExit(f"{board}: invalid signed bundle storage settings")
+        predecessors = [tf.custom for path, tf in t.targets.items()
+                        if path.endswith(".raucb") and tf.custom.get("board") == board]
+        same_route = [c for c in predecessors if c["compatible"] == rel["compatible"]]
+        stored = [c for c in same_route if c.get("bundle_store")]
+        github_bridge = None
+        minimum = rel.get("min_from_version", CONF["min_from_version"])
+        if stored:
+            latest = max(stored, key=lambda c: _vkey(c["version"]))
+            prior = latest["bundle_store"]
+            if storage is None:
+                if prior["mode"] != "recovery" or _vkey(minimum) > _vkey(latest["version"]):
+                    raise SystemExit(f"{board}: publish a reachable dual-hosted GitHub recovery first")
+                github_bridge = minimum = latest["version"]
+            elif storage["base"] != prior["base"]:
+                raise SystemExit(f"{board}: existing boxes still require their configured target origin")
+            elif storage["mode"] == "recovery":
+                if any(_vkey(minimum) > _vkey(c["min_from_version"]) for c in same_route):
+                    raise SystemExit(f"{board}: recovery must reach boxes on the previous minimum version")
+            elif prior.get("bridge_version") and storage.get("bridge_version") != prior["bridge_version"]:
+                raise SystemExit(f"{board}: keep the published bridge for offline boxes")
+        if rel.get("github_recovery_version") and rel["github_recovery_version"] != github_bridge and not allow_dry_run:
+            raise SystemExit(f"{board}: promote the signed GitHub recovery on this channel first")
+        if storage and storage["mode"] == "external":
+            bridge = storage["bridge_version"]
+            if not (_vkey(bridge) < _vkey(ver) and bridge == minimum):
+                raise SystemExit(f"{board}: invalid bridge version floor")
+            if not allow_dry_run and not any(
+                    c["version"] == bridge and c["compatible"] == rel["compatible"]
+                    and c.get("bundle_store") == {"base": storage["base"], "mode": "dual"}
+                    for c in predecessors):
+                raise SystemExit(f"{board}: publish the matching dual-hosted bridge {bridge} on this channel first")
         files = rel["files"]
         reports = {} if dev_only else {
             k: prefix + os.path.basename(files[k]) for k in ("sbom", "cve_report")
@@ -711,9 +749,13 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
             if kind == "bundle":
                 tf.unrecognized_fields["custom"] = {
                     "board": board, "version": ver, "compatible": rel["compatible"],
-                    "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
+                    "min_from_version": minimum,
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
                     **reports, "rollout": dict(rollout)}
+                if github_bridge:
+                    tf.unrecognized_fields["custom"]["github_recovery_version"] = github_bridge
+                if storage:
+                    tf.unrecognized_fields["custom"]["bundle_store"] = storage
             else:
                 tf.unrecognized_fields["custom"] = {"board": board, "version": ver, "kind": kind}
             t.targets[tpath] = tf
@@ -724,6 +766,12 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if p.endswith(".raucb"):
             by_board.setdefault(tf.custom.get("board"), []).append(tf.custom.get("version", ""))
     keep_dirs = {f"{b}/{v}/" for b, vs in by_board.items() for v in sorted(vs, key=_vkey)[-keep:]}
+    for path, tf in t.targets.items():
+        if not path.endswith(".raucb"):
+            continue
+        bridge = (tf.custom.get("bundle_store") or {}).get("bridge_version") or tf.custom.get("github_recovery_version")
+        if bridge:
+            keep_dirs.add(f"{tf.custom['board']}/{bridge}/")
     t.targets = {p: tf for p, tf in sorted(t.targets.items()) if p[:p.rfind("/") + 1] in keep_dirs}
     tmd = Metadata(t)
     tmd.sign(tsig)
@@ -860,7 +908,7 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=False):
+def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=False, require_version=None):
     from tuf.ngclient import Updater
     import urllib.request
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=repo))
@@ -875,6 +923,9 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                      bootstrap=trusted)
         up.refresh()                                   # root chain, expiry, rollback, signatures
         targets = Metadata[Targets].from_file(os.path.join(work, "targets.json")).signed.targets
+        if require_version and not any(p.endswith(".raucb") and (t.custom or {}).get("version") == require_version
+                                       for p, t in targets.items()):
+            problems.append(f"no signed bundle for required version {require_version}")
         for path in sorted(targets):
             info = up.get_targetinfo(path)
             if info is None:
@@ -898,12 +949,12 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                         if c.get(ref) not in targets:
                             problems.append(f"{path}: {ref} {c.get(ref)} is not a target")
             local = os.path.join(repo, os.path.basename(path))
-            if allow_absent and not os.path.exists(local):
+            if allow_absent and (not require_version or (info.custom or {}).get("version") != require_version) and not os.path.exists(local):
                 continue                               # an older build's file, already on the channel
             if not metadata_only:
                 try:
                     with urllib.request.urlopen(base + os.path.basename(path)) as r:   # flat layout
-                        info.verify_length_and_hashes(r.read())
+                        bundle_store.check_stream(r, {"length": info.length, "hashes": info.hashes})
                 except Exception as e:
                     problems.append(f"{path}: {e}")
                     continue
@@ -978,6 +1029,7 @@ def main(argv=None):
     ar = sub.add_parser("add-root"); ar.add_argument("--repo", required=True); ar.add_argument("--root", required=True)
     v = sub.add_parser("verify"); v.add_argument("--repo", required=True); v.add_argument("--root", required=True)
     v.add_argument("--metadata-only", action="store_true")
+    v.add_argument("--require-version", help="require a bundle and all local target bytes of this version, even with --allow-absent")
     v.add_argument("--allow-absent", action="store_true", help="skip targets whose file is not in --repo")
     v.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
     a = ap.parse_args(argv)
@@ -1027,7 +1079,7 @@ def main(argv=None):
     elif a.cmd == "add-root":
         print("\n".join(add_root(a.repo, a.root)))
     elif a.cmd == "verify":
-        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only)
+        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only, a.require_version)
         for p in problems:
             print("FAIL " + p)
         print(f"tuf verify: {len(checked)} target(s) checked, {len(problems)} problem(s)")

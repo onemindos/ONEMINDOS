@@ -211,5 +211,8 @@ cat > "$OUTDIR/release-$BOARD.json" <<EOF
   "files": {"bundle": "$B.raucb", "sbom": "$B.spdx.json", "cve_report": "$B.cve-report.json"}
 }
 EOF
+system_image="$W/system.ext4"
+if [ "$STAGE" = finish ]; then system_image="$STAGEDIR/system.ext4"; fi
+python3 -I "$SRC/os/update/bundle_store.py" record "$OUTDIR/release-$BOARD.json" "$system_image"
 (cd "$OUTDIR" && sha256sum "$B.raucb" > "$B.raucb.sha256")
 echo "release ready: $OUTDIR/$B.raucb (dry_run=$DRY; keys destroyed)"

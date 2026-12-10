@@ -5,6 +5,8 @@ git repo, never a key. The TUF signature check needs python-tuf and is skipped w
 `uv run --with tuf==7.0.1` run it)."""
 import copy, hashlib, json, os, subprocess, sys, tempfile, unittest
 import importlib.util
+from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
@@ -160,6 +162,29 @@ class SameBytes(unittest.TestCase):
         for n in rec["files"].values():
             with open(os.path.join(self.out, n), "rb") as f:
                 self.assertEqual(f.read(), self.files[n])
+
+    def test_external_bundle_is_recovered_only_with_signed_origin_and_matching_receipt(self):
+        n = f"onemind-x86_64-efi-{V}.raucb"
+        loc = {"base": "https://objects.example.org", "mode": "external", "bridge_version": "0.1.0"}
+        self.targets["signed"]["targets"][f"x86_64-efi/{V}/{n}"]["custom"]["bundle_store"] = loc
+        receipt = f"{h(b'bundle')}  {n}\n".encode()
+        self.assets["assets"] = [a for a in self.assets["assets"] if a["name"] != n]
+        self.assets["assets"].append({"name": n + ".sha256", "digest": "sha256:" + h(receipt)})
+        Path(self.dl, n + ".sha256").write_bytes(receipt)
+        Path(self.dl, n).unlink()
+        with patch.object(P.bundle_store, "settings", return_value={"public_base": loc["base"]}), \
+                patch.object(P.bundle_store, "read_object", side_effect=ValueError("corrupt object")):
+            with self.assertRaisesRegex(ValueError, "corrupt"):
+                self.same()
+            self.assertFalse(Path(self.out, n).exists())
+        with patch.object(P.bundle_store, "settings", return_value={"public_base": loc["base"]}), \
+                patch.object(P.bundle_store, "read_object", side_effect=lambda s, n, t, out: out.write(b"bundle")):
+            rec, = self.same()
+            self.assertEqual(json.loads(Path(rec).read_text())["bundle_store"], loc)
+            self.assertEqual(Path(self.out, n).read_bytes(), b"bundle")
+        with patch.object(P.bundle_store, "settings", return_value={"public_base": "https://other.example.org"}):
+            with self.assertRaisesRegex(P.Refused, "origin"):
+                self.same()
 
     def test_a_changed_byte_refuses(self):
         with open(os.path.join(self.dl, f"onemind-x86_64-efi-{V}.gate.json"), "wb") as f:

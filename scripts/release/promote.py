@@ -28,10 +28,14 @@
                                               this proves what the channel signed at build time)
 Exit 2 = refused. Reads public metadata only; never reads or makes a key.
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, sys
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CONF = os.path.join(ROOT, "os", "update", "channel.json")
+sys.path.insert(0, os.path.join(ROOT, "os", "update"))
+import bundle_store  # noqa: E402
+
 BUILD_CHANNEL = "security"
 NIGHTLY_WF = ".github/workflows/security-nightly.yml"
 VERSION = re.compile(r"^\d+\.\d+\.\d{14}$")                 # <base_version>.<snapshot YYYYMMDDHHMMSS> (pick-snapshot.py)
@@ -161,14 +165,28 @@ def same_bytes(d, assets, targets, version, out):
     bundles = {p: t for p, t in mine.items() if p.endswith(".raucb")}
     if not bundles:
         raise Refused(f"the security channel's targets.json lists no bundle of {version}")
+    os.makedirs(out, exist_ok=True)
     for p, t in mine.items():
         n = os.path.basename(p)
+        location = (t.get("custom") or {}).get("bundle_store") or {}
+        if p in bundles and location.get("mode") == "external":
+            store = bundle_store.settings()
+            receipt = os.path.join(d, n + ".sha256")
+            if (not store or store["public_base"].rstrip("/") != location["base"] or n in local
+                    or n + ".sha256" not in local or
+                    Path(receipt).read_text() != f"{t['hashes']['sha256']}  {n}\n"):
+                raise Refused(f"{n}: invalid storage origin or GitHub digest receipt")
+            with tempfile.TemporaryDirectory(dir=out) as staging:
+                staged = Path(staging, n)
+                with staged.open("wb") as payload:
+                    bundle_store.read_object(store, n, t, payload)
+                staged.replace(Path(out, n))
+            continue
         if n not in local:
             raise Refused(f"{n} is listed in targets.json but missing from the nightly release")
         f = os.path.join(d, n)
         if os.path.getsize(f) != t.get("length") or sha256(f) != (t.get("hashes") or {}).get("sha256"):
             raise Refused(f"{n} does not match the security channel's signed targets.json")
-    os.makedirs(out, exist_ok=True)
     records = []
     for p, t in sorted(bundles.items()):
         c = t["custom"]
@@ -182,8 +200,13 @@ def same_bytes(d, assets, targets, version, out):
         rec = {"schema": "onemind.release/v1", "board": c["board"], "version": version, "compatible": c["compatible"],
                "min_from_version": c["min_from_version"], "security": bool(c.get("security", True)),
                "snapshot": c["built_from_snapshot"], "dry_run": False, "files": files}
+        if c.get("github_recovery_version"):
+            rec["github_recovery_version"] = c["github_recovery_version"]
+        if c.get("bundle_store"):
+            rec["bundle_store"] = c["bundle_store"]
         for n in files.values():
-            shutil.copyfile(os.path.join(d, n), os.path.join(out, n))
+            if n in local:
+                shutil.copyfile(os.path.join(d, n), os.path.join(out, n))
         path = os.path.join(out, f"release-{c['board']}.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(rec, fh, indent=2)
@@ -198,7 +221,8 @@ def digests_match(nightly, promoted):
             raise Refused(f"{n}: the security channel's metadata must not be re-published under another channel")
         if a.get(n) != h:
             raise Refused(f"{n}: the promoted asset is not byte-identical to the nightly's")
-    if not any(n.endswith(".raucb") for n in b):
+    payloads = {n for n in a if n.endswith((".raucb", ".raucb.sha256"))}
+    if not payloads or not payloads.issubset(b):
         raise Refused("the promoted release has no bundle")
 
 

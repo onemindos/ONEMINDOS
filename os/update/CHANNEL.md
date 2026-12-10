@@ -49,7 +49,7 @@ OS updates still pass through the gateway's approval rules (REC-DEC-13). `auto` 
 
 ## 3. Repository layout (flat)
 
-All files of a channel sit side by side under one base URL `<url>`:
+The default GitHub channel and offline mirrors serve these files side by side under one base URL `<url>`.
 
 ```
 <url>/1.root.json, 2.root.json, ...     every root version (the client walks the chain)
@@ -61,13 +61,32 @@ All files of a channel sit side by side under one base URL `<url>`:
 ```
 
 - **Metadata:** standard TUF, with the metadata base URL = `<url>/`.
-- **Target files:** fetched from `<url>/<basename(target path)>`, **not** from `<url>/<target path>`.
+- **Target files:** the default download URL is `<url>/<basename(target path)>`. An image can set `targets_url` separately (see below).
   - Basenames are unique by construction, because they embed the board and the version.
   - The flat layout works on hosts that have no directories, such as GitHub Release assets.
   - With go-tuf v2, the updater downloads the file itself and checks it with `TargetFiles.VerifyLengthHashes`, instead of calling `DownloadTarget` with a base URL.
   - Length and sha256 come from `targets.json`. A file that fails the check is discarded, whatever served it.
 - **HTTP:** clients must follow HTTP redirects, because GitHub serves release assets through a redirect.
 - **Order:** the publisher uploads targets first, then `targets.json`, `snapshot.json`, and `timestamp.json` last. A client that reads mid-update sees either the old set or the new one.
+
+### S3-compatible release storage
+
+`bundle_store: null` in `os/update/channel.json` keeps all release files on GitHub. To enable storage, set the following public configuration fields.
+
+| Field | Meaning |
+|---|---|
+| `public_base` | Stable HTTPS origin serving public object downloads |
+| `endpoint`, `bucket`, `region` | Regional HTTPS S3 API endpoint, destination bucket and signing region |
+| `bridge_version` | Empty string for dual publication, then the exact version of the signed bridge |
+| `recover_to_github` | Optional boolean. Set true to build a recovery image that uses the GitHub channel for future downloads |
+
+First publish a GitHub-sized bridge on security and promote it to stable. Its read-only update configuration sets `targets_url=<public_base>/objects/{sha256}/{name}`. During dual publication, each bundle and its reports are available from both hosts. Set the bridge version only after lab boxes complete that update. Later bundles carry a signed minimum source version so an older box selects the GitHub-hosted bridge first. Each channel retains the bridge and its reports through normal pruning.
+
+The protected nightly upload job checks local bytes against the signed targets, then reads each public object and checks its exact length and SHA-256 before GitHub publishes the new timestamp. Stable verifies the same objects before promotion. Storage-only version tags on GitHub include a `.raucb.sha256` receipt. The RAUC signature, metadata URL, trusted root and owner approval policy stay in effect throughout the move.
+
+If verification fails, leave the current timestamp in place. If an advertised object becomes unavailable, pause the rollout and restore the exact object at the same URL. Keep a flat offline mirror with fresh signed metadata for recovery during an origin outage.
+
+To return to GitHub, keep the old origin reachable and set `recover_to_github` to true. Publish a GitHub-sized recovery and promote it to each channel. Its own bundle is served on both hosts. Its image uses the existing GitHub metadata URL for subsequent downloads. Once lab boxes reach it from both origins, set `bundle_store` to null. Each channel requires its matching signed recovery, pins that target and its reports, and signs the recovery version as the minimum for subsequent GitHub-only releases. Keep the old origin serving the recovery object for offline and rolled-back boxes until the owner accepts another recovery path.
 
 ## 4. Box configuration: `/etc/onemind/update.conf`
 
@@ -83,6 +102,7 @@ policy=notify
 |---|---|---|
 | `channel` | `security` or `stable`; picks `/usr/lib/onemind/tuf/<channel>/root.json` | `security` |
 | `url` | Channel base URL (§3). A LAN or USB mirror is just another `url`, because trust comes from TUF, not the host | the GitHub Releases URL of the channel |
+| `targets_url` | Target base URL or template. The storage configuration uses the signed SHA-256 and target basename | `url` |
 | `window` | Local-time maintenance window `HH:MM-HH:MM`; may wrap past midnight (`23:00-04:00`) | `02:00-05:00` |
 | `policy` | `auto`, `notify` or `off` (§1) | `notify` on both channels (Z-02, founder 2026-11-28); the owner opts in to `auto` (`owner.conf` under the state directory, set through `PUT /v1/os/settings`) |
 
@@ -114,7 +134,7 @@ Custom metadata of a **bundle** target (all fields always present):
 }
 ```
 
-A bundle target also carries `"rollout"` (§5.1). It is the one optional field: a box treats it as absent when it is missing.
+A bundle can also carry `rollout` (§5.1) and `bundle_store`. The latter records the public `base`, mode (`dual`, `external` or `recovery`), and the required bridge version for an external bundle. Boxes resolve the download through their configured `targets_url`.
 
 **Fields:**
 - `compatible` is the RAUC compatible string from `os/boards/<board>/board.yaml`. It equals `[system] compatible` in the box's `/etc/rauc/system.conf`, and RAUC itself refuses a mismatch.

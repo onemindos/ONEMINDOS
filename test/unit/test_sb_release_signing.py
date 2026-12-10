@@ -267,7 +267,7 @@ if cmd == "ukis":
         super().setUp()
         self.root = os.path.join(self.t, "repo")
         for rel in ("os/assemble/release-image.sh", "os/assemble/sbrelease.py", "os/update/build-release.sh",
-                    "os/update/check-rauc-keys.sh", "os/update/channel.json", "os/assemble/signer.ext", "os/boards/x86_64-efi/board.yaml"):
+                    "os/update/check-rauc-keys.sh", "os/update/channel.json", "os/update/bundle_store.py", "os/assemble/signer.ext", "os/boards/x86_64-efi/board.yaml"):
             os.makedirs(os.path.join(self.root, os.path.dirname(rel)), exist_ok=True)
             shutil.copy(os.path.join(ROOT, rel), os.path.join(self.root, rel))
         with open(os.path.join(self.root, "os", "assemble", "assemble.py"), "w") as f:
