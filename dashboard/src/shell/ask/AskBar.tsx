@@ -5,7 +5,7 @@ import { Button, Dialog, LegacyMark, PageHeader } from '@onemind/ui';
 import { openUrl } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { openAppOrSay } from '../../lib/openApp';
-import { useGateway } from '../../lib/gateway';
+import { useGateway, viaSdk } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { VoiceMic } from '../voice/VoiceMic';
@@ -39,6 +39,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<HubSearchResult[]>([]);
+  const [places, setPlaces] = useState<Awaited<ReturnType<typeof gateway.maps.sites>>>([]);
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
@@ -72,6 +73,37 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     }
   }
 
+  function openPlace(id: string) {
+    // This is the same entry point as a place in Overview. Spaces owns selection, creation and saving.
+    open(`/spaces?place=${encodeURIComponent(id)}`);
+  }
+
+  async function findPlace(query: string) {
+    if (!store?.doc) { setError('Spaces are not connected yet.'); return; }
+    const lookup = new AbortController();
+    request.current = lookup;
+    setSearching(true);
+    setError('');
+    setPlaces([]);
+    setResults([]);
+    try {
+      const sites = await viaSdk(gateway.maps.sites);
+      if (lookup.signal.aborted) return;
+      const named = (name: string) => sites.filter(site => [site.id, site.name].some(label => normalize(label) === name));
+      const exact = named(query);
+      const matches = exact.length ? exact : named(query.replace(/^the /, ''));
+      if (matches.length === 1) openPlace(matches[0]!.id);
+      else if (matches.length > 1) {
+        setPlaces(matches);
+        setError('More than one place matches. Choose the place you meant.');
+      } else setError('No place matches that name. Use its name from OneMap.');
+    } catch {
+      if (!lookup.signal.aborted) setError('Could not read places from the hub.');
+    } finally {
+      if (!lookup.signal.aborted) setSearching(false);
+    }
+  }
+
   // A read runs now; anything that changes something is never run from here: the person names the app
   // ("start <app>") and the request goes to the approval queue like every other change.
   async function runAction(label: string, action: HubAction) {
@@ -101,6 +133,12 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name || searching) return;
+
+    const place = /^(?:make(?: me)?|create|build) a space for (.+)$/.exec(normalize(value));
+    if (place) {
+      await findPlace(place[1]!);
+      return;
+    }
 
     const voice = resolveVoicePanels(store?.doc, value);
     if (voice) {
@@ -200,12 +238,17 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <LegacyMark size={24} />
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
-        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
+        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setPlaces([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
       <VoiceMic talk={talk} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
     {(error || talk.note) && <p role="status">{error || talk.note}</p>}
+    {places.length > 0 && <ul className="ask-results" aria-label="Matching places">
+      {places.map(place => <li key={place.id}><button type="button" onClick={() => openPlace(place.id)}>
+        {place.name}<span>{place.address || place.id}</span>
+      </button></li>)}
+    </ul>}
     {pending && <p role="status" aria-label="Panel preview">{pending.preview}{' '}<Button type="button" size="sm" onClick={() => {
       store?.update(current => applyVoiceAction(current, pending.action));
       setPending(undefined);

@@ -4,7 +4,8 @@ import type { SpacesDocument } from '@onemind/sdk';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/helpers';
-import { spacesResponse } from '../../test/spacesHub';
+import { newSpacesDocument, spacesResponse } from '../../test/spacesHub';
+import { layoutCommand, runLayoutCommand } from './layoutCommands';
 
 function shortcut() {
   // macOS can report a non-breaking space. The shortcut uses the physical key code.
@@ -128,11 +129,86 @@ it('switches Spaces by name, moves a panel to its display, and opens a panel sea
   await user.type((await ask()).field, 'Add notes{Enter}');
   await waitFor(() => expect(doc.spaces[1]?.slots[1]?.tabs).toEqual(['notes']));
 
+  await user.type((await ask()).field, 'Layout grid{Enter}');
+  await waitFor(() => expect(doc.spaces[1]).toMatchObject({ layout: 'grid', slots: [{ tabs: ['machines'] }, { tabs: ['notes'] }] }));
+
   const panel = await ask();
   await user.type(panel.field, 'OneMap');
   await user.click(within(panel.dialog).getByRole('button', { name: 'Map Wall display · Panel 1' }));
   await waitFor(() => expect(doc.active_space_id).toBe('wall'));
   expect(doc.spaces[2]?.slots[0]?.active_tab).toBe(0);
+});
+
+function placeWorkspace(canSave = true) {
+  const sites = [
+    { id: 'north-barn', name: 'Barn', address: 'North farm' },
+    { id: 'south-barn', name: 'Barn', address: 'South farm' },
+  ];
+  let doc = newSpacesDocument({ active_space_id: 'home' });
+  let revision = 1;
+  const writes: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/sites') return Response.json(sites);
+    if (path !== '/v1/me/spaces') return Response.json({}, { status: 404 });
+    if (init?.method === 'PUT') {
+      writes.push(path);
+      if (!canSave) return Response.json({ error: 'permission_denied', message: 'This account cannot save Spaces.' }, { status: 403 });
+      if (new Headers(init.headers).get('if-match') !== `"${revision}"`) return Response.json({}, { status: 412 });
+      doc = JSON.parse(String(init.body)) as SpacesDocument;
+      revision++;
+    }
+    return Response.json(doc, { headers: { ETag: `"${revision}"` } });
+  }));
+  renderApp({ token: 'owner-demo', mock: false });
+  return { writes, get doc() { return doc; } };
+}
+
+it('opens a named place through Spaces and reuses the saved workspace', async () => {
+  const fixture = placeWorkspace();
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  await user.type((await ask()).field, 'Make a Space for north-barn{Enter}');
+  expect(await screen.findByRole('heading', { name: 'Barn' })).toBeVisible();
+  await waitFor(() => expect(fixture.doc.spaces.find(space => space.id === fixture.doc.active_space_id)?.place_id).toBe('north-barn'));
+  const spaceId = fixture.doc.active_space_id;
+  await user.type((await ask()).field, 'Create a Space for north-barn{Enter}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask' })).not.toBeInTheDocument());
+  expect(fixture.doc.active_space_id).toBe(spaceId);
+  expect(fixture.doc.spaces.filter(space => space.place_id === 'north-barn')).toHaveLength(1);
+});
+
+it('asks which place the owner meant and only writes after they pick one', async () => {
+  const fixture = placeWorkspace();
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  const { dialog, field } = await ask();
+  await user.type(field, 'Make a space for the barn{Enter}');
+  const choices = within(await within(dialog).findByRole('list', { name: 'Matching places' }));
+  expect(fixture.writes).toHaveLength(0);
+  await user.click(choices.getByRole('button', { name: /Barn.*South farm/ }));
+  await waitFor(() => expect(fixture.doc.spaces.find(space => space.id === fixture.doc.active_space_id)?.place_id).toBe('south-barn'));
+  expect(fixture.doc.spaces.some(space => space.place_id === 'north-barn')).toBe(false);
+});
+
+it('reports the gateway refusing a Space save', async () => {
+  const fixture = placeWorkspace(false);
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  await user.type((await ask()).field, 'Build a space for south-barn{Enter}');
+  expect(await screen.findByText('Changes not saved')).toBeVisible();
+  expect(fixture.doc.spaces).toHaveLength(2);
+  expect(fixture.doc.active_space_id).toBe('home');
+});
+
+it('refuses a layout that would overfill a single panel', () => {
+  const doc = newSpacesDocument();
+  const first = doc.spaces[0]!;
+  const slot = { tabs: Array<string>(7).fill('files'), active_tab: 0 };
+  const source = { ...first, id: 'work', layout: 'two' as const, slots: [slot, slot] };
+  const loaded = { ...doc, active_space_id: source.id, spaces: [first, source] };
+  expect(runLayoutCommand(loaded, layoutCommand('layout one')!)).toMatch(/close a few tabs/i);
+  expect(loaded.spaces[1]!.slots).toHaveLength(2);
 });
 
 it('lists hub matches, carries an unmatched draft to Legacy and creates no automatic approval', async () => {
