@@ -11,6 +11,7 @@ import { SessionProvider } from '../session';
 import type { BuiltinApp, BuiltinRecord } from './registry';
 import { EMPTY_BOARD } from './boards/scene';
 import { LegacySaved } from '../pages/legacy/LegacySaved';
+import { Legacy } from '../pages/Legacy';
 
 const APPS: Record<string, { name: string; kinds: string[]; empty: string; first?: string }> = {
   notes: { name: 'Notes', kinds: ['note'], empty: 'No notes yet', first: 'Write your first note' },
@@ -132,4 +133,44 @@ it('Legacy keeps its saved conversations in the Saved tab, with a plain first ac
     }
     cleanup();
   }
+});
+
+it('opens a saved Legacy transcript and sends a follow-up in the same conversation and place', async () => {
+  const row = record({ kind: 'conversation', title: 'Planning', place_id: 'yard', tags: ['legacy-chat'],
+    body: JSON.stringify({ turns: [{ key: 'original', input: { prompt: 'Plan the shed' }, answer: '**Start here**',
+      sources: ['notes'], approvals: [{ action_id: 'action-fixture' }] }] }) });
+  const requests: unknown[] = [];
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const { pathname } = new URL(input, window.location.origin);
+    if (pathname === '/v1/builtin-apps') return json(registry);
+    if (pathname === '/v1/builtin-apps/legacy/records') return json([row]);
+    if (pathname === `/v1/builtin-apps/legacy/records/${row.id}`) return json(row);
+    if (pathname === '/v1/legacy/turns') {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(`{"type":"text","text":"Next step"}\n{"type":"done","conversation_id":"${row.id}"}\n`, {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
+    }
+    return json([]);
+  }));
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/legacy']}>
+    <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+      <ToastProvider><Routes>
+        <Route path="/legacy" element={<Legacy />} />
+        <Route path="/apps/:appId/*" element={<AppRoute />} />
+      </Routes></ToastProvider>
+    </SessionProvider>
+  </MemoryRouter>);
+  await user.click(await screen.findByRole('tab', { name: 'Saved' }));
+  await user.click(await screen.findByRole('link', { name: 'Planning' }));
+  await user.click(await screen.findByRole('link', { name: 'Open in chat' }));
+  expect(await screen.findByText('Start here')).toBeVisible();
+  expect(screen.getByText('Plan the shed')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Review approval action-fixture' })).toBeVisible();
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'And then?');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Next step')).toBeVisible();
+  expect(requests).toEqual([expect.objectContaining({ conversation_id: row.id, place_id: 'yard', prompt: 'And then?' })]);
 });

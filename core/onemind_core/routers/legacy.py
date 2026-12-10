@@ -9,12 +9,14 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from anyio import CancelScope
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import ConfigDict, Field, StringConstraints, TypeAdapter
 
 from ..agent_query import AgentQueries
 from ..auth import Principal
+from ..builtin_apps.legacy.record import CHAT_TAG
 from ..builtin_apps.records import (
     CreateRecordRequest,
     RecordInput,
@@ -122,6 +124,16 @@ class SavedTurn(TypedDict):
 
 
 SAVED_TURNS = TypeAdapter(list[SavedTurn])
+
+
+class TurnResponse(StreamingResponse):
+    async def stream_response(self, send):
+        try:
+            await super().stream_response(send)
+        finally:
+            # A disconnect can interrupt send() while the turn is suspended at yield.
+            with CancelScope(shield=True):
+                await self.body_iterator.aclose()
 
 
 def carry_summary(turns: list[SavedTurn]) -> str:
@@ -276,7 +288,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         turns = []
         carried = None
         if current is not None:
-            if current.author != p.id or current.place_id != body.place_id or "legacy-chat" not in current.tags:
+            if current.author != p.id or current.place_id != body.place_id or CHAT_TAG not in current.tags:
                 raise ApiError(404, "not_found", "Legacy conversation is unavailable")
             try:
                 saved = json.loads(current.body)
@@ -290,7 +302,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             finally:
                 gw.audit.append("legacy.read", p.as_dict(), None,
                                 {"source": "conversation", "record_id": str(body.continue_from)})
-            if earlier.author != p.id or earlier.place_id != body.place_id or "legacy-chat" not in earlier.tags:
+            if earlier.author != p.id or earlier.place_id != body.place_id or CHAT_TAG not in earlier.tags:
                 raise ApiError(404, "not_found", "Legacy conversation is unavailable")
             try:
                 before = SAVED_TURNS.validate_python(json.loads(earlier.body)["turns"])
@@ -353,18 +365,19 @@ def register(app: FastAPI, gw: Gateway) -> None:
                              {"role": "assistant", "content": item["answer"]}]
             messages.append({"role": "user", "content": body.prompt})
             chunks, approval_refs = [], []
-            async for event in runtime.stream(request, p, messages, context_data, allow, journal,
-                                              turn_id(str(record_id), key), agents=agents):
-                if event["type"] == "text":
-                    chunks.append(event["text"])
-                elif event["type"] == "approval":
-                    approval_refs.append(event)
-                yield event
+            async with aclosing(runtime.stream(request, p, messages, context_data, allow, journal,
+                                               turn_id(str(record_id), key), agents=agents)) as stream:
+                async for event in stream:
+                    if event["type"] == "text":
+                        chunks.append(event["text"])
+                    elif event["type"] == "approval":
+                        approval_refs.append(event)
+                    yield event
             turns.append({"key": key, "input": input_, "answer": "".join(chunks),
                           "sources": context.sources, "approvals": approval_refs, "references": references})
             record = RecordInput(kind="conversation", title=current.title if current else "Legacy conversation",
                                  body=json.dumps({"turns": turns, **({"carried": carried} if carried else {})}, ensure_ascii=False), place_id=body.place_id,
-                                 tags=["legacy-chat"])
+                                 tags=[CHAT_TAG])
             if current:
                 change = UpdateRecordRequest(change="update", record_id=record_id,
                                              record=RecordUpdate(**record.model_dump(), version=current.version))
@@ -375,8 +388,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
         async def events():
             try:
-                async for event in generate():
-                    yield event
+                async with aclosing(generate()) as stream:
+                    async for event in stream:
+                        yield event
             except ApiError as exc:
                 yield {"type": "error", "error": exc.error, "message": exc.message}
             except ModelError as exc:
@@ -399,4 +413,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
             finally:
                 active.discard(record_id)
 
-        return StreamingResponse(response(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+        return TurnResponse(response(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})

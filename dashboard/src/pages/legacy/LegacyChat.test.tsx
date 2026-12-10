@@ -79,6 +79,62 @@ it('retries a truncated response with the same key and keeps the confirmed conve
   await waitFor(() => expect(fixture.turn.mock.calls[2]?.[0]).toMatchObject({ conversation_id: 'conversation-fixture' }));
 });
 
+it('stops the active stream and ignores late events while a new reply is in progress', async () => {
+  let finishStopped!: () => void;
+  let finishNext!: () => void;
+  const stopped = new Promise<void>(resolve => { finishStopped = resolve; });
+  const next = new Promise<void>(resolve => { finishNext = resolve; });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text: 'Partial reply' };
+    await stopped;
+    yield { type: 'text', text: 'Late text' };
+    yield { type: 'done', conversation_id: 'stopped-conversation' };
+  });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text: 'Next reply' };
+    await next;
+    yield { type: 'done', conversation_id: 'next-conversation' };
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat initialPrompt="First question" /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Partial reply')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stop reply' }));
+  expect(fixture.turn.mock.calls[0]?.[2].aborted).toBe(true);
+  expect(screen.getByText('Reply stopped.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry reply' })).toBeNull();
+
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Next question');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Next reply')).toBeVisible();
+  await act(async () => { finishStopped(); });
+  expect(screen.queryByText(/Late text/)).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('Legacy is answering');
+  expect(fixture.turn.mock.calls[1]?.[0].conversation_id).toBeUndefined();
+  await act(async () => { finishNext(); });
+});
+
+it('renders safe Markdown and copies the original reply', async () => {
+  const text = '# Summary\n\n- **Ready**\n\n```sh\necho ready\n```\n\n'
+    + '<script>unsafe()</script>\n\n[Bad link](javascript:unsafe) ![Remote](https://example.org/pixel.png)';
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text };
+    yield { type: 'done', conversation_id: 'conversation-fixture' };
+  });
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, 'writeText');
+  const { container } = render(<MemoryRouter><LegacyChat initialPrompt="Summarise" /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('heading', { name: 'Summary' })).toBeVisible();
+  expect(screen.getByText('Ready').tagName).toBe('STRONG');
+  expect(screen.getByText('echo ready').tagName).toBe('CODE');
+  expect(container.querySelector('script, img, a[href^="javascript:"]')).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Copy reply' }));
+  expect(copy).toHaveBeenCalledWith(text);
+  expect(screen.getByRole('status')).toHaveTextContent('Reply copied.');
+  copy.mockRestore();
+});
+
 it('carries on past the box turn cap in a linked conversation and says so', async () => {
   fixture.canDecide = 'no';
   let n = 0;

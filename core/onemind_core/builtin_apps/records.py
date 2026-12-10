@@ -111,6 +111,12 @@ def private_records(app: BuiltinAppEntry) -> bool:
     return getattr(_extension(app.id), "PRIVATE", False)
 
 
+def author_only(app: BuiltinAppEntry, rows: list[BuiltinRecord]) -> bool:
+    # A later edit cannot make a private revision shareable by removing its tag.
+    check = getattr(_extension(app.id), "author_only", None)
+    return check is not None and any(check(row) for row in rows)
+
+
 def validate_record(app: BuiltinAppEntry, record: RecordInput) -> None:
     if record.kind not in app.kinds:
         raise ApiError(422, "conflict", "record kind is not in this app's manifest")
@@ -220,7 +226,7 @@ class Records:
             raise missing()
         if p.kind == "person" and p.id == rows[-1].author:
             return rows
-        if rows[-1].deleted:
+        if rows[-1].deleted or author_only(app, rows):
             raise missing()
         return [row for row in rows if may_read(p, row)]
 
@@ -232,6 +238,8 @@ class Records:
                 continue
             row = rows[-1]
             if row.deleted or not may_read(p, row):
+                continue
+            if (p.kind != "person" or p.id != row.author) and author_only(app, rows):
                 continue
             if place_id is not None and row.place_id != place_id:
                 continue
@@ -269,7 +277,7 @@ class Records:
                 if not history or history[-1].author != p.id:
                     raise missing()
                 current = history[-1]
-                if agent_id is not None and agent_id not in current.shared_agents:
+                if agent_id is not None and (agent_id not in current.shared_agents or author_only(app, history)):
                     raise missing()
                 version = change.version if change.change == "delete" else change.record.version
                 if current.version != version or current.deleted:
@@ -277,6 +285,8 @@ class Records:
                 row = current.model_copy(update={**(data or {}), "updated_at": now,
                                                  "version": version + 1, "deleted": change.change == "delete"})
             history.append(row)
+            if (row.shared_roles or row.shared_agents) and not row.deleted and author_only(app, history):
+                raise ApiError(422, "conflict", "a private record cannot be shared")
             encoder = getattr(_extension(app.id), "encode_revisions", None)
             data = encoder(history) if encoder else json.dumps([r.model_dump(mode="json") for r in history], ensure_ascii=False)
             atomic_write(path, data)

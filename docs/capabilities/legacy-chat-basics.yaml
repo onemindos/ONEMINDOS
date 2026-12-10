@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: legacy-chat-basics
+summary: Stop a Legacy reply, read or copy Markdown, and reopen private conversations to continue chatting.
+lives: "dashboard/src/pages/legacy/ and core/onemind_core/routers/legacy.py"
+reach:
+  screen: Legacy Chat and Saved tabs
+  cli: "`onemind legacy records list` and `onemind legacy records get <id>`"
+  api: "`POST /v1/legacy/turns` and `GET /v1/builtin-apps/legacy/records/{record_id}`"
+  mcp: "`get_legacy_records`"
+licence: Apache-2.0
+covers:
+  openapi:
+    - POST /v1/legacy/turns
+    - GET /v1/builtin-apps/{app_id}/records/{record_id}
