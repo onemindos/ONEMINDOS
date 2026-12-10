@@ -3,12 +3,17 @@ import { act, renderHook } from '@testing-library/react';
 import { ToastProvider } from '@onemind/ui';
 import type { ReactNode } from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { personStorage } from '../../data/prefs';
 import type { SavedSpaceLayout } from '../spaces/model';
 import { position } from './store';
 import { useWindows } from './useWindows';
 
+const desktop = vi.hoisted(() => ({ spacesEnabled: false }));
+vi.mock('../spacesDesktop', async (original) => ({
+  ...await original<typeof import('../spacesDesktop')>(),
+  useSpacesDesktop: () => ({ enabled: desktop.spacesEnabled }),
+}));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ principal: { id: 'owner', kind: 'person', role: 'owner' } }),
 }));
@@ -20,6 +25,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   <MemoryRouter><ToastProvider>{children}</ToastProvider></MemoryRouter>
 );
 const rect = { x: 3, y: 3, width: 60, height: 80 };
+afterEach(() => { desktop.spacesEnabled = false; });
 
 it('restores the saved window when the desktop mounts with its router', () => {
   personStorage('owner')!.setItem('shell.windows', JSON.stringify([
@@ -80,4 +86,20 @@ it('seeds a Space from its selected hub layout and keeps local changes on re-ent
   rerender({ active: space });
   expect(result.current.location.pathname).toBe('/market');
   expect(result.current.desktop.windows).toMatchObject([{ path: '/approvals', minimised: true }, { path: '/market' }]);
+});
+
+it('waits for the active hub Space before restoring a focused window', () => {
+  desktop.spacesEnabled = true;
+  const storage = personStorage('owner')!;
+  storage.setItem('shell.windows', JSON.stringify([{ path: '/market', rect }]));
+  storage.setItem('shell.windows.work', JSON.stringify([{ path: '/nodes', rect }]));
+  const { result, rerender } = renderHook(({ active }) => ({
+    location: useLocation(), windows: useWindows(active).windows,
+  }), { wrapper, initialProps: { active: undefined as Parameters<typeof useWindows>[0] } });
+
+  expect(result.current.location.pathname).toBe('/');
+  expect(result.current.windows).toEqual([]);
+  rerender({ active: { id: 'work' } });
+  expect(result.current.location.pathname).toBe('/nodes');
+  expect(result.current.windows.map(window => window.path)).toEqual(['/nodes']);
 });

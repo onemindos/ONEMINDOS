@@ -39,7 +39,7 @@ function readWindowStack(storage: Storage | null, key: string, space: WindowSpac
 }
 
 export function useWindows(activeSpace?: WindowSpace) {
-  const { api, principal } = useSignedIn();
+  const { api, principal, mock } = useSignedIn();
   const [hubPerson, setHubPerson] = useState<string>();
   // Live sessions rotate tokens. Only the principal returned by the hub owns this slot.
   useEffect(() => {
@@ -78,6 +78,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
   const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
   const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
+  const waitingForSpace = spacesOn && !mock && !space && key === WINDOWS_KEY;
   const scope = JSON.stringify([person, key]);
   const pendingRestore = useRef<{ from: string; to: string } | undefined>(undefined);
   const allowed = useCallback((path: string) => {
@@ -121,8 +122,9 @@ export function useWindows(activeSpace?: WindowSpace) {
   }, [allowed, narrow, person, role, update]);
 
   useLayoutEffect(() => {
-    if (role === undefined || !person) {
-      // The current URL renders normally while identity resolves. Leave the saved session untouched.
+    if (waitingForSpace || role === undefined || !person) {
+      // The current URL renders while the account or Space loads. Do not restore a different stack.
+      if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
       const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
       latest.current = next;
@@ -173,16 +175,16 @@ export function useWindows(activeSpace?: WindowSpace) {
     update(next);
   // URL, Space ID, view and display size drive the stack. Edits within the same Space leave it alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update, key, scope]);
+  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update, key, scope, waitingForSpace]);
 
   // A parent router subscribes during its layout effect. Navigate after that
   // subscription and keep the saved windows open until the restored URL commits.
   useEffect(() => {
     const pending = pendingRestore.current;
-    if (person && role !== undefined && pending?.from === path) {
+    if (!waitingForSpace && person && role !== undefined && pending?.from === path) {
       navigate(pending.to, { replace: true });
     }
-  }, [navigate, path, person, role, view, key]);
+  }, [navigate, path, person, role, view, key, waitingForSpace]);
 
   function dismiss(id: string, minimiseOnly = false) {
     const next = (minimiseOnly ? minimise : close)(latest.current, id);
