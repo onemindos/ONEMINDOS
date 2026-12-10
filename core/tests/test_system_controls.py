@@ -23,8 +23,8 @@ from onemind_core.app import create_app
 from onemind_core.executors import ExecResult
 from onemind_core.identity import IdentitySettings
 from onemind_core.identity.scopes import required_scopes
-from onemind_core.hostlink import NO_HOST
 from onemind_core.system import NoHostPath, node_pseudonym, redact
+from onemind_core.storage import StorageUnavailable
 from test_identity import LOCAL_PEER, ORIGIN, RP_ID, SoftAuthenticator, at_box, register_passkey, setup_owner
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,16 +102,26 @@ def test_agent_may_ask_for_a_restart_but_never_approve_it(settings, clock):
             assert ask(c, "system.shutdown", headers=who).status_code == 403
 
 
-def test_no_host_path_refuses_to_file_controls_it_cannot_perform(settings, clock):
+@pytest.mark.parametrize("socket_present", [False, True])
+def test_no_host_path_refuses_to_file_controls_it_cannot_perform(settings, clock, monkeypatch, socket_present):
     with box(settings, clock) as c:
+        link = c.app.state.hostlink
+        monkeypatch.setattr(link, "present", lambda: socket_present)
+
+        def missing_host(*args):
+            raise StorageUnavailable("host-control.sock is unreachable")
+
+        monkeypatch.setattr(link.client, "call", missing_host)
         ctl = c.get("/v1/system/controls", headers=OWNER).json()["controls"]
         assert {x["type"] for x in ctl} == {"system.restart", "system.shutdown", "system.factory_reset"}
-        assert all(x["available"] is False and x["unavailable_reason"] == NO_HOST for x in ctl)
+        message = "The box cannot receive this request right now. Try again later, or use the rescue console on the box."
+        assert all(x["available"] is False and x["unavailable_reason"] == message for x in ctl)
         for typ, who, extra in (("system.restart", OWNER, {}), ("system.shutdown", AGENT, {}),
                                 ("system.factory_reset", OWNER, {"confirm": "factory reset"})):
             r = ask(c, typ, headers=who, **extra)
             assert r.status_code == 409 and r.json()["reason"] == "host_unavailable", r.text
             assert "rescue console" in r.json()["message"]
+            assert r.json()["message"] == message
         assert ask(c, "system.restart", headers=GUEST).status_code == 403  # no availability hint to the unauthorised
         assert c.get("/v1/actions", headers=OWNER).json() == [] and c.get("/v1/system/controls", headers=OWNER).json()["pending"] == []
 

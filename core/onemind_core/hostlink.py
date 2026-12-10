@@ -72,6 +72,7 @@ UNIT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,90}\.(service|socket|timer|pat
 ZONE = re.compile(r"^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$")  # same shape as internal/host ZoneName
 NOT_ZONES = frozenset({"localtime", "posixrules", "Factory"})  # tzdata helper entries; localtime loops (host list)
 UNREACHABLE = "engine_unreachable"  # the reason when nothing answers on the socket
+HOST_UNAVAILABLE = "The box cannot receive this request right now. Try again later, or use the rescue console on the box."
 NO_HOST = ("The gateway cannot reach the host service on this box (onemind-host.socket), so the action did not run. "
            "Your approval is recorded; use the rescue console or the box itself.")
 
@@ -162,11 +163,12 @@ class HostLink:
 
     def _operation_status(self, client: StorageClient) -> tuple[dict, tuple[str, str] | None]:
         if not self.present():
-            return {}, (UNREACHABLE, NO_HOST)
+            return {}, (UNREACHABLE, HOST_UNAVAILABLE)
         try:
             status, st = client.call("GET", "/v1/status")
         except (StorageUnavailable, StorageTimeout) as exc:
-            return {}, (UNREACHABLE, f"{NO_HOST} ({exc})")
+            log.warning("could not read host control availability: %s", exc)
+            return {}, (UNREACHABLE, HOST_UNAVAILABLE)
         if status != 200 or not isinstance(st, dict):
             return {}, ("host_error", f"The host service answered {status} to its status request.")
         if st.get("journal") is False:
