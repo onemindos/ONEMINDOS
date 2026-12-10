@@ -67,9 +67,10 @@ BOOT_ROW = {"label": "boot", "board": "x86_64-efi", "upto": "T5", "runner": "ubu
             "firstboot": True, "firewall": True}
 TESTS_ROW = {"label": "tests", "board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "tests",
              "firstboot": False, "firewall": False}
+# No vm-do row since 2026-12-08 (founder: no cloud images are built or tested; CRITERIA.md section 8). To bring it
+# back: {"label": "vm-do", "board": "vm-do", "upto": "T5", "runner": "ubuntu-24.04", "part": "all",
+# "firstboot": False, "firewall": False}.
 TIER3_ROWS = [
-    {"label": "vm-do", "board": "vm-do", "upto": "T5", "runner": "ubuntu-24.04", "part": "all",
-     "firstboot": False, "firewall": False},
     # T1 only: F11 time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner (do not change the budget).
     {"label": "arm64-efi", "board": "arm64-efi", "upto": "T1", "runner": "ubuntu-24.04-arm", "part": "all",
      "firstboot": True, "firewall": False},
