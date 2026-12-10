@@ -10,6 +10,7 @@ import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
 import { Badge, Button, Card, H2, Loading, Notice, P, s } from '../../ui/bits';
 import { font, space, useTheme } from '../../ui/theme';
+import { FilesChoice } from './FilesChoice';
 
 const VERDICT: Record<string, string> = { infected: 'A virus was found', name: 'The name is not allowed', executable: 'It is a program', archive: 'It is an archive', unscanned: 'It could not be scanned', clean: 'Clean, waiting for room in Files' };
 
@@ -30,8 +31,8 @@ export function FilesTrash() {
     <View testID="files-trash" style={{ gap: space.sm }}>
       <H2>Trash</H2>
       <View style={s.wrap}>
-        <Button testID="trash-home" variant="secondary" selected={which === 'home'} label="My files" onPress={() => setWhich('home')} />
-        <Button testID="trash-shared" variant="secondary" selected={which === 'shared'} label="Shared" onPress={() => setWhich('shared')} />
+        <FilesChoice testID="trash-home" selected={which === 'home'} label="My files" onPress={() => setWhich('home')} />
+        <FilesChoice testID="trash-shared" selected={which === 'shared'} label="Shared" onPress={() => setWhich('shared')} />
       </View>
       {msg ? <Notice tone={msg.ok ? 'info' : 'bad'} text={msg.text} /> : null}
       {list.loading ? <Loading what="trash" /> : null}
