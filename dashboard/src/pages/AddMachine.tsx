@@ -13,6 +13,7 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { JoinTickets } from './OwnerPanels';
 import { href } from '../shell/routes';
+import { OpenConnectWorkspace } from './spaces/ConnectWorkspace';
 
 function loadable<T>(p: Polled<T>): Loadable<T> {
   if (p.data !== undefined) return { state: 'ok', data: p.data };
@@ -45,7 +46,7 @@ export function AddMachine() {
   const f = loadable(fabric);
   return (
     <>
-      <PageHeader title="Add a machine" lede="Make a one-time code, enter it on the new machine, then approve the request it files. Nothing joins until you approve." />
+      <PageHeader title="Add a machine" actions={<OpenConnectWorkspace />} lede="Make a one-time code, enter it on the new machine, then approve the request it files. Nothing joins until you approve." />
       {!isOwner && role !== undefined && <p className="om-note om-tone-warn" role="status">Only an owner can make a join code. You can look at the network.</p>}
       <NetworkPage mesh={m} fabric={f} now={hub.now} isOwner={isOwner} onAddDevice={() => setAdding(true)}
         onReviewJoin={(id) => navigate(href.approval(id))} onRetry={reload} />
