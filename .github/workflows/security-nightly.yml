@@ -532,6 +532,9 @@ jobs:
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
           ls -la rel
+      - name: Check finished x86 update bundle budget
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src onemind-tools:ci python3 -I os/update/size_gate.py "rel/onemind-$BOARD-$VERSION.raucb"
       - name: Remove release keys
         if: always()
         run: rm -rf "$RUNNER_TEMP/keys"
