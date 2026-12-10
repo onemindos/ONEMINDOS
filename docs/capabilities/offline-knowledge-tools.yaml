@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: offline-knowledge-tools
+summary: Read local ZIM archives, scan documents, work with PDFs and check spelling offline.
+lives: os/rootfs/packages/debian-knowledge.txt
+reach:
+  cli: kiwix-serve, scanimage, qpdf, hunspell, man
+licence: Debian main (GPL-3.0-or-later, GPL-2.0-or-later, Apache-2.0, MPL-1.1)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-knowledge.txt: kiwix-tools'
+  - 'os/rootfs/packages/debian-knowledge.txt: sane-utils'
+  - 'os/rootfs/packages/debian-knowledge.txt: sane-airscan'
+  - 'os/rootfs/packages/debian-knowledge.txt: qpdf'
+  - 'os/rootfs/packages/debian-knowledge.txt: hunspell'
+  - 'os/rootfs/packages/debian-knowledge.txt: hunspell-en-us'
+  - 'os/rootfs/packages/debian-knowledge.txt: manpages'
