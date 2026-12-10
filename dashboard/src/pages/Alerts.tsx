@@ -3,7 +3,8 @@
 // "Ask to fix" calls POST /v1/alerts/{id}/fix with approve=false, so the fix becomes a request in
 // Approvals and nothing changes until a person approves it there. Acknowledge and resolve only
 // change the alert's own state. Alert text comes from the hub and is shown as text.
-import { Link } from 'react-router';
+import { useEffect, useRef } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { Button, Card, PageHeader, StatusPill, useToast, type Tone } from '@onemind/ui';
 import type { AlertInfo, Severity } from '../api/wiring';
 import { useHub } from '../data/hub';
@@ -26,6 +27,11 @@ export function Alerts() {
   const toast = useToast();
   const summary = usePoll(() => api.monitoring(), 30_000);
   const alerts = usePoll(() => api.alerts('open'), 15_000);
+  const [params] = useSearchParams();
+  const highlight = params.get('highlight');
+  const selected = alerts.data?.find(alert => alert.id === highlight)?.id;
+  const selectedCard = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (selected) selectedCard.current?.focus(); }, [selected]);
   // Buttons follow the scopes from GET /v1/me (session.tsx): Acknowledge is for owners and adults,
   // Resolve for the owner only, Ask to fix for anyone who may file a request.
   const canAck = shell.view === 'pro';
@@ -54,6 +60,7 @@ export function Alerts() {
           </Card>
         )}
       </Load>
+      {highlight && alerts.data && !selected && <p role="status">This alert is no longer on the open list.</p>}
       <Load res={alerts} what="Loading alerts">
         {(rows) =>
           rows.length === 0 ? (
@@ -61,7 +68,7 @@ export function Alerts() {
           ) : (
             <ul className="dash-list" aria-label={t('alerts.title')}>
               {rows.map((a) => (
-                <li key={a.id}>
+                <li key={a.id} ref={a.id === selected ? selectedCard : undefined} tabIndex={a.id === selected ? -1 : undefined}>
                   <Card as="article" level={3} title={a.title} variant={a.severity === 'critical' ? 'attention' : 'default'} aside={<StatusPill tone={TONE[a.severity]} label={a.severity} detail={a.state} />}>
                     {a.body && <p>{a.body}</p>}
                     <p className="om-hint">
