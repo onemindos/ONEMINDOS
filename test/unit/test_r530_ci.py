@@ -15,6 +15,20 @@ CI = ROOT / "deploy" / "ci"
 
 
 class R530Runner(unittest.TestCase):
+    def test_full_ci_provisioning_checks_guest_sudo_before_starting_the_runner_service(self):
+        setup = (CI / "setup-r530-runner.sh").read_text()
+        self.assertIn("--full-ci) full_ci=true", setup)
+        self.assertIn('if "$full_ci"; then\n    packages+=(sudo)', setup)
+        check = ('if "$full_ci"; then\n'
+                 '    if ! sudo_uid=$(runuser -u "$runner_user" -- sudo -k -n -- /usr/bin/id -u)'
+                 ' || [[ "$sudo_uid" != 0 ]]; then')
+        self.assertIn(check, setup)
+        check_body = setup.split(check, 1)[1].split("\nfi", 1)[0]
+        self.assertIn("exit 1", check_body)
+        subprocess.run(["bash", "-n", str(CI / "setup-r530-runner.sh")], check=True)
+        for action in ('./svc.sh install', 'systemctl try-restart "$service"', 'systemctl enable --now "$service"'):
+            self.assertLess(setup.index(check), setup.index(action), action)
+
     def test_x86_routes_to_the_r530_pool_and_arm_stays_hosted(self):
         image = yaml.safe_load((WORKFLOWS / "image.yml").read_text())["jobs"]
         battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
