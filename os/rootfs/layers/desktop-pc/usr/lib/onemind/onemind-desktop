@@ -178,16 +178,42 @@ SAFE_SCREEN_S = 300
 SAFE_SCREEN = ["/usr/lib/onemind/onemind-screen", "--safe", "--for", str(SAFE_SCREEN_S)]
 
 
+def nvidia_retry_env(selection: dict[str, str], root: Path = Path("/")) -> dict[str, str]:
+    """Choose a second display path when the automatically selected cards include NVIDIA."""
+    if not selection:
+        return {}
+    cards = selection["WLR_DRM_DEVICES"].split(":")
+    other_cards = []
+    for card in cards:
+        vendor = root / "sys/class/drm" / Path(card).name / "device/vendor"
+        try:
+            if vendor.read_text().strip() == "0x10de":
+                continue
+        except OSError:
+            pass
+        other_cards.append(card)
+    if other_cards == cards:
+        return {}
+    if other_cards:
+        return {"WLR_DRM_DEVICES": ":".join(other_cards)}
+    # With only NVIDIA outputs, keep a display card and bypass GPU rendering using wlroots' CPU renderer.
+    return {"WLR_DRM_DEVICES": cards[0], "WLR_RENDERER": "pixman"}
+
+
 def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
-                rounds: int | None = None) -> int:
+                rounds: int | None = None, *, retry_env: dict[str, str] | None = None) -> int:
     """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests."""
     run, sleep, clock = run or subprocess.run, sleep or time.sleep, clock or time.monotonic
     failures, n, code = 0, 0, 1
     while rounds is None or n < rounds:
         n += 1
+        attempt_env = env
+        if failures == 1 and retry_env:
+            print(f"onemind-desktop: retrying with {retry_env}", file=sys.stderr, flush=True)
+            attempt_env = env | retry_env
         started = clock()
         try:
-            code = run(command, env=env, check=False).returncode
+            code = run(command, env=attempt_env, check=False).returncode
         except OSError as exc:
             code = 127
             print(f"onemind-desktop: could not start {command[0]}: {exc}", file=sys.stderr)
@@ -274,9 +300,10 @@ def main() -> int:
             command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True)]
         else:
             command = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
-        # Only the GPU that drives a connected panel (live bug #1849); unset when no card reports one.
-        env.update(drm_env(env))
-        return keep_screen(command, env)
+        selection = drm_env(env)
+        retry_env = {} if env.get("WLR_RENDERER") else nvidia_retry_env(selection)
+        env.update(selection)
+        return keep_screen(command, env, retry_env=retry_env)
 
 
 if __name__ == "__main__":
