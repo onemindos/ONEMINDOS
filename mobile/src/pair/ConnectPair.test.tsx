@@ -2,6 +2,7 @@
 // Issue 716 on the Connect screen: scan or type the join QR, the box CA is checked and pinned, the same short
 // code is claimed, and the separate enrolment code finishes the join. The box and camera are test doubles.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { boxTrust } from '../../modules/onemind-box-trust';
 import { ConnectScreen } from '../screens/ConnectScreen';
 import { SessionProvider } from '../session';
 import type { Connection } from '../storage';
@@ -19,6 +20,20 @@ jest.mock('expo-camera', () => ({
 }));
 jest.mock('expo/fetch', () => ({
   fetch: (input: string, init?: RequestInit) => globalThis.fetch(input, init),
+}));
+jest.mock('../../modules/onemind-box-trust', () => ({
+  boxTrust: {
+    pinsAppTraffic: false,
+    pin: jest.fn(),
+    probe: (url: string) => jest.requireActual('./trust').systemTrust().probe(url),
+    claimPhone: (url: string, der: string, code: string) => jest.requireActual('./trust').systemTrust().claimPhone(url, der, code),
+    passwordLogin: jest.fn(async (url: string, _der: string, body: string) => {
+      const res = await globalThis.fetch(`${url}/v1/auth/login`, { method: 'POST', body });
+      const headers: Record<string, string> = {};
+      res.headers.forEach((v, k) => { headers[k] = v; });
+      return { status: res.status, headers, body: await res.text() };
+    }),
+  },
 }));
 
 const BOX_CA = new TextEncoder().encode('box CA certificate (DER stand-in) for the screen test');
@@ -84,7 +99,7 @@ describe('Connect: pair from the join QR (issue 716)', () => {
     await act(async () => camera.onBarcodeScanned?.({ data: qr({ code: 'SCAN-0001-AAAA' }) }));
     expect(await screen.findByTestId('join-short-code')).toHaveTextContent('SCAN-0001-AAAA');
     expect(await loadPin()).toMatchObject({ ca: caSha256(BOX_CA), hubUrl: HUB, mode: 'system' });
-    // No native module in tests, so system mode: the screen must not claim a pin it did not make.
+    // The fake module has iOS app-wide trust semantics, so regular HTTPS still uses system trust.
     expect(screen.queryByText(/is pinned here/)).toBeNull();
     expect(screen.getByText(/only the phone's own trust store/)).toBeTruthy();
     expect(screen.getByTestId('hub-url').props.value).toBe(HUB);
@@ -171,6 +186,7 @@ describe('Connect: the owner signs in after pairing (#1726)', () => {
     await fireEvent.press(screen.getByTestId('password-sign-in'));
     await act(async () => undefined);
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live', hubUrl: HUB, token: 'owner-at', refreshToken: 'owner-rt', auth: 'passkey' }));
+    expect(boxTrust!.passwordLogin).toHaveBeenCalledWith(HUB, expect.any(String), expect.any(String), expect.any(Number), 10_000);
     expect(calls).toEqual([`GET ${HUB}/v1/tls/ca.crt`, `POST ${HUB}/v1/fabric/phone-pairings/claim`, `POST ${HUB}/v1/auth/login`]);
   });
 
