@@ -101,7 +101,8 @@ describe('Connect: pair from the join QR (issue 716)', () => {
     expect(await loadPin()).toMatchObject({ ca: caSha256(BOX_CA), hubUrl: HUB, mode: 'system' });
     // The fake module has iOS app-wide trust semantics, so regular HTTPS still uses system trust.
     expect(screen.queryByText(/is pinned here/)).toBeNull();
-    expect(screen.getByText(/only the phone's own trust store/)).toBeTruthy();
+    expect(screen.getByText(/Password sign-in checks against the box's verified certificate authority/)).toBeTruthy();
+    expect(screen.getByText(/phone's own trust store checks other app connections/)).toBeTruthy();
     expect(screen.getByTestId('hub-url').props.value).toBe(HUB);
     expect(await wasUsed('SCAN-0001-AAAA')).toBe(true);
     expect(save).not.toHaveBeenCalled();
