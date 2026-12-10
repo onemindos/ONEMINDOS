@@ -13,7 +13,7 @@ export type Kit = {
 };
 
 export const SPACE_KITS: Kit[] = [
-  { name: 'C2 operations', description: 'CloudTAK, cameras and approvals', layout: 'main-two', wallpaper: 'signal', panels: [['cloudtak'], ['tak-server', 'machines'], ['cameras', 'approvals', 'agents']] },
+  { name: 'C2 operations', description: 'Map, TAK, machines and cameras', layout: 'main-two', wallpaper: 'signal', panels: [['map'], ['tak', 'machines'], ['cameras', 'approvals', 'agents']] },
   { name: 'Greenhouse', description: 'Cameras, machines, agents and projects', layout: 'grid', wallpaper: 'harvest', panels: [['cameras'], ['machines'], ['agents', 'notes'], ['projects']] },
   { name: 'Warehouse', description: 'Cameras, machines and projects', layout: 'main-two', wallpaper: 'lattice', panels: [['cameras'], ['machines'], ['projects', 'agents']] },
   { name: 'Property management', description: 'Projects, calendar, files and notes', layout: 'two', wallpaper: 'lattice', panels: [['projects', 'calendar'], ['files', 'notes']] },
