@@ -379,6 +379,12 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.click(presets.getByRole('button', { name: /^Health/ }));
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Health', layout: 'main-two' }));
   expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Health' })).toBeVisible();
+  const greenhouse = await openKits();
+  await user.click(greenhouse.getByRole('button', { name: /Greenhouse/ }));
+  await waitFor(() => expect(fixture.doc.spaces[4]).toMatchObject({ name: 'Greenhouse', layout: 'grid' }));
+  // Saved kit tabs open their registered screens.
+  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
+  expect(await within(screen.getByRole('region', { name: 'Panel 4' })).findByRole('heading', { name: 'Projects' })).toBeVisible();
 });
 
 it('opens the same New space dialog on Overview and in the chooser, and saves only a selected type', async () => {

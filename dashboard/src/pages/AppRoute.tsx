@@ -16,7 +16,9 @@ import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
 import { AppPage } from './AppPage';
 
-const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
+// The Projects panel has its own route. The Projects app still uses Work from its registry entry.
+const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS
+  .filter((s) => !s.path.includes(':') && s.id !== 'projects').map((s) => [s.id, s.path]));
 
 const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
   eager: true,
