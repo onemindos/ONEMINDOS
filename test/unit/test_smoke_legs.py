@@ -132,7 +132,7 @@ class TheWorkflow(unittest.TestCase):
         # `only` names one of its legs.
         self.assertEqual(legs["if"], "${{ !github.event.pull_request.draft && contains(fromJSON("
                                      "'[\"all\",\"firstboot\",\"rollback\",\"powercut\",\"bootlock\"]'), inputs.only || 'all') }}")
-        self.assertIn('"self-hosted","onemind-kvm"', legs["runs-on"])
+        self.assertIn('"self-hosted","onemind-r530"', legs["runs-on"])
 
     def test_the_gate_fails_on_a_failed_leg(self):
         run = self.doc["jobs"]["smoke-gate"]["steps"][-1]

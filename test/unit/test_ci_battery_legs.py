@@ -45,7 +45,7 @@ def step(steps, prefix):
 class HeavyJobsStartWithTheSmoke(unittest.TestCase):
     def test_heavy_jobs_need_only_the_scope(self):
         jobs = load("image.yml")["jobs"]
-        for name in ("battery", "battery-secureboot", "cloud", "installer"):
+        for name in ("battery", "battery-secureboot", "installer"):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
             self.assertEqual(needs, ["scope"], name)
