@@ -378,7 +378,7 @@ installer installer-iso: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
 	@test "$(INSTALLER_MEDIA)" != iso || { test "$(BOARD)" = installer-x86_64 && test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS; } || \
 	  { echo "installer-iso needs BOARD=installer-x86_64 and an existing signed lab image"; exit 1; }
-	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
+	$(if $(filter usb,$(INSTALLER_MEDIA)),@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF))
 	$(CACHED) installer-$(LEG)-$(BOARD)$(INSTALLER_SUFFIX) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
 	  --build-arg INSTALLER_MEDIA=$(INSTALLER_MEDIA) --output type=tar,dest=$(OUT)/rootfs-$(BOARD)$(INSTALLER_SUFFIX).tar .
 	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD)$(INSTALLER_SUFFIX).tar /out/image-$(TARGET_OF) /out/$(BOARD)$(INSTALLER_SUFFIX)$(if $(filter iso,$(INSTALLER_MEDIA)), iso)
