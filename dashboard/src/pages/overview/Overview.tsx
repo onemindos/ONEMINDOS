@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link, Navigate } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { BrandMark, Button, Card, Dialog, Icon, PageHeader, StatusPill } from '@onemind/ui';
@@ -15,14 +15,15 @@ import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { useDisc } from '../../shell/disc/DiscProvider';
 import { OneMindDisc } from '../../shell/disc/OneMindDisc';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
-import { OneMap } from '../map/MapScreen';
+import { mapItems, type GeoSite } from '../map/model';
+import { OneMap, useMapPlacement } from '../map/MapScreen';
+import { boxFix } from '../map/twin';
 import './overview.css';
 
 const FEED_LIMIT = 6;
 const count = (n: number, label: string, plural = `${label}s`) => `${n} ${n === 1 ? label : plural}`;
 
 function placeHref(id: string) {
-  // TODO(spaces): The place-space route arrives in D4. Until then, open this place on OneMap.
   return `${routeFor('/spaces') ? '/spaces?place=' : '/map?site='}${encodeURIComponent(id)}`;
 }
 
@@ -35,6 +36,41 @@ function OverviewData<T>({ source, name, children }: { source: Polled<T>; name: 
     {source.error && <p className="om-hint" role="status">Could not refresh {name}. Showing the last report.</p>}
     {children(source.data)}
   </>;
+}
+
+function PlaceCards({ sites, alerts, placement }: {
+  sites: Polled<GeoSite[]>; alerts: Polled<AlertInfo[]>; placement: ReturnType<typeof useMapPlacement>;
+}) {
+  const hub = useHub();
+  const { values, feed, assets, twin, position } = placement;
+  const livePositions = feed === 'live' && assets === 'ready';
+  const nodeValues = useMemo(() => new Map(livePositions
+    ? [...values].filter(([, value]) => value.asset_class === 'node' && value.datapoint.quality !== 'simulated')
+    : []), [livePositions, values]);
+  const mapped = !twin.error ? twin.data : undefined;
+  const fix = !position.error ? boxFix(position.data) : undefined;
+  const nodes = !hub.nodes.error ? hub.nodes.data : undefined;
+  const canCount = nodes !== undefined && (livePositions || mapped !== undefined || fix !== undefined);
+  return <section aria-label="Places">
+    <OverviewData source={sites} name="places">{rows => rows.length ? <ul className="om-overview-places">
+      {rows.map(place => {
+        const open = alerts.error ? undefined : alerts.data?.filter(alert => alert.subject.site_id === place.id).length;
+        const placed = canCount ? mapItems({
+          site: place, nodes, nodeStatus: hub.nodeStatus, hubNodeId: hub.instance.data?.hub_node_id,
+          now: hub.now, assets: nodeValues, machines: [], twin: mapped, boxFix: fix,
+        }).filter(node => node.kind === 'node' && node.place).length : undefined;
+        return <li key={place.id}>
+          <Link to={placeHref(place.id)} className="om-overview-place">
+            <Icon name="map" size={20} />
+            <strong>{place.name}</strong>
+            <StatusPill tone={open ? 'warn' : 'neutral'}
+              label={open === undefined ? 'Alert count unavailable' : open ? count(open, 'open alert') : 'No open alerts'} />
+            <span className="om-hint">{placed === undefined ? 'Node locations unavailable' : count(placed, 'mapped node')}</span>
+          </Link>
+        </li>;
+      })}
+    </ul> : <p className="om-hint">No places have been added.</p>}</OverviewData>
+  </section>;
 }
 
 export function Overview() {
@@ -53,6 +89,7 @@ function LiveOverview() {
   const { token } = useSignedIn();
   const { openPalette } = useShell();
   const sdk = useGateway(token);
+  const placement = useMapPlacement();
   const [needsOpen, setNeedsOpen] = useState(false);
   const disc = useDisc();
   // The brief is on unless the person turned it off (first run or here); an unreadable Home keeps it on.
@@ -96,7 +133,7 @@ function LiveOverview() {
     </Card>
     <div className="om-overview-grid">
       <Card className="om-overview-map" title="OneMap">
-        <OneMap sites={sites} compact />
+        <OneMap sites={sites} placement={placement} placeHref={placeHref} compact />
       </Card>
       <Card title="AI is working on">
         <OverviewData source={agents} name="agents">{rows => rows.length ? <ul className="om-overview-rows">
@@ -116,21 +153,7 @@ function LiveOverview() {
         </ul> : <p className="om-hint">No recent audit events.</p>}</OverviewData>
       </Card>
     </div>
-    <section aria-label="Places">
-      <OverviewData source={sites} name="places">{rows => rows.length > 0 && <ul className="om-overview-places">
-        {rows.map(place => {
-          const open = alerts.data?.filter(alert => alert.subject.site_id === place.id).length;
-          return <li key={place.id}>
-            <Link to={placeHref(place.id)} className="om-overview-place">
-              <Icon name="map" size={20} />
-              <strong>{place.name}</strong>
-              {/* TODO(spaces): Add place health and camera previews when the gateway exposes them. */}
-              <StatusPill tone={open ? 'warn' : 'neutral'} label={open ? count(open, 'open alert') : 'Health not connected yet'} />
-            </Link>
-          </li>;
-        })}
-      </ul>}</OverviewData>
-    </section>
+    <PlaceCards sites={sites} alerts={alerts} placement={placement} />
     <Dialog open={needsOpen} onClose={() => setNeedsOpen(false)} title="Needs you">
       <div className="dash-stack">
         <section>
