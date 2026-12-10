@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Issue 697: the phone app declares its protocol generation, and a hub that no longer serves it
 // turns the whole app into "Update needed" instead of a crash or screens that misread its answers.
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Linking, Platform } from 'react-native';
 import App from '../../App';
 import { HttpApi } from '../api/client';
 import { BUILT_IN_PROTOCOL, PROTOCOL_HEADER, PROTOCOL_MAX_HEADER, PROTOCOL_MIN_HEADER, PROTOCOL_VERSION, protocolVersion, resetProtocolState } from './protocol';
@@ -12,7 +13,12 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 const range = (min: number, max = min) => ({ [PROTOCOL_MIN_HEADER]: String(min), [PROTOCOL_MAX_HEADER]: String(max) });
 const instance = { name: 'box', version: '0', hub_node_id: null };
 
-afterEach(() => resetProtocolState());
+const originalPlatform = Platform.OS;
+afterEach(() => {
+  resetProtocolState();
+  Platform.OS = originalPlatform;
+  jest.restoreAllMocks();
+});
 
 describe('protocol generation (sdk/contracts/protocol-versions.md)', () => {
   it('speaks a generation the committed OpenAPI contract serves (N or N-1)', () => {
@@ -58,13 +64,26 @@ describe('protocol generation (sdk/contracts/protocol-versions.md)', () => {
     }
   });
 
-  it('shows Update needed when the hub has moved past this build', async () => {
+  it('keeps the Android compatibility gate and gives APK installs an update path', async () => {
+    Platform.OS = 'android';
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('no browser'));
     const refusal = () => Response.json({ error: 'upgrade_required', reason: 'protocol_too_old', message: 'Update the app.' }, { status: 400, headers: range(PROTOCOL_VERSION + 1) });
     const api = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn: async () => refusal() });
     await expect(api.instance()).rejects.toMatchObject({ code: 'upgrade_required' });
     await render(<App />);
-    expect(await screen.findByTestId('update-needed')).toBeTruthy();
+    const gate = await screen.findByTestId('update-needed');
+    expect(gate).toHaveProp('edges', { top: 'additive', right: 'additive', bottom: 'additive', left: 'additive' });
     expect(screen.getByText('Update needed')).toBeTruthy();
-    expect(screen.getByText(new RegExp(`speaks protocol ${PROTOCOL_VERSION}\\. Your hub now serves ${PROTOCOL_VERSION + 1} to ${PROTOCOL_VERSION + 1}`))).toBeTruthy();
+    expect(screen.queryByTestId('pair-card')).toBeNull();
+    expect(screen.getByText('Update the OneMind app to connect to this box.')).toBeTruthy();
+    expect(screen.queryByText(/App protocol/)).toBeNull();
+    await fireEvent.press(within(gate).getByRole('button', { name: 'Show support details' }));
+    expect(screen.getByText(`App protocol ${PROTOCOL_VERSION}. Box supports protocol ${PROTOCOL_VERSION + 1}.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Hide support details' }));
+    expect(screen.queryByText(/App protocol/)).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Open OneMind releases' }));
+    expect(open).toHaveBeenCalledWith('https://github.com/onemindos/ONEMINDOS/releases');
+    expect(await screen.findByText(/Open github.com\/onemindos\/ONEMINDOS\/releases in your browser/)).toBeTruthy();
   });
 });
