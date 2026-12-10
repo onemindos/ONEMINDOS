@@ -154,7 +154,8 @@ class Matrices(unittest.TestCase):
         for only in bl.ONLY_CHOICES[1:]:
             m = bl.matrices(True, only)
             n = len(m["battery"]) + len(m["secureboot"])
-            self.assertEqual(n, 0 if only in bl.SMOKE_LEGS else 1, only)
+            # The release first-run dispatch has a separate job and never starts a battery leg.
+            self.assertEqual(n, 0 if only in {*bl.SMOKE_LEGS, "release-first-run"} else 1, only)
         self.assertEqual(bl.matrices(False, "battery-tests")["battery"][0]["part"], "tests")
         self.assertEqual(bl.matrices(False, "battery-secureboot-3")["secureboot"][0]["shard"], "3")
         with self.assertRaises(ValueError):
