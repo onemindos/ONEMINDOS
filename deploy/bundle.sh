@@ -230,6 +230,15 @@ for file in onemind/manifests/offline-maps-packs-pv.yaml onemind/offline_maps_re
   install -m0644 "$REPO/$path" "$OUT/src/$path"
 done
 
+# Build the same client as the image. The offline box verifies and installs these bytes without a toolchain.
+install -m0644 "$REPO/os/rootfs/build-tailscale.sh" "$OUT/src/os/rootfs/build-tailscale.sh"
+if [ "$GO_MODE" = local ]; then
+  TS_VERIFY=1 sh "$REPO/os/rootfs/build-tailscale.sh" "$ARCH" "$OUT/src/out/tailscale-$ARCH"
+else
+  docker run --rm -v "$REPO:/src:ro" -v "$OUT:/out" --user "$HOST_IDS" -e HOME=/tmp \
+    "$BUNDLE_GO_IMAGE" sh /src/os/rootfs/build-tailscale.sh "$ARCH" "/out/src/out/tailscale-$ARCH"
+fi
+
 # ---- 6. BUNDLE.txt + SHA256SUMS -------------------------------------------------------------
 cat > "$OUT/BUNDLE.txt" <<EOF
 # OneMind offline bundle (deploy/bundle.sh). deploy/install.sh --bundle checks SHA256SUMS first.
@@ -246,7 +255,8 @@ nats=$NATS_VERSION
 uv=$([ "$NODE_ONLY" = 1 ] && echo none || echo "$UV_VERSION")
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
-(cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z \
+# The client ships its own SHA256SUMS. Cover it like any other payload file.
+(cd "$OUT" && find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z \
    | if command -v sha256sum >/dev/null 2>&1; then xargs -0 sha256sum; else xargs -0 shasum -a 256; fi) > "$WORK/SHA256SUMS"
 mv "$WORK/SHA256SUMS" "$OUT/SHA256SUMS"
 

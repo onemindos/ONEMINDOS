@@ -30,6 +30,7 @@ TIER2 = [
     {"board": "vm-do", "runner": X86, "kind": "image"},
     {"board": "x86_64-efi-nvidia", "runner": X86, "kind": "image"},
     {"board": "x86_64-efi-rt", "runner": X86, "kind": "image"},
+    {"board": "x86_64-efi-node", "runner": X86, "kind": "image"},   # the node image: on demand only, not released
     {"board": "cloud-aws", "runner": X86, "kind": "cloud", "cloud": "aws"},
     {"board": "cloud-azure", "runner": X86, "kind": "cloud", "cloud": "azure"},
     {"board": "cloud-gcp", "runner": X86, "kind": "cloud", "cloud": "gcp"},

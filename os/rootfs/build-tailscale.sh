@@ -4,7 +4,7 @@
 # from the open-source tailscale/tailscale repo (BSD-3-Clause) at the pinned tag, instead of Tailscale's
 # release binaries. Goal: no code path that can contact Tailscale company servers.
 #
-#   build-tailscale.sh <amd64|arm64> <dest-dir>
+#   build-tailscale.sh <amd64|arm64> <dest-dir> [--verify-only]
 #
 # How the company contact is removed (details in docs/learning/own-tailscale-build.md):
 #   - upstream build tags (feature/featuretags) drop whole features: log upload (logtail, netlog), client
@@ -42,13 +42,34 @@ arm64) TAILSCALE_SHA=f7c2587d6a5bd2e6051c53d567f494b8bba2222e373c5b03afcfdae4ac4
 *) echo "build-tailscale.sh: unknown arch $ARCH" >&2; exit 1 ;;
 esac
 
+# An offline installer and a source tree packed for multiple VMs use the same two image pins.
+verify_clients() {
+  printf '%s  %s\n%s  %s\n' "$TAILSCALE_SHA" tailscale "$TAILSCALED_SHA" tailscaled | (cd "$1" && sha256sum -c -)
+}
+
+# macOS also supports the local-Go offline bundle path.
+if ! command -v sha256sum >/dev/null 2>&1; then
+  sha256sum() { shasum -a 256 "$@"; }
+fi
+case "${3:-}" in
+  --verify-only) verify_clients "$DEST"; exit ;;
+  '') ;;
+  *) echo "unknown option: $3" >&2; exit 2 ;;
+esac
+
 T=$(mktemp -d)
 trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 
 if [ -z "${GO:-}" ]; then
   case "$(uname -m)" in x86_64|amd64) HOSTARCH=amd64 ;; aarch64|arm64) HOSTARCH=arm64 ;; *) echo "build-tailscale.sh: unsupported build machine $(uname -m)" >&2; exit 1 ;; esac
-  sh "$HERE/fetch-onemind.sh" go-tailscale "$HOSTARCH" "$T/go"
-  GO=$T/go/bin/go
+  if [ "$(uname -s)" = Darwin ]; then
+    # The Go launcher verifies the pinned host toolchain through the Go checksum database.
+    goroot=$(GOTOOLCHAIN="go$GO_TAILSCALE_VERSION" go env GOROOT)
+    GO=$goroot/bin/go
+  else
+    sh "$HERE/fetch-onemind.sh" go-tailscale "$HOSTARCH" "$T/go"
+    GO=$T/go/bin/go
+  fi
 fi
 "$GO" version | grep -q "go$GO_TAILSCALE_VERSION " || { echo "build-tailscale.sh: need Go $GO_TAILSCALE_VERSION, got: $("$GO" version)" >&2; exit 1; }
 
@@ -74,7 +95,7 @@ sh "$HERE/check-tailscale-hosts.sh" "$T/out/tailscale" "$T/out/tailscaled"
 
 (cd "$T/out" && sha256sum tailscale tailscaled > SHA256SUMS && cat SHA256SUMS)
 if [ "${TS_VERIFY:-1}" != 0 ]; then
-  printf '%s  %s\n%s  %s\n' "$TAILSCALE_SHA" tailscale "$TAILSCALED_SHA" tailscaled | (cd "$T/out" && sha256sum -c -)
+  verify_clients "$T/out"
 fi
 mkdir -p "$DEST"
 install -m 0755 "$T/out/tailscale" "$T/out/tailscaled" "$DEST/"

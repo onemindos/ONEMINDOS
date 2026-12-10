@@ -5,7 +5,7 @@
 # certificate is kept next to the image so a matching dev bundle can be checked.
 # A production image is signed by the release pipeline (D-B1.7, release.yml), never by this.
 #   VERSION=0.1.0-dev BOARD=x86_64-efi ROOTFS=/out/rootfs.tar dev-image.sh /out/image-x86_64-efi
-# SECUREBOOT=1 (x86_64-efi only, #148): the signed-UKI route instead of GRUB: RAUC's efi backend and one signed UKI
+# SECUREBOOT=1 (x86_64-efi and its node variant, the boards whose board.yaml says `boot: efi`, #148): the signed-UKI route instead of GRUB: RAUC's efi backend and one signed UKI
 # per slot, signed with a THROWAWAY db key made here and deleted on exit. The public certificate is kept as db.crt next
 # to the image so a test can enrol it. The real key is the founder's ceremony (os/secureboot/README.md). `make image`
 # sets SECUREBOOT from the board's boot route (board.yaml `boot:`): 1 on x86_64-efi since Lane S (D-019), 0 elsewhere.
@@ -37,7 +37,7 @@ openssl x509 -req -in "$K/signer.csr" -CA "$K/ca.pem" -CAkey "$K/ca.key" -CAcrea
 mkdir -p "$OUTDIR"; rm -f "$OUTDIR/SHA256SUMS"
 SB=""
 if [ "${SECUREBOOT:-0}" = 1 ]; then
-  [ "$BOARD" = x86_64-efi ] || { echo "ERROR: SECUREBOOT=1 is only for BOARD=x86_64-efi (got $BOARD)" >&2; exit 2; }
+  grep -Eq '^boot:[[:space:]]*efi([[:space:]]|$)' "$SRC/os/boards/$BOARD/board.yaml" 2>/dev/null || { echo "ERROR: SECUREBOOT=1 is only for BOARD=x86_64-efi and the boards whose board.yaml says boot: efi (got $BOARD)" >&2; exit 2; }
   openssl req -x509 -newkey rsa:2048 -nodes -days 30 -sha256 -keyout "$K/db.key" -out "$K/db.crt" \
     -subj "/O=OneMind DEV (throwaway)/CN=dev-db" 2>/dev/null
   SB="--sb-key $K/db.key --sb-cert $K/db.crt"
