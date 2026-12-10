@@ -51,9 +51,10 @@ def record(tid, ok, detail):
 class InstVM(battery.VM):
     """The battery's VM driver with the installer's disks: USB stick + NVMe target."""
 
-    def __init__(self, work, logf, stick, target):
+    def __init__(self, work, logf, stick, target, display=None):
         super().__init__("x86_64-efi", work, logf, work)
         self.stick, self.target, self.with_stick = stick, target, True
+        self.display = display
         self.code, self.smm = None, False     # installersb.py: the Secure Boot OVMF build, whose variables need SMM
 
     def start(self):
@@ -61,7 +62,7 @@ class InstVM(battery.VM):
         machine = (["-machine", "q35,smm=on", "-global", "driver=cfi.pflash01,property=secure,value=on"] if self.smm
                    else ["-machine", c["machine"]])
         cmd = [c["qemu"], *machine, "-accel", self.accel, "-cpu", self.cpu,
-               "-smp", "4", "-m", "3072", "-nodefaults", "-display", "none", "-vga", "none",
+               "-smp", "4", "-m", "6144" if self.display else "3072", "-nodefaults", "-display", "none", "-vga", "none",
                "-nic", f"user,model=virtio-net-pci,restrict=on,hostfwd=tcp:127.0.0.1:{PORT}-:8080,"
                f"hostfwd=tcp:127.0.0.1:{TLS_PORT}-:8443",
                "-device", "i6300esb", "-action", "watchdog=reset",
@@ -69,11 +70,16 @@ class InstVM(battery.VM):
                "-drive", f"if=pflash,format=raw,file={self.vars}",
                "-drive", f"if=none,id=tgt,format=raw,cache=writeback,discard=unmap,detect-zeroes=unmap,file={self.target}",
                "-device", "nvme,drive=tgt,serial=onemind-target,bootindex=1"]
+        if self.with_stick or self.display:
+            cmd += ["-device", "qemu-xhci,id=xhci"]
         if self.with_stick:
-            cmd += ["-device", "qemu-xhci,id=xhci",
-                    "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={self.stick}",
+            cmd += ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={self.stick}",
                     "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
-        cmd += battery.SECRETS_SERIAL    # the installed box shows its owner token on serial (CRITERIA-INSTALLER.md section 5)
+        if self.display:
+            cmd += ["-device", "virtio-vga,xres=1600,yres=1200", "-device", "usb-tablet,bus=xhci.0",
+                    "-qmp", f"unix:{self.display},server=on,wait=off"]
+        else:
+            cmd += battery.SECRETS_SERIAL    # I5: the serial-only harness reads the installed box's owner token
         cmd += ["-serial", "stdio", "-monitor", "none"]
         self.mark(f"QEMU START {' '.join(cmd)}")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

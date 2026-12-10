@@ -80,7 +80,7 @@ TIER3_ROWS = [
 SMOKE_LEGS = ["firstboot", "rollback", "powercut", "bootlock"]
 BATTERY_ONLY = {"battery-boot": BOOT_ROW, "battery-tests": TESTS_ROW}
 ONLY_CHOICES = (["all"] + SMOKE_LEGS + list(BATTERY_ONLY)
-                + [f"battery-secureboot-{s}" for s in SECUREBOOT_LEGS])
+                + [f"battery-secureboot-{s}" for s in SECUREBOOT_LEGS] + ["release-first-run"])
 ARTIFACT_PREFIX = "battery-debian-x86_64-efi-T5-secureboot-"   # battery.yml's artifact name for part secureboot
 
 

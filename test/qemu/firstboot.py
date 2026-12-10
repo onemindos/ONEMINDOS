@@ -2463,8 +2463,8 @@ def pre_key(note):
     return (re.findall(r"nodeadkeys13=(\S+)", note) or ["?"])[0]
 
 
-def qmp_screenshot(socket_path, image):
-    """Use QEMU's local control socket. No VNC or network display is opened."""
+def qmp_command(socket_path, command, arguments):
+    """Use QEMU's local control socket."""
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(10)
         conn.connect(socket_path)
@@ -2472,9 +2472,8 @@ def qmp_screenshot(socket_path, image):
             greeting = json.loads(wire.readline())
             if "QMP" not in greeting:
                 raise RuntimeError("missing QMP greeting")
-            for command in ({"execute": "qmp_capabilities"},
-                            {"execute": "screendump", "arguments": {"filename": image}}):
-                wire.write(json.dumps(command).encode() + b"\n")
+            for request in ({"execute": "qmp_capabilities"}, {"execute": command, "arguments": arguments}):
+                wire.write(json.dumps(request).encode() + b"\n")
                 wire.flush()
                 while True:
                     answer = wire.readline()
@@ -2484,7 +2483,12 @@ def qmp_screenshot(socket_path, image):
                     if "return" in reply:
                         break
                     if "error" in reply:
-                        raise RuntimeError(f"screenshot command failed: {reply['error']}")
+                        raise RuntimeError(f"QMP {command} failed: {reply['error'].get('class', 'unknown')}")
+
+
+def qmp_screenshot(socket_path, image):
+    """Capture the box's display without opening VNC or a network display."""
+    qmp_command(socket_path, "screendump", {"filename": image})
 
 
 def screenshot_size(image):
@@ -3213,12 +3217,14 @@ def main():
     ap.add_argument("--fixtures", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--log", required=True)
-    ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
+    ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4", "F68"])
     ap.add_argument("--results")
     ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
+    if a.upto == "F68" and not a.desktop:
+        ap.error("--upto F68 requires --desktop")
     make_work(a.fixtures, a.work)
     logf = open(a.log, "w")
     t0 = time.time()

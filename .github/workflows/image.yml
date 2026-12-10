@@ -37,7 +37,7 @@ on:
         description: 'Run only this one leg (all = the whole workflow)'
         type: choice
         default: all
-        options: [all, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+        options: [all, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3, release-first-run]
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -86,7 +86,7 @@ jobs:
   # (the gateway really starts on the image) plus e2e.yml's golden path; the tier 1 image build, battery,
   # and installer jobs run for OS PRs, on every push and on every dispatch. arm64-efi and rpi5 only on a full dispatch.
   scope:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && inputs.only != 'release-first-run' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -133,6 +133,65 @@ jobs:
         run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" | tee -a "$GITHUB_OUTPUT"
       # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
       # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
+  release-first-run-scope:
+    if: ${{ !github.event.pull_request.draft && github.event_name == 'workflow_dispatch' && inputs.only == 'release-first-run' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the approved R530 route
+        env:
+          APPROVED: ${{ vars.R530_RUNNER == 'on' && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha)) }}
+        run: |
+          if [ "$APPROVED" != true ]; then
+            echo "::error::Release first-run needs an approved ref and the restricted R530 pool."
+            exit 1
+          fi
+
+  release-first-run:
+    needs: release-first-run-scope
+    runs-on:
+      group: r530-main
+    concurrency:
+      group: r530-release-first-run
+      cancel-in-progress: false
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Prepare KVM, QEMU and display reader
+        run: |
+          if ! { test -c /dev/kvm && test -r /dev/kvm && test -w /dev/kvm; }; then
+            echo "::error::R530 runner needs read/write access to /dev/kvm."
+            exit 1
+          fi
+          if ! sudo_uid=$(sudo -k -n -- /usr/bin/id -u) || [[ "$sudo_uid" != 0 ]]; then
+            echo "::error::R530 runner needs the passwordless sudo provisioned by setup-r530-runner.sh --full-ci."
+            exit 1
+          fi
+          docker info > /dev/null
+          docker buildx version
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr tesseract-ocr-eng
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Build the release rehearsal and drive its first run
+        run: |
+          version="0.1.$(date -u +%Y%m%d%H%M%S)"
+          keys=$(mktemp -d)
+          trap 'rm -rf -- "$keys"' EXIT
+          mkdir "$keys/trust"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=OneMind first-run rehearsal CA' \
+            -keyout /dev/null -out "$keys/trust/keyring.pem"
+          python3 -I os/assemble/sbrelease.py throwaway --dir "$keys/sb"
+          make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$version" \
+            SECUREBOOT=1 TRUST="$keys/trust" SBKEYS="$keys/sb" REHEARSAL=1
+          make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+          python3 -I test/qemu/release_first_run.py --out out --version "$version" | tee -a "$GITHUB_STEP_SUMMARY"
+
   image:
     needs: scope
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
