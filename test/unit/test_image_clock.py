@@ -5,7 +5,8 @@ apt runs with recommends off, so a package that only another package recommends 
 image shipped without an NTP client while deploy/verify/node-check.sh reads NTPSynchronized. The booted proof is F17
 in test/qemu/firstboot.py; this test keeps the files it reads from drifting.
 """
-import os, re, unittest
+import importlib.util, os, re, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ROOTFS = os.path.join(ROOT, "os", "rootfs")
@@ -105,6 +106,51 @@ class Clock(unittest.TestCase):
     def test_node_check_still_reads_ntp(self):
         self.assertIn("NTPSynchronized", rd("deploy/verify/node-check.sh"))
 
+
+
+class F18OnASlowGuest(unittest.TestCase):
+    """F18 runs the same request and the same seven checks, with limits a stalling guest cannot outrun (#2307)."""
+    UTC = "LINK=/usr/share/zoneinfo/Etc/UTC\nOFFSET=+0000\nTIME={\"zone\":\"UTC\"}\n"
+    NZ = "LINK=/usr/share/zoneinfo/Pacific/Auckland\nOFFSET=+1300\nTIME={\"zone\":\"Pacific/Auckland\"}\n"
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("firstboot_f18", os.path.join(ROOT, "test", "qemu", "firstboot.py"))
+        self.q = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.q)
+
+    def run_f18(self, out):
+        calls, probes = [], iter([self.UTC, self.NZ])
+
+        def run(cmd, timeout=180):
+            if cmd.startswith("echo LINK="):
+                return 0, next(probes)
+            calls.append((cmd, timeout))
+            return 0, out
+        with mock.patch.object(self.q, "record") as rec:
+            self.q.f18(mock.Mock(run=run))
+        (tid, ok, detail), = [c.args for c in rec.call_args_list]
+        self.assertEqual(tid, "F18")
+        return calls, ok, detail
+
+    GOOD = "POST=202\nSTATE=succeeded\n{\"reason\":\"unknown_zone\"}\nBAD=409\n"
+
+    def test_limits_outlast_a_stalling_guest(self):
+        (cmd, timeout), = self.run_f18(self.GOOD)[0]
+        post = cmd[:cmd.index("http://host/v1/operations ")]
+        self.assertIn("--max-time 60", post)
+        self.assertIn("end=$(($(date +%s) + 120))", cmd)
+        # POST 60 s + polls 120 s (+ one 10 s poll) + the refusal 10 s, with room to spare.
+        self.assertGreaterEqual(timeout, 60 + 120 + 10 + 10 + 60)
+
+    def test_passes_only_when_every_check_holds(self):
+        self.assertTrue(self.run_f18(self.GOOD)[1])
+
+    def test_a_post_curl_gave_up_on_still_fails_and_says_so(self):
+        _, ok, detail = self.run_f18(self.GOOD.replace("POST=202", "POST=000").replace("STATE=succeeded", "STATE=running"))
+        self.assertFalse(ok)
+        self.assertIn("accepted=False", detail)
+        self.assertIn("post='000'", detail)
+        self.assertIn("state='running'", detail)
 
 
 class ResolvedLeavesNamesToAvahi(unittest.TestCase):
