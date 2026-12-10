@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+id: backups
+summary: Check backup health, request backups and test restores, and see available snapshots.
+lives: "internal/backup/ and core/onemind_core/backups/"
+reach:
+  screen: Backups
+  cli: "`onemind backup status`"
+  api: "`GET /v1/backups/status`"
+  mcp: "`get_backup_status`"
+licence: Apache-2.0 for OneMind and BSD-2-Clause for restic
+added_by_pr: 86
+covers:
+  openapi:
+    - GET /v1/backups/status
+    - GET /v1/backups/runs
+    - POST /v1/backups/runs
+    - GET /v1/backups/snapshots
+    - POST /v1/backups/verify
+  manifest:
+    - "core/onemind_core/backups/onemind.app.yaml: GET /v1/backups/status"
+    - "core/onemind_core/backups/onemind.app.yaml: GET /v1/backups/runs"
+    - "core/onemind_core/backups/onemind.app.yaml: POST /v1/backups/runs"
+    - "core/onemind_core/backups/onemind.app.yaml: GET /v1/backups/snapshots"
+    - "core/onemind_core/backups/onemind.app.yaml: POST /v1/backups/verify"

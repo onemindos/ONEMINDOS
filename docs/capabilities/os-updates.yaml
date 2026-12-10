@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+id: os-updates
+summary: See available OS updates and the installed version. RAUC installs signed updates into the other slot.
+lives: "internal/update/ and core/onemind_core/osupdate.py"
+reach:
+  screen: Updates
+  cli: "`onemind update status`"
+  api: "`GET /v1/os/updates`"
+licence: Apache-2.0 for OneMind and LGPL-2.1-or-later for RAUC
+added_by_pr: 357
+covers:
+  openapi:
+    - GET /v1/os/about
+    - GET /v1/os/updates
+    - GET /v1/os/updates/history
+  manifest:
+    - "core/onemind_core/updates/onemind.app.yaml: GET /v1/os/about"
+    - "core/onemind_core/updates/onemind.app.yaml: GET /v1/os/updates"
+    - "core/onemind_core/updates/onemind.app.yaml: GET /v1/os/updates/history"
