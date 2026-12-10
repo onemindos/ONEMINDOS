@@ -22,6 +22,7 @@ import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
 import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
+import { loadDockPrefs } from './dockPrefs';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
 import type { LauncherMachine } from './launcher';
@@ -283,8 +284,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   useKeymap({
     launchpad: () => setLaunchpad((o) => !o),
     apps: () => {
-      if (!spacesOn || !routeFor('/spaces-apps') || busy()) return false;
-      void navigate('/spaces-apps');
+      if (!spacesOn || busy()) return false;
+      setLaunchpad(true);
     },
     'run-bar': () => (runBarOn && runRef.current ? runRef.current.focus() : false),
     close: () => (wm.active && !busy() ? closeWindow(wm.active) : false),
@@ -422,6 +423,8 @@ function DesktopShellContent(props: DesktopShellProps) {
         })}
         apps={apps}
         personId={person?.id}
+        launcherOpen={launchpad}
+        onOpenLauncher={() => setLaunchpad(true)}
       /> : <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">
           <span className="dsk-tile dsk-tile-mark" aria-hidden="true">
@@ -457,7 +460,12 @@ function DesktopShellContent(props: DesktopShellProps) {
         )}
       </nav>}
 
-      {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
+      {launchpad && <Launchpad nav={spacesOn && routeFor('/spaces-apps')
+        ? [...nav, { id: 'apps', label: 'Apps Space', href: '/spaces-apps', icon: 'apps' }]
+        : nav}
+        recentIds={spacesOn ? loadDockPrefs(person?.id).recent : undefined}
+        apps={apps} machines={machines} commands={commands} onRun={onRunCommand}
+        onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
       {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
