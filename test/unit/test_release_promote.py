@@ -19,8 +19,8 @@ REPO = "onemindos/ONEMINDOS"
 SHA = "a" * 40
 V = "0.1.20261203022301"
 TAG = "os-security-" + V
-JOBS = ["update-unit", "check (x86_64-efi)", "rauc-keys", "decide", "build (x86_64-efi)", "build (vm-do)",
-        "battery-x86_64-efi / battery", "battery-vm-do / battery", "battery-arm64-efi / battery", "installer", "tuf",
+JOBS = ["update-unit", "check (x86_64-efi)", "rauc-keys", "decide", "build (x86_64-efi)",
+        "battery-x86_64-efi / battery", "installer", "tuf",
         "publish", "installer-sign", "installer-attach", "root-expiry"]
 
 
@@ -93,9 +93,26 @@ class CheckRun(unittest.TestCase):
         self.refused(run=run_json(conclusion="failure"))
 
     def test_every_build_battery_installer_and_publish_job_must_pass_skipped_is_not_a_pass(self):
-        for name in ("build (vm-do)", "battery-arm64-efi / battery", "installer", "tuf", "publish", "installer-attach"):
+        for name in ("build (x86_64-efi)", "battery-x86_64-efi / battery", "installer", "tuf", "publish", "installer-attach"):
             for c in ("skipped", "failure", "cancelled", None):
                 self.refused(jobs=jobs_json(**{name: c}))
+
+    def test_a_run_from_before_the_two_tiers_still_passes_and_its_red_build_still_refuses(self):
+        # Runs up to 2026-12-08 also built vm, vm-do and arm64-efi and ran the vm-do and arm64-efi batteries.
+        # Promoting such a build must still work, and a failed build in it is still a failed build job of that run.
+        old = jobs_json()
+        old["jobs"] += [{"name": n, "conclusion": "success"} for n in
+                        ("build (vm)", "build (vm-do)", "build (arm64-efi)",
+                         "battery-vm-do / battery", "battery-arm64-efi / battery")]
+        self.ok(jobs=old)
+        for i, j in enumerate(old["jobs"]):
+            if j["name"].startswith("build ("):
+                bad = {"jobs": [dict(x) for x in old["jobs"]]}
+                bad["jobs"][i]["conclusion"] = "failure"
+                self.refused(jobs=bad)
+        for gone in ("battery-vm-do", "battery-arm64-efi"):
+            self.assertNotIn(gone, P.REQUIRED_JOBS)
+        self.assertIn("battery-x86_64-efi", P.REQUIRED_JOBS)       # the tier 1 battery stays a gate
 
     def test_a_missing_job_refuses(self):
         for want in P.REQUIRED_JOBS:

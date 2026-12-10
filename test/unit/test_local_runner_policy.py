@@ -1,14 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CI-10 and CI-13 (issue 299): the Mac runner pools take trusted, secret-free, arm64-safe jobs only.
-
-Two labels pick the Mac: `onemind-local` (worker VMs, one fresh clone per job) and `onemind-gate` (small
-gate VMs for API-only jobs, also one fresh clone per job). A job may pick either only if (1) the choice is
-behind that pool's own switch (LOCAL_RUNNER for workers, LOCAL_GATE for the gate) with a GitHub-hosted
-fallback, (2) a pull request from a fork can never select it, and no event that runs untrusted code with
-repo context (pull_request_target, workflow_run, issue_comment) can start its workflow, (3) nothing in the job,
-or in its workflow's top level, can read a secret or an environment or write to the repo, and (4) the job
-needs nothing the Mac's Debian 13 arm64 VMs lack: x86_64, KVM, Docker or GitHub's preinstalled SDKs.
-"""
+"""The CI-10/CI-13 Mac kits stay covered, and CI runs on the R530 or GitHub-hosted runners."""
 import json
 import os
 import re
@@ -21,69 +12,18 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, R530, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
-MAC_LABELS = ("onemind-local", "onemind-gate")
-# Each pool has its own switch: merge-gate must not follow LOCAL_RUNNER, or an empty gate pool stalls merges.
-SWITCH = {"onemind-local": "LOCAL_RUNNER", "onemind-gate": "LOCAL_GATE"}
-TRUSTED = ("(vars.%s == 'on' && (github.event_name != 'pull_request' || "
-           "github.event.pull_request.head.repo.full_name == github.repository))")
-# The merge-queue pool (MQ_RUNNER): merge_group runs only code already approved into the queue, so it is always
-# trusted and needs no fork check. It sits FIRST in the expression and only for merge_group.
-MQ_FIRST = ("(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
-            "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
-# The merge queue's required Docker jobs, which also try the merge-queue pool first on merge_group (and nothing else
-# that is not a local-pool job may). The pool's runners must then have Docker: scripts/ci-runner/README.md.
-MQ_DOCKER_JOBS = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
-# Triggers that run with the base repo's context on behalf of someone else's code or comment: a workflow
-# with any of them must never send a job to the Mac.
+LEGACY_LABELS = ("onemind-local", "onemind-gate", "onemind-mq")
 UNTRUSTED_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
-# The gate pool's clones are small (1 CPU, 1 GB) and give the runner no sudo: only jobs that just poll the
-# GitHub API belong there.
-GATE_JOBS = {("gate.yml", "merge-gate")}
-# What the Mac's VMs cannot do: x86_64 binaries, KVM, QEMU for x86, Docker (and service containers),
-# GitHub's preinstalled Android SDK, macOS or Windows tools.
-NEEDS_HOSTED = re.compile(
-    r"/dev/kvm|\bkvm\b|qemu-system-x86|setup-qemu-action|setup-buildx-action|docker[ /]|docker\b\s+compose|"
-    r"linux_x64|linux-amd64\b|-amd64 -version|_X64\b|ANDROID_HOME|xcodebuild|make image|make battery|"
-    r"battery\.yml|\bk3d\b", re.I)
-# Workflows that build or test the OS image, need KVM or sign/publish: never on the Mac.
-HOSTED_ONLY_WORKFLOWS = {"image.yml", "battery.yml", "nightly.yml", "net-2vm.yml", "restore-drill.yml", "perf-smoke.yml",
-                         "release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
-                         "dev-build.yml", "apps-gate-all.yml", "ci-desktop.yml", "desktop-release.yml"}
-# setup-python has no Python 3.13 build for Debian 13 arm64. PR #352 moves ci-apps `validate` to a venv;
-# until it merges, that one job is the known exception.
-SETUP_PYTHON_PENDING = {("ci-apps.yml", "validate")}
-
-
-# CI-15: the first safe jobs may try the DigitalOcean pool (onemind-do, switch DO_RUNNER) before the Mac; that
-# prefix is reviewed by test_do_runner_policy.py, so the Mac check below compares the rest of the expression.
-DO_PREFIX = ("(vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || "
-             "github.event.pull_request.head.repo.full_name == github.repository)) && "
-             "fromJSON('[\"self-hosted\",\"onemind-do\"]') || ")
-# CI speed-up 2 (changes/ci-hosted-to-droplets.md): the jobs moved off GitHub-hosted try the onemind-kvm droplets
-# (switch KVM_RUNNER, same fork guard as image.yml) before the Mac pools. That branch is pinned whole-string, per job, in
-# test_kvm_runner_policy.py; the Mac checks below compare the rest of the expression, unchanged.
-KVM_PREFIX = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
-              "github.event_name) || (github.event_name == 'pull_request' && "
-              "github.event.pull_request.head.repo.full_name == github.repository))) && "
-              "fromJSON('[\"self-hosted\",\"onemind-kvm\"]') || ")
-
-# Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
-# docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
-# the checks below review the rest of the expression, unchanged. Only the exact prefix at the very start is removed.
-DOCS_FIRST = "${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || "
-
-
-def without_docs_lane(ro):
-    return "${{ " + ro[len(DOCS_FIRST):] if isinstance(ro, str) and ro.startswith(DOCS_FIRST) else ro
-
-
-def mac_part(ro):
-    """The expression without the reviewed docs-lane and droplet branches (onemind-kvm, onemind-do): what picks the Mac."""
-    return without_docs_lane(ro).replace(KVM_PREFIX, "", 1).replace(DO_PREFIX, "", 1)
+HOSTED_ONLY_WORKFLOWS = {
+    "release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
+    "dev-build.yml", "apps-gate-all.yml", "desktop-release.yml",
+}
 
 
 def workflows():
@@ -91,11 +31,10 @@ def workflows():
         yield p.name, yaml.safe_load(p.read_text())
 
 
-def mac_jobs(label=None):
+def r530_jobs():
     for wf, d in workflows():
         for name, job in d["jobs"].items():
-            ro = str(job.get("runs-on", ""))
-            if any(lab in ro for lab in ((label,) if label else MAC_LABELS)):
+            if "onemind-r530" in str(job.get("runs-on", "")):
                 yield wf, d, name, job
 
 
@@ -113,88 +52,63 @@ def writes(perms):
 
 
 class LocalRunnerPolicy(unittest.TestCase):
-    def test_some_jobs_use_each_pool(self):
-        self.assertTrue(list(mac_jobs("onemind-local")), "no job uses the worker pool")
-        self.assertTrue(list(mac_jobs("onemind-gate")), "no job uses the gate pool")
+    def test_no_workflow_uses_the_legacy_local_pools(self):
+        for wf, d in workflows():
+            for name, job in d["jobs"].items():
+                for label in LEGACY_LABELS:
+                    self.assertNotIn(label, str(job.get("runs-on", "")), f"{wf}:{name}")
 
     def test_selection_is_switchable_fork_safe_and_has_a_hosted_fallback(self):
-        for wf, d, name, job in mac_jobs():
-            ro = mac_part(job["runs-on"])
-            where = f"{wf}:{name}"
-            label = next(lab for lab in MAC_LABELS if lab in ro)
-            mq = MQ_FIRST if label == "onemind-local" else ""     # the gate pool has no merge-queue branch
-            want = "${{ %s%s && fromJSON('[\"self-hosted\",\"%s\"]') || 'ubuntu-24.04' }}" % (
-                mq, TRUSTED % SWITCH[label], label)
-            self.assertEqual(ro, want, where)
+        # Use a required job on a non-docs PR so we exercise every branch.
+        ro = yaml.safe_load((WF / "ci.yml").read_text())["jobs"]["unit"]["runs-on"]
+        self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON), R530)
+        self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+        self.assertEqual(evaluate(ro, "pull_request", variables={}), HOSTED)
 
-    def test_every_local_job_can_use_the_merge_queue_pool_on_merge_group_only(self):
-        for wf, d, name, job in mac_jobs("onemind-local"):
-            # the DO prefix (CI-15) sits between the merge-queue branch and the Mac branch on its four jobs
-            ro, where = mac_part(job["runs-on"]), f"{wf}:{name}"
-            self.assertTrue(ro.startswith("${{ " + MQ_FIRST), where)
-            self.assertEqual(ro.count("onemind-mq"), 1, where)
-            self.assertLess(ro.index("onemind-mq"), ro.index("onemind-local"), where)
-            # only merge_group can reach it, and it is off unless MQ_RUNNER is on
-            self.assertEqual(ro.count("github.event_name == 'merge_group'"), 1, where)
-            self.assertNotIn("pull_request", ro.split("||")[0], where)
-            # with MQ_RUNNER unset the first branch is false: the rest is the unchanged LOCAL_RUNNER routing
-            self.assertTrue(ro[len("${{ " + MQ_FIRST):].startswith(TRUSTED % "LOCAL_RUNNER"), where)
+    def test_previously_reserved_docker_jobs_use_the_r530_on_an_approved_merge_group(self):
+        for wf, name in (("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")):
+            ro = yaml.safe_load((WF / wf).read_text())["jobs"][name]["runs-on"]
+            result = evaluate(ro, "merge_group", variables=EVERY_VAR_ON, ref="refs/heads/gh-readonly-queue/main/pr-1",
+                              matrix={"runner": HOSTED})
+            self.assertEqual(result, R530, f"{wf}:{name}")
 
-    def test_no_job_outside_the_local_pool_can_reach_the_merge_queue_pool(self):
-        # The one reviewed exception: the merge queue's required Docker jobs (founder-approved 2026-12-02,
-        # changes/codex-ci-queue-speed.md). Their whole expressions are pinned in test_kvm_runner_policy.py; here
-        # each must be exactly one of them, keep the onemind-kvm routing after the merge-queue branch, and never
-        # reach a Mac pool.
-        docker_mq = set()
+    def test_unapproved_merge_groups_cannot_use_the_r530(self):
+        for wf, _, name, job in r530_jobs():
+            if not isinstance(job["runs-on"], str):
+                continue  # The app gate's job-level condition is checked in test_kvm_runner_policy.py.
+            ro = job["runs-on"]
+            result = evaluate(ro, "merge_group", variables=EVERY_VAR_ON, ref="refs/heads/gh-readonly-queue/main/pr-1",
+                              sha="b" * 40, matrix={"runner": HOSTED, "os": HOSTED, "browser": "chromium"},
+                              inputs={"runner": HOSTED})
+            self.assertEqual(result, HOSTED, f"{wf}:{name}")
+
+    def test_only_approved_same_repo_pull_requests_use_the_pool(self):
+        ro = yaml.safe_load((WF / "ci-core.yml").read_text())["jobs"]["test"]["runs-on"]
+        self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON), R530)
+        self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
+        self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+
+    def test_legacy_switches_cannot_route_jobs(self):
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 ro = str(job.get("runs-on", ""))
-                if "onemind-mq" not in ro:
-                    continue
-                where = f"{wf}:{name}"
-                self.assertNotIn("onemind-gate", ro, where)
-                if (wf, name) in MQ_DOCKER_JOBS:
-                    docker_mq.add((wf, name))
-                    self.assertIn("onemind-kvm", ro, where)
-                    self.assertNotIn("onemind-local", ro, where)
-                    first = ro.split("||")[0]
-                    self.assertIn("vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group'", first, where)
-                    self.assertNotIn("pull_request", first, where)
-                    self.assertEqual(ro.count("onemind-mq"), 1, where)
-                    self.assertLess(ro.index("onemind-mq"), ro.index("onemind-kvm"), where)
-                else:
-                    self.assertIn("onemind-local", ro, where)
-        self.assertEqual(docker_mq, MQ_DOCKER_JOBS)
+                for switch in ("LOCAL_RUNNER", "LOCAL_GATE", "MQ_RUNNER"):
+                    self.assertNotIn(switch, ro, f"{wf}:{name}")
 
-    def test_merge_queue_pool_is_not_a_pull_request_pool(self):
-        """Evaluate the routing: a pull_request event never lands on onemind-mq, whatever the variables say."""
-        for wf, d, name, job in mac_jobs("onemind-local"):
-            first = without_docs_lane(job["runs-on"]).split("||")[0]
-            self.assertIn("github.event_name == 'merge_group'", first)
-            self.assertNotIn("github.event_name != ", first, f"{wf}:{name}")
-
-    def test_each_pool_has_its_own_switch(self):
-        for wf, d, name, job in mac_jobs("onemind-gate"):
-            self.assertIn("vars.LOCAL_GATE == 'on'", job["runs-on"], f"{wf}:{name}")
-            self.assertNotIn("LOCAL_RUNNER", job["runs-on"], f"{wf}:{name}: an empty gate pool would stall merges")
-        for wf, d, name, job in mac_jobs("onemind-local"):
-            self.assertIn("vars.LOCAL_RUNNER == 'on'", job["runs-on"], f"{wf}:{name}")
-            self.assertNotIn("LOCAL_GATE", job["runs-on"], f"{wf}:{name}")
-
-    def test_no_untrusted_trigger_reaches_the_mac(self):
-        for wf, d, name, job in mac_jobs():
-            self.assertFalse(triggers(d) & UNTRUSTED_TRIGGERS, f"{wf}:{name}: {sorted(triggers(d) & UNTRUSTED_TRIGGERS)}")
+    def test_no_untrusted_trigger_reaches_the_r530(self):
+        for wf, d, name, _ in r530_jobs():
+            self.assertFalse(triggers(d) & UNTRUSTED_TRIGGERS, f"{wf}:{name}")
 
     def test_trigger_reader_sees_every_form(self):
         self.assertEqual(triggers({True: "workflow_run"}), {"workflow_run"})
         self.assertEqual(triggers({True: ["push", "issue_comment"]}), {"push", "issue_comment"})
         self.assertEqual(triggers({"on": {"pull_request_target": None}}), {"pull_request_target"})
 
-    def test_only_api_only_jobs_use_the_gate_pool(self):
-        self.assertEqual({(wf, name) for wf, _, name, _ in mac_jobs("onemind-gate")}, GATE_JOBS)
+    def test_api_only_merge_gate_stays_hosted(self):
+        self.assertEqual(yaml.safe_load((WF / "gate.yml").read_text())["jobs"]["merge-gate"]["runs-on"], HOSTED)
 
-    def test_no_job_that_can_pick_the_mac_can_read_a_secret(self):
-        for wf, d, name, job in mac_jobs():
+    def test_no_job_that_can_pick_the_r530_can_read_a_secret(self):
+        for wf, d, name, job in r530_jobs():
             where = f"{wf}:{name}"
             self.assertNotRegex(json.dumps(job), SECRET_USE, where)
             self.assertNotRegex(json.dumps(d.get("env", {})), SECRET_USE, f"{wf} top-level env")
@@ -202,45 +116,38 @@ class LocalRunnerPolicy(unittest.TestCase):
             self.assertNotIn("docker/login-action", json.dumps(job), where)
             self.assertNotIn("uses", job, f"{where} calls a reusable workflow that could use secrets")
 
-    def test_no_job_that_can_pick_the_mac_can_write_to_the_repo(self):
-        for wf, d, name, job in mac_jobs():
+    def test_no_job_that_can_pick_the_r530_can_write_to_the_repo(self):
+        for wf, d, name, job in r530_jobs():
             self.assertFalse(writes(job.get("permissions")), f"{wf}:{name}")
             if "permissions" not in job:
                 self.assertFalse(writes(d.get("permissions")), f"{wf}: top-level permissions write")
 
-    def test_no_job_that_needs_x86_kvm_or_docker_targets_the_mac(self):
-        for wf, d, name, job in mac_jobs():
-            where = f"{wf}:{name}"
-            self.assertNotIn(wf, HOSTED_ONLY_WORKFLOWS, where)
-            self.assertNotIn("services", job, f"{where}: service containers need Docker")
-            self.assertNotIn("container", job, f"{where}: job containers need Docker")
-            body = json.dumps({k: v for k, v in job.items() if k != "runs-on"})
-            self.assertNotRegex(body, NEEDS_HOSTED, where)
-            if (wf, name) not in SETUP_PYTHON_PENDING:
-                self.assertNotIn("actions/setup-python", body, f"{where}: no Python 3.13 build for Debian 13 arm64")
+    def test_non_x86_matrix_legs_stay_on_their_platform(self):
+        for wf, name in (("image.yml", "image"), ("ci.yml", "rauc-build"), ("ci-desktop.yml", "build")):
+            ro = yaml.safe_load((WF / wf).read_text())["jobs"][name]["runs-on"]
+            for other in ("ubuntu-24.04-arm", "macos-26", "windows-latest"):
+                self.assertEqual(evaluate(ro, "push", variables=EVERY_VAR_ON,
+                                          matrix={"runner": other, "os": other}), other, f"{wf}:{name}")
 
-    def test_x86_and_kvm_jobs_stay_hosted(self):
-        """The reverse check: every job that needs x86_64, KVM or Docker names a GitHub-hosted runner."""
-        for wf, d in workflows():
-            for name, job in d["jobs"].items():
-                body = json.dumps({k: v for k, v in job.items() if k != "runs-on"})
-                if wf in HOSTED_ONLY_WORKFLOWS or "services" in job or NEEDS_HOSTED.search(body):
-                    self.assertFalse(any(lab in str(job.get("runs-on", "")) for lab in MAC_LABELS), f"{wf}:{name}")
+    def test_x86_and_kvm_jobs_have_the_hosted_fallback(self):
+        for wf, name in (("image.yml", "image"), ("image.yml", "smoke"), ("net-2vm.yml", "two-vm"),
+                         ("e2e.yml", "golden-path"), ("xr-emulator.yml", "spatial")):
+            ro = yaml.safe_load((WF / wf).read_text())["jobs"][name]["runs-on"]
+            self.assertEqual(evaluate(ro, "workflow_dispatch", matrix={"runner": HOSTED}), HOSTED)
 
-    def test_the_mac_is_never_used_by_release_signing_or_deploy_workflows(self):
-        for wf, d, name, job in mac_jobs():
-            self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
-                                  "dev-build.yml"})
+    def test_release_signing_and_deploy_workflows_stay_hosted(self):
+        for wf, _, name, _ in r530_jobs():
+            self.assertNotIn(wf, HOSTED_ONLY_WORKFLOWS, f"{wf}:{name}")
 
     def test_jobs_with_secrets_stay_hosted(self):
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 if SECRET_USE.search(json.dumps(job)):
-                    self.assertFalse(any(lab in str(job.get("runs-on", "")) for lab in MAC_LABELS), f"{wf}:{name}")
+                    self.assertNotIn("onemind-r530", str(job.get("runs-on", "")), f"{wf}:{name}")
 
 
 class MergeGate(unittest.TestCase):
-    """merge-gate is main's one required check: moving it to the gate pool must not change how it reports."""
+    """Runner routing must preserve the required merge-gate report."""
 
     def setUp(self):
         self.wf = yaml.safe_load((WF / "gate.yml").read_text())
@@ -259,18 +166,12 @@ class MergeGate(unittest.TestCase):
         self.assertNotIn("paths", on["pull_request"] or {})
         self.assertGreaterEqual(self.job["timeout-minutes"], 180)
 
-    def test_runs_on_the_gate_pool_with_a_hosted_fallback(self):
-        ro = self.job["runs-on"]
-        self.assertIn("onemind-gate", ro)
-        self.assertNotIn("onemind-local", ro)
-        self.assertTrue(ro.endswith("|| 'ubuntu-24.04' }}"), ro)
+    def test_uses_a_hosted_runner(self):
+        self.assertEqual(self.job["runs-on"], HOSTED)
 
-    def test_follows_local_gate_not_local_runner_and_stays_trusted_only(self):
-        ro = self.job["runs-on"]
-        self.assertIn("vars.LOCAL_GATE == 'on'", ro)
-        self.assertNotIn("LOCAL_RUNNER", ro)       # a gate pool with no runners must not stall every merge
-        self.assertIn(TRUSTED % "LOCAL_GATE", ro)  # never a fork PR
-        self.assertTrue(ro.endswith("|| 'ubuntu-24.04' }}"), ro)
+    def test_legacy_variables_cannot_stall_the_gate(self):
+        for event in ("pull_request", "merge_group"):
+            self.assertEqual(evaluate(self.job["runs-on"], event, variables=EVERY_VAR_ON), HOSTED)
         self.assertFalse(triggers(self.wf) & UNTRUSTED_TRIGGERS)
 
     def test_needs_only_python_and_the_api(self):

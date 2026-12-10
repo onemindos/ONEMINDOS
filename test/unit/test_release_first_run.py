@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 import hashlib
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import yaml
+
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, R530, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 QEMU = ROOT / "test/qemu"
@@ -82,3 +85,47 @@ class ReleaseFirstRun(unittest.TestCase):
         self.assertLess(build.index("make installer"), build.index("release_first_run.py"))
         self.assertIn("REHEARSAL=1", build)
         self.assertFalse(any("upload-artifact" in step.get("uses", "") for step in lab["steps"]))
+
+    def test_rehearsal_dispatch_skips_the_normal_r530_image_graph(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text())["jobs"]
+        dispatch = {
+            "event": "workflow_dispatch",
+            "variables": EVERY_VAR_ON,
+            "ref": "refs/heads/ci/release-first-run-r530",
+            "inputs": {"only": "release-first-run"},
+        }
+        normal = jobs["scope"]
+        admission = jobs["release-first-run-scope"]
+        self.assertFalse(evaluate(normal["if"], **dispatch))
+        self.assertTrue(evaluate(admission["if"], **dispatch))
+        route = admission["steps"][0]["env"]["APPROVED"]
+        self.assertTrue(evaluate(route, **dispatch))
+        self.assertFalse(evaluate(route, **dispatch, sha="b" * 40))
+        self.assertEqual(
+            {name for name, job in jobs.items() if not job.get("needs") and evaluate(job.get("if", "true"), **dispatch)},
+            {"release-first-run-scope"},
+        )
+        normal_dispatch = {**dispatch, "inputs": {"only": "all"}}
+        self.assertTrue(evaluate(normal["if"], **normal_dispatch))
+        self.assertFalse(evaluate(admission["if"], **normal_dispatch))
+        self.assertEqual(evaluate(normal["runs-on"], **normal_dispatch), R530)
+        self.assertEqual(evaluate(normal["runs-on"], **{**normal_dispatch, "variables": {}}), HOSTED)
+
+    def test_preflight_stops_before_installing_packages_without_guest_sudo(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text())["jobs"]
+        step = next(step for step in jobs["release-first-run"]["steps"] if step.get("name") ==
+                    "Prepare KVM, QEMU and display reader")
+        runner = """
+test() { [[ "$2" == /dev/kvm ]] || builtin test "$@"; }
+sudo() {
+    if [[ "$*" == '-k -n -- /usr/bin/id -u' ]]; then
+        return 1
+    fi
+    echo 'unexpected privileged command'
+}
+docker() { echo 'unexpected Docker command'; }
+"""
+        result = subprocess.run(["bash", "-e", "-c", runner + step["run"]], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("setup-r530-runner.sh --full-ci", result.stdout)
+        self.assertNotIn("unexpected", result.stdout)
