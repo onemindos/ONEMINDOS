@@ -42,11 +42,11 @@ type Rollout struct {
 	Paused  bool
 }
 
-// rolloutWire is the JSON form. Pointers tell "missing" (the default) from a zero value.
+// Raw fields distinguish missing fields from explicit null values.
 type rolloutWire struct {
-	Percent *int    `json:"percent"`
-	Start   *string `json:"start"`
-	Paused  *bool   `json:"paused"`
+	Percent json.RawMessage `json:"percent"`
+	Start   json.RawMessage `json:"start"`
+	Paused  json.RawMessage `json:"paused"`
 }
 
 // ParseRollout reads a target's "rollout" custom field. Absent or null = open to every box (100%).
@@ -61,23 +61,40 @@ func ParseRollout(raw json.RawMessage) (Rollout, error) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		return r, fmt.Errorf("rollout: %w", err)
 	}
-	if w.Percent != nil {
-		if *w.Percent < 0 || *w.Percent > 100 {
-			return r, fmt.Errorf("rollout: percent %d is outside 0..100", *w.Percent)
-		}
-		r.Percent = *w.Percent
+	if err := decodeRolloutField(w.Percent, "percent", &r.Percent); err != nil {
+		return r, err
 	}
-	if w.Paused != nil {
-		r.Paused = *w.Paused
+	if r.Percent < 0 || r.Percent > 100 {
+		return r, fmt.Errorf("rollout: percent %d is outside 0..100", r.Percent)
 	}
-	if w.Start != nil && *w.Start != "" {
-		t, err := time.Parse(time.RFC3339, *w.Start)
+	if err := decodeRolloutField(w.Paused, "paused", &r.Paused); err != nil {
+		return r, err
+	}
+	var start string
+	if err := decodeRolloutField(w.Start, "start", &start); err != nil {
+		return r, err
+	}
+	if start != "" {
+		t, err := time.Parse(time.RFC3339, start)
 		if err != nil {
 			return r, fmt.Errorf("rollout: start: %w", err)
 		}
 		r.Start = t
 	}
 	return r, nil
+}
+
+func decodeRolloutField(raw json.RawMessage, name string, dst any) error {
+	if raw == nil {
+		return nil
+	}
+	if bytes.Equal(raw, []byte("null")) {
+		return fmt.Errorf("rollout: %s cannot be null", name)
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("rollout: %s: %w", name, err)
+	}
+	return nil
 }
 
 // RolloutBucket is the box's place in line for one release: 0..99, stable for the same identity and
