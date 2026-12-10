@@ -3,6 +3,7 @@
 // Settings (switch, add another) and on the Connect screen (switch back after signing out).
 import { useState } from 'react';
 import { Text, View } from 'react-native';
+import { useHubData } from '../data';
 import { connectionPath, type PathKind } from '../lib/path';
 import { useSession } from '../session';
 import { Badge, Button, Notice, P, s, type Tone } from '../ui/bits';
@@ -10,12 +11,17 @@ import { font, useTheme } from '../ui/theme';
 
 const PATH_TONE: Record<PathKind, Tone> = { lan: 'ok', mesh: 'info', outside: 'warn', unknown: 'neutral' };
 
-/** Badge for how a box address is reached: home network, mesh or internet address. */
+/** The active session shares its last refresh with the box button in the top bar. */
 export function PathBadge({ hubUrl }: { hubUrl: string }) {
-  const p = connectionPath(hubUrl);
+  const { error, fetchedAt } = useHubData();
+  const path = connectionPath(hubUrl);
+  const connected = !error && fetchedAt !== undefined;
+  const status = connected ? 'Connected' : error ? 'Offline' : 'Checking connection';
+  const label = connected ? path.label : `${fetchedAt === undefined ? 'Saved address' : 'Last path'} · ${path.label}`;
   return (
-    <View testID="path-badge" accessibilityLabel={`Connection: ${p.label}. ${p.detail}`}>
-      <Badge label={p.label} tone={PATH_TONE[p.kind]} />
+    <View testID="path-badge" accessible accessibilityLabel={`${status}. ${label}`} style={s.wrap}>
+      <Badge label={status} tone={connected ? 'ok' : 'neutral'} />
+      <Badge label={label} tone={connected ? PATH_TONE[path.kind] : 'neutral'} />
     </View>
   );
 }
@@ -52,11 +58,13 @@ export function BoxesSection({ canAdd }: { canAdd?: boolean }) {
                 <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{b.label}</Text>
                 <P muted small>{new URL(b.hubUrl).host}</P>
               </View>
-              <PathBadge hubUrl={current && here ? here : b.addresses[0] ?? b.hubUrl} />
+              {current && here ? (
+                <PathBadge hubUrl={here} />
+              ) : (
+                <Badge label={`Saved address · ${connectionPath(b.addresses[0] ?? b.hubUrl).label}`} />
+              )}
             </View>
-            {current ? (
-              <Badge label="Connected" tone="ok" />
-            ) : (
+            {!current && (
               <View style={s.wrap}>
                 <Button
                   testID={`switch-${b.id}`}

@@ -2,13 +2,15 @@
 // Mesh addresses are built from their numbers so the public-repo hygiene grep has nothing to flag.
 const MESH7 = [100, 64, 0, 7].join('.');
 // G5 end to end on the session: two boxes, switch between them, the unreachable case, and the path badge.
-import { act, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { Button } from 'react-native';
+import { HubDataProvider, useHubData } from '../data';
 import type { ReactNode } from 'react';
 import { mockApi as baseApi } from '../test/mockHub';
 import type { Connection } from '../storage';
 import { SessionProvider, useSession } from '../session';
 import { BoxesSection } from './BoxesSection';
-import { forgetBox, listBoxes } from './boxes';
+import { forgetBox, listBoxes, loadBox } from './boxes';
 
 jest.mock('../device/localDb', () => ({
   activateLocalDatabases: jest.fn(async () => undefined),
@@ -23,6 +25,11 @@ const mockApi = (c: Connection) => {
   const api = baseApi(c);
   const instance = api.instance.bind(api);
   api.instance = async () => ({ ...(await instance()), hub_node_id: NODE[c.hubUrl] ?? 'x', name: c.hubUrl.includes('100.64') ? 'Cabin box' : 'Home box' });
+  const nodes = api.nodes.bind(api);
+  api.nodes = async () => {
+    if (!up.includes(c.hubUrl)) throw new TypeError('Network request failed');
+    return nodes();
+  };
   return api;
 };
 
@@ -45,6 +52,16 @@ afterAll(() => {
 const wrapper = ({ children }: { children: ReactNode }) => (
   <SessionProvider deps={{ load: async () => null, save: async () => undefined, clear: async () => undefined, makeApi: mockApi }}>{children}</SessionProvider>
 );
+
+function RefreshBox() {
+  const { reload } = useHubData();
+  return <Button title="Refresh box" onPress={reload} />;
+}
+
+function SavedBoxes() {
+  const { session } = useSession();
+  return session ? <HubDataProvider intervalMs={0}><RefreshBox /><BoxesSection canAdd /></HubDataProvider> : null;
+}
 
 async function twoBoxes() {
   const h = await renderHook(() => useSession(), { wrapper });
@@ -79,12 +96,30 @@ describe('several boxes', () => {
 
   it('shows each box with its path and a switch, and a way to add another', async () => {
     const h = await twoBoxes();
-    await render(<SessionProvider deps={{ load: async () => ({ mode: 'live', hubUrl: CABIN, token: 'owner-demo' }), save: async () => undefined, clear: async () => undefined, makeApi: mockApi }}><BoxesSection canAdd /></SessionProvider>);
+    const cabin = h.result.current.boxes.find((box) => box.hubUrl === CABIN)!;
+    const saved = await loadBox(cabin.id);
+    expect(saved?.label).toBe('Cabin box');
+    await render(
+      <SessionProvider deps={{ load: async () => saved!.connection, save: async () => undefined, clear: async () => undefined, makeApi: mockApi }}>
+        <SavedBoxes />
+      </SessionProvider>,
+    );
     expect(await screen.findByText('Connected')).toBeTruthy();
     expect(screen.getByText('Mesh')).toBeTruthy();
-    expect(screen.getByText('Home network')).toBeTruthy();
+    expect(screen.getByText('Saved address · Home network')).toBeTruthy();
     expect(screen.getByTestId('add-box')).toBeTruthy();
     expect(screen.getByText(/Switch to/)).toBeTruthy();
-    void h;
+    up = [HOME];
+    await fireEvent.press(screen.getByText('Refresh box'));
+    expect(await screen.findByText('Offline')).toBeTruthy();
+    expect(screen.queryByText('Connected')).toBeNull();
+    expect(screen.getByText('Last path · Mesh')).toBeTruthy();
+    expect(screen.getByText('Cabin box')).toBeTruthy();
+    expect(screen.getByText(MESH7)).toBeTruthy();
+    up.push(CABIN);
+    await fireEvent.press(screen.getByText('Refresh box'));
+    expect(await screen.findByText('Connected')).toBeTruthy();
+    expect(screen.queryByText('Offline')).toBeNull();
+    expect(screen.getByText('Mesh')).toBeTruthy();
   });
 });
