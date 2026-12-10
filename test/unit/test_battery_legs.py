@@ -208,7 +208,7 @@ class Workflows(unittest.TestCase):
         for r in bl.matrices(False, "all")["battery"]:
             self.assertEqual(r["runner"], "ubuntu-24.04")
         self.assertEqual(self.jobs["battery-secureboot"]["with"]["runner"], "ubuntu-24.04")
-        self.assertIn("onemind-kvm", self.battery["jobs"]["battery"]["runs-on"])
+        self.assertIn("onemind-r530", self.battery["jobs"]["battery"]["runs-on"])
 
     def test_check_names_are_stable_and_readable(self):
         self.assertEqual(self.jobs["battery"]["name"], "battery-leg (${{ matrix.label }})")

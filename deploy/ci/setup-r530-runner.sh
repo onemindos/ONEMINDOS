@@ -6,17 +6,19 @@ set -euo pipefail
 runner_dir=/opt/onemind-actions-runner
 runner_user=onemind-ci
 dry_run=false
+full_ci=false
 while (($#)); do
     case "$1" in
         --dry-run) dry_run=true; shift ;;
+        --full-ci) full_ci=true; shift ;;
         --runner-dir) runner_dir=${2:?missing runner directory}; shift 2 ;;
         --runner-user) runner_user=${2:?missing runner user}; shift 2 ;;
-        *) echo "Usage: $0 [--dry-run] [--runner-dir DIR] [--runner-user USER]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--dry-run] [--full-ci] [--runner-dir DIR] [--runner-user USER]" >&2; exit 2 ;;
     esac
 done
 if [[ "$runner_dir" != /opt/* || "$runner_dir" == *..* || ! "$runner_dir" =~ ^[a-zA-Z0-9_./-]+$ ||
       ! "$runner_user" =~ ^[a-z][a-z0-9_-]*$ || "$runner_user" == root ]]; then
-    echo "Use a runner directory under /opt and a dedicated unprivileged account." >&2
+    echo "Use a runner directory under /opt and a dedicated non-root account." >&2
     exit 2
 fi
 case "$(uname -sm)" in
@@ -36,9 +38,15 @@ case "$ID:$VERSION_ID" in
     *) echo "The runner setup supports Debian 13 and Ubuntu 24.04." >&2; exit 2 ;;
 esac
 packages=(ca-certificates curl git jq make python3 rsync xz-utils docker.io docker-buildx "$libicu" libkrb5-3 libssl3t64 zlib1g)
+if "$full_ci"; then
+    packages+=(sudo)
+fi
 
 if "$dry_run"; then
     echo "DRY RUN: check /dev/kvm and runner-user access to KVM and Docker"
+    if "$full_ci"; then
+        echo "DRY RUN: verify the runner account can elevate without a password or a cached credential"
+    fi
     printf 'DRY RUN: apt-get install -y %s\n' "${packages[*]}"
     printf 'DRY RUN: prepare %s with account %s\n' "$runner_dir" "$runner_user"
     printf 'DRY RUN: install workspace cleanup hook at %s\n' "$hook"
@@ -58,6 +66,14 @@ usermod -aG docker,kvm "$runner_user"
 install -d -o "$runner_user" -g "$(id -gn "$runner_user")" -m 0750 "$runner_dir"
 runuser -u "$runner_user" -- test -w /dev/kvm || { echo "The runner account cannot use /dev/kvm." >&2; exit 1; }
 runuser -u "$runner_user" -- docker buildx version
+# Unit, hygiene and the VM labs need guest root for tools and system setup. The owner grants sudo
+# separately on isolated slots after restricting the runner group.
+if "$full_ci"; then
+    if ! sudo_uid=$(runuser -u "$runner_user" -- sudo -k -n -- /usr/bin/id -u) || [[ "$sudo_uid" != 0 ]]; then
+        echo "Full CI needs owner-provisioned passwordless sudo for $runner_user in this runner VM." >&2
+        exit 1
+    fi
+fi
 install -D -m 0755 "$script_dir/own-r530-output.sh" "${hook%/*}/own-r530-output.sh"
 install -D -m 0755 "$script_dir/r530-job-completed.sh" "$hook"
 
