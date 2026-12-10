@@ -2,7 +2,7 @@
 // Approvals: the queue of requests and the recent decisions. Approving is one loop (contract §12.4):
 // the gateway's plan is shown as plain effects, an app that needs install secrets asks for them in a
 // form sealed in this browser, a passkey signs the exact plan, and the gateway checks all of it.
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ApprovalsBoard, Card, PageHeader, Button, Dialog, HoldToApprove, SecretsForm, actionTitle, sealValues, useToast, type ActionPlan, type ActionSummary, type AppSecrets, type SecretsSubmission, type SettingsLoadable, type VerificationLevel } from '@onemind/ui';
 import { ApiError } from '../api/types';
@@ -22,6 +22,7 @@ import { useSignedIn } from '../session';
 import { decideState } from '../shell/roles';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
+import { WindowActivity } from '../shell/wm/WindowActivity';
 import { InviteDialog } from './InviteDialog';
 import { RememberSheet } from './permissions/RememberSheet';
 
@@ -42,6 +43,7 @@ export function Approvals() {
   const hub = useHub();
   const { api, mock } = useSignedIn();
   const { role } = useShell();
+  const active = useContext(WindowActivity);
   // The role decides, not the token's scopes: an adult is refused by the gateway, so is never offered the buttons.
   const canDecide = decideState(role, hub.canDecide);
   const toast = useToast();
@@ -92,6 +94,16 @@ export function Approvals() {
   // also gives the browser the tap it needs to open the passkey prompt.
   const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; acceptScan?: string; hold?: ApproveOpts['hold']; busy: boolean }>();
   const decisions = useRef(new Map<string, AbortController>());
+  const retryScope = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const scope = new AbortController();
+    retryScope.current = scope;
+    return () => {
+      retryScope.current = null;
+      scope.abort();
+    };
+  }, [active, api]);
   useEffect(() => {
     const open = decisions.current;
     return () => {
@@ -105,7 +117,8 @@ export function Approvals() {
     toast.show({ tone: 'bad', title: `Could not ${how}`, body: `${message} (${code})` });
   };
   const decide = (a: ActionSummary, how: 'approve' | 'deny', sealed?: ApproveOpts['sealed'], acceptLicence?: string, hold?: ApproveOpts['hold'], forcePasskey = false, acceptScan?: string): Promise<boolean> => {
-    if (decisions.current.has(a.id) || hub.busy.has(a.id)) return Promise.resolve(false);
+    const retry = retryScope.current;
+    if (!retry || decisions.current.has(a.id) || hub.busy.has(a.id)) return Promise.resolve(false);
     const opts: ApproveOpts = { passkey: passkey || forcePasskey, sealed, acceptLicence, acceptScan, hold };
     if (how === 'approve' && a.type === 'config.apply') {
       const plan = plans[a.id];
@@ -116,14 +129,17 @@ export function Approvals() {
       opts.planSha256 = plan.data.plan_hash;
     }
     const decision = new AbortController();
+    let waitingToast: number | undefined;
     decisions.current.set(a.id, decision);
     if (how === 'approve') {
       opts.retryOnPace = {
-        signal: decision.signal,
-        onWait: (seconds) => toast.show({
-          tone: 'neutral', title: 'Approval waiting',
-          body: `The hub is busy. Retrying your approval in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
-        }),
+        signal: retry.signal,
+        onWait: (seconds) => {
+          waitingToast = toast.show({
+            tone: 'neutral', title: 'Approval waiting',
+            body: `The hub is busy. Retrying your approval in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+          });
+        },
       };
     }
     return hub.decide(a.id, how, opts).then(
@@ -145,6 +161,10 @@ export function Approvals() {
       },
       async (e: unknown) => {
         if (decision.signal.aborted) return false;
+        if (retry.signal.aborted && e === retry.signal.reason) {
+          setStepUp(undefined);
+          return false;
+        }
         if (how === 'approve' && e instanceof ApiError && e.status === 429) {
           setStepUp(undefined);
           toast.show({ tone: 'bad', title: 'Approval paused', body: 'The hub is receiving too many requests. Wait and approve again.' });
@@ -195,6 +215,7 @@ export function Approvals() {
         return false;
       },
     ).finally(() => {
+      if (retry.signal.aborted && waitingToast !== undefined) toast.dismiss(waitingToast);
       if (decisions.current.get(a.id) === decision) decisions.current.delete(a.id);
     });
   };

@@ -98,7 +98,16 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
       pace.signal.throwIfAborted();
       retried = true;
       pace.onWait(seconds);
-      await new Promise<void>((resolve) => setTimeout(resolve, seconds * 1000));
+      pace.signal.throwIfAborted();
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          pace.signal.removeEventListener('abort', finish);
+          resolve();
+        };
+        const timer = setTimeout(finish, seconds * 1000);
+        pace.signal.addEventListener('abort', finish, { once: true });
+      });
       pace.signal.throwIfAborted();
       return request();
     }

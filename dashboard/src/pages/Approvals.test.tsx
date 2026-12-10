@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The approval loop (contract §12.4): plan in plain words, passkey step-up bound to the plan hash,
 // and the sealed install-secrets form. A stub gateway records exactly what the page sends.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { toActionPlan } from '../data/adapters';
 import { PASSKEY_NOT_USED, PASSKEY_UNAVAILABLE, approveWithStepUp } from '../lib/approve';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { SessionProvider } from '../session';
-import { seriousViolations } from '../test/helpers';
+import { openScreen, seriousViolations } from '../test/helpers';
 
 vi.mock('../lib/webauthn', async (orig) => ({
   ...(await orig<typeof import('../lib/webauthn')>()),
@@ -103,6 +103,35 @@ describe('Approvals page', () => {
     expect(await screen.findByText('Approved', {}, T)).toBeVisible();
     expect(await seriousViolations(liveRegion!)).toEqual([]);
   });
+
+  it.each(['minimise', 'switch workspace', 'focus Market'] as const)(
+    'cancels a signed retry when the owner leaves the mounted approval window (%s)',
+    async (leave) => {
+      const { calls, user } = setup({ passkey: true, rateLimit: { reason: 'rate', seconds: '1' } });
+      const frame = await screen.findByRole('region', { name: 'Approvals' }, T);
+      const approve = await within(frame).findByRole('button', { name: 'Approve Install Ollama' }, T);
+      await user.click(approve);
+      await screen.findByText('The hub is busy. Retrying your approval in 1 second.', {}, T);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.body).toMatchObject({ plan_sha256: SHA, webauthn: { id: 'cred-1' } });
+
+      if (leave === 'minimise') {
+        await user.click(within(frame).getByRole('button', { name: 'Minimise Approvals' }));
+      } else if (leave === 'switch workspace') {
+        await user.click(screen.getByRole('button', { name: 'Workspace 2' }));
+      } else {
+        await openScreen(user, /Market/);
+        await screen.findByRole('region', { name: 'Market' }, T);
+      }
+
+      expect(frame).toContainElement(approve);
+      expect(approve.closest('.dsk-window-body')).toHaveAttribute('inert');
+      await act(() => new Promise(resolve => setTimeout(resolve, 1100)));
+      expect(calls).toHaveLength(1);
+      expect(approve).toBeEnabled();
+      expect(screen.queryByText('Approval waiting')).not.toBeInTheDocument();
+    },
+  );
 
   it('explains a sign-in backoff without resending an approval', async () => {
     const { calls, user } = setup({ rateLimit: { reason: 'auth_backoff', seconds: '1' } });
