@@ -36,7 +36,11 @@ def screen(settings, clock, executor, tmp_path, monkeypatch):
     uid = {"value": SCREEN_UID}
     monkeypatch.setattr(screenpeer, "screen_uid", lambda: SCREEN_UID)
     monkeypatch.setattr(screenpeer, "peer_uid", lambda client, server: uid["value"])
-    with TestClient(create_app(s, clock=clock, executor=executor), client=KIOSK_PEER, base_url=GATEWAY) as c:
+    app = create_app(s, clock=clock, executor=executor)
+    # These reader tests write the display file directly. The live writer would
+    # clear that fixture on its next tick because no owner armed its timer.
+    monkeypatch.setattr(app.state.phone_display, "tick", lambda: None)
+    with TestClient(app, client=KIOSK_PEER, base_url=GATEWAY) as c:
         yield c, uid, pair
 
 
