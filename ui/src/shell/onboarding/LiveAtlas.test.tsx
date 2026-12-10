@@ -2,7 +2,7 @@
 // Atlas v1: the real map slot with its honest fallback, live things that appear only from real answers
 // (a phone the box saw pair, reach from the box), and the desktop that assembles step by step.
 import { useEffect, type ReactNode } from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Onboarding } from '../Onboarding';
@@ -98,13 +98,14 @@ it('shows reach from anywhere as the box reports it, and nothing when it is unkn
   expect(screen.getByText(/is off on this box/)).toBeInTheDocument();
 });
 
-it('a phone that pairs during the new-things step lands on the map and in the dock; reach comes from the box', async () => {
+it('keeps a paired phone on the map and in the dock and keeps its paired status when returning', async () => {
   const user = userEvent.setup();
   const pairing = { payload: 'onemind://pair', code: 'WXYZ-9876', expiresAt: new Date(Date.now() + 600_000).toISOString() };
+  const requestPairing = vi.fn().mockResolvedValue(pairing);
   const claimed = { now: false };
   const reachState = vi.fn().mockResolvedValue({ mode: 'relay', control: 'up' });
   const { container } = render(<Onboarding apps={[]} ownerConfigured initialStep="features" initial={{ ...emptyDraft('UTC'), boxName: 'hill-hub', placeName: 'Home', location: where }}
-    onSaveSettings={vi.fn()} onFinish={vi.fn()} onPairPhone={async () => pairing} onCheckPhone={async () => claimed.now} onReachState={reachState} />);
+    onSaveSettings={vi.fn()} onFinish={vi.fn()} onPairPhone={requestPairing} onCheckPhone={async () => claimed.now} onReachState={reachState} />);
   expect(container.querySelector('[data-dock-phone]')).toBeNull();
   expect((await screen.findAllByText(/the box reports its mesh is up/)).length).toBeGreaterThan(0);
   await user.click(screen.getByRole('button', { name: /Show the pairing code/ }));
@@ -113,6 +114,14 @@ it('a phone that pairs during the new-things step lands on the map and in the do
   claimed.now = true;
   await waitFor(() => expect(container.querySelector('[data-dock-phone]')).not.toBeNull(), { timeout: 5000 });
   expect(container.querySelector('[data-map-phone]')).not.toBeNull();
+
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(await screen.findByRole('heading', { name: 'Protect your data' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  const phone = within(await screen.findByRole('region', { name: 'Pair your phone' }));
+  expect(phone.getByRole('status')).toHaveTextContent('Your phone paired with this box.');
+  expect(phone.queryByRole('button', { name: 'Show the pairing code' })).toBeNull();
+  expect(requestPairing).toHaveBeenCalledOnce();
 }, 10_000);
 
 it('the desktop assembles as steps complete: Spaces bar, then the place widget, then approvals and the dock', () => {
