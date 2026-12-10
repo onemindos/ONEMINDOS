@@ -37,7 +37,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
       const active = slot.tabs[slot.active_tab];
       const registered = active ? panelScreen(active) : undefined;
       const screen = registered?.path.includes(':') ? undefined : registered;
-      const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+      const path = (screen?.id === 'map' || screen?.id === 'rooms') && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
