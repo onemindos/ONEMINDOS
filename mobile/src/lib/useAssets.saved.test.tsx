@@ -15,10 +15,11 @@ const mockSession = { api: { eventsEndpoint: () => ({ url: 'https://hub/v1/event
 jest.mock('../session', () => ({ useSignedIn: () => mockSession }));
 const copy = { 'sensor.air': { key: 'sensor.air', id: 'air', cls: 'sensor', fields: { temperature: { value: 20, time: '2026-12-01T00:00:00Z', quality: 'live', revision: 1, position: { lat: 40, lon: -74 } } } } };
 let mockCopy: { value: unknown; savedAt: number } | undefined;
+let mockReady = true;
 const mockSave = jest.fn(async (_kind: string, value: unknown) => {
   mockCopy = { value, savedAt: Date.now() };
 });
-jest.mock('../sync/SyncProvider', () => ({ useSyncOptional: () => ({ ready: true, snapshot: async () => mockCopy, saveSnapshot: mockSave }) }));
+jest.mock('../sync/SyncProvider', () => ({ useSyncOptional: () => ({ ready: mockReady, snapshot: async () => mockCopy, saveSnapshot: mockSave }) }));
 
 function Probe() {
   const f = useAssets();
@@ -28,7 +29,12 @@ const text = () => screen.getByTestId('p').props.children as string;
 const snapshot = { schema: 'onemind.event/v1', id: 's', type: 'stream.snapshot', ts: '', data: { count: 0, state: 'ready' } };
 const value = { schema: 'onemind.event/v1', id: 'v', type: 'asset.value', ts: '', subject: { asset_id: 'door', asset_class: 'lock', field: 'state' }, data: { revision: 1, snapshot: true, datapoint: { schema: 'onemind.datapoint/v1', nats_subject: 'x', time: new Date().toISOString(), quality: 'live', source: { kind: 'node', id: 'n' }, value: 'locked' } } };
 
-beforeEach(() => { streams.length = 0; mockSave.mockClear(); mockCopy = { value: copy, savedAt: 1234 }; });
+beforeEach(() => {
+  streams.length = 0;
+  mockSave.mockClear();
+  mockCopy = { value: copy, savedAt: 1234 };
+  mockReady = true;
+});
 
 it('shows the saved map first, then replaces it when the box sends its own snapshot', async () => {
   await render(<Probe />);
@@ -91,6 +97,27 @@ it('persists a confirmed empty map before a disconnect and offline reopen', asyn
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('persists a confirmed empty map when storage becomes ready after disconnect', async () => {
+  mockReady = false;
+  const first = await render(<Probe />);
+  await act(async () => {
+    streams[0]!.onState?.('open');
+    streams[0]!.onEvent(snapshot);
+    streams[0]!.onState?.('retrying');
+  });
+  expect(text()).toBe('|live|retrying');
+  expect(mockSave).not.toHaveBeenCalled();
+
+  mockReady = true;
+  await first.rerender(<Probe />);
+  await first.unmount();
+  await render(<Probe />);
+  await act(async () => { streams[1]!.onState?.('retrying'); });
+  expect(text()).toMatch(/^\|\d+\|retrying$/);
+  expect(mockSave).toHaveBeenCalledTimes(1);
+  expect(mockSave).toHaveBeenCalledWith('map', {});
 });
 
 it('shows nothing when no copy was saved', async () => {

@@ -45,12 +45,19 @@ export function useAssets(): AssetFeed {
   syncRef.current = sync;
   const [saved, setSaved] = useState<Saved<AssetMap>>();
   const lastSave = useRef<{ assets: AssetMap; at: number } | undefined>(undefined);
+  const pendingEmpty = useRef<AssetMap | undefined>(undefined);
   const saveMap = useCallback((assets: AssetMap) => {
     const store = syncRef.current;
     if (!store?.ready || lastSave.current?.assets === assets) return;
+    if (pendingEmpty.current === assets) pendingEmpty.current = undefined;
     lastSave.current = { assets, at: Date.now() };
     void store.saveSnapshot('map', assets);
   }, []);
+  useEffect(() => {
+    // SQLite may open after the stream drops. The confirmed empty map still replaces the saved copy.
+    const assets = pendingEmpty.current;
+    if (syncReady && assets) saveMap(assets);
+  }, [saveMap, syncReady]);
   // A successful empty snapshot supersedes anything older in storage, even on a later reconnect.
   const showSaved = !feed.hasConfirmedSnapshot && (feed.incomplete || Object.keys(feed.assets).length === 0);
   useEffect(() => {
@@ -99,8 +106,10 @@ export function useAssets(): AssetFeed {
           const confirmed = store === 'ready' && complete;
           if (confirmed) {
             live = incoming ?? {};
-            // A confirmed empty map must replace the saved copy before the stream can drop.
-            if (Object.keys(live).length === 0) saveMap(live);
+            if (Object.keys(live).length === 0) {
+              pendingEmpty.current = live;
+              saveMap(live);
+            }
           } else if (incoming && (store === 'ready' || store === undefined) && Object.keys(live).length === 0) {
             // Valid values in a partial or older snapshot can fill an otherwise blank map.
             live = incoming;
