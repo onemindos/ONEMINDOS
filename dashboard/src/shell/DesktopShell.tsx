@@ -224,7 +224,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
-  const wm = useWindows();
+  const wm = useWindows(activeSpace);
   const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
   // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.

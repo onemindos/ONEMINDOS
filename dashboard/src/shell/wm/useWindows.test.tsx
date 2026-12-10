@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { ToastProvider } from '@onemind/ui';
 import type { ReactNode } from 'react';
-import { MemoryRouter, useLocation } from 'react-router';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { expect, it, vi } from 'vitest';
 import { personStorage } from '../../data/prefs';
+import type { SavedSpaceLayout } from '../spaces/model';
+import { position } from './store';
 import { useWindows } from './useWindows';
 
 vi.mock('../../session', () => ({
@@ -14,15 +16,16 @@ vi.mock('../Shell', () => ({
   useShell: () => ({ view: 'pro', role: 'owner' }),
 }));
 
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <MemoryRouter><ToastProvider>{children}</ToastProvider></MemoryRouter>
+);
+const rect = { x: 3, y: 3, width: 60, height: 80 };
+
 it('restores the saved window when the desktop mounts with its router', () => {
-  const rect = { x: 3, y: 3, width: 60, height: 80 };
   personStorage('owner')!.setItem('shell.windows', JSON.stringify([
     { path: '/market', rect },
     { path: '/settings/appearance', rect },
   ]));
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <MemoryRouter><ToastProvider>{children}</ToastProvider></MemoryRouter>
-  );
   const { result } = renderHook(() => ({ location: useLocation(), desktop: useWindows() }), { wrapper });
   expect(result.current.location.pathname).toBe('/settings/appearance');
   expect(result.current.desktop.active).toBe('settings');
@@ -30,4 +33,51 @@ it('restores the saved window when the desktop mounts with its router', () => {
     ['/market', false],
     ['/settings/appearance', false],
   ]);
+});
+
+it('keeps independent windows for two Spaces and restores the focused route', () => {
+  const storage = personStorage('owner')!;
+  storage.setItem('shell.windows', JSON.stringify([
+    { path: '/approvals', rect, minimised: true }, { path: '/market', rect },
+  ]));
+  const first = { id: 'work' };
+  const second = { id: 'home' };
+  const { result, rerender } = renderHook(({ space }) => ({
+    location: useLocation(), navigate: useNavigate(), desktop: useWindows(space),
+  }), { wrapper, initialProps: { space: first } });
+
+  expect(result.current.location.pathname).toBe('/market');
+  rerender({ space: second });
+  expect(result.current.location.pathname).toBe('/');
+  expect(result.current.desktop.windows).toEqual([]);
+  act(() => { void result.current.navigate('/market'); });
+  const secondRect = { ...rect, x: 20 };
+  act(() => result.current.desktop.update(position(result.current.desktop.windows, 'market', secondRect)));
+  act(() => { void result.current.navigate('/nodes'); });
+
+  rerender({ space: first });
+  expect(result.current.location.pathname).toBe('/market');
+  expect(result.current.desktop.windows).toMatchObject([
+    { path: '/approvals', minimised: true }, { path: '/market', rect },
+  ]);
+  rerender({ space: second });
+  expect(result.current.location.pathname).toBe('/nodes');
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect: secondRect }, { path: '/nodes' }]);
+});
+
+it('seeds a Space from its selected hub layout and keeps local changes on re-entry', () => {
+  const layout: SavedSpaceLayout = {
+    id: 'incident', name: 'Incident', kind: 'desktop', layout: 'one', split: null, wallpaper: null, slots: [],
+    windows: [{ path: '/approvals', rect, minimised: true, maximised: false }],
+  };
+  const space = { id: 'work', active_layout_id: layout.id, saved_layouts: [layout] };
+  const { result, rerender } = renderHook(({ active }) => ({
+    location: useLocation(), navigate: useNavigate(), desktop: useWindows(active),
+  }), { wrapper, initialProps: { active: space as Parameters<typeof useWindows>[0] } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/approvals', minimised: true }]);
+  act(() => { void result.current.navigate('/market'); });
+  rerender({ active: { id: 'home' } });
+  rerender({ active: space });
+  expect(result.current.location.pathname).toBe('/market');
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/approvals', minimised: true }, { path: '/market' }]);
 });
