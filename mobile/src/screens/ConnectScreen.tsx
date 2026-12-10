@@ -16,6 +16,7 @@ import { font, radiusControl, space, useTheme } from '../ui/theme';
 
 const MARK = { light: require('../../assets/brand/mark-color-256.png'), dark: require('../../assets/brand/mark-on-dark-256.png') };
 const DEFAULT_HUB = 'https://onemind.local';
+const SHORT_PAIRING_CODE = /^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/i;
 
 /** Plain HTTP to anything but this device sends the bearer token readable on the network. */
 export function insecureHub(url: string): boolean {
@@ -85,6 +86,8 @@ export function ConnectScreen() {
     run(async () => {
       setScanning(false);
       setPaired(undefined);
+      if (SHORT_PAIRING_CODE.test(text.trim()))
+        throw new PairError('code', 'Open Pairing text in Pair your phone on the box and paste the full text here. You can also scan the pairing QR.');
       const pairing = await pairPhone(text);
       setPaired(pairing);
       setStoredPin(pairing.pin);
