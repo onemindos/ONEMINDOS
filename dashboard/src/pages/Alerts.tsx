@@ -60,7 +60,7 @@ export function Alerts() {
           </Card>
         )}
       </Load>
-      {highlight && alerts.data && !selected && <p role="status">This alert is no longer on the open list.</p>}
+      {highlight && alerts.data && !selected && <p role="status">{t('alerts.noLongerOpen')}</p>}
       <Load res={alerts} what="Loading alerts">
         {(rows) =>
           rows.length === 0 ? (
