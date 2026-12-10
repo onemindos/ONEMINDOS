@@ -10,6 +10,7 @@ import { Button, Dialog } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { viaSdk } from '../../lib/gateway';
 import { uuidv4 } from '../../lib/uuid';
+import { OfferBrandContent } from '../spaces/BrandContent';
 
 type Project = components['schemas']['Project'];
 type Task = components['schemas']['Task'];
@@ -143,6 +144,7 @@ export function ProjectSections({ client, project, sections, onChanged }: {
   return (
     <section aria-label="Sections" className="dash-stack">
       <h3>Sections</h3>
+      <OfferBrandContent project={project} />
       {sections.length === 0 ? <p>No sections yet. Sections group the tasks of a project, such as To buy and To do.</p> : (
         <ul>{sections.map((s) => (
           <li key={s.id}>
