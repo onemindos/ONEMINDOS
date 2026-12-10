@@ -32,6 +32,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Spirit', description: 'Clock and private Notes for reflection', layout: 'two', panels: [['clock'], ['notes']] },
   { name: 'Forge', description: 'Work and available development tools. CI runs require a connected read-only source.', panels: [['work']] },
   { name: 'Mind & Learning', description: 'Offline library and notes', layout: 'main-side', panels: [['library'], ['notes']], ownerOnly: true },
+  { name: 'Ventures', description: 'Venture stages and Work projects', layout: 'two', panels: [['ventures'], ['work']] },
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },
 ];
