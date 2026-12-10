@@ -67,7 +67,7 @@ it('keeps independent windows for two Spaces and restores the focused route', ()
 
 it('seeds a Space from its selected hub layout and keeps local changes on re-entry', () => {
   const layout: SavedSpaceLayout = {
-    id: 'incident', name: 'Incident', kind: 'desktop', layout: 'one', split: null, wallpaper: null, slots: [],
+    id: 'incident', name: 'Incident', kind: 'desktop', layout: 'one', split: 0.6, wallpaper: 'contour', slots: [], display_id: null,
     windows: [{ path: '/approvals', rect, minimised: true, maximised: false }],
   };
   const space = { id: 'work', active_layout_id: layout.id, saved_layouts: [layout] };
