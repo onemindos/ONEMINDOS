@@ -10,6 +10,7 @@ export type Kit = {
   wallpaper?: string;
   panels?: string[][];
   kind?: Space['kind'];
+  ownerOnly?: boolean;
 };
 
 export const SPACE_KITS: Kit[] = [
@@ -22,6 +23,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Health', description: 'Health, activity, updates and approvals', layout: 'main-two', wallpaper: 'lattice', panels: [['health'], ['activity'], ['updates', 'approvals']] },
   { name: 'NATS Fabric', description: 'Live event stream', wallpaper: 'signal', panels: [['fabric']] },
   { name: 'Desk work', description: 'Notes, files and browser', layout: 'two', panels: [['notes'], ['files', 'browser']] },
+  { name: 'Mind & Learning', description: 'Offline library and notes', layout: 'main-side', panels: [['library'], ['notes']], ownerOnly: true },
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },
 ];

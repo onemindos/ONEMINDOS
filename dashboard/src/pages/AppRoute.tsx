@@ -16,7 +16,9 @@ import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
 import { AppPage } from './AppPage';
 
-const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
+// The Notes panel is a list. Notes app links still own record routes and query links.
+const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS
+  .filter(screen => !screen.path.includes(':') && screen.id !== 'notes').map(screen => [screen.id, screen.path]));
 
 const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
   eager: true,
