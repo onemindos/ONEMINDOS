@@ -6,12 +6,14 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import type { ReactElement, ReactNode } from 'react';
 import { Features, OP } from '../api/client';
+import { networkError } from '../api/errors';
 import { makeActions } from '../api/fixtures';
 import { HubDataProvider } from '../data';
 import { YouScreen } from '../screens/YouScreen';
-import { SessionProvider, useSession, type SessionDeps } from '../session';
+import { localAccountKey, SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
+import { DataAge } from '../ui/bits';
 import { TopBar } from './TopBar';
 
 const owner = { principal: { id: 'owner1', kind: 'person' as const, role: 'owner' as const, display_name: 'Zeus' }, token: null, session: null, passkeys: 0, capabilities: ['can_approve'] };
@@ -21,11 +23,11 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-async function mount(ui: ReactElement, hubUrl: string, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me]) {
+async function mount(ui: ReactElement, hubUrl: string, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me], localAccount?: string) {
   const api = v0Api({ features: async () => new Features(ops, 'openapi'), me: async () => owner, ...over });
-  const conn: Connection = { mode: 'live', hubUrl, token: 't' };
+  const conn: Connection = { mode: 'live', hubUrl, token: 't', localAccount };
   const deps: SessionDeps = { load: async () => conn, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
-  await render(
+  return render(
     <SessionProvider deps={deps}>
       <Gate>
         <HubDataProvider intervalMs={0}>
@@ -39,6 +41,33 @@ async function mount(ui: ReactElement, hubUrl: string, over: Parameters<typeof v
 }
 
 describe('top bar', () => {
+  it('shows the saved box name and age after restarting offline and keeps diagnostics behind Details', async () => {
+    const hub = 'https://saved-box.example';
+    const name = 'Workshop OneMind';
+    const diagnostic = 'fetch failed: java.net.ConnectException: Failed to connect';
+    const localAccount = localAccountKey('workshop', owner.principal);
+    const online = await mount(<TopBar />, hub, { instance: async () => ({ name, version: '0.1.0', hub_node_id: 'workshop' }) }, [OP.me], localAccount);
+    expect(await screen.findByText(name)).toBeTruthy();
+    await online.unmount();
+
+    const fail = { instance: async () => { throw networkError(new Error(diagnostic)); } };
+    const offline = await mount(<><TopBar /><DataAge /></>, hub, fail, [OP.me], localAccount);
+    expect(await screen.findByRole('button', { name: /Workshop OneMind, not reachable, last seen/ })).toBeTruthy();
+    expect(screen.getByText(/^Last seen /)).toBeTruthy();
+    expect(screen.getByText("Can't reach your box right now. Check your connection and try again.")).toBeTruthy();
+    expect(screen.queryByText(diagnostic)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.getByText(diagnostic)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Hide details' }));
+    expect(screen.queryByText(diagnostic)).toBeNull();
+    await offline.unmount();
+
+    await mount(<><TopBar /><DataAge /></>, 'https://other-box.example', fail);
+    expect(await screen.findByText("Can't reach your box right now. Check your connection and try again.")).toBeTruthy();
+    expect(screen.queryByText(name)).toBeNull();
+    expect(screen.queryByText(/^Last seen /)).toBeNull();
+  });
+
   it('shows the box with a path dot and the avatar, and no Needs you pill when nothing waits', async () => {
     await mount(<TopBar />, 'https://192.168.1.20', { actions: async () => [] });
     expect(await screen.findByTestId('box-button')).toBeTruthy();
