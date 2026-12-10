@@ -27,8 +27,8 @@
 # it, and test/unit/test_tuf_secrets.py fails if any other job or workflow reads them. So a manual
 # dispatch from another branch stops at `decide`; use a dry run on main.
 # The Secure Boot db key (ONEMIND_SB_DB_KEY, ONEMIND_SB_DB_CERT; Lane S part S-CD, D-019) is a secret of the
-# Environment `secureboot-signing`, main only: it signs the UKIs of the x86_64-efi bundle (secureboot-sign) and of the
-# release stick's image (installer). Both jobs first prove the environment's branch policy with
+# Environment `secureboot-signing`, main only: it signs the UKIs of the x86_64-efi bundle (secureboot-sign), the
+# release USB boot file and its installed image (installer). Both jobs first prove the environment's branch policy with
 # scripts/release/check-env-policy.py, and read the key only on a publishing run; test/unit/test_sb_release_signing.py
 # keeps it that way. os/secureboot/RELEASE-SIGNING.md has the whole path.
 # The RAUC release keys (ONEMIND_RAUC_*) are secrets of the GitHub Environment `rauc-signing` (main only; rv8 F3).
@@ -567,7 +567,7 @@ jobs:
   # the channel as an update. On a dry run (no keys) the stick is built exactly like image.yml's installer job
   # (`make image`, throwaway CA). It never sees a RAUC or TUF key, and it stays GitHub-hosted like the rest of this
   # workflow. Its one secret is the Secure Boot db key (environment `secureboot-signing`, main only), read only in
-  # release mode, after check-env-policy.py, to sign the UKIs on the stick's image (Lane S part S-CD). Not a publishing
+  # release mode, after check-env-policy.py, to sign the USB boot file and the installed UKIs. Not a publishing
   # gate: a red stick never holds back a security fix for boxes already installed.
   # A release-keyed image must pass scripts/release/check-release-image.sh: the keyring read back from the image is the
   # bundle's, RAUC accepts this run's bundle with it, and its packages are the scanned and signed build's. On every dry
@@ -663,9 +663,10 @@ jobs:
         env:
           MODE: ${{ steps.payload.outputs.mode }}
         run: |
+          installer_sbkeys=
           if [ "$MODE" = release ]; then
+            installer_sbkeys="$RUNNER_TEMP/sbkeys"
             make release-image BOARD=x86_64-efi TOOLS=onemind-tools:ci VERSION="$VERSION" TRUST="$RUNNER_TEMP/trust" SBKEYS="$RUNNER_TEMP/sbkeys"
-            rm -rf "$RUNNER_TEMP/sbkeys"
             # The stick trusts exactly the CA the channel's bundle was verified against, and carries no dev CA.
             cmp out/image-x86_64-efi/release-ca.cert.pem "rel/onemind-x86_64-efi-$VERSION.keyring.pem"
             test ! -e out/image-x86_64-efi/dev-ca.cert.pem
@@ -683,12 +684,15 @@ jobs:
           if [ "$PUBLISH" = true ] && [ ! -s out/image-x86_64-efi/release-ca.cert.pem ]; then
             echo "publishing run produced a dev-keyed installer image" >&2; exit 1; fi
           rm -f out/rootfs-debian-*.tar
-          make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+          make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci SBKEYS="$installer_sbkeys"
       - name: Remove the Secure Boot db key
         if: always()
         run: rm -rf "$RUNNER_TEMP/sbkeys"
       - name: Installer test (I1-I5)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
+      - name: Boot the release stick with Secure Boot on (I8)
+        if: steps.payload.outputs.mode == 'release'
+        run: make installer-sb-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci ISB_ONLY=I8
       - name: Keep the CA certificate the installed box trusts (public; no key)
         if: success()
         run: sudo cp out/image-x86_64-efi/*-ca.cert.pem out/installer-x86_64/
@@ -708,8 +712,10 @@ jobs:
             fi
           fi
           if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -f $d/sb-results.json ]; then python3 -I test/qemu/summary.py $d/sb-results.json >> "$GITHUB_STEP_SUMMARY"; fi
           if [ -f $d/serial.log ]; then test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log; rm -f $d/serial.log; fi
-          rm -rf $d/work
+          if [ -f $d/sb-serial.log ]; then test/qemu/trim-log.sh $d/sb-serial.log > $d/sb-serial-trimmed.log; rm -f $d/sb-serial.log; fi
+          rm -rf $d/work $d/sb-work
           for f in out/installer-x86_64/*.img; do [ -f "$f" ] && xz -T0 -3 "$f"; done
           cat out/installer-x86_64/SHA256SUMS || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
