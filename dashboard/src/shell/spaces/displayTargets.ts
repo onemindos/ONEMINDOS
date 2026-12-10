@@ -21,7 +21,9 @@ export type DisplayTargets = ReturnType<typeof useDisplayTargets>;
 
 export function displayLabel(targets: DisplayTargets, id: string) {
   const monitor = targets.monitors.find(item => item.connector === id);
-  const name = monitor?.name ?? id;
+  const reportedName = monitor?.name ?? id;
+  const ambiguous = targets.monitors.some(item => item.connector !== id && (item.name ?? item.connector) === reportedName);
+  const name = monitor && ambiguous ? displayOption(monitor) : reportedName;
   const state = !targets.known ? 'availability unknown' : monitor?.enabled ? '' : 'unavailable';
   return state ? `${name} (${state})` : name;
 }

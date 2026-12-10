@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
-import { reportedDisplays } from '../../test/spacesHub';
+import { reportedDisplays, sameModelDisplays } from '../../test/spacesHub';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
 
@@ -33,14 +33,14 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space, display_pins: SpacesDocument['display_pins'] = {}) {
+function setupSpaces(initial: Space = space, display_pins: SpacesDocument['display_pins'] = {}, displays = reportedDisplays) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json([]);
-    if (path === '/v1/system/display') return Response.json(reportedDisplays);
+    if (path === '/v1/system/display') return Response.json(displays);
     if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
@@ -124,12 +124,14 @@ it('saves a Space and its named layouts on the hub and restores panels and float
 });
 
 it('labels the unavailable saved hint and preserves the actual kiosk pin when changing it', async () => {
-  const fixture = setupSpaces({ ...space, display_id: 'old-display' }, { 'HDMI-A-1': 'work' });
+  const pins = { 'HDMI-A-1': 'work', 'HDMI-A-2': 'work' };
+  const fixture = setupSpaces({ ...space, display_id: 'old-display' }, pins, sameModelDisplays);
   const { mount, user } = fixture;
   await mount();
   const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
   expect(await desk.findByText('Layout display · old-display (unavailable)')).toBeVisible();
-  expect(desk.getByRole('link', { name: 'Wall TV' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  expect(desk.getByRole('link', { name: 'Wall TV (HDMI-A-1)' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  expect(desk.getByRole('link', { name: 'Wall TV (HDMI-A-2)' })).toHaveAttribute('href', '/display/HDMI-A-2?kiosk=1');
   await user.click(desk.getByRole('button', { name: 'Spaces' }));
   const chooser = within(screen.getByRole('dialog', { name: 'Spaces' }));
   expect(chooser.getByRole('link', { name: 'Manage display pins' })).toHaveAttribute('href', '/settings/desktop');
@@ -142,8 +144,8 @@ it('labels the unavailable saved hint and preserves the actual kiosk pin when ch
   expect(dialog.queryByRole('option', { name: /Disabled panel/ })).toBeNull();
   await user.selectOptions(select, 'HDMI-A-2');
   await user.keyboard('{Escape}');
-  expect(desk.getByText('Layout display · Desk monitor')).toBeVisible();
-  await waitFor(() => expect(fixture.doc).toMatchObject({ display_pins: { 'HDMI-A-1': 'work' }, spaces: [overview, { display_id: 'HDMI-A-2' }] }));
+  expect(desk.getByText('Layout display · Wall TV (HDMI-A-2)')).toBeVisible();
+  await waitFor(() => expect(fixture.doc).toMatchObject({ display_pins: pins, spaces: [overview, { display_id: 'HDMI-A-2' }] }));
 });
 
 it('exports and installs a file with named layouts and creates a Space from a built-in kit', async () => {

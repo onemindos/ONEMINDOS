@@ -25,3 +25,8 @@ export const reportedDisplays: DisplayView = {
     { id: 'Disabled Panel Model', connector: 'DP-1', name: 'Disabled panel', enabled: false, rotation: 'normal', modes: [] },
   ],
 };
+
+export const sameModelDisplays: DisplayView = {
+  ...reportedDisplays,
+  monitors: reportedDisplays.monitors.map(monitor => monitor.enabled ? { ...monitor, name: 'Wall TV' } : monitor),
+};
