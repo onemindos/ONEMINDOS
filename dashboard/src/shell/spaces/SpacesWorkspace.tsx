@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
+import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -7,10 +7,11 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
+import { LayoutPreview, SpaceLayoutPicker, SpaceWallpaperPicker } from './SpaceAppearance';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -94,15 +95,6 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
       <label>Kind <select value={space.kind} onChange={event => update({ ...space, kind: event.currentTarget.value as Space['kind'] })}>
         <option value="panels">Panels</option><option value="desktop">Full desktop</option>
       </select></label>
-      {space.kind === 'panels' && <label>Layout <select value={space.layout} onChange={event => {
-        const changed = layoutSpace(space, event.currentTarget.value as Layout);
-        setWarning(changed ? '' : 'Close a few tabs before reducing the number of panels.');
-        if (changed) update(changed);
-      }}>{Object.entries(LAYOUTS).map(([id, layout]) => <option key={id} value={id}>{layout.label}</option>)}</select></label>}
-      <label>Wallpaper <select value={space.wallpaper} onChange={event => update({ ...space, wallpaper: event.currentTarget.value })}>
-        <option value="default">Use desktop wallpaper</option>
-        {APPEARANCE_WALLPAPER_IDS.map(id => <option value={id} key={id}>{APPEARANCE_WALLPAPERS[id].name}</option>)}
-      </select></label>
       <label>Layout display ID <input value={display} maxLength={80} placeholder="Default display"
         onChange={event => setDisplay(event.currentTarget.value)} onBlur={() => {
           const value = display.trim();
@@ -116,6 +108,7 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
           if ((space.display_id ?? '') !== value) update({ ...space, display_id: value || null });
         }} /></label>
     </div>
+    <SpaceWallpaperPicker wallpaper={space.wallpaper} select={wallpaper => update({ ...space, wallpaper })} />
     {warning && <p role="alert">{warning}</p>}
     <div className="spaces-actions">
       <Button variant="secondary" onClick={() => {
@@ -143,6 +136,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const [menu, setMenu] = useState(false);
   const [creating, setCreating] = useState(false);
   const [customize, setCustomize] = useState(false);
+  const [layoutPicker, setLayoutPicker] = useState(false);
   const [picker, setPicker] = useState<number | null>(null);
   const [issue, setIssue] = useState('');
   const { doc, update } = store;
@@ -232,7 +226,10 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
       <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
       {overview && <Button variant="secondary" size="sm" disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>}
-      {!overview && space.kind === 'panels' && <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>}
+      {!overview && space.kind === 'panels' && <>
+        <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>
+        <Button variant="secondary" size="sm" onClick={() => setLayoutPicker(true)}>Layout · {LAYOUTS[space.layout].label}</Button>
+      </>}
       {!overview && <Button variant="secondary" size="sm" onClick={() => setCustomize(true)}>Customize</Button>}
     </header>
     {store.error && <p role="alert">{store.error} <Button size="sm" variant="secondary" onClick={store.retry}>Retry save</Button> <Button size="sm" variant="secondary" onClick={store.reload}>Reload from hub</Button></p>}
@@ -244,9 +241,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
       <div className="spaces-thumbnails">
         {doc.spaces.map((item, index) => <button type="button" aria-pressed={item.id === space.id} key={item.id} onClick={() => switchTo(item.id)}>
-          <span className="spaces-thumbnail" aria-hidden="true" style={{ gridTemplateAreas: LAYOUTS[item.layout].areas }}>
-            {paneAreas.slice(0, item.kind === 'desktop' ? 1 : LAYOUTS[item.layout].size).map(area => <i key={area} style={{ gridArea: area }} />)}
-          </span><strong>{item.name}</strong><kbd>⌥{index}</kbd>
+          <LayoutPreview layout={item.kind === 'desktop' ? 'one' : item.layout} />
+          <strong>{item.name}</strong><kbd>⌥{index}</kbd>
         </button>)}
       </div>
       <div className="spaces-actions">
@@ -257,6 +253,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       append(next);
       setCreating(false);
     }} />}
+    {layoutPicker && <SpaceLayoutPicker key={space.id} space={space} update={change} close={() => setLayoutPicker(false)} />}
     {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
       remove={() => {
