@@ -8,7 +8,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { useNow, usePoll } from '../../lib/hooks';
 import { formatAgo, secondsSince } from '../../lib/time';
 import { useSignedIn } from '../../session';
-import { MAX_SPACES, selectSpace, type Space } from '../../shell/spaces/model';
+import { selectSpace, spaceCapacity, type Space } from '../../shell/spaces/model';
 import { useOptionalSpacesController } from '../../shell/spaces/SpacesController';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { UpsCard } from '../UpsCard';
@@ -29,13 +29,13 @@ function OpenStormNight() {
   const store = useOptionalSpacesController();
   const navigate = useNavigate();
   if (!enabled || !store?.doc || store.error || store.doc.active_space_id === preset.id) return null;
-  if (store.doc.spaces.length >= MAX_SPACES && !store.doc.spaces.some(space => space.id === preset.id)) {
+  if (store.doc.spaces.length >= spaceCapacity(store.doc) && !store.doc.spaces.some(space => space.id === preset.id)) {
     return <p className="om-hint">Remove a Space to make room for Storm night.</p>;
   }
   return <Button size="sm" variant="secondary" onClick={() => {
     store.update(doc => {
       if (doc.spaces.some(space => space.id === preset.id)) return selectSpace(doc, preset.id);
-      if (doc.spaces.length >= MAX_SPACES) return doc;
+      if (doc.spaces.length >= spaceCapacity(doc)) return doc;
       return { ...doc, active_space_id: preset.id, spaces: [...doc.spaces, preset] };
     });
     navigate('/spaces');

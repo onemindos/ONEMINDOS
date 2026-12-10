@@ -3,6 +3,7 @@ import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBac
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { useBuiltinApps } from '../../apps/registry';
 import type { CatalogApp } from '../../api/types';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
@@ -71,11 +72,11 @@ function Panels({ space, update, pick, browsers, access }: {
           }}><Icon name="external" size={16} /></Button>}
           <Button variant="ghost" size="sm" aria-label={`Close ${title} in panel ${index + 1}`} onClick={() => update(removePanelTab(space, index))}><Icon name="x" size={16} /></Button>
         </header>
-        <div className="spaces-panel-body">
+        <div className="spaces-panel-body"><SpacePlaceContext.Provider value={space.place_id ?? null}>
           {browser ? <BrowserPanel key={browser.id} app={browser} />
             : path ? <ScreenRoutes location={path} />
             : <p role="status">{active?.startsWith('browser-') ? 'This browser is unavailable for this account.' : 'This tab is unavailable. Keep it for later, or use Add tab to open a panel you can use.'}</p>}
-        </div>
+        </SpacePlaceContext.Provider></div>
       </section>;
     })}
     {space.slots.length > 1 && <input
@@ -157,9 +158,11 @@ function Customize({ space, sites, displays, open, close, update, duplicate, rem
   </Dialog>;
 }
 
-export function SpacesWorkspace({ access, captureWindows, restoreWindows }: { access: PanelAccess } & LayoutWindows) {
+export function SpacesWorkspace({ access: baseAccess, captureWindows, restoreWindows }: { access: PanelAccess } & LayoutWindows) {
   const { token, mock } = useSignedIn();
   const browsers = useWorkBrowsers();
+  const builtins = useBuiltinApps();
+  const access = { ...baseAccess, builtinIds: builtins.error ? [] : builtins.data?.filter(app => app.state !== 'unavailable').map(app => app.id) };
   const client = useGateway(token);
   const store = useSpacesController();
   const displays = useDisplayTargets();

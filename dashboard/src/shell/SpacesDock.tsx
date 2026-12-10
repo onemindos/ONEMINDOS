@@ -106,11 +106,12 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
       if (!out.has(dockId(next))) out.set(dockId(next), next);
     };
     for (const id of SPACES_DOCK_ORDER) {
+      if (id === 'notes') continue;
       if (id === 'fabric') add(dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub'));
       else { const item = dock.find(entry => entry.id === id); if (item) add(item); }
     }
-    dock.forEach(add);
-    more.forEach(add);
+    dock.filter(item => item.id !== 'notes').forEach(add);
+    more.filter(item => item.id !== 'notes').forEach(add);
     if (notes) {
       const window = running.find(item => isNotesPath(item.href));
       add({ id: notes.id, label: notes.name, icon: 'apps', href: window?.href ?? notes.route, open: !!window });

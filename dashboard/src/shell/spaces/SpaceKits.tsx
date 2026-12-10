@@ -5,7 +5,7 @@ import { useSignedIn } from '../../session';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import { panelScreen, type Space } from './model';
 import { availableSpaceKits, fromKit } from './kits';
-import type { PanelAccess } from './panelResolver';
+import { resolvePanel, type PanelAccess } from './panelResolver';
 
 
 export function downloadSpaceKit(space: Space) {
@@ -35,7 +35,7 @@ export function NewSpacePicker({ install, close, browserId, access }: { install:
       const space = decodeSpaceKit(await file.text());
       const unavailable = [space, ...(space.saved_layouts ?? [])]
         .flatMap(layout => layout.slots.flatMap(slot => slot.tabs))
-        .find(id => !panelScreen(id) && !['cloudtak', 'tak-server'].includes(id));
+        .find(id => !panelScreen(id)?.path.includes(':') && !resolvePanel(id, access) && id !== (browserId ? `browser-${browserId}` : undefined));
       if (unavailable) throw new Error(`This kit requires an unavailable panel: ${unavailable}.`);
       if (mounted.current) install(space);
     } catch (cause) {

@@ -68,7 +68,7 @@ it('reviews and resumes in place and returns focus through nested confirmations'
   const settings = await screen.findByRole('button', { name: 'Close Settings' });
   const panel = within(dialog);
   expect(dialog).toHaveAccessibleDescription(/certified hardware emergency stops/);
-  const close = panel.getByRole('button', { name: 'Close', exact: true });
+  const close = panel.getByRole('button', { name: 'Close' });
   expect(close).toHaveFocus();
   const all = await panel.findByRole('button', { name: 'Stop AI agent requests' });
   await waitFor(() => expect(all).toBeEnabled());

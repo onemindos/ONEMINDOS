@@ -6,7 +6,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
-import { MAX_SPACES, selectSpace, type Space } from '../../shell/spaces/model';
+import { selectSpace, spaceCapacity, type Space } from '../../shell/spaces/model';
 import { useOptionalSpacesController } from '../../shell/spaces/SpacesController';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { Load } from '../parts';
@@ -35,11 +35,11 @@ export function OpenConnectWorkspace() {
   const navigate = useNavigate();
   if (mock || role !== 'owner' || !enabled || !store?.doc || store.error || store.doc.active_space_id === preset.id) return null;
   const exists = store.doc.spaces.some(space => space.id === preset.id);
-  if (!exists && store.doc.spaces.length >= MAX_SPACES) return <p className="om-hint">Remove a Space to make room for Connect.</p>;
+  if (!exists && store.doc.spaces.length >= spaceCapacity(store.doc)) return <p className="om-hint">Remove a Space to make room for Connect.</p>;
   return <Button size="sm" variant="secondary" onClick={() => {
     store.update(doc => {
       if (doc.spaces.some(space => space.id === preset.id)) return selectSpace(doc, preset.id);
-      if (doc.spaces.length >= MAX_SPACES) return doc;
+      if (doc.spaces.length >= spaceCapacity(doc)) return doc;
       return { ...doc, active_space_id: preset.id, spaces: [...doc.spaces, preset] };
     });
     navigate('/spaces');

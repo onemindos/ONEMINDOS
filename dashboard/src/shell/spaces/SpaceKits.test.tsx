@@ -5,11 +5,11 @@ import { expect, it, vi } from 'vitest';
 import { encodeSpaceKit } from './kitFile';
 import { NewSpacePicker } from './SpaceKits';
 
-vi.mock('../Shell', () => ({ useShell: () => ({ view: 'simple', role: 'guest' }) }));
+vi.mock('../../session', () => ({ useSignedIn: () => ({ mock: false }) }));
 
 it('offers only kits the current account can open and refuses imports with a restricted panel', async () => {
   const install = vi.fn();
-  render(<NewSpacePicker install={install} close={vi.fn()} />);
+  render(<NewSpacePicker access={{ view: 'simple', role: 'guest' }} install={install} close={vi.fn()} />);
   expect(screen.getByRole('button', { name: /^NATS Fabric/ })).toBeVisible();
   expect(screen.queryByRole('button', { name: /^Health/ })).toBeNull();
 

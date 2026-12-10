@@ -37,6 +37,7 @@ import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
 import { availableSpaceKits, fromKit, kitId, type KitAccess } from '../shell/spaces/kits';
 import { spaceCapacity, type SpacesDocument } from '../shell/spaces/model';
+import { useBuiltinApps } from '../apps/registry';
 import { useWorkBrowsers } from '../shell/spaces/workBrowsers';
 import { viewFor } from '../shell/roles';
 
@@ -108,6 +109,13 @@ export function landingAfterSetup(requests: number, screens: ReadonlyArray<{ pat
 export function FirstRun({ onDone }: { onDone: () => void }) {
   const { api, account, anon, token, mock, principal } = useSignedIn();
   const browsers = useWorkBrowsers();
+  const builtins = useBuiltinApps();
+  const role = (account ?? principal)?.role;
+  const kitAccess: KitAccess = {
+    role, view: viewFor(role), mock, browserId: browsers[0]?.id,
+    builtinIds: builtins.error ? [] : builtins.data?.filter(app => app.state !== 'unavailable').map(app => app.id),
+  };
+  const offeredKits = availableSpaceKits(kitAccess).map(kit => ({ id: kitId(kit), name: kit.name, description: kit.description }));
   const sdk = useGateway(token);
   const hub = useHub();
   const toast = useToast();
@@ -173,8 +181,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   };
   const onSaveSpace = mock ? undefined : async (kit: string, place?: SavedPlace) => {
     const { spaces, etag } = await viaSdk(() => sdk.me.spaces.get());
-    const role = (account ?? principal)?.role;
-    const next = withFirstSpace(spaces, kit, place?.id ?? null, { role, view: viewFor(role), mock, browserId: browsers[0]?.id });
+    const next = withFirstSpace(spaces, kit, place?.id ?? null, kitAccess);
     await viaSdk(() => sdk.me.spaces.save(next.doc, etag));
     return { name: next.name, placed: !!place?.id };
   };
@@ -188,7 +195,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       apps={apps}
       ownerConfigured
       onSaveLocation={onSaveLocation}
-      spaceKits={FIRST_RUN_KITS}
+      spaceKits={offeredKits}
       onSaveSpace={onSaveSpace}
       onPairPhone={mock ? undefined : api.createPhoneJoinTicket?.bind(api)}
       onCheckPhone={mock ? undefined : api.phonePaired?.bind(api)}

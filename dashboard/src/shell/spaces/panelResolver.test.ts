@@ -31,7 +31,7 @@ it('checks access for saved tabs and refuses window paths whose detail would be 
   expect(resolvePanel('troubleshoot', adult)).toBeUndefined();
   expect(resolvePanel('cameras', owner)?.path).toBe('/cameras');
   expect(resolvePanel('spaces', owner)).toBeUndefined();
-  expect(resolvePanel('projects', owner)).toBeUndefined();
+  expect(resolvePanel('projects', owner)?.path).toBe('/projects');
   expect(resolvePanel('machines', owner, '/machines')).toBeDefined();
   expect(resolvePanel('machines', owner, '/machines/my-box')).toBeUndefined();
   expect(resolvePanel('map', owner, '/map?site=my-site')).toBeUndefined();

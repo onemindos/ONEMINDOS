@@ -18,11 +18,11 @@ function mount(space: Space = health, token = 'owner-demo') {
     switch (new URL(url).pathname) {
       case '/v1/me/spaces':
         if (init?.method === 'PUT') {
-          expect(new Headers(init.headers).get('if-match')).toBe('"1"');
+          expect(new Headers(init.headers).get('if-match')).toBe(`"${writes.length + 1}"`);
           doc = JSON.parse(String(init.body)) as SpacesDocument;
           writes.push(doc);
         }
-        return Response.json(doc, { headers: { ETag: writes.length ? '"2"' : '"1"' } });
+        return Response.json(doc, { headers: { ETag: `"${writes.length + 1}"` } });
       case '/v1/sites':
       case '/v1/alerts':
       case '/v1/series':

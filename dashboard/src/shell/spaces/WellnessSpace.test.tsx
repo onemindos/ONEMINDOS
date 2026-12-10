@@ -46,8 +46,8 @@ function mount(token: 'owner-demo' | 'adult-demo', ownerRows = readings) {
   async function openWellness() {
     const desktop = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
     await user.click(desktop.getByRole('button', { name: 'Spaces' }));
-    await user.click(screen.getByRole('button', { name: 'New space from kit' }));
-    await user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /^Wellness/ }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Wellness/ }));
     return within(await desktop.findByRole('region', { name: 'Panel 1' }));
   }
   return { app, fetch, openWellness, saved: () => doc };

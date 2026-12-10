@@ -6,7 +6,6 @@ import { BrandMark, Button, Card, Icon, PageHeader, StatusPill } from '@onemind/
 import type { AlertInfo } from '../../api/wiring';
 import { useHub } from '../../data/hub';
 import { briefOn, saveHomePrefs } from '../../data/brief';
-import { formatDate } from '../../i18n';
 import { viaSdk, useGateway } from '../../lib/gateway';
 import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -91,6 +90,7 @@ export function Overview() {
 function LiveOverview() {
   const { token } = useSignedIn();
   const { openPalette } = useShell();
+  const hub = useHub();
   const sdk = useGateway(token);
   const { alerts, alertCount, waiting, loading, stale, total } = useNeedsYou();
   const placement = useMapPlacement();

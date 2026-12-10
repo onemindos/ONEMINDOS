@@ -8,7 +8,7 @@ import { fileLocation, fileLocationPath, type FileLocation } from '../../files/l
 import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
-import { MAX_SPACES, selectSpace, type Space } from '../../shell/spaces/model';
+import { selectSpace, spaceCapacity, type Space } from '../../shell/spaces/model';
 import { useOptionalSpacesController } from '../../shell/spaces/SpacesController';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { SpacesInfoContext } from '../../shell/spacesInfo';
@@ -27,13 +27,13 @@ export function OfferBrandContent({ project }: { project: Project }) {
   if (mock || !enabled || !store?.doc || store.error || !ULID.test(suffix)) return null;
   // Work IDs are prefixed ULIDs. Keep their reversible, lowercase form in the saved Space ID.
   const id = PREFIX + suffix.toLowerCase();
-  if (store.doc.spaces.length >= MAX_SPACES && !store.doc.spaces.some(space => space.id === id)) {
+  if (store.doc.spaces.length >= spaceCapacity(store.doc) && !store.doc.spaces.some(space => space.id === id)) {
     return <p className="om-hint">Remove a Space to make room for Brand &amp; Content.</p>;
   }
   return <Button size="sm" variant="secondary" onClick={() => {
     store.update(doc => {
       if (doc.spaces.some(space => space.id === id)) return selectSpace(doc, id);
-      if (doc.spaces.length >= MAX_SPACES) return doc;
+      if (doc.spaces.length >= spaceCapacity(doc)) return doc;
       const space: Space = {
         id, name: 'Brand & Content', kind: 'panels', place_id: project.place_id ?? null,
         layout: 'two', split: 0.5, wallpaper: 'signal',

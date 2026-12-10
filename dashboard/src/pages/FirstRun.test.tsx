@@ -10,15 +10,16 @@ import { panelScreen } from '../shell/spaces/model';
 const h = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), state: vi.fn(), issue: vi.fn(), confirm: vi.fn(), plan: vi.fn(), request: vi.fn(), destinations: vi.fn(), done: vi.fn(), navigate: vi.fn(),
   setupStatus: vi.fn(), instanceName: vi.fn(), toast: vi.fn(),
-  props: {} as Record<string, unknown>,
+  props: {} as Record<string, unknown>, signOut: vi.fn(),
 }));
 vi.mock('../session', () => {
   const api = { onboardingSettings: h.get, saveOnboardingSettings: h.save, backupDestinations: h.destinations, onboardingState: h.state,
     issueKit: h.issue, confirmKit: h.confirm, appPlan: h.plan };
   const anon = { setupStatus: h.setupStatus, instanceName: h.instanceName };
-  return { useSignedIn: () => ({ api, anon, token: 'owner-token', mock: false }) };
+  return { useSignedIn: () => ({ api, anon, token: 'owner-token', mock: false, principal: { kind: 'person', role: 'owner' } }), useSession: () => ({ signOut: h.signOut }) };
 });
 // The real gateway client: the place is saved through it (POST /v1/sites below); the recovery screen that also uses it is mocked.
+vi.mock('../apps/registry', () => ({ useBuiltinApps: () => ({ data: [] }) }));
 vi.mock('./SignInKeys', () => ({ RecoverRemoteApprovals: () => <div>Remote approval recovery</div> }));
 vi.mock('../data/hub', () => ({ useHub: () => ({ apps: { data: [] }, request: h.request }) }));
 vi.mock('react-router', () => ({ useNavigate: () => h.navigate }));

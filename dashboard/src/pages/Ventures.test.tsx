@@ -57,8 +57,8 @@ it('opens the Ventures kit with authorized projects grouped across all task page
   const user = userEvent.setup();
   renderApp({ token: 'owner-demo', route: '/', mock: false });
   await user.click(await screen.findByRole('button', { name: 'Spaces' }));
-  await user.click(screen.getByRole('button', { name: 'New space from kit' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /^Ventures/ }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Ventures/ }));
   const panel = within(await screen.findByRole('region', { name: 'Venture stages' }));
   expect(await panel.findByRole('region', { name: 'Unclassified' })).toHaveTextContent('Untasked');
   expect(panel.getByRole('region', { name: 'To do' })).toHaveTextContent('Plan');

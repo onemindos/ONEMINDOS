@@ -26,7 +26,7 @@ function ControlCentre() {
 
 const bar = (weatherInstalled = true) => <PreviewMenuBar workspace={0} onSwitchWorkspace={() => {}}
   clock={null} controlCentre={<ControlCentre />} notifications={null} account={null}
-  onSearch={() => {}} weatherInstalled={weatherInstalled} />;
+  onSearch={() => {}} onAsk={() => {}} onVoice={() => {}} weatherInstalled={weatherInstalled} />;
 
 function reading(hoursAgo: number) {
   gateway.call.mockResolvedValue({

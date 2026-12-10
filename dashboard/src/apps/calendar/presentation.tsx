@@ -137,7 +137,7 @@ export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
     {pages.error && pages.data && <p role="status">Calendar could not refresh. Showing the last schedule.</p>}
     <Load res={pages} what="Calendar events">{(records) => {
       const scheduled = records.flatMap((record) => {
-        const details = event(record);
+        const details = calendarEvent(record);
         if (!details) return [];
         const begin = new Date(details.starts_at);
         const finish = new Date(details.ends_at);

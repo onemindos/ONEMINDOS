@@ -7,7 +7,7 @@ import { App } from '../../App';
 import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider, useSignedIn } from '../../session';
-import { SpaceKitPicker } from '../../shell/spaces/SpaceKits';
+import { NewSpacePicker } from '../../shell/spaces/SpaceKits';
 
 const notes = { id: 'notes', name: 'Notes', route: '/apps/notes', state: 'records', roles: ['owner', 'adult'], kinds: ['note'] };
 const books = {
@@ -53,7 +53,7 @@ function mount(route = '/notes', token = 'owner-demo') {
       }),
     }}>
       <SwitchAccount />
-      {route === '/kit-picker' ? <SpaceKitPicker close={() => undefined} install={install} /> : <App mock={false} />}
+      {route === '/kit-picker' ? <NewSpacePicker access={{ view: 'pro', role: DEMO_TOKENS[token]?.role, builtinIds: ['notes'] }} close={() => undefined} install={install} /> : <App mock={false} />}
     </SessionProvider>
   </MemoryRouter>);
   return { fetch, install, openBrowser };
@@ -71,7 +71,7 @@ it('offers the owner a Mind & Learning kit containing the Library and Notes tabs
 
 it('omits the kit for an adult because the offline library requires an owner', async () => {
   mount('/kit-picker', 'adult-demo');
-  const picker = await screen.findByRole('dialog', { name: 'New space from kit' });
+  const picker = await screen.findByRole('dialog', { name: 'New space' });
   expect(within(picker).queryByRole('button', { name: /Mind & Learning/ })).not.toBeInTheDocument();
   expect(within(picker).getByRole('button', { name: 'Blank Start with an empty Space' })).toBeVisible();
 });

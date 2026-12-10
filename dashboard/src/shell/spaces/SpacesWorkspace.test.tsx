@@ -253,7 +253,7 @@ it.each([
     slots: [{ tabs: ['work'], active_tab: 0 }, ...(tools.length ? [{ tabs: tools, active_tab: 0 }] : [])],
   }));
   if (!tools.includes('terminal')) {
-    expect(screen.queryByRole('button', { name: 'Terminal', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Terminal' })).not.toBeInTheDocument();
     return;
   }
 
@@ -400,7 +400,7 @@ it('exports and installs a file with named layouts and creates a Space from a bu
 
   const kits = await openKits();
   expect(kits.getAllByRole('button', { name: /health|nats fabric|full desktop|blank/i })).toHaveLength(4);
-  expect(kits.queryByRole('button', { name: /Greenhouse/ })).toBeNull();
+  expect(kits.queryByRole('button', { name: /Property management/ })).toBeNull();
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
@@ -466,7 +466,7 @@ it('opens the same New space dialog on Overview and in the chooser, and saves on
 
 it('opens Home panels beside an existing full desktop and keeps its named layout', async () => {
   const oldHome: Space = { ...space, name: 'Home', kind: 'desktop', saved_layouts: [{
-    ...space, id: 'evening', name: 'Evening', kind: 'desktop', windows: [],
+    ...space, id: 'evening', name: 'Evening', kind: 'desktop', display_id: null, windows: [],
   }] };
   const fixture = setupSpaces(oldHome);
   const { mount, user } = fixture;
