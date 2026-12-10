@@ -1,5 +1,5 @@
 ---
-pr: pending
+pr: 2286
 branch: fix/kiosk-recovery-screen-code
 ---
 Show the one-time password recovery code on the box's own screen after owner setup.
