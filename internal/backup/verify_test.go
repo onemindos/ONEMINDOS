@@ -48,6 +48,38 @@ func TestVerifyRestorePassesAndRecords(t *testing.T) {
 	}
 }
 
+func TestVerifyRestoreSkipsFileUndoSnapshot(t *testing.T) {
+	f := newFixture(t)
+	f.run(ReasonScheduled)
+	full := appSnapshot(t, f)
+	f.clock = f.clock.Add(time.Hour)
+	f.write("data/onemind/storage/photos/a.jpg", "edited later")
+	result, err := f.agent.RestorePath(t.Context(), RestoreRequest{
+		SnapshotID: full.ID,
+		Path:       f.path("data/onemind/storage/photos/a.jpg"),
+	})
+	if err != nil || result.PreRestoreSnapshotID == "" {
+		t.Fatalf("file restore: %+v %v", result, err)
+	}
+	f.clock = f.clock.Add(2 * time.Hour)
+	app := unitNamed(t, f.agent, "app:photos")
+	for _, minAge := range []time.Duration{0, time.Hour} {
+		v, err := f.agent.VerifyRestoreMinAge(t.Context(), app, "", minAge)
+		if err != nil || v.Verdict != VerdictPassed || v.SnapshotID != full.ID || v.Details["files"] != 2 {
+			t.Fatalf("verify with min age %s: %+v %v, want full snapshot %s", minAge, v, err, full.ID)
+		}
+	}
+
+	run, err := f.agent.Run(t.Context(), RunRequest{Reason: ReasonPreRestore, Units: []string{app.Name}})
+	if err != nil || run.State != StateSucceeded || len(run.Units) != 1 {
+		t.Fatalf("whole-unit safety backup: %+v %v", run, err)
+	}
+	v, err := f.agent.VerifyRestoreMinAge(t.Context(), app, "", 0)
+	if err != nil || v.Verdict != VerdictPassed || v.SnapshotID != run.Units[0].SnapshotID {
+		t.Fatalf("verify whole-unit safety backup: %+v %v", v, err)
+	}
+}
+
 // A restore that comes back short fails, even though restic reported success.
 func TestVerifyRestoreDetectsBadRestore(t *testing.T) {
 	f := newFixture(t)

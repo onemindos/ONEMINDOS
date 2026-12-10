@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 )
@@ -76,6 +77,10 @@ func (a *Agent) verifyRestore(ctx context.Context, u Unit, t Target, v *Verifica
 	var snap *Snapshot
 	for i := range snaps {
 		s := &snaps[i]
+		// A file rewind uses the same unit tag on its undo snapshot as a full backup.
+		if s.Tag("reason") == ReasonPreRestore && !coversUnitSources(s, u) {
+			continue
+		}
 		if !s.Time.After(cutoff) && (snap == nil || s.Time.After(snap.Time)) {
 			snap = s
 		}
@@ -118,6 +123,17 @@ func (a *Agent) verifyRestore(ctx context.Context, u Unit, t Target, v *Verifica
 	sort.Strings(checks)
 	v.Details["checks"] = checks
 	return VerdictPassed, nil
+}
+
+func coversUnitSources(s *Snapshot, u Unit) bool {
+	for _, source := range u.Paths {
+		if !slices.ContainsFunc(s.Paths, func(path string) bool {
+			return cleanSnapPath(path) == cleanSnapPath(source)
+		}) {
+			return false
+		}
+	}
+	return len(u.Paths) > 0
 }
 
 // compareRestored reads every regular file the snapshot lists back from the
