@@ -55,6 +55,10 @@ class RootfsPermissions(unittest.TestCase):
             config = base / "etc/fstab"
             config.write_text("# root filesystem\n")
             config.chmod(0o600)
+            policy = context / "sdk/policy/app-objects.yaml"
+            policy.parent.mkdir(parents=True)
+            policy.write_text("allow: []\n")
+            policy.chmod(0o600)
             program = base / "usr/bin/gate"
             program.write_text("#!/bin/sh\n")
             program.chmod(0o700)
@@ -68,6 +72,9 @@ class RootfsPermissions(unittest.TestCase):
                 with self.subTest(directory=name):
                     self.assertEqual(stat.S_IMODE((base / name).stat().st_mode), 0o755)
             self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o644)
+            self.assertEqual(stat.S_IMODE(policy.parent.parent.stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE(policy.parent.stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE(policy.stat().st_mode), 0o644)
             self.assertEqual(stat.S_IMODE(program.stat().st_mode), 0o755)
         self.assertIn("COPY --from=image-context /image-context/layers/base/ /", recipe)
         self.assertIn("COPY --from=image-context /image-context/layers/onemind/ /", recipe)

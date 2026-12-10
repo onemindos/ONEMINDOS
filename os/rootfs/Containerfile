@@ -259,7 +259,8 @@ FROM --platform=$BUILDPLATFORM base-${LEG}-build AS image-context
 ARG BOARD=x86_64-efi
 COPY os/rootfs/layers/ /image-context/layers/
 COPY os/boards/${BOARD}/rootfs/ /image-context/board/
-COPY sdk/schema/ /image-context/sdk-schema/
+COPY sdk/schema/ /image-context/sdk/schema/
+COPY sdk/policy/app-objects.yaml /image-context/sdk/policy/
 COPY apps/ /image-context/apps/
 COPY brand/generated/os/plymouth/onemind/ /image-context/plymouth/
 RUN chmod -R u=rwX,go=rX /image-context
@@ -355,8 +356,7 @@ COPY --from=onemind-fetch /opt/headscale/headscale /usr/bin/headscale
 COPY --from=onemind-fetch /opt/restic/restic /usr/lib/onemind/restic
 COPY --from=onemind-gateway /usr/lib/onemind/gateway/ /usr/lib/onemind/gateway/
 COPY --from=onemind-dashboard /src/dashboard/dist/ /usr/lib/onemind/dashboard/
-COPY --from=image-context /image-context/sdk-schema/ /usr/lib/onemind/sdk/schema/
-COPY --chmod=644 sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml
+COPY --from=image-context /image-context/sdk/ /usr/lib/onemind/sdk/
 COPY --from=image-context /image-context/apps/ /usr/lib/onemind/apps/
 # The starter apps' images and their index (the starter-images stage); k3s.service links them for import.
 COPY --from=starter-images /out/ /usr/lib/onemind/starter-images/
@@ -392,6 +392,7 @@ RUN set -eu; \
     for a in onemind:961 onemind-nats:962 onemind-headscale:963 onemind-kiosk:965; do \
       test "$(getent passwd "${a%%:*}" | cut -d: -f3,4)" = "${a#*:}:${a#*:}" || { echo "account ${a%%:*}: wrong id"; exit 1; }; done; \
     test "$(getent group onemind-radio | cut -d: -f3)" = 964; \
+    runuser -u onemind -- /usr/bin/test -r /usr/lib/onemind/sdk/policy/app-objects.yaml; \
     if grep -Eq '^network:[[:space:]]*networkmanager([[:space:]]|$)' /tmp/onemind/board/board.yaml; then \
       cp -a /tmp/onemind/networkmanager/. /; \
       cat /usr/lib/onemind/fstab.networkmanager >> /etc/fstab; \

@@ -72,10 +72,15 @@ class GatewaySandboxRules(unittest.TestCase):
     """core's kubernetes executor needs sdk/policy/app-objects.yaml at start; without it the gateway
     exits and every firstboot/installer/cloud battery sees healthz=000."""
     def test_rules_ship_in_the_image_and_the_build_context(self):
-        self.assertIn(
-            "COPY --chmod=644 sdk/policy/app-objects.yaml /usr/lib/onemind/sdk/policy/app-objects.yaml",
-            rd("os", "rootfs", "Containerfile").splitlines(),
-        )
+        recipe = rd("os", "rootfs", "Containerfile")
+        stage_policy = "COPY sdk/policy/app-objects.yaml /image-context/sdk/policy/"
+        normalize = "RUN chmod -R u=rwX,go=rX /image-context"
+        install = "COPY --from=image-context /image-context/sdk/ /usr/lib/onemind/sdk/"
+        read_as_gateway = "runuser -u onemind -- /usr/bin/test -r /usr/lib/onemind/sdk/policy/app-objects.yaml"
+        self.assertIn(stage_policy, recipe.splitlines())
+        self.assertLess(recipe.index(stage_policy), recipe.index(normalize))
+        self.assertLess(recipe.index(normalize), recipe.index(install))
+        self.assertLess(recipe.index(install), recipe.index(read_as_gateway))
         self.assertIn("!sdk/policy/", rd(".dockerignore"))
         self.assertIn("sdk/policy/app-objects.yaml", rd("os", "boards", "jetson-orin", "make-layer.sh"))
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "sdk", "policy", "app-objects.yaml")))
