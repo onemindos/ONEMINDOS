@@ -174,6 +174,7 @@ def default_spaces() -> SpacesDocument:
         space("system", "System", "nebula", ("activity", "updates", "backups")),
         space("health", "Health", "ripple", ("health",)),
         space("apps", "Apps", "tide", ("apps",)),
+        space("fabric", "Fabric", "nebula", ("fabric",)),
     ])
 
 

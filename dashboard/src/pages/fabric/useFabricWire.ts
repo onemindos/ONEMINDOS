@@ -36,6 +36,7 @@ export function useFabricWire(sdk: OneMind, enabled: boolean): FabricWire {
       newCount = 0;
       setWire(current => ({
         ...current,
+        stream: current.stream === 'waiting' ? 'received' : current.stream,
         rows: [...batch, ...current.rows].slice(0, WIRE_LIMIT),
         count: current.count + count,
       }));
@@ -62,7 +63,8 @@ export function useFabricWire(sdk: OneMind, enabled: boolean): FabricWire {
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       const denied = error instanceof OneMindError && (error.status === 401 || error.status === 403);
-      setWire(current => ({ ...current, stream: denied ? 'denied' : 'unavailable' }));
+      if (denied && timer !== undefined) window.clearTimeout(timer);
+      setWire(current => denied ? { ...empty(enabled), stream: 'denied' } : { ...current, stream: 'unavailable' });
     });
 
     return () => {

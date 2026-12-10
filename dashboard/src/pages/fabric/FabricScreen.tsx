@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Card, Icon, PageHeader } from '@onemind/ui';
+import { useId } from 'react';
 import { useHub } from '../../data/hub';
 import { formatDate, formatNumber } from '../../i18n';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
+import { MODE_LABELS, useHubMode } from '../../shell/modes/hubMode';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { connectedNodes, GROUPS, shownOrigins, type Origin, type WireEvent } from './model';
 import { useFabricWire, WIRE_LIMIT } from './useFabricWire';
@@ -20,8 +22,13 @@ export function FabricScreen() {
 }
 
 function FabricPanel() {
+  const title = useId();
+  const wireTitle = useId();
   const { token, api, mock } = useSignedIn();
   const hub = useHub();
+  const mode = useHubMode();
+  const modeName = mode?.mode && MODE_LABELS[mode.mode];
+  const modeStale = mode?.refreshFailed || hub.freshness === 'stale' || hub.freshness === 'offline';
   const sdk = useGateway(token);
   const wire = useFabricWire(sdk, !mock);
   const summary = usePoll(() => mock ? Promise.resolve(undefined) : api.fabricSummary?.() ?? Promise.resolve(undefined), 15_000);
@@ -32,34 +39,34 @@ function FabricPanel() {
   const recentOrigin = wire.rows.findIndex(row => row.origin);
   const status = wire.stream === 'off' ? 'Fabric needs a real hub.'
     : wire.stream === 'denied' ? 'This account cannot read the live event stream.'
-    : wire.stream === 'unavailable' ? 'The hub event stream is not connected yet.'
+    : wire.stream === 'unavailable' ? 'The hub event stream is unavailable. Showing any events already received.'
     : hub.freshness === 'offline' ? 'The hub stopped responding.'
     : hub.freshness === 'stale' ? 'Hub responses are stale. Showing events already received.'
     : wire.stream === 'waiting' && !recent ? 'Waiting for the hub’s event stream.'
-    : 'Showing the hub’s events available to your account.';
+    : 'Showing events the hub allows your account to read.';
 
-  return <section className="fabric-panel" aria-labelledby="fabric-title">
+  return <section className="fabric-panel" aria-labelledby={title}>
     <div className="fabric-heading">
       <Icon name="hub" size={24} />
-      <div><h1 id="fabric-title">NATS Fabric</h1><p role="status">{status}</p></div>
+      <div><h1 id={title}>NATS Fabric</h1><p role="status">{status}</p></div>
     </div>
     <dl className="fabric-stats">
-      <div><dt>Events received</dt><dd>{wire.stream === 'received' || recent ? formatNumber(wire.count) : '—'}</dd></div>
-      <div><dt>Linked nodes</dt><dd>{fabric ? formatNumber(nodes.length) : '—'}</dd></div>
-      <div><dt>Types on the wire</dt><dd>{recent ? formatNumber(new Set(wire.rows.map(row => row.type)).size) : '—'}</dd></div>
+      <div><dt>Hub mode</dt><dd>{modeName ? `${modeName}${modeStale ? ' · last reported' : ''}` : mode?.loading ? 'Reading…' : 'Unavailable'}</dd></div>
+      <div><dt>Events received in this view</dt><dd>{wire.stream === 'received' || recent ? formatNumber(wire.count) : 'Unavailable'}</dd></div>
+      <div><dt>Linked nodes</dt><dd>{fabric ? formatNumber(nodes.length) : 'Unavailable'}</dd></div>
+      <div><dt>Types in recent events</dt><dd>{recent ? formatNumber(new Set(wire.rows.map(row => row.type)).size) : 'Unavailable'}</dd></div>
     </dl>
     <div className="fabric-body">
       <Radial origins={origins} recent={wire.rows[recentOrigin]?.origin} sequence={wire.count - recentOrigin} />
-      <section className="fabric-wire" aria-labelledby="fabric-wire-title">
-        <h2 id="fabric-wire-title">Live wire</h2>
+      <section className="fabric-wire" aria-labelledby={wireTitle}>
+        <h2 id={wireTitle}>Live wire</h2>
         {wire.gap && <p role="status">The stream restarted. Some events may be missing.</p>}
         {recent ? <ol tabIndex={0} aria-label={`Latest ${WIRE_LIMIT} events`}>
           {wire.rows.map((row, index) => <WireRow key={wire.count - index} row={row} />)}
         </ol> : <p>No events received yet.</p>}
       </section>
     </div>
-    {/* TODO(spaces): show broker subscriber counts and latency once the gateway reports them. */}
-    <p className="fabric-note">Links show reported node connections and event participants. Broker subscriber counts and latency are not connected yet.</p>
+    <p className="fabric-note">Links show reported node connections and event participants. Broker subscriber counts and latency are unavailable.</p>
   </section>;
 }
 

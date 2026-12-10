@@ -21,7 +21,8 @@ def test_defaults_saved_per_person_and_reload(client, settings, clock):
     assert first.status_code == 200
     assert first.headers["cache-control"] == "no-store"
     doc = first.json()
-    assert [space["id"] for space in doc["spaces"]] == ["overview", "home", "work", "system", "health", "apps"]
+    assert [space["id"] for space in doc["spaces"]] == ["overview", "home", "work", "system", "health", "apps", "fabric"]
+    assert doc["spaces"][-1]["slots"][0]["tabs"] == ["fabric"]
     assert doc["active_space_id"] == "overview"
     assert doc["updated_at"] is None
 
