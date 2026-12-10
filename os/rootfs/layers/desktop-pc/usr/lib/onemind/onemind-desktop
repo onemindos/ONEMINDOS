@@ -13,7 +13,7 @@ import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onemind_kiosk import KIOSK_URL, drm_env, keyboard_env, wait_for_gateway  # noqa: E402
+from onemind_kiosk import KIOSK_URL, chromium_screen_gl_args, drm_env, keyboard_env, wait_for_gateway  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
@@ -163,7 +163,7 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     ]
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
-            "--password-store=basic", f"--user-data-dir={profile}", *mode]
+            "--password-store=basic", f"--user-data-dir={profile}", *chromium_screen_gl_args(), *mode]
 
 
 # Live bug #1849: when the compositor could not start, greetd fell back to its sign-in prompt, a dead end on a box
