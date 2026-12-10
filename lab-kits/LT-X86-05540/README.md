@@ -7,6 +7,9 @@
 > **Explain it like I'm the founder.** Until now the Dell was only a test *server* (RAUC, Secure Boot, power pulls). But most people will meet OneMind from a **laptop**: pair it with the hub, open the dashboard, approve a request, close the lid, plug in a dock, lose the internet. This kit checks that laptop life. The laptop is the client; the hub is any OneMind box already running (the Beelink, a VM). The kit **never installs anything on the Dell's internal disk**: Windows stays for the desktop-app leg, and a Debian 13 live USB (D-007) covers the Linux leg. AI never actuates here: the only thing you do to the hub is look at it and approve a request yourself.
 
 ## What you need
+
+For remote boot diagnostics on this model, see the [lab Intel AMT console](AMT.md).
+
 - The Dell 5540 with its charger, a dock or USB-C monitor adapter plus one external monitor, headphones, and a phone hotspot or a router you can unplug from the internet.
 - A running hub on the same LAN with the owner token (the owner mints it; paste it into the app, never into this repo).
 - Leg W (Windows, existing install): the desktop installer from CI (`ci-desktop` artifact, `OneMind_0.1.0_x64-setup.exe`; build steps in `desktop/README.md`).
