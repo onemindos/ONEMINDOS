@@ -151,12 +151,15 @@ export interface TabDef {
 }
 
 /** WAI-ARIA tabs: arrow keys move between tabs, Home and End jump, Tab moves into the panel. */
-export function Tabs({ tabs, label, initial, onChange }: { tabs: TabDef[]; label: string; initial?: string; onChange?: (id: string) => void }) {
-  const [current, setCurrent] = useState(initial ?? tabs[0]?.id);
+export function Tabs({ tabs, label, initial, selected, onChange }: {
+  tabs: TabDef[]; label: string; initial?: string; selected?: string; onChange?: (id: string) => void;
+}) {
+  const [internal, setCurrent] = useState(initial ?? tabs[0]?.id);
+  const current = selected ?? internal;
   const base = useId();
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
   const select = (id: string, focus = false) => {
-    setCurrent(id);
+    if (selected === undefined) setCurrent(id);
     onChange?.(id);
     if (focus) refs.current[id]?.focus();
   };
