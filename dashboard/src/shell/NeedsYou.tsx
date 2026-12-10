@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { cloneElement, createContext, isValidElement, useContext, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { actionTitle, Button, Dialog, Icon, StatusPill } from '@onemind/ui';
+import { actionTitle, Button, Dialog, Icon, NotificationBell, StatusPill, type NotificationBellProps } from '@onemind/ui';
 import type { AlertInfo } from '../api/wiring';
 import { toActionSummary } from '../data/adapters';
 import { useHub } from '../data/hub';
@@ -111,6 +111,14 @@ export function NeedsYouTrigger({ menuBar = false }: { menuBar?: boolean }) {
   return <button type="button" className="oms-bell oms-bell-text" onClick={show} aria-haspopup="dialog" aria-expanded={open}
     aria-label={`Needs you${total ? ` · ${total}` : complete ? ' · All fine' : ''}${status}`}>
     <span className="dsk-preview-needs-text">{label}</span>
-    <span className="dsk-preview-needs-compact" aria-hidden="true"><Icon name="bell" size={16} />{total || ''}</span>
+    <span className="dsk-preview-needs-compact" aria-hidden="true"><Icon name="approvals" size={16} />{total || ''}</span>
   </button>;
+}
+
+/** The existing bell keeps its notifications and callbacks when Needs you has its own button. */
+export function NeedsYouMenu({ bell }: { bell: ReactNode }) {
+  const notifications = isValidElement<NotificationBellProps>(bell) && bell.type === NotificationBell
+    ? cloneElement(bell, { trigger: undefined })
+    : bell;
+  return <><NeedsYouTrigger menuBar />{notifications}</>;
 }

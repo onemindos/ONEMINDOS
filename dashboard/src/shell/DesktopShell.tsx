@@ -47,7 +47,7 @@ import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
-import { NeedsYouProvider, NeedsYouTrigger } from './NeedsYou';
+import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar } from './PreviewMenuBar';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
@@ -315,7 +315,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             onSwitchWorkspace={wm.switchWorkspace}
             clock={<Clock now={now} timeZone={timeZone} />}
             controlCentre={props.controlCentre}
-            notifications={demo ? bell : <NeedsYouTrigger menuBar />}
+            notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
             account={account}
             demo={demo}
             attention={props.knownAttention}
