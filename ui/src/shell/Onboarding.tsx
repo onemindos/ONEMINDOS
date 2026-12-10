@@ -320,7 +320,7 @@ export function Onboarding({
   const canAnimate = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.animate === 'function';
   const askDevice = useMemo(() => deviceLocation ?? browserLocation(), [deviceLocation]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const form = useRef<HTMLFormElement>(null);
+  const stepCard = useRef<HTMLElement>(null);
   const changingStep = useRef(false);
   const reduced = useReducedMotion();
   const beat = drawing && !reduced && canAnimate;
@@ -374,7 +374,7 @@ export function Onboarding({
   useEffect(() => {
     // The previous card's exit holds at opacity 0 until the next step has rendered, so it never flashes back.
     // During the beat card there is no form yet: the old card is already gone, so the exit waits for the step.
-    const card = form.current;
+    const card = stepCard.current;
     if (!card) return;
     exiting.current?.cancel();
     exiting.current = undefined;
@@ -393,7 +393,7 @@ export function Onboarding({
     if (target === step || changingStep.current) return;
     direction.current = target > step ? 1 : -1;
     changingStep.current = true;
-    const card = form.current;
+    const card = stepCard.current;
     const exit = card && animate(card, [{ opacity: 1 }, { opacity: 0 }],
       { duration: 140, fill: 'forwards', easing: 'ease-in' }, reduced);
     try {
@@ -946,6 +946,11 @@ export function Onboarding({
     done: `${d.boxName || 'Your box'} is ready. Here is what you set up; next you land on your map.`,
   };
 
+  // The recovery kit has its own form. On this step only the footer submits the wizard.
+  const hasRecoveryKit = s.id === 'backups' && !!onSaveSettings && !!kit;
+  const StepCard = hasRecoveryKit ? 'div' : 'form';
+  const StepFooter = hasRecoveryKit ? 'form' : 'footer';
+
   return (
     <div ref={root} className={cx('oms-onb', beat && 'oms-onb-beating')} style={accentVars(d.accent)}>
       <h1 className="om-visually-hidden">Set up OneMind</h1>
@@ -1028,7 +1033,8 @@ export function Onboarding({
             </footer>
           </section>
         ) : (
-        <form ref={form} className="oms-onb-form" onSubmit={next} noValidate key={s.id}>
+        <StepCard ref={(card: HTMLElement | null) => { stepCard.current = card; }} className="oms-onb-form" key={s.id}
+          onSubmit={hasRecoveryKit ? undefined : next} noValidate={!hasRecoveryKit || undefined}>
           <header className="oms-onb-head">
             <h2 ref={heading} tabIndex={-1} className="oms-onb-title">
               {s.title}
@@ -1047,7 +1053,7 @@ export function Onboarding({
               </ul>
             </div>
           )}
-          <footer className="oms-onb-foot">
+          <StepFooter className="oms-onb-foot" onSubmit={hasRecoveryKit ? next : undefined} noValidate={hasRecoveryKit || undefined}>
             {step > 0 ? (
               <button type="button" disabled={saving} className="om-btn om-btn-ghost" onClick={() => void moveTo(step - 1)}>
                 Back
@@ -1068,8 +1074,8 @@ export function Onboarding({
                 <ShellIcon name="arrow" size={18} />
               </button>
             </span>
-          </footer>
-        </form>
+          </StepFooter>
+        </StepCard>
         )}
       </div>
     </div>
