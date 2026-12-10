@@ -74,6 +74,16 @@ describe('app shell', () => {
     expect(within(safeArea).getByTestId('connect')).toBeTruthy();
   });
 
+  it('keeps Add another box inside the same native navigation insets', async () => {
+    const box: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 'owner-demo' };
+    await render(<AppRoot deps={{ ...deps(), load: async () => box }} />);
+    await fireEvent.press(await screen.findByTestId('box-button'));
+    await fireEvent.press(await screen.findByTestId('add-box'));
+    const safeArea = await screen.findByTestId('connect-safe-area');
+    expect(within(safeArea).getByText('Add another box')).toBeTruthy();
+    expect(within(safeArea).getByTestId('cancel-add-box')).toBeTruthy();
+  });
+
   it('the onemind://demo link connects nothing, at start or while open', async () => {
     const listeners: ((e: { url: string }) => void)[] = [];
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://demo?as=owner');

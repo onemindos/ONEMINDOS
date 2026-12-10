@@ -13,7 +13,7 @@ import { Notifications } from './src/device/notifications';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
 import { SyncProvider } from './src/sync/SyncProvider';
@@ -321,13 +321,7 @@ function Root() {
     );
   if (update) return <UpdateNeededScreen state={update} />;
   // Keyed by the hub, so switching hubs starts with fresh state and no stale data (a renewed token keeps the screen).
-  if (session && !addingBox) return <SignedIn key={session.connection.hubUrl} />;
-  // Connect sits outside the navigator, so reserve the system navigation insets here.
-  return (
-    <SafeAreaView testID="connect-safe-area" edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: t.bg }}>
-      <ConnectScreen />
-    </SafeAreaView>
-  );
+  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
 }
 
 /** The whole app. It always talks HTTP to the owner's hub; tests hand in a fake gateway through `deps`. */
