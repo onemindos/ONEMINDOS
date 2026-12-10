@@ -10,7 +10,7 @@ import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
-import { downloadSpaceKit, SpaceKitPicker } from './SpaceKits';
+import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -141,7 +141,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const chooser = options.get('chooser');
   const target = sites.data?.find(site => site.id === place);
   const [menu, setMenu] = useState(false);
-  const [kitPicker, setKitPicker] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [picker, setPicker] = useState<number | null>(null);
   const [issue, setIssue] = useState('');
@@ -205,6 +205,10 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     update(current => selectSpace(current, id));
     setMenu(false);
   }
+  function openNewSpace() {
+    setMenu(false);
+    setCreating(true);
+  }
   function append(next: Space) {
     update(current => current.spaces.length >= MAX_SPACES ? current
       : { ...current, active_space_id: next.id, spaces: [...current.spaces, next] });
@@ -227,6 +231,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       {!overview && <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} />}
       <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
       <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
+      {overview && <Button variant="secondary" size="sm" disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>}
       {!overview && space.kind === 'panels' && <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>}
       {!overview && <Button variant="secondary" size="sm" onClick={() => setCustomize(true)}>Customize</Button>}
     </header>
@@ -245,13 +250,12 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         </button>)}
       </div>
       <div className="spaces-actions">
-        <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { append(newSpace('New space')); setCustomize(true); }}>+ New space</Button>
-        <Button variant="secondary" disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { setMenu(false); setKitPicker(true); }}>New space from kit</Button>
+        <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>
       </div>
     </Dialog>
-    {kitPicker && <SpaceKitPicker close={() => setKitPicker(false)} install={next => {
+    {creating && <NewSpacePicker close={() => setCreating(false)} install={next => {
       append(next);
-      setKitPicker(false);
+      setCreating(false);
     }} />}
     {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}

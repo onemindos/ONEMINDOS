@@ -32,9 +32,9 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space) {
+function setupSpaces(initial: Space = space, active = 'work') {
   let revision = 0;
-  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: active, spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -59,6 +59,32 @@ function setupSpaces(initial: Space = space) {
   }
   return { requests, user, mount, get doc() { return doc; } };
 }
+
+it('opens the same New space dialog on Overview and in the chooser, and saves only a selected type', async () => {
+  const fixture = setupSpaces(space, 'overview');
+  const { mount, requests, user } = fixture;
+  await mount();
+  const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  const overviewNew = desk.getByRole('button', { name: 'New space' });
+  await user.click(overviewNew);
+  expect(screen.getByRole('dialog', { name: 'New space' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(overviewNew).toHaveFocus();
+  expect(desk.getByText('Saved on hub')).toBeVisible();
+  expect(requests).toEqual([]);
+
+  await user.click(overviewNew);
+  within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Blank/ }).focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({ name: 'Blank', kind: 'panels', slots: [] }));
+  expect(fixture.doc.active_space_id).toBe(fixture.doc.spaces[2]?.id);
+
+  await user.click(desk.getByRole('button', { name: 'Spaces' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Full desktop/ }));
+  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Full desktop', kind: 'desktop', slots: [] }));
+  expect(fixture.doc.active_space_id).toBe(fixture.doc.spaces[3]?.id);
+});
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   const fixture = setupSpaces();
@@ -136,8 +162,8 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   });
   const openKits = async () => {
     await user.click(screen.getByRole('button', { name: 'Spaces' }));
-    await user.click(screen.getByRole('button', { name: 'New space from kit' }));
-    return within(screen.getByRole('dialog', { name: 'New space from kit' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+    return within(screen.getByRole('dialog', { name: 'New space' }));
   };
   const download = vi.fn(() => 'blob:kit');
   const revoke = vi.fn();
@@ -157,18 +183,22 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.keyboard('{Escape}');
 
   const kits = await openKits();
-  expect(kits.getAllByRole('button', { name: /operations|greenhouse|warehouse|property management|family|wellness|health|nats fabric|desk work|full desktop|blank/i })).toHaveLength(11);
+  expect(kits.getAllByRole('button', { name: /health|nats fabric|full desktop|blank/i })).toHaveLength(4);
+  expect(kits.queryByRole('button', { name: /Greenhouse/ })).toBeNull();
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
+  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
+    ...fixture.doc.spaces[1]!, slots: [{ tabs: ['projects'], active_tab: 0 }],
+  })));
+  expect(await kits.findByText('This kit requires an unavailable panel: projects.')).toBeVisible();
+  expect(fixture.doc.spaces).toHaveLength(2);
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
   expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
   await waitFor(() => expect(fixture.doc.spaces[2]?.saved_layouts?.map(layout => layout.name)).toEqual(['Monitor', 'Incident']));
   expect(fixture.doc.spaces[2]?.id).not.toBe(fixture.doc.spaces[1]?.id);
 
   const presets = await openKits();
-  await user.click(presets.getByRole('button', { name: /Greenhouse/ }));
-  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Greenhouse', layout: 'grid' }));
-  // Cameras is a built-in screen now (Frigate availability), so its panel hosts it; Projects has no screen yet.
-  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Panel 4' })).getByText('Panel is not connected yet.')).toBeVisible();
+  await user.click(presets.getByRole('button', { name: /^Health/ }));
+  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Health', layout: 'main-two' }));
+  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Health' })).toBeVisible();
 });
