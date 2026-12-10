@@ -106,7 +106,7 @@ it('searches document text through the hub and opens the matching Files location
   });
   const u = userEvent.setup();
   await u.type(await screen.findByRole('searchbox', { name: 'Search files by name or document text' }), 'garden path');
-  await u.click(screen.getByRole('button', { name: 'Search', exact: true }));
+  await u.click(screen.getByRole('button', { name: /^Search$/ }));
   await u.click(await screen.findByRole('link', { name: 'notes.txt' }));
   expect(await screen.findByText('hello notes')).toBeInTheDocument();
   const search = calls.find(c => c.path === '/v1/search');
