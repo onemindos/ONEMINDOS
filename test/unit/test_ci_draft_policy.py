@@ -26,10 +26,11 @@ def load():
 
 
 class DraftPolicy(unittest.TestCase):
-    def test_pr_workflows_listen_to_ready_for_review(self):
+    def test_pr_workflows_listen_to_draft_and_ready_transitions(self):
         for name, d, on in load():
             if "pull_request" in on:
                 types = (on["pull_request"] or {}).get("types", [])
+                self.assertIn("converted_to_draft", types, name)
                 self.assertIn("ready_for_review", types, name)
                 self.assertIn("synchronize", types, name)
 

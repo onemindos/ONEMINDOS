@@ -4,7 +4,7 @@
 name: image
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     # The `!` patterns (founder, 2026-12-05) leave out files under os/ that nothing in the image build, the smoke or the
     # battery reads: the update and ceremony guides at the top of os/update/ (os/update/*.md), the ceremony records,
     # the update tools' own unit tests (run by unit tests, not here) and the ceremony rehearsal stand-ins (used only by

@@ -6,7 +6,7 @@ name: ci-sdk
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths: ["sdk/**", "core/onemind_core/**", "cmd/onemind/**", "internal/mcpbridge/**", "go.mod", "go.sum",
             ".github/actions/sdk-gen/**", ".github/workflows/ci-sdk.yml"]
   push:

@@ -8,7 +8,7 @@ on:
   schedule:
     - cron: '23 5 1 * *'    # the first of every month, 05:23 UTC
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths:
       - 'test/restore-drill/**'
       - '.github/workflows/restore-drill.yml'
