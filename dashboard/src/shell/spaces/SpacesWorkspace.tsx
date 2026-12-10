@@ -7,7 +7,7 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
@@ -209,6 +209,12 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     setMenu(false);
   }
   const change = (next: Space) => update(current => editSpace(current, next));
+  const changeLayout = (layout: Layout) => {
+    const next = layoutSpace(space, layout);
+    if (!next) return false;
+    change(next);
+    return true;
+  };
   const overview = space.id === 'overview';
   const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
     const screen = panelScreen(id);
@@ -253,7 +259,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       append(next);
       setCreating(false);
     }} />}
-    {layoutPicker && <SpaceLayoutPicker key={space.id} space={space} update={change} close={() => setLayoutPicker(false)} />}
+    {layoutPicker && <SpaceLayoutPicker key={space.id} active={space.layout} select={changeLayout} close={() => setLayoutPicker(false)} />}
     {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
       remove={() => {
