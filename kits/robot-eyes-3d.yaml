@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: robot-eyes-3d
+version: "1.0.0"
+name: "Robot Eyes (3D and vision)"
+description: "Pi and robot cameras, AprilTags, point clouds, 3D maps, depth cameras."
+status: parked
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: apriltag, section: main, description_contains: "AprilTags Visual Fiducial System"}
+  - {name: pcl-tools, section: main, description_contains: "Point Cloud Library - point cloud processing tools"}
+  - {name: python3-open3d, section: main, description_contains: "Library for 3D data processing - Python 3 bindings"}
+  - {name: octomap-tools, section: main, description_contains: "Tools for 3D occupancy grid mapping"}
+  - {name: octovis, section: main, description_contains: "Visualization tool for OctoMap"}
+  - {name: libopenni2-0, section: main, description_contains: "framework for sensor-based 'Natural Interaction'"}
+  - {name: libfreenect-bin, section: main, description_contains: "library for accessing Kinect device -- utilities and samples"}
+licences: ["BSD-3-Clause", "MIT", "Apache-2.0", "GPL-2.0", "UNVERIFIED NVIDIA licence terms in libopenni2-0"]
+hardware:
+  arch: [amd64, arm64]
+  needs: ["Camera or depth sensor"]
+requires: [ai-senses, cameras-capture]
+tier: tool-pack
+tests:
+  - run: "command -v octovis"
+removes: clean

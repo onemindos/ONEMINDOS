@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: ai-workbench
+version: "1.0.0"
+name: "AI Workbench"
+description: "Train and tinker: CPU PyTorch, notebooks, data science."
+delivery: offline-pack
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: libtorch2.6, section: main, description_contains: "Tensors and Dynamic neural networks in Python (Shared Objects)"}
+  - {name: python3-torch, section: main, description_contains: "Tensors and Dynamic neural networks in Python (Python Interface)"}
+  - {name: python3-torchvision, section: main, description_contains: "Datasets, Transforms and Models specific to Computer Vision"}
+  - {name: python3-torchaudio, section: main, description_contains: "Data manipulation and transformation for audio signal processing"}
+  - {name: jupyter-notebook, section: main, description_contains: "Jupyter interactive notebook"}
+  - {name: python3-ipykernel, section: main, description_contains: "IPython kernel for Jupyter (Python 3)"}
+  - {name: python3-pandas, section: main, description_contains: "data structures for \"relational\" or \"labeled\" data"}
+  - {name: python3-scipy, section: main, description_contains: "scientific tools for Python 3"}
+  - {name: python3-matplotlib, section: main, description_contains: "Python based plotting system in a style similar to Matlab"}
+  - {name: python3-nltk, section: main, description_contains: "Python3 libraries for natural language processing"}
+  - {name: debgpt, section: main, description_contains: "General Purpose Terminal LLM Tool with Some Debian-Specific Design", needs_internet: true}
+  - {name: files-to-prompt, section: main, description_contains: "Concatenate files into a single prompt for LLM use"}
+licences: ["BSD-3-Clause", "Apache-2.0", "MIT", "BSL-1.0", "LGPL-3.0"]
+hardware:
+  arch: [amd64, arm64]
+tier: tool-pack
+tests:
+  - run: "python3 -c 'import torch, pandas'"
+removes: clean

@@ -6,6 +6,7 @@ import { COMPACT_WINDOWS, parentPath } from '../DesktopShell';
 import { ScreenRoutes, routeFor } from './ScreenRoutes';
 import { useKeymap } from '../keys/useKeymap';
 import { SnapFlyout } from './SnapFlyout';
+import { WindowActivity } from './WindowActivity';
 import { WORKSPACES, type DesktopWindow, type Rect } from './store';
 import { SNAP_LAYOUTS, snapRect } from './tiling';
 import './snap.css';
@@ -140,7 +141,9 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
       <button className="dsk-wbtn dsk-close" aria-label={`Close ${title}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">
-      <ScreenRoutes location={path} />
+      <WindowActivity.Provider value={active && here && !item.minimised}>
+        <ScreenRoutes location={path} />
+      </WindowActivity.Provider>
     </div>
     {!full && edges.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${title} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
   </section>;

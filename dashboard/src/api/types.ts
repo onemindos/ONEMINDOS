@@ -320,13 +320,15 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode | 'network' | 'unknown';
   readonly reason: string | undefined;
   readonly details?: unknown[];
+  readonly retryAfterS?: number;
 
-  constructor(status: number, code: ApiError['code'], message: string, reason?: string | null, details?: unknown[]) {
+  constructor(status: number, code: ApiError['code'], message: string, reason?: string | null, details?: unknown[], retryAfterS?: number) {
     super(message);
     this.reason = reason ?? undefined;
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.retryAfterS = retryAfterS;
   }
 }

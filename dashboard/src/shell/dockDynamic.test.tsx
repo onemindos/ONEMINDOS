@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The dynamic dock (pin, unpin, reorder, running and recent, remembered per person) and the decluttered menu bar.
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { DEFAULT_PINS, saveDockPrefs } from './dockPrefs';
 
 function memory(): Storage {
   const m = new Map<string, string>();
@@ -14,7 +15,11 @@ let store: Storage;
 const original = Object.getOwnPropertyDescriptor(window, 'localStorage');
 // Node 25 shadows jsdom's localStorage (see test/setup.ts), so the test brings its own.
 beforeEach(() => { store = memory(); Object.defineProperty(window, 'localStorage', { value: store, configurable: true }); });
-afterEach(() => { if (original) Object.defineProperty(window, 'localStorage', original); else delete (window as { localStorage?: Storage }).localStorage; });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  if (original) Object.defineProperty(window, 'localStorage', original);
+  else delete (window as { localStorage?: Storage }).localStorage;
+});
 
 async function spacesDesktop(user: ReturnType<typeof userEvent.setup>) {
   renderApp({ token: 'owner-demo', route: '/settings/desktop' });
@@ -82,6 +87,38 @@ it('is still there after a reload for the same person', async () => {
   const again = await screen.findByRole('navigation', { name: 'Main' });
   expect(pinned(again)).not.toContain('Backups');
   expect(pinned(again)).toContain('Files');
+});
+
+it('lets an owner remove legacy pins one by one and saves once the dock fits the hub limit', async () => {
+  saveDockPrefs('owner', { pinned: [...DEFAULT_PINS, 'activity', 'settings'], recent: [] });
+  const writes: string[][] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path === '/v1/me/spaces') return Response.json({ version: 1, classic_desktop: false, active_space_id: 'overview', spaces: [] });
+    if (path === '/v1/me/home') {
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        writes.push(body.dock);
+        return Response.json(body, { headers: { etag: '"2"' } });
+      }
+      return Response.json({ version: 3, layout: 'desktop', dock: ['sys:approvals'] }, { headers: { etag: '"1"' } });
+    }
+    return Response.json({ error: 'not_found' }, { status: 404 });
+  }));
+  renderApp({ token: 'owner-demo', mock: false });
+  const user = userEvent.setup();
+  const nav = await screen.findByRole('navigation', { name: 'Main' });
+  fireEvent.contextMenu(within(nav).getByRole('link', { name: 'Backups' }));
+  await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Remove from dock' }));
+  expect(pinned(nav)).not.toContain('Backups');
+  expect(writes).toEqual([]);
+  fireEvent.contextMenu(within(nav).getByRole('link', { name: 'Market' }));
+  await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Remove from dock' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toHaveLength(8);
+  expect(writes[0]?.[0]).toBe('sys:approvals');
+  expect(writes[0]).not.toContain('sys:backups');
+  expect(writes[0]).not.toContain('sys:market');
 });
 
 it('keeps only the time, the network, alerts, STOP and the person in the menu bar; the rest is in the control centre', async () => {

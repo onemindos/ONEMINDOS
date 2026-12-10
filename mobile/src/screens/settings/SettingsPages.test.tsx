@@ -86,7 +86,10 @@ describe('Recovery settings', () => {
     const getJson = async (p: string) => {
       if (p === '/v1/backups/kit') return { state: 'issued', disk_key_included: false, uncovered_destinations: ['usb'] };
       if (p === '/v1/backups/status') return { last_verified_restore_at: null };
-      return { controls: [{ type: 'restart', label: 'Restart', available: true }, { type: 'reset', label: 'Factory reset', available: false, unavailable_reason: 'Needs a passkey' }] };
+      return { controls: [
+        { type: 'system.restart', label: 'Restart', available: true, needs_passkey: false },
+        { type: 'system.factory_reset', label: 'Factory reset', available: false, needs_passkey: true },
+      ] };
     };
     await mount(<RecoverySettingsScreen />, getJson);
     expect(await screen.findByText('Needs confirmation')).toBeTruthy();
@@ -94,6 +97,28 @@ describe('Recovery settings', () => {
     expect(screen.getByText('1 backup destination is not covered by the kit.')).toBeTruthy();
     expect(screen.getByText('No verified restore')).toBeTruthy();
     expect(screen.getByText('Needs a passkey')).toBeTruthy();
+  });
+
+  it('explains unavailable power controls without showing an approval result', async () => {
+    const unavailable_reason = 'The host service (onemind-host.socket) could not be reached. Your approval is recorded.';
+    await mount(<RecoverySettingsScreen />, async (path) => {
+      if (path !== '/v1/system/controls') return {};
+      return {
+        controls: [
+          { type: 'system.restart', label: 'Restart', available: false, unavailable_reason },
+          { type: 'system.shutdown', label: 'Shut down', available: false, unavailable_reason },
+          { type: 'system.factory_reset', label: 'Factory reset' },
+        ],
+        pending: [],
+      };
+    });
+
+    expect(await screen.findByText(/Use the controls on the box itself to restart or shut down/)).toBeTruthy();
+    expect(screen.getAllByText('This box cannot receive this request right now.')).toHaveLength(2);
+    expect(screen.getByText('The box did not report availability.')).toBeTruthy();
+    expect(screen.queryByText('Available to request')).toBeNull();
+    expect(screen.queryByText(/approval is recorded|onemind-host\.socket/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Restart|Shut down)$/ })).toBeNull();
   });
 });
 

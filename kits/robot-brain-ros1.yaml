@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: robot-brain-ros1
+version: "1.0.0"
+name: "Robot Brain (ROS 1 + motion)"
+description: "ROS 1 base, URDF, path planning, arm maths, collision and physics libraries. Robotics build work is parked."
+status: parked
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: ros-base, section: main, description_contains: "Python Robot OS base metapackage"}
+  - {name: python3-rosbags, section: main, description_contains: "Python library to read, modify, convert, and write rosbag files"}
+  - {name: rviz, section: main, description_contains: "Robot OS 3D visualization tool"}
+  - {name: python3-tf2-ros, section: main, description_contains: "Robot OS binding for tf2 transform library - Python 3"}
+  - {name: python3-pykdl, section: main, description_contains: "Kinematics and Dynamics Library Python library"}
+  - {name: ros-robot-state-publisher, section: main, description_contains: "Robot OS robot_state_publisher"}
+  - {name: joint-state-publisher, section: main, description_contains: "ROS joint_state_publisher"}
+  - {name: liburdfdom-tools, section: main, description_contains: "URDF DOM - tools"}
+  - {name: libompl17, section: main, description_contains: "Open Motion Planning Library (OMPL)"}
+  - {name: ompl-demos, section: main, description_contains: "Open Motion Planning Library (OMPL) demos"}
+  - {name: liborocos-kdl1.5, section: main, description_contains: "Kinematics and Dynamics Library runtime"}
+  - {name: libfcl0.7, section: main, description_contains: "Flexible Collision Library - shared library"}
+  - {name: libccd2, section: main, description_contains: "Library for collision detection between convex shapes - shared library"}
+  - {name: libbullet3.24t64, section: main, description_contains: "professional 3D Game Multiphysics Library"}
+  - {name: libode8t64, section: main, description_contains: "Open Dynamics Engine - runtime library"}
+  - {name: libmujoco2.2.2, section: main, description_contains: "Multi-Joint dynamics with Contact. A general purpose physics simulator."}
+licences: ["BSD-3-Clause", "LGPL-2.1-or-later", "LGPL-3.0", "Apache-2.0", "Zlib"]
+hardware:
+  arch: [amd64, arm64]
+  needs: ["Robot hardware"]
+tier: tool-pack
+tests:
+  - run: "command -v rviz"
+removes: clean
