@@ -12,7 +12,7 @@ import { READING_WIDTH } from './layout';
 import { font, radiusControl, space, touchTarget, useTheme, type Palette } from './theme';
 
 /** `wide`: the screen lays out its own panes and wants the whole window; otherwise a wide window keeps a reading column. */
-export function Screen({ children, testID, wide, savedAt }: { children: ReactNode; testID?: string; wide?: boolean; savedAt?: number }) {
+export function Screen({ children, testID, wide }: { children: ReactNode; testID?: string; wide?: boolean }) {
   const t = useTheme();
   const { refreshing, reload } = useHubData();
   return (
@@ -25,7 +25,7 @@ export function Screen({ children, testID, wide, savedAt }: { children: ReactNod
           ...(wide ? null : { width: '100%', maxWidth: READING_WIDTH, alignSelf: 'center' }) }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload()} tintColor={t.muted} />}
       >
-        <DataAge savedAt={savedAt} />
+        <DataAge />
         <SyncBanner />
         {children}
       </ScrollView>
@@ -34,12 +34,11 @@ export function Screen({ children, testID, wide, savedAt }: { children: ReactNod
 }
 
 /** Says plainly when what is on screen is not current (failed refresh). */
-export function DataAge({ savedAt }: { savedAt?: number } = {}) {
+export function DataAge() {
   const t = useTheme();
   const { error, fetchedAt } = useHubData();
   if (!error) return null;
-  const updated = fetchedAt ?? savedAt;
-  const age = updated === undefined ? undefined : formatAgo(Math.max(0, Math.floor((Date.now() - updated) / 1000)));
+  const age = fetchedAt === undefined ? undefined : formatAgo(Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000)));
   return (
     <View style={[s.note, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]}>
       <Text accessibilityRole="alert" style={{ color: t.warn }}>{refreshMessage(error, age)}</Text>

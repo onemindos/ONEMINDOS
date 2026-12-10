@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { errorDetail } from './errors';
 import { Features, HttpApi, normalizeHubUrl, OP, type FetchLike } from './client';
+import { errorDetail, refreshMessage } from './errors';
 import { makeActions } from './fixtures';
 import { MockApi } from './mock';
 import { ApiError } from './types';
@@ -116,6 +116,7 @@ describe('HttpApi', () => {
     expect(error.code).toBe('network');
     expect(error.message).toBe("Can't reach your box right now. Check your connection.");
     expect(errorDetail(error)).toBe(diagnostic);
+    expect(refreshMessage(error, '5m ago')).toBe("Can't reach your box right now. Showing what was saved, last updated 5m ago. Check your connection and try again.");
   });
 
   it('times out a hub that never answers', async () => {

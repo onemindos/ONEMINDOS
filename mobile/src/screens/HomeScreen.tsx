@@ -142,7 +142,7 @@ export function HomeScreen() {
   const nav = useNavigation();
   const now = useNow();
   const { me, features } = useSignedIn();
-  const { instance, lastSeenBox, nodes, apps, actions, error, fetchedAt, hubOffsetMs, loading } = useHubData();
+  const { instance, nodes, apps, actions, fetchedAt, hubOffsetMs, loading } = useHubData();
   const hubTime = now + (hubOffsetMs ?? 0);
   const profileName = me && 'display_name' in me && typeof me.display_name === 'string' ? me.display_name.trim() : '';
   const name = profileName || me?.principal.display_name?.trim();
@@ -159,11 +159,8 @@ export function HomeScreen() {
   if (loading && !instance) return <Loading what="your hub" />;
   return (
     <View style={{ flex: 1 }}>
-      <Screen testID="home" savedAt={lastSeenBox?.at}>
+      <Screen testID="home">
         <Text accessibilityRole="header" style={{ color: t.text, fontSize: 26, fontWeight: font.bold }}>{greeting}{name ? `, ${name}` : ''}.</Text>
-        {lastSeenBox && (
-          <P muted small>{lastSeenBox.name}{error ? ` · Last seen ${formatAgo(Math.max(0, Math.floor((now - lastSeenBox.at) / 1000)))}` : ''}</P>
-        )}
         {actions && <P muted small>{pending.length === 1 ? '1 request needs a decision.' : `${pending.length} requests need a decision.`}</P>}
         {first && (
           <Card testID="pending-card">
