@@ -3,9 +3,11 @@
 import { useNavigation } from '@react-navigation/native';
 import { Pressable, Text, View } from 'react-native';
 import { BoxesSection, PathBadge } from '../boxes/BoxesSection';
+import { useHubData } from '../data';
 import type { RootParams } from '../nav';
 import { OP } from '../api/client';
 import { useSignedIn } from '../session';
+import { useSyncOptional } from '../sync/SyncProvider';
 import { Card, H1, H2, P, Screen, s } from '../ui/bits';
 import { font, touchTarget, useTheme } from '../ui/theme';
 import { useInboxBadge } from './InboxTab';
@@ -37,7 +39,11 @@ function Item({ label, detail, to }: { label: string; detail: string; to: Target
 }
 
 export function YouScreen() {
-  const { api, features, connection, principal, me } = useSignedIn();
+  const { features, connection, principal, me } = useSignedIn();
+  const { error } = useHubData();
+  const liveSpaces = features.has(OP.spaces);
+  const sync = useSyncOptional();
+  const savedSpaces = !!error && sync?.saved.spaces !== undefined;
   const inboxCount = useInboxBadge();
   const profile = me && 'display_name' in me && typeof me.display_name === 'string' ? me.display_name.trim() : '';
   const name = profile || me?.principal.display_name?.trim();
@@ -72,7 +78,8 @@ export function YouScreen() {
       <Item to="Settings" label="Settings" detail="Your account, sign-in keys, push and lock" />
       <Item to="Inbox" label="Inbox" detail={inboxCount ? `${inboxCount} waiting or unread` : 'Alerts and notifications'} />
       <Item to="Activity" label="Activity" detail="Requests and their decisions" />
-      {api.spaces && <Item to="Spaces" label="Spaces" detail="Your spaces and their panels" />}
+      {(liveSpaces || savedSpaces) &&
+        <Item to="Spaces" label="Spaces" detail={liveSpaces ? 'Your spaces and their panels' : 'Read the copy saved on this phone'} />}
       <H2>This phone</H2>
       <Item to="Permissions" label="Permissions" detail="What OneMind may use on this phone, and why" />
       <Item to="PhotoBackup" label="Photo backup" detail="This phone's photos to your box" />

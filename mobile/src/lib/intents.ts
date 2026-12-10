@@ -34,3 +34,15 @@ export function parseIntentLink(url: string | null | undefined): Intent | undefi
     return undefined;
   }
 }
+
+/** Early launchers pinned a Space under `home`. A plain Home link belongs to the navigator. */
+export function parseLegacySpaceLink(url: string | null | undefined): string | undefined {
+  const query = url?.match(/^onemind:\/\/home\/*\?([^#]*)/)?.[1];
+  if (query === undefined) return undefined;
+  try {
+    const space = new URLSearchParams(decodeURI(query)).get('space');
+    return space && /^[a-z0-9][a-z0-9-]{0,63}$/.test(space) ? space : undefined;
+  } catch {
+    return undefined;
+  }
+}
