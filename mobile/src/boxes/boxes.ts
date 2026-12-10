@@ -105,15 +105,27 @@ async function storeBox(c: LiveConnection, label: string | undefined, now: numbe
       old.push(saved);
     }
   }
+  const previousAccount = before?.connection.localAccount;
+  const sameAccount = !!c.localAccount && c.localAccount === previousAccount;
+  const samePinnedBox = !c.localAccount && !previousAccount && ours && before?.pin?.ca === live.ca;
+  const sameIdentity = sameAccount || samePinnedBox;
+  const accountChanged = !!before && c.localAccount !== previousAccount;
+  const pinChanged = !!before?.pin && ours && before.pin.ca !== live.ca;
+  // An existing pin can stay active across sign-ins. Import aliases only from a new pin.
+  const newPin = ours && (before?.pin?.ca !== live.ca || before.pin.pinnedAt !== live.pinnedAt);
+  const pinnedAddresses = newPin ? live.addresses : [];
+  const previousPin = !accountChanged && !pinChanged && before?.pin && before.caDer
+    ? { pin: before.pin, caDer: before.caDer }
+    : {};
   const rec: BoxRecord = {
     id,
-    label: label ?? before?.label ?? hostOf(c.hubUrl),
+    label: label ?? (!accountChanged && !pinChanged ? before?.label : undefined) ?? hostOf(c.hubUrl),
     hubUrl: c.hubUrl,
-    addresses: [...new Set([c.hubUrl, ...(ours ? live.addresses : []), ...(before?.addresses ?? [])])],
+    addresses: [...new Set([c.hubUrl, ...pinnedAddresses, ...(sameIdentity ? before?.addresses ?? [] : [])])],
     savedAt: new Date(now).toISOString(),
     connection: c,
-    lastSeen: before?.lastSeen,
-    ...(ours && der ? { pin: live, caDer: der } : before?.pin && before.caDer ? { pin: before.pin, caDer: before.caDer } : {}),
+    lastSeen: sameIdentity ? before?.lastSeen : undefined,
+    ...(ours && der ? { pin: live, caDer: der } : previousPin),
   };
   await saveSecret(recordKey(id), JSON.stringify(rec));
   for (const b of old) if (b.id !== id) await deleteSecret(recordKey(b.id));

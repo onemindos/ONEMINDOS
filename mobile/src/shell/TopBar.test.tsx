@@ -10,7 +10,7 @@ import { networkError } from '../api/errors';
 import { makeActions } from '../api/fixtures';
 import { HubDataProvider } from '../data';
 import { YouScreen } from '../screens/YouScreen';
-import { SessionProvider, useSession, type SessionDeps } from '../session';
+import { localAccountKey, SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { DataAge } from '../ui/bits';
@@ -23,9 +23,9 @@ function Gate({ children }: { children: ReactNode }) {
   return s && s.features.source !== 'unknown' ? children : null;
 }
 
-async function mount(ui: ReactElement, hubUrl: string, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me]) {
+async function mount(ui: ReactElement, hubUrl: string, over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me], localAccount?: string) {
   const api = v0Api({ features: async () => new Features(ops, 'openapi'), me: async () => owner, ...over });
-  const conn: Connection = { mode: 'live', hubUrl, token: 't' };
+  const conn: Connection = { mode: 'live', hubUrl, token: 't', localAccount };
   const deps: SessionDeps = { load: async () => conn, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
   return render(
     <SessionProvider deps={deps}>
@@ -45,12 +45,13 @@ describe('top bar', () => {
     const hub = 'https://saved-box.example';
     const name = 'Workshop OneMind';
     const diagnostic = 'fetch failed: java.net.ConnectException: Failed to connect';
-    const online = await mount(<TopBar />, hub, { instance: async () => ({ name, version: '0.1.0', hub_node_id: 'workshop' }) });
+    const localAccount = localAccountKey('workshop', owner.principal);
+    const online = await mount(<TopBar />, hub, { instance: async () => ({ name, version: '0.1.0', hub_node_id: 'workshop' }) }, [OP.me], localAccount);
     expect(await screen.findByText(name)).toBeTruthy();
     await online.unmount();
 
     const fail = { instance: async () => { throw networkError(new Error(diagnostic)); } };
-    const offline = await mount(<><TopBar /><DataAge /></>, hub, fail);
+    const offline = await mount(<><TopBar /><DataAge /></>, hub, fail, [OP.me], localAccount);
     expect(await screen.findByRole('button', { name: /Workshop OneMind, not reachable, last seen/ })).toBeTruthy();
     expect(screen.getByText(/^Last seen /)).toBeTruthy();
     expect(screen.getByText("Can't reach your box right now. Check your connection and try again.")).toBeTruthy();

@@ -67,6 +67,30 @@ describe('boxes on one phone', () => {
     expect(await loadBox(a.id)).toBeUndefined();
   });
 
+  it.each([
+    ['["hub-b","person","p1"]', 'replacement-ca'],
+    ['["hub-a","person","p2"]', 'original-ca'],
+    [undefined, 'replacement-ca'],
+  ])('starts fresh at a reused URL for account %s and CA %s', async (replacementAccount, replacementCa) => {
+    const lan = 'https://replacement.local';
+    const oldAlias = 'https://old.mesh.example';
+    const originalAccount = replacementAccount ? '["hub-a","person","p1"]' : undefined;
+    const original = { ...conn(lan), localAccount: originalAccount };
+    await restorePin(pinFor(lan, 'original-ca', [lan, oldAlias]), der('Original'), trust([]));
+    await rememberBox(original, 'Original box');
+    await rememberBoxLastSeen(original, { name: 'Original box', at: 1_000 });
+
+    if (replacementCa !== 'original-ca') {
+      await restorePin(pinFor(lan, replacementCa), der('Replacement'), trust([]));
+    }
+    const replacement = { ...conn(lan, 'new'), localAccount: replacementAccount };
+    const saved = await rememberBox(replacement);
+    expect(saved.addresses).toEqual([lan]);
+    expect(await readBoxLastSeen(replacement)).toBeUndefined();
+    expect(await listBoxes()).toEqual([saved]);
+    expect((await rememberBox(replacement)).addresses).toEqual([lan]);
+  });
+
   it.each([true, false])('keeps the last seen time across verified aliases and forgets both (account key %s)', async (withAccount) => {
     const lan = 'https://workshop.local';
     const mesh = 'https://workshop.mesh.example';
