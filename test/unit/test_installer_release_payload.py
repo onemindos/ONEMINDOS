@@ -468,6 +468,15 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
                                           "/out/image-x86_64-efi /out/installer-x86_64"), runs[-1])
         self.assertNotRegex(out, r"TRUSTDIR|release-image")
 
+    def test_make_installer_iso_uses_a_separate_rootfs_and_output(self):
+        out = make_n(self.out, "installer-iso", "BOARD=installer-x86_64", "TOOLS=onemind-tools:ci")
+        runs = docker_runs(out)
+        self.assertIn("--build-arg INSTALLER_MEDIA=iso", out)
+        self.assertEqual(len(runs), 1, out)
+        self.assertTrue(runs[0].endswith("/src/os/boards/installer-x86_64/build.sh /out/rootfs-installer-x86_64-iso.tar "
+                                         "/out/image-x86_64-efi /out/installer-x86_64-iso iso"), runs[0])
+        self.assertNotRegex(out, r"TRUSTDIR|release-image")
+
     def test_make_release_image_mounts_only_the_trust_folder(self):
         # SECUREBOOT=0: an explicit GRUB-route release (a founder exception since Lane S part S-CD): no db key mount.
         out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x",

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Assemble the OneMind USB installer stick image (README.md). Runs as root in the tools container
 # (os/rootfs/Containerfile target "tools"), like os/assemble/:
-#   build.sh <installer-rootfs.tar> <image-dir> <out-dir>
+#   build.sh <installer-rootfs.tar> <image-dir> <out-dir> [usb|iso]
 # <image-dir> is a `make image BOARD=<target_board>` output: the disk .img and its SHA256SUMS.
 # Output in <out-dir>: onemind-installer-<arch>-<version>.img (GPT: ESP with the boot file,
 # read-only ext4 root with the compressed image) and SHA256SUMS. The payload is the already-signed
@@ -21,12 +21,23 @@
 # installer's key enrolment) and onto the stick's FAT partition (/secureboot/, where a BIOS "import key from file"
 # menu can read them). Only the names below are taken; anything else there stops the build.
 set -euo pipefail
-ROOTFS=$1; IMGDIR=$2; OUT=$3
+ROOTFS=$1; IMGDIR=$2; OUT=$3; MEDIA=${4:-usb}
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "$HERE/../../.." && pwd)
 val() { sed -n "s/^$1: *\([^ #]*\).*/\1/p" "$HERE/board.yaml"; }
 NAME=$(val name); ARCH=$(val arch); TARGET=$(val target_board); GRUBT=$(val grub_target)
 EFI=$(val efi_binary); VOLID=$(val esp_volume_id); CONSOLE=$(sed -n 's/^console: *"\(.*\)"/\1/p' "$HERE/board.yaml")
 log() { echo "[installer $(date -u +%T)] $*"; }
+case "$MEDIA" in
+  usb) ;;
+  iso)
+    if [ "$ARCH" != amd64 ] || [ ! -f "$IMGDIR/db.crt" ] || [ -e "$IMGDIR/secureboot" ] ||
+       [ -n "${SB_KEY:-}" ] || [ "${SB_TEST_KEYS:-1}" != 1 ]; then
+      echo "The optical installer needs a signed x86_64 lab image and uses generated rehearsal keys" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "Unsupported installer medium: $MEDIA" >&2; exit 2 ;;
+esac
 W=$(mktemp -d /tmp/installer.XXXXXX); trap 'rm -rf "$W"' EXIT
 mkdir -p "$OUT"
 
@@ -80,6 +91,12 @@ log "partition UUIDs (fixed per label, like os/assemble/assemble.py)"
 pu() { python3 -I -c 'import sys,uuid; print(uuid.uuid5(uuid.UUID("6e0a8b0e-0000-4a00-8000-000000000000"), sys.argv[1]))' "$1"; }
 PU_ESP=$(pu onemind-installer-esp); PU_ROOT=$(pu onemind-installer-root)
 FSUUID="${VOLID:0:4}-${VOLID:4:4}"
+ROOT_ARGS="root=PARTUUID=$PU_ROOT"
+if [ "$MEDIA" = iso ]; then
+  ISO_LABEL=ONEMIND_INSTALLER
+  ROOT_ARGS="root=LABEL=$ISO_LABEL rootfstype=iso9660"
+  sed -i "s|^PARTLABEL=onemind-installer-root.*|LABEL=$ISO_LABEL / iso9660 ro,noatime 0 0|" "$T/etc/fstab"
+fi
 
 log "Secure Boot keys for the stick"
 SBD=$T/usr/share/onemind-installer/secureboot; SIGN_KEY=${SB_KEY:-}; SIGN_CERT=${SB_CERT:-}
@@ -125,7 +142,7 @@ for n in sorted(os.listdir(src)):
   log "signed UKI as the stick's boot file (boots with Secure Boot on or off)"
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import uki; uki.build_uki(*sys.argv[2:])' \
     "$SRC/os/assemble" "$T/boot/vmlinuz" "$T/boot/initrd.img" \
-    "root=PARTUUID=$PU_ROOT ro rootwait $CONSOLE systemd.show_status=error" "$T/usr/lib/os-release" \
+    "$ROOT_ARGS ro rootwait $CONSOLE systemd.show_status=error" "$T/usr/lib/os-release" \
     "$W/esp/EFI/BOOT/$EFI" "$SIGN_KEY" "$SIGN_CERT"
   sbverify --cert "$SIGN_CERT" "$W/esp/EFI/BOOT/$EFI"
 else
@@ -159,6 +176,14 @@ log "filesystems"
 ESP_MIB=$(( ( $(du -s -B1M --apparent-size "$W/esp" | cut -f1) + 64 + 31 ) / 32 * 32 ))
 mkfs.fat -F 32 -n ONEMIND-USB -i "$VOLID" -C "$W/esp.img" $((ESP_MIB * 1024)) >/dev/null
 mcopy -s -i "$W/esp.img" "$W/esp/"* ::/
+if [ "$MEDIA" = iso ]; then
+  ISO=$OUT/onemind-installer-$ARCH-$VERSION.iso
+  cp "$W/esp.img" "$T/boot/onemind-efi.img"
+  xorriso -as mkisofs -R -V "$ISO_LABEL" -e boot/onemind-efi.img -no-emul-boot -o "$ISO" "$T"
+  ( cd "$OUT" && sha256sum "$(basename "$ISO")" > SHA256SUMS && cat SHA256SUMS )
+  log "done: $ISO (UEFI optical installer; carries $IMG)"
+  exit 0
+fi
 ROOT_MIB=$(( ( $(du -s -B1M --apparent-size "$T" | cut -f1) * 11 / 10 + 128 + 63 ) / 64 * 64 ))
 mke2fs -q -t ext4 -L ONEMIND-INSTALL -E root_owner=0:0 -d "$T" "$W/root.img" "${ROOT_MIB}M"
 

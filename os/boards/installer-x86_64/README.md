@@ -16,6 +16,10 @@
 
 From another computer on the same network, `http://onemind-installer.local:8080/` (or the address the menu prints) shows the same choice. An install from that page needs the **8-digit one-time code** shown on the PC's screen; five wrong codes turn the page's installs off until the stick is rebooted. Anyone on your LAN can otherwise see the page, so only boot the installer on a network you trust.
 
+## Optical media in the hardware lab
+
+After producing a signed lab image under `out/image-x86_64-efi/`, run `make installer-iso BOARD=installer-x86_64`. The build writes a UEFI-bootable ISO and `SHA256SUMS` to `out/installer-x86_64-iso/`. It uses generated rehearsal keys and the verified payload from the lab image. The signed UKI mounts the read-only ISO9660 root by label and the installer reads the payload from its usual path. Verify the checksum and boot the ISO with lab trust enrolled in a disposable OVMF guest before mounting it through AMT.
+
 ## What it checks (why the install can be trusted)
 
 | Step | Check |

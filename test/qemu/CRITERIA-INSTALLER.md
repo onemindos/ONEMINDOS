@@ -53,3 +53,9 @@ Starting state for this section (I1-I5 keep theirs):
 **Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes. (Numbered 4 on main; section 5 since the merge of main into train lane-s, after Lane S's section 4 (I6-I8); no criterion changed.)
 
 From this change first boot shows the owner token only on the screen's own terminals and in `/run/onemind/owner-token`, never on a serial console, unless the machine booted with the systemd system credential `onemind.secrets-serial=yes` (`CRITERIA-FIRSTBOOT.md` section 33 has the reason). The installer test's VM (`installer.py`) carries that credential (`-smbios type=11,value=io.systemd.credential:onemind.secrets-serial=yes`) on every boot, the stick's and the installed disk's; the stick and the disk image are unchanged. So I5's "exactly one `ONEMIND OWNER TOKEN: <64 hex>` line" is read from the console as before.
+
+## 6. Amendment 2026-12-10: optical installer (#2230)
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| I9 | Boot a lab-signed optical installer under Secure Boot | A disposable OVMF guest with Secure Boot enforcing, enrolled lab certificates, one blank NVMe and the ISO as the only installer medium reaches `secure boot state=on` and offers exactly the NVMe. The ISO contains the verified candidate payload and an ISO9660 root. Capture the console at the menu without confirming an install. | Firmware refuses the ISO, Linux cannot mount its optical root, the menu fails to load the payload, or the optical device is offered as a target. |
