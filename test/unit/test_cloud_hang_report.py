@@ -6,6 +6,7 @@ trim-log.sh --tail keeps the last lines of the serial log, masked like the evide
 import importlib.util
 import io
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -136,8 +137,14 @@ class DiagUnit(unittest.TestCase):
         self.assertNotIn("after", out)
 
     def test_workflow_keeps_the_diag_block(self):
+        # The cloud job left image.yml on 2026-12-08 (founder: no cloud image is built). While it is gone there is no
+        # block to keep; when a `cloud` job comes back it must carry the diagnostics line again.
         with open(os.path.join(ROOT, ".github", "workflows", "image.yml")) as f:
-            self.assertIn("trim-log.sh --diag $d/serial.log > $d/serial-diag.log", f.read())
+            text = f.read()
+        if re.search(r"(?m)^  cloud:$", text):
+            self.assertIn("trim-log.sh --diag $d/serial.log > $d/serial-diag.log", text)
+        else:
+            self.assertNotRegex(text, r"(?m)^\s+(run: )?make cloud-(image|test)\b")    # no step builds or tests one
 
 
 class TrimTail(unittest.TestCase):
