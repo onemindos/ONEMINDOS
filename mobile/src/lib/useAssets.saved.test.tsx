@@ -13,9 +13,11 @@ jest.mock('./events', () => ({
 }));
 const mockSession = { api: { eventsEndpoint: () => ({ url: 'https://hub/v1/events', bearer: () => 't' }) }, features: new Features(new Set([OP.events]), 'openapi') };
 jest.mock('../session', () => ({ useSignedIn: () => mockSession }));
-const mockSave = jest.fn(async () => undefined);
 const copy = { 'sensor.air': { key: 'sensor.air', id: 'air', cls: 'sensor', fields: { temperature: { value: 20, time: '2026-12-01T00:00:00Z', quality: 'live', revision: 1, position: { lat: 40, lon: -74 } } } } };
 let mockCopy: { value: unknown; savedAt: number } | undefined;
+const mockSave = jest.fn(async (_kind: string, value: unknown) => {
+  mockCopy = { value, savedAt: Date.now() };
+});
 jest.mock('../sync/SyncProvider', () => ({ useSyncOptional: () => ({ ready: true, snapshot: async () => mockCopy, saveSnapshot: mockSave }) }));
 
 function Probe() {
@@ -59,6 +61,33 @@ it('keeps the saved map and does not overwrite it with an unavailable snapshot',
     await act(async () => { jest.advanceTimersByTime(1); });
     expect(text()).toBe('sensor.air|1234|open');
     expect(mockSave).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('persists a confirmed empty map before a disconnect and offline reopen', async () => {
+  jest.useFakeTimers();
+  try {
+    const first = await render(<Probe />);
+    await act(async () => {
+      streams[0]!.onState?.('open');
+      streams[0]!.onEvent(value);
+      streams[0]!.onEvent({ ...snapshot, data: { count: 1, state: 'ready' } });
+    });
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(mockCopy?.value).toHaveProperty(['lock.door']);
+
+    await act(async () => {
+      streams[0]!.onEvent(snapshot);
+      streams[0]!.onState?.('retrying');
+    });
+    await first.unmount();
+    expect(mockCopy?.value).toEqual({});
+
+    await render(<Probe />);
+    await act(async () => { streams[1]!.onState?.('retrying'); });
+    expect(text()).toMatch(/^\|\d+\|retrying$/);
   } finally {
     jest.useRealTimers();
   }
