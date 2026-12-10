@@ -28,6 +28,7 @@ import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
+import type { AskMode } from './ask/AskBar';
 import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
@@ -90,7 +91,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [askOpen, setAskOpen] = useState(false);
+  const [askMode, setAskMode] = useState<AskMode>();
   const { enabled: spacesEnabled } = useSpacesDesktop();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
@@ -117,7 +118,7 @@ function ShellContent({ children }: { children: ReactNode }) {
     palette: openPalette,
     ask: () => {
       if (!spacesOn || overlayOpen()) return false;
-      setAskOpen(true);
+      setAskMode('ask');
     },
   });
 
@@ -147,7 +148,7 @@ function ShellContent({ children }: { children: ReactNode }) {
     const to = toRoute(link);
     if (!to) return false;
     if (to === '/ask' && spacesOn) {
-      setAskOpen(true);
+      setAskMode('ask');
       return true;
     }
     recordVisit(to);
@@ -346,8 +347,9 @@ function ShellContent({ children }: { children: ReactNode }) {
             displayName={displayName}
             demo={mock}
             onSearch={() => setPaletteOpen(true)}
-            askOpen={spacesOn && askOpen}
-            onAskClose={() => setAskOpen(false)}
+            askMode={spacesOn ? askMode : undefined}
+            onAskOpen={setAskMode}
+            onAskClose={() => setAskMode(undefined)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}
             onLock={canLock ? lockNow : undefined}

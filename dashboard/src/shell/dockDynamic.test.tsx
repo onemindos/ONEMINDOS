@@ -84,11 +84,12 @@ it('is still there after a reload for the same person', async () => {
   expect(pinned(again)).toContain('Files');
 });
 
-it('keeps only the time, the network, alerts, STOP and the person in the menu bar; the rest is in the control centre', async () => {
+it('puts Ask, Search and Voice in the menu bar and keeps Spaces and Mode in Control centre', async () => {
   const user = userEvent.setup();
   await spacesDesktop(user);
   const bar = screen.getByRole('banner');
-  for (const gone of ['Search', 'Voice', 'Ask', 'Spaces']) expect(within(bar).queryByRole('button', { name: gone })).not.toBeInTheDocument();
+  for (const name of ['Search', 'Voice', 'Ask']) expect(within(bar).getByRole('button', { name })).toBeVisible();
+  expect(within(bar).queryByRole('button', { name: 'Spaces' })).not.toBeInTheDocument();
   expect(within(bar).queryByRole('link', { name: /^Mode/ })).not.toBeInTheDocument();
   expect(within(bar).queryByRole('link', { name: /Current space/ })).not.toBeInTheDocument();
   expect(within(bar).getByRole('group', { name: 'Your place' })).toBeInTheDocument();
@@ -97,7 +98,7 @@ it('keeps only the time, the network, alerts, STOP and the person in the menu ba
   expect(within(bar).getByText('STOP')).toBeInTheDocument();
   await user.click(within(bar).getByRole('button', { name: 'Control centre' }));
   const panel = await screen.findByRole('region', { name: 'Quick settings' });
-  for (const name of ['Search', 'Voice', 'Ask']) expect(within(panel).getByText(name)).toBeVisible();
+  for (const name of ['Search', 'Voice', 'Ask']) expect(within(panel).queryByText(name)).not.toBeInTheDocument();
   expect(within(panel).getByText(/^Spaces: /)).toBeVisible();
   expect(within(panel).getByText(/^Mode/)).toBeVisible();
 });

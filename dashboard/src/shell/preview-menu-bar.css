@@ -124,10 +124,6 @@
   .dsk-preview-tools .dsk-preview-control { min-width: 18px; padding-inline: 1px; }
 }
 
-@media (max-width: 340px) {
-  .dsk-preview-voice { display: none; }
-}
-
 /* The quick-settings panel's "Go to" links and box facts (moved out of the bar to declutter it). */
 .dsk-quick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .dsk-quick-link {
