@@ -171,7 +171,7 @@ jobs:
           models=(); for f in apps/*/models/models.yaml apps/voice/voices.yaml; do [ -f "$f" ] && models+=(--models "/src/$f"); done
           run() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src:ro -v "$L/rootfs":/rootfs:ro -v "$L/out":/out "$@"; }
           # The gate reads only the image and the repo: no network. It fails the build on a non-open licence.
-          run --network none onemind-tools:ci python3 -I /src/os/update/licence-gate.py --rootfs /rootfs "${models[@]}" \
+          run --network none onemind-tools:ci python3 -I /src/os/update/licence-gate.py --rootfs /rootfs --board "${{ matrix.board }}" "${models[@]}" \
             --out /out/licences-${{ matrix.board }}.json --markdown /out/licences-${{ matrix.board }}.md
           # debsecan: the image's dpkg status against the Debian security tracker. A report, not a gate (Trivy + the
           # Debian VEX gate the release in security-nightly); an unreachable tracker is written down, never hidden.

@@ -3,6 +3,7 @@
 
 import asyncio
 import json
+from contextlib import aclosing
 from itertools import islice
 
 from ..auth import Principal
@@ -86,19 +87,20 @@ class Runtime:
                     frames = None
                 else:
                     frames = self.model.stream(messages, tools if calls_left else [])
-                async for frame in frames or _none():
-                    content = frame.get("content", "")
-                    if not isinstance(content, str):
-                        raise ModelError
-                    part = content[:remaining]
-                    if part:
-                        remaining -= len(part)
-                        chunks.append(part)
-                        yield {"type": "text", "text": part}
-                    incoming = frame.get("tool_calls", [])
-                    if not isinstance(incoming, list) or len(calls) + len(incoming) > MAX_TOOL_CALLS:
-                        raise ModelError
-                    calls.extend(incoming)
+                async with aclosing(frames or _none()) as stream:
+                    async for frame in stream:
+                        content = frame.get("content", "")
+                        if not isinstance(content, str):
+                            raise ModelError
+                        part = content[:remaining]
+                        if part:
+                            remaining -= len(part)
+                            chunks.append(part)
+                            yield {"type": "text", "text": part}
+                        incoming = frame.get("tool_calls", [])
+                        if not isinstance(incoming, list) or len(calls) + len(incoming) > MAX_TOOL_CALLS:
+                            raise ModelError
+                        calls.extend(incoming)
                 if frames is not None and journal:
                     await journal.put(turn, f"m{step}", {"chunks": chunks, "calls": calls})
                 if not calls:

@@ -9,7 +9,7 @@
 # image, checked against its SHA256SUMS before it is packed.
 # Secure Boot (Lane S part S-F, README.md "Secure Boot"): the stick's boot file is a UKI signed with a db key, and the
 # stick carries the PUBLIC PK, KEK and db certificates its installer enrols in setup mode. Two ways to get them:
-#   release: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with the public PK.crt, KEK.crt>;
+#   release/rehearsal: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with public PK.crt, KEK.crt>;
 #   release without the key (<image-dir>/secureboot/ exists): the ceremony's public PK.crt, KEK.crt and the release
 #     db.crt from there, never throwaway keys; the stick's boot file is then the unsigned GRUB one;
 #   dev/test (default when <image-dir>/db.crt exists, i.e. a signed-UKI dev image; SB_TEST_KEYS=0 turns it off):
@@ -109,6 +109,19 @@ elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then
 fi
 # The image's own db certificate, when it differs from the stick's (a dev image has its own throwaway db key).
 if [ -n "$SIGN_KEY" ] && [ -f "$IMGDIR/db.crt" ] && ! cmp -s "$IMGDIR/db.crt" "$SIGN_CERT"; then cp "$IMGDIR/db.crt" "$SBD/db-image.crt"; fi
+# The enrollment prompt applies to the entire set, including the image's db certificate.
+if [ -d "$SBD" ] && [ ! -f "$SBD/THROWAWAY" ]; then
+  python3 -I -c 'from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1]); import sbrelease
+enroll = Path(sys.argv[2])
+certs = [enroll / "PK.crt", enroll / "KEK.crt", *enroll.glob("db*.crt")]
+for cert in certs:
+    sbrelease.read_cert(cert)
+if any(sbrelease.is_throwaway(cert) for cert in certs):
+    (enroll / "THROWAWAY").write_text("Throwaway rehearsal keys: never enrol them on a box you keep.\n")' \
+    "$SRC/os/assemble" "$SBD"
+fi
 mkdir -p "$W/esp/EFI/BOOT"
 if [ -n "$SIGN_KEY" ]; then
   rm -rf "$OUT/secureboot"; cp -r "$SBD" "$OUT/secureboot"; mkdir -p "$W/esp/onemind-keys"
