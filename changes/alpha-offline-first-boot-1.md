@@ -1,0 +1,5 @@
+---
+pr: 1842
+branch: alpha/offline-first-boot-1
+---
+Signed offline packs, first slice (offline first boot, founder call 2026-12-07). A pack is a folder of big content the system image leaves out (AI models, offline books, region maps, app images, scanner signatures) with a pack.json listing every file (size, sha256, open licence) and an Ed25519 signature over it. The box checks the packs in /data/onemind/packs against the pack-signing keys in the read-only image: signature first, then the format, the CPU, every size, and on request the sha256 of every file (cached, so an unchanged file is hashed once). No symlink is followed and no path leaves the pack folder. Until the key ceremony certifies a pack key the image trusts none, so every pack honestly reads "cannot be checked yet". Owners see the packs on the Storage page ("Check every file"), with `onemind storage packs [FOLDER]`, or at GET /v1/packs and /v1/packs/{folder}. Read only: adopting a verified pack (models into Legacy, books into the Library, maps, app images with the scanner kit) is the next, owner-approved step.

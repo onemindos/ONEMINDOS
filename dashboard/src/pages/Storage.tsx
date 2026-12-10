@@ -11,6 +11,7 @@ import { Load } from './parts';
 import { StorageCare } from './StorageCare';
 import { StorageChanges } from './storage/Changes';
 import { OfflineMaps } from './OfflineMaps';
+import { OfflinePacks } from './OfflinePacks';
 import { useGateway } from '../lib/gateway';
 
 function record(value: unknown): Record<string, unknown> {
@@ -83,5 +84,6 @@ function LiveStorage({ token }: { token: string }) {
     <StorageCare client={client} />
     <StorageChanges summary={summary.data} disks={devices.data} />
     <OfflineMaps token={token} />
+    <OfflinePacks client={client} />
   </div>;
 }
