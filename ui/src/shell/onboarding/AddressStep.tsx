@@ -60,11 +60,14 @@ export function browserLocation(): AddressStepProps['deviceLocation'] {
 }
 
 export function AddressStep({ address, location, onChange, deviceLocation, lookupPlace }: AddressStepProps) {
-  const ids = { address: useId(), coords: useId(), status: useId(), device: useId() };
+  const ids = { address: useId(), town: useId(), coords: useId(), status: useId(), device: useId() };
   const [coords, setCoords] = useState(location ? `${location.lat}, ${location.lon}` : '');
   const [note, setNote] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string }>();
   const [pending, setPending] = useState<'lookup' | 'device'>();
+  const [offerTown, setOfferTown] = useState(false);
+  const [town, setTown] = useState('');
   const [matches, setMatches] = useState<PlaceMatch[]>([]);
+  const [choosingTown, setChoosingTown] = useState(false);
   const [credit, setCredit] = useState<string>();
   const request = useRef(0);
   useEffect(() => () => { request.current += 1; }, []);
@@ -79,7 +82,7 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
     kind: 'lookup' | 'device',
     load: () => Promise<T>,
     accept: (result: T) => void,
-    describeError: (error: unknown) => string,
+    reject: (error: unknown) => void,
   ) => {
     const id = ++request.current;
     setPending(kind);
@@ -87,7 +90,7 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
       const result = await load();
       if (request.current === id) accept(result);
     } catch (error) {
-      if (request.current === id) setNote({ tone: 'bad', text: describeError(error) });
+      if (request.current === id) reject(error);
     } finally {
       if (request.current === id) setPending(undefined);
     }
@@ -106,30 +109,39 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
     setNote({ tone: 'ok', text: `Your map moved to the centre of ${match.label}. The box finds towns and cities, not streets yet: enter coordinates below to be exact.` });
   };
 
-  const find = () => {
+  const find = (townOnly = false) => {
     if (pending === 'lookup') return;
     // A pasted link or coordinates in the address box count too: read on this device, never opened.
-    const fromAddress = parseLocation(address);
+    const fromAddress = townOnly ? undefined : parseLocation(address);
     setMatches([]);
     if (fromAddress) {
       supersedePositionRequest();
       return place(fromAddress);
     }
-    if (!address.trim()) return setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
+    const query = townOnly ? town.trim() : address;
+    if (!query.trim()) return setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
     if (!lookupPlace) {
       return setNote({ tone: 'warn', text: 'This box has no address index yet, so it cannot turn a street address into a position by itself. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
     }
-    void requestPosition('lookup', () => lookupPlace(address), (found) => {
+    void requestPosition('lookup', () => lookupPlace(query), (found) => {
       setCredit(found.attribution);
       if (found.state === 'not_installed') {
         setNote({ tone: 'warn', text: 'This box has no place list installed, so it cannot find a town by name. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
       } else if (found.places.length === 0) {
-        setNote({ tone: 'warn', text: 'No town or city by that name on this box. Add the town after a comma (for example "12 Orchard Lane, Springfield, IL"), or enter coordinates below. Nothing was sent anywhere.' });
+        setOfferTown(true);
+        setNote({ tone: 'warn', text: 'No town or city by that name on this box. Try the town with its region or country, enter coordinates, or skip this step.' });
       } else {
-        pick(found.places[0]!);
+        setChoosingTown(townOnly);
+        if (townOnly) setNote(undefined);
+        else pick(found.places[0]!);
         setMatches(found.places);
       }
-    }, (e) => `The box could not look the place up: ${e instanceof Error ? e.message : 'unknown error'}. Enter the coordinates below.`);
+    }, () => {
+      setOfferTown(true);
+      setNote({ tone: 'warn', text: townOnly
+        ? 'The town search is unavailable. Enter coordinates or skip this step.'
+        : 'The address lookup is unavailable. Search for the town or city offline, enter coordinates, or skip this step.' });
+    });
   };
 
   const applyCoords = () => {
@@ -153,12 +165,24 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
               onChange({ address: cleanAddress(e.target.value) });
             }}
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void find(); } }} />
-          <button type="button" className="om-btn om-btn-secondary" aria-busy={pending === 'lookup' || undefined} disabled={pending === 'lookup'} onClick={find}><ShellIcon name="search" size={16} /> {pending === 'lookup' ? 'Looking on this box…' : 'Find it on this box'}</button>
+          <button type="button" className="om-btn om-btn-secondary" aria-busy={pending === 'lookup' || undefined} disabled={pending === 'lookup'} onClick={() => find()}><ShellIcon name="search" size={16} /> {pending === 'lookup' ? 'Looking on this box…' : 'Find it on this box'}</button>
         </div>
         <p id={`${ids.address}-msg`} className="oms-field-hint">Kept on this box as the place’s address. OneMind never sends it to an outside service.{lookupPlace ? ' The town or city is found on this box, offline.' : ''}</p>
-        {matches.length > 1 && (
+        {offerTown && lookupPlace && (
+          <>
+            <label htmlFor={ids.town} className="oms-label">Town or city</label>
+            <div className="oms-input-row">
+              <input id={ids.town} className="oms-input" value={town} maxLength={256} disabled={pending === 'lookup'}
+                placeholder="Town, region, country"
+                onChange={(e) => { setTown(cleanAddress(e.target.value)); setMatches([]); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (town.trim()) void find(true); } }} />
+              <button type="button" className="om-btn om-btn-secondary" disabled={pending === 'lookup' || !town.trim()} onClick={() => void find(true)}>Find town or city</button>
+            </div>
+          </>
+        )}
+        {(matches.length > 1 || (choosingTown && matches.length === 1)) && (
           <div className="oms-place-matches" role="group" aria-label="Places with this name">
-            <p className="oms-field-hint">Not this one? Pick the right place:</p>
+            <p className="oms-field-hint">Choose a town centre for the map.</p>
             {matches.map((m) => (
               <button key={`${m.label}:${m.lat},${m.lon}`} type="button" className="om-btn om-btn-ghost"
                 aria-pressed={location?.source === 'place' && location.lat === m.lat && location.lon === m.lon}
@@ -188,7 +212,7 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
               const problem = locationProblem(p.lat, p.lon);
               if (problem) setNote({ tone: 'bad', text: problem });
               else place({ lat: Number(p.lat.toFixed(6)), lon: Number(p.lon.toFixed(6)), source: 'device' });
-            }, (e) => e instanceof Error ? e.message : 'This device could not find its location.');
+            }, (e) => setNote({ tone: 'bad', text: e instanceof Error ? e.message : 'This device could not find its location.' }));
           }}>
             <ShellIcon name="nodes" size={16} /> {pending === 'device' ? 'Asking this device…' : 'Use this device’s location'}
           </button>
