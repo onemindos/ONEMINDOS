@@ -7,9 +7,10 @@ Monitoring and statistics for a Plex Media Server: who watched what, and when.
 
 | | |
 |---|---|
-| Version | 2.19.1 (upstream release `v2.19.1`, published 2026-11-10) |
-| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Version | 2.19.2 (upstream release `v2.19.2`, published 2026-12-08) |
+| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-10) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
 | GitHub | <https://github.com/Tautulli/Tautulli> |
 | Website | <https://tautulli.com> |
@@ -32,7 +33,7 @@ Storage: PVC `tautulli-config` 2Gi.
 
 Images:
 
-- `docker.io/tautulli/tautulli:v2.19.1@sha256:239cd6dbc429a0eb441bdf88a7a015871e2d4d6e02b6e6039af30c0487528a8e`
+- `docker.io/tautulli/tautulli:v2.19.2@sha256:ace097d989148687f565cf752fb587fba98e2fdda45448667e8ab3f95322b811`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -75,10 +76,10 @@ Source: [Tautulli wiki, Installation](https://github.com/Tautulli/Tautulli/wiki/
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:49:28Z by `sdk/tools/app-gate`: **pass**. Licence `GPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-10T22:43:32Z by `sdk/tools/app-gate`: **pass**. Licence `GPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/tautulli/tautulli:v2.19.1@sha256:239cd6dbc429a0eb441bdf88a7a015871e2d4d6e02b6e6039af30c0487528a8e` | amd64, arm64 | 0 (0) | 112 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/tautulli/tautulli:v2.19.2@sha256:ace097d989148687f565cf752fb587fba98e2fdda45448667e8ab3f95322b811` | amd64, arm64 | 0 (0) | 61 | 0 infected (daily-28207) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

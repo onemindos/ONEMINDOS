@@ -32,7 +32,7 @@ spec:
       containers:
         # The viewer: page, map archives (HTTP range requests) and the pinned browser assets.
         - name: viewer
-          image: docker.io/library/python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f
+          image: docker.io/library/python:3.14.11-slim-trixie@sha256:4f5e968fa5626f4e8cd05b669f930d985d25643c98017d71e4a013f42c5debe0
           # -I: isolated mode; -B: no .pyc files, so the root filesystem stays read-only.
           command: ["python3", "-I", "-B", "/opt/onemind/map_viewer.py"]
           env:

@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T14:53:47Z",
+  "scanned_at": "2026-12-10T21:55:37Z",
   "result": "pass",
   "images": [
     {
-      "ref": "ghcr.io/usememos/memos:26.11.0@sha256:087e7dc6b76b31fcd1107a5767398b2a310ced209adb791efd8760c745dc8034",
+      "ref": "ghcr.io/usememos/memos:26.11.3@sha256:544d36b5f2a0747addb16e320bd601fddf626e29d71ddcbd371c3443c2636274",
       "archs": [
         "amd64",
         "arm64"
@@ -15,10 +15,22 @@
         "high": 3
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28207",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2023-36308",
+        "CVE-2026-128085",
+        "CVE-2026-140044",
+        "CVE-2026-4738",
+        "CVE-2026-97044",
+        "CVE-2026-97047",
+        "CVE-2026-97048",
+        "CVE-2026-97049",
+        "CVE-2026-97050",
+        "CVE-2026-97053"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +38,29 @@
     "spdx": "MIT",
     "class": "L1"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }
