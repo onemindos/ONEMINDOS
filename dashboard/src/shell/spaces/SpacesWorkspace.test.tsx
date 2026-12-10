@@ -3,8 +3,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
-import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
+import { addPanel, clampSplit, LAYOUTS, layoutSpace, panelScreen, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
+import { fromKit, SPACE_KITS } from './kits';
 
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
@@ -30,6 +31,16 @@ it('treats repeated and unknown Space links as no-ops', () => {
   const changed = selectSpace(doc, 'work');
   expect(changed.active_space_id).toBe('work');
   expect(selectSpace(changed, 'work')).toBe(changed);
+});
+
+it('opens registered C2 panels and resolves earlier TAK tabs to Map and TAK', () => {
+  const kit = SPACE_KITS.find((item) => item.name === 'C2 operations')!;
+  const field = fromKit(kit);
+  expect(field.slots.map((slot) => slot.tabs.map((tab) => panelScreen(tab)?.path))).toEqual([
+    ['/map'], ['/tak', '/machines'], ['/cameras', '/approvals', '/agents'],
+  ]);
+  expect(panelScreen('cloudtak')?.path).toBe('/map');
+  expect(panelScreen('tak-server')?.path).toBe('/tak');
 });
 
 function setupSpaces(initial: Space = space) {

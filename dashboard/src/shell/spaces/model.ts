@@ -2,7 +2,10 @@
 import type { components } from '@onemind/sdk';
 import { SCREENS } from '../../screens/registry';
 
-export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
+// Earlier C2 kits stored app names where the workspace expected registered screen IDs.
+const LEGACY_TAK_PANELS = new Map([['cloudtak', 'map'], ['tak-server', 'tak']]);
+
+export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === (LEGACY_TAK_PANELS.get(id) ?? id));
 
 export type SpacesDocument = components['schemas']['SpacesDocument'];
 export type Space = components['schemas']['Space'];

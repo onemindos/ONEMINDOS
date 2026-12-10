@@ -21,8 +21,6 @@ const newSpace = (name: string, place_id: string | null = null): Space => ({
 });
 
 function panelTitle(id: string) {
-  if (id === 'cloudtak') return 'CloudTAK';
-  if (id === 'tak-server') return 'TAK Server';
   return panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
