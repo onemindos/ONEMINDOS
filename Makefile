@@ -365,9 +365,11 @@ clean:
 
 # USB installer (os/boards/installer-x86_64/README.md): a live stick that writes the target board's
 # image to an internal disk, verified by sha256, with the first-boot role set.
+# SBKEYS=<dir> signs the stick with that directory's db.key and db.crt and uses the payload's public enrolment files.
 #   make installer      BOARD=installer-x86_64   -> out/installer-x86_64/ (stick .img, SHA256SUMS)
 #   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5 and I7, CRITERIA-INSTALLER.md)
 #   make installer-sb-test BOARD=installer-x86_64 -> out/test-installer-x86_64/sb-* (I6, I8: Secure Boot enrolment, signed stick)
+#   make installer-sb-test BOARD=installer-x86_64 ISB_ONLY=I8 -> check the stick on firmware that already trusts it
 TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
 .PHONY: installer installer-test installer-sb-test
 installer: tools
@@ -375,7 +377,8 @@ installer: tools
 	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
 	$(CACHED) installer-$(LEG)-$(BOARD) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
 	  --output type=tar,dest=$(OUT)/rootfs-$(BOARD).tar .
-	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
+	$(DOCKER_RUN) $(if $(SBKEYS),-v "$(abspath $(SBKEYS))":/sb:ro -e SB_KEY=/sb/db.key -e SB_CERT=/sb/db.crt -e SB_ENROL=/out/image-$(TARGET_OF)/secureboot )$(TOOLS) \
+	  /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
 
 installer-test:
 	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)
@@ -390,7 +393,7 @@ installer-sb-test:
 	mkdir -p $(OUT)/test-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/installersb.py --stick-dir /out/$(BOARD) \
 	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/sb-work \
-	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json; \
+	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json --only="$(ISB_ONLY)"; \
 	  rc=$$?; rm -rf $(OUT)/test-$(BOARD)/sb-work; exit $$rc
 
 # Jetson Orin (os/boards/jetson-orin/README.md): only the OneMind layer is built here (arm64, Docker in

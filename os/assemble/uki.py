@@ -58,13 +58,15 @@ def run(cmd):
 SBAT_GENERATION = 1
 SBAT_LINES = ("sbat,1,SBAT Version,sbat,1,https://github.com/rhboot/shim/blob/main/SBAT.md",
               f"onemind-uki,{SBAT_GENERATION},OneMind OS,onemind-uki,1,https://onemindos.com")
+# ukify expects each --sbat argument to start with a header, followed by product rows.
+SBAT_ARG = "--sbat=" + "\n".join(SBAT_LINES)
 
 
 def ukify_cmd(kernel, initrd, cmd, osrel, out, key, cert, stub=STUB):
     """The ukify command that builds and signs one UKI (sbsign does the signing), with an SBAT section. A pkcs11: key
     is reached through the OpenSSL pkcs11 engine, which ukify passes on to sbsign (--engine)."""
     engine = ["--signing-engine=pkcs11"] if is_token(key) else []
-    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+    return ["ukify", "build", SBAT_ARG, f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
             f"--os-release=@{osrel}", f"--stub={stub}", "--signtool=sbsign", *engine,
             f"--secureboot-private-key={key}", f"--secureboot-certificate={cert}", f"--output={out}"]
 
@@ -79,7 +81,7 @@ def unsigned_ukify_cmd(kernel, initrd, cmd, osrel, out, stub=STUB):
     """The same UKI as ukify_cmd, left unsigned: the security nightly builds it next to the RAUC keys and signs it with
     the db key in its own job (sbrelease.py sign-ukis, environment secureboot-signing), since a GitHub job has one
     environment and the two keys never share one."""
-    return ["ukify", "build", *[f"--sbat={l}" for l in SBAT_LINES], f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
+    return ["ukify", "build", SBAT_ARG, f"--linux={kernel}", f"--initrd={initrd}", f"--cmdline={cmd}",
             f"--os-release=@{osrel}", f"--stub={stub}", f"--output={out}"]
 
 
