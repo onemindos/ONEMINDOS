@@ -7,8 +7,8 @@ only on the box's screen (onemind-screen on tty1). The code belongs to that part
 How it works:
 - A challenge that needs the box makes a 6-digit code, keeps only its SHA-256 in the challenge row and
   writes the code, what it is for and when it expires to `box_code_file` (0640, the gateway's own
-  folder on /data). The screen reads that file every few seconds. **No API answer ever carries the
-  code**, so nothing reachable over the network can read it.
+  folder on /data). The text screen reads that file. The dashboard's screen route serves selected
+  codes only to the box screen's local account.
 - The code lives as long as its challenge (2 minutes) and is checked once, with the challenge: a wrong
   code burns the challenge, and the next try makes a new code. After MAX_FAILURES wrong codes in
   FAILURE_WINDOW the box stops making codes for that window, so guessing is never worth it.
@@ -59,7 +59,7 @@ class BoxPresence:
                 self._failures.popleft()
             return len(self._failures) >= MAX_FAILURES
 
-    def issue(self, what: str, expires_at: datetime) -> str:
+    def issue(self, what: str, expires_at: datetime, *, purpose: str | None = None) -> str:
         """Show a new code on the box's screen; returns its digest for the challenge row."""
         now = self.clock()
         if self.path is None:
@@ -71,6 +71,8 @@ class BoxPresence:
                            reason="box_code_locked")
         code = f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
         doc = {"code": code, "what": what[:120], "expires_at": int(expires_at.timestamp())}
+        if purpose is not None:
+            doc["purpose"] = purpose
         tmp = None
         try:
             with self._screen_lock:
@@ -110,9 +112,8 @@ class BoxPresence:
                        "try)" if not code else "that is not the code on the box's screen; ask again for a new one",
                        reason="box_code_required")
 
-    def showing(self) -> dict | None:
-        """The code the box's screen shows now ({code, what, expires_at}), or None. Only for the box's own screen
-        while setup is open (routers/kiosk.py checks the caller is that screen's account); never a network answer."""
+    def showing(self, *, purpose: str | None = None) -> dict | None:
+        """Return the current display code, optionally limited to a particular challenge purpose."""
         if self.path is None:
             return None
         try:
@@ -120,6 +121,8 @@ class BoxPresence:
                 doc = json.loads(self.path.read_text())
             code, expires = str(doc["code"]), int(doc["expires_at"])
         except (OSError, ValueError, KeyError, TypeError):
+            return None
+        if purpose is not None and doc.get("purpose") != purpose:
             return None
         if not (len(code) == CODE_DIGITS and code.isdigit()) or expires <= self.clock().timestamp():
             return None
