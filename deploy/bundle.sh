@@ -255,7 +255,8 @@ nats=$NATS_VERSION
 uv=$([ "$NODE_ONLY" = 1 ] && echo none || echo "$UV_VERSION")
 built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
-(cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z \
+# The client ships its own SHA256SUMS. Cover it like any other payload file.
+(cd "$OUT" && find . -type f ! -path ./SHA256SUMS -print0 | LC_ALL=C sort -z \
    | if command -v sha256sum >/dev/null 2>&1; then xargs -0 sha256sum; else xargs -0 shasum -a 256; fi) > "$WORK/SHA256SUMS"
 mv "$WORK/SHA256SUMS" "$OUT/SHA256SUMS"
 
