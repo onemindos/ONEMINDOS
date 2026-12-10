@@ -11,9 +11,13 @@ from pathlib import Path
 import yaml
 
 WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-# The jobs a draft PR still runs: dco, hygiene, lint, unit (and the change-fragment check beside them).
+# The jobs a draft PR still runs: the required checks and the change-fragment check beside them.
 # docs-classify (docs fast lane, scripts/docs_only.py) is a few seconds on GitHub-hosted and those cheap jobs need its answer.
-CHEAP = {"ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"}, "hygiene.yml": {"docs-classify", "hygiene"}}
+CHEAP = {
+    "ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"},
+    "hygiene.yml": {"docs-classify", "hygiene"},
+    "gate.yml": {"merge-gate"},
+}
 # Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises channel writes.
 OWN_CONCURRENCY = {"gate.yml", "security-nightly.yml"}
 
@@ -36,11 +40,12 @@ class DraftPolicy(unittest.TestCase):
 
     def test_heavy_jobs_skip_on_drafts(self):
         for name, d, on in load():
-            if "pull_request" not in on or name == "gate.yml":
+            if "pull_request" not in on:
                 continue
             for job, spec in d["jobs"].items():
                 if job in CHEAP.get(name, ()):
                     self.assertNotIn("pull_request.draft", str(spec.get("if", "")), f"{name}:{job} is cheap")
+                    self.assertNotIn("matrix", spec.get("strategy", {}), f"{name}:{job} runs on drafts")
                     continue
                 cond = str(spec.get("if", ""))
                 # A job that only `needs` a guarded job is skipped with it, unless its own condition
