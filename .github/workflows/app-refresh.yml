@@ -72,10 +72,12 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/plan"
           # shellcheck disable=SC2086  # APPS is a space-separated list of ids, validated by the planner
-          apps=$(python3 -I sdk/tools/app-refresh plan --out "$RUNNER_TEMP/plan/plan.json" $APPS)
-          jq -e 'type == "array"' <<<"$apps" >/dev/null
+          plan="$RUNNER_TEMP/plan/plan.json"
+          python3 -I sdk/tools/app-refresh plan --out "$plan" $APPS
+          # Read the generated plan so tool diagnostics cannot enter the matrix JSON.
+          apps=$(jq -ce '.matrix | select(type == "array")' "$plan")
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
-          echo "apps with a newer pin: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$apps")"
+          echo "apps to gate: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$apps")"
 
       - name: Upload the plan
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
