@@ -72,14 +72,20 @@ describe('Backups screen', () => {
   });
 
   it('offers the first backup and keeps the restore check off until a successful backup', async () => {
+    const backupStatus = jest.fn<Promise<BackupStatus>, []>(base.backupStatus)
+      .mockResolvedValueOnce({ health: 'stale', copies: 1, last_success_at: null });
     await mount(<BackupsScreen />, {
       ...base,
-      backupStatus: async () => ({ health: 'stale', copies: 1, last_success_at: null }),
+      backupStatus,
       backupRuns: async () => [],
     });
     expect(await screen.findByText(/after the first successful backup/)).toBeTruthy();
     expect(screen.getByTestId('backup-run')).toBeEnabled();
     expect(screen.getByTestId('backup-verify')).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh backup status' }));
+    expect(await screen.findByText('Protected')).toBeTruthy();
+    expect(screen.getByTestId('backup-verify')).toBeEnabled();
   });
 
   it('offers only the request operation the box advertises', async () => {

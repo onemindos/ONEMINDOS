@@ -82,15 +82,13 @@ export function BackupsScreen() {
     <Screen testID="backups">
       <H1>Backups</H1>
       {needsSetup && (
-        <Card>
-          <Notice tone="warn" text="Open Backups on the box dashboard to complete setup. Once the box is ready, refresh here to ask for a backup." />
-          <Button label="Refresh backup status" variant="secondary" onPress={() => {
-            void status.reload();
-            void dests.reload();
-            void runs.reload();
-          }} />
-        </Card>
+        <Notice tone="warn" text="Open Backups on the box dashboard to complete setup. Once the box is ready, refresh here to ask for a backup." />
       )}
+      <Button label="Refresh backup status" variant="secondary" onPress={() => {
+        void status.reload();
+        void dests.reload();
+        void runs.reload();
+      }} />
       {status.error && !d ? <Notice tone={status.forbidden ? 'warn' : 'bad'} text={status.forbidden ? 'This sign-in may not read backups.' : `Could not read backups: ${status.error.message}`} /> : null}
       {d && (
         <Card>
