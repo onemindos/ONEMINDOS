@@ -55,6 +55,7 @@
 .dsk-preview-attention { color: var(--om-color-logo-circuit); }
 .dsk-preview-fact[data-live] .dsk-preview-hub-dot { color: var(--om-color-ok-border); }
 .dsk-preview-chip { background: var(--preview-bar-tint); }
+.dsk-preview-mode[data-mode='omni'] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
 .dsk-preview-chip .om-icon { display: none; }
 .dsk-preview-chevron { transform: rotate(90deg); flex: none; }
 
