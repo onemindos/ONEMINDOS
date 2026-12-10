@@ -78,7 +78,6 @@ export interface DesktopShellProps {
   previewMenuBar?: boolean;
   controlCentre?: ReactNode;
   knownAttention?: boolean;
-  canStop?: boolean;
   nav: NavItem[];
   panelAccess: PanelAccess;
   /** Nav id of the current route ('home' = the desktop). */
@@ -335,7 +334,6 @@ function DesktopShellContent(props: DesktopShellProps) {
             weatherInstalled={props.weatherInstalled}
             demo={demo}
             attention={props.knownAttention}
-            canStop={props.canStop}
             onAsk={() => props.onAskOpen('ask')}
             onSearch={onSearch}
             onVoice={() => props.onAskOpen('voice')}

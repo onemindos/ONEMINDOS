@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useContext, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { components } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
 import { agentKillSwitch } from '../../data/agentStop';
@@ -42,9 +42,10 @@ const possibleRule = (value: unknown): Rule | undefined => {
   return { id: value.id, name: value.name, enabled: 'enabled' in value && typeof value.enabled === 'boolean' ? value.enabled : undefined };
 };
 
-type Controls = ReturnType<typeof useLiveControls>;
+type Controls = ReturnType<typeof useLiveControls> & { openReview: () => void; trigger: RefObject<HTMLButtonElement | null> };
 const StopContext = createContext<Controls | null>(null);
 export const useStopControls = () => useContext(StopContext);
+const Review = lazy(() => import('../../pages/Stop').then(module => ({ default: module.StopReview })));
 
 function useLiveControls(active: boolean, owner: boolean, showing: boolean) {
   const { token } = useSignedIn();
@@ -113,10 +114,16 @@ function useLiveControls(active: boolean, owner: boolean, showing: boolean) {
 }
 
 export function StopProvider({ active, owner, showing, children }: { active: boolean; owner: boolean; showing: boolean; children: ReactNode }) {
-  const controls = useLiveControls(active, owner, showing);
+  const [reviewing, setReviewing] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const controls = useLiveControls(active, owner, showing || reviewing);
   const { confirm, setConfirm, apply } = controls;
-  return <StopContext.Provider value={active ? controls : null}>
+  return <StopContext.Provider value={active ? { ...controls, openReview: () => setReviewing(true), trigger } : null}>
     {children}
+    <Dialog open={active && reviewing} title="Stop" size="lg" onClose={() => setReviewing(false)} fallbackFocus={trigger}
+      description="Review software stops and hub confirmations. Use certified hardware emergency stops for immediate physical safety.">
+      <Suspense fallback={<p role="status">Opening Stop…</p>}><Review /></Suspense>
+    </Dialog>
     <Dialog open={active && !!confirm} role="alertdialog" title={confirm ? `${label(confirm)}?` : 'Confirm Stop'} onClose={() => setConfirm(undefined)}
       description={confirm && description(confirm)} actions={<>
         <Button variant="ghost" onClick={() => setConfirm(undefined)}>Cancel</Button>
@@ -128,7 +135,7 @@ export function StopProvider({ active, owner, showing, children }: { active: boo
 export function StopNotice() {
   const state = useStopControls();
   if (!state) return null;
-  const { kill, agents, rules, tracked, owner, pending, failed, setConfirm } = state;
+  const { kill, agents, rules, tracked, owner, pending, failed, setConfirm, openReview } = state;
   const global = !kill.error && kill.data?.on === true && pending !== 'all';
   const stopped = [
     ...(global ? ['AI agent requests blocked'] : []),
@@ -145,7 +152,7 @@ export function StopNotice() {
       {pending && 'Waiting for confirmation. '}
       {uncertain && 'A Stop state is unconfirmed.'}
     </span>
-    <a href="/stop">Review</a>
+    <Button size="sm" variant="secondary" aria-haspopup="dialog" onClick={openReview}>Review</Button>
     {global && owner && <Button size="sm" variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
   </aside>;
 }
