@@ -2,14 +2,15 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { OneMind, OneMindError, type operations } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
+import { Link } from 'react-router';
 import { Projects } from '../apps/projects/Projects';
 import { usePoll } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
 import { TaskTools } from './work/Manage';
+import { completeWorkTask, type Task } from './work/tasks';
 
-type Task = operations['work.task_get']['responses'][200]['content']['application/json'];
 type QuickAdd = operations['work.quick_add']['requestBody']['content']['application/json'];
 type Parsed = operations['work.parse']['responses'][200]['content']['application/json'];
 
@@ -148,10 +149,7 @@ function WorkList({ client }: { client: OneMind }) {
   async function finish(task: Task) {
     setProblem('');
     try {
-      await client.call<Task>({
-        method: 'PATCH', path: `/v1/work/projects/${encodeURIComponent(task.project_id)}/tasks/${encodeURIComponent(task.id)}`,
-        body: { status: 'done' }, headers: { 'If-Match': String(task.revision) },
-      });
+      await completeWorkTask(client, task);
       await tasks.reload();
     } catch (error) {
       setProblem(error instanceof OneMindError && error.status === 409
@@ -203,7 +201,7 @@ export function Work() {
   const client = useGateway(token);
   return (
     <div className="dash-stack">
-      <PageHeader title="Work" />
+      <PageHeader title="Work" actions={!mock && <Link to="/daily-ops">Daily Ops</Link>} />
       {mock ? <p>Connect to a hub to open Work.</p> : (
         <div key={person} className="dash-stack">
           <Projects client={client} personId={principal?.id} />
