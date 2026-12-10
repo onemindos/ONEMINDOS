@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Issue 697: the phone app declares its protocol generation, and a hub that no longer serves it
 // turns the whole app into "Update needed" instead of a crash or screens that misread its answers.
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 import App from '../../App';
 import { HttpApi } from '../api/client';
@@ -71,12 +71,13 @@ describe('protocol generation (sdk/contracts/protocol-versions.md)', () => {
     const api = new HttpApi({ baseUrl: 'https://hub.test', token: 't', fetchFn: async () => refusal() });
     await expect(api.instance()).rejects.toMatchObject({ code: 'upgrade_required' });
     await render(<App />);
-    expect(await screen.findByTestId('update-needed')).toBeTruthy();
+    const gate = await screen.findByTestId('update-needed');
+    expect(gate).toHaveProp('edges', { top: 'additive', right: 'additive', bottom: 'additive', left: 'additive' });
     expect(screen.getByText('Update needed')).toBeTruthy();
     expect(screen.queryByTestId('pair-card')).toBeNull();
     expect(screen.getByText('Update the OneMind app to connect to this box.')).toBeTruthy();
     expect(screen.queryByText(/App protocol/)).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Show support details' }));
+    await fireEvent.press(within(gate).getByRole('button', { name: 'Show support details' }));
     expect(screen.getByText(`App protocol ${PROTOCOL_VERSION}. Box supports protocol ${PROTOCOL_VERSION + 1}.`)).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Hide support details' }));
     expect(screen.queryByText(/App protocol/)).toBeNull();
