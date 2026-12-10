@@ -171,9 +171,9 @@ export function useWindows(activeSpace?: WindowSpace) {
       next = visible ? [{ ...visible, ws: wsRef.current }] : next.slice(-1);
     }
     update(next);
-  // URL transitions, view changes and display size drive the stack. Frame changes leave the URL alone.
+  // URL, Space ID, view and display size drive the stack. Edits within the same Space leave it alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update, key, scope, space]);
+  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update, key, scope]);
 
   // A parent router subscribes during its layout effect. Navigate after that
   // subscription and keep the saved windows open until the restored URL commits.
