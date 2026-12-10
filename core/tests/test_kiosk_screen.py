@@ -2,8 +2,8 @@
 """The box code on the kiosk (founder "Not built" list: "showing the box code while kiosk is on").
 
 With the kiosk on, the text screen that shows the 6-digit box code is not running. GET /v1/instance/kiosk/screen
-gives the code to the box's own screen account over loopback and to nothing else, only while setup is open, and the
-phone pairing QR only while an owner has opened pairing on the box's screen.
+gives setup and password recovery codes only to the box's own screen account over loopback. It shows the phone
+pairing QR only while an owner has opened pairing on the box's screen.
 """
 
 import json
@@ -40,7 +40,7 @@ def screen(settings, clock, executor, tmp_path, monkeypatch):
         yield c, uid, pair
 
 
-def test_the_box_screen_sees_the_setup_code_and_nothing_once_there_is_an_owner(screen):
+def test_the_box_screen_sees_setup_but_not_approval_codes(screen):
     c, _, _ = screen
     r = c.get("/v1/instance/kiosk/screen")
     assert r.status_code == 200 and r.json() == {"box_code": None, "phone_pair": None}
@@ -51,9 +51,49 @@ def test_the_box_screen_sees_the_setup_code_and_nothing_once_there_is_an_owner(s
     created = c.post("/v1/auth/setup", json={**SETUP, "challenge_id": challenge, "box_code": shown["code"]})
     assert created.status_code == 201, created.text
     confirm_setup_kit(c, csrf(c))
-    # An owner exists: a code made after that (an L2 confirmation, a reset) never reaches the kiosk.
+    # Approval and other post-setup challenges are separate from password recovery.
     c.app.state.identity.presence.issue("approve something", c.app.state.identity.now().replace(year=2100))
     assert c.get("/v1/instance/kiosk/screen").json()["box_code"] is None
+
+
+def test_password_recovery_code_reaches_only_the_box_screen_and_clears_after_use(screen, clock):
+    c, uid, _ = screen
+    path = "/v1/instance/kiosk/screen"
+    challenge = c.post("/v1/auth/setup/options").json()["challenge_id"]
+    created = c.post("/v1/auth/setup", json={**SETUP, "challenge_id": challenge, "box_code": box_code(c)})
+    assert created.status_code == 201
+    kit = confirm_setup_kit(c, csrf(c))
+    c.cookies.clear()
+
+    def request_recovery():
+        options = c.post("/v1/auth/recovery/options", json={"username": SETUP["username"]})
+        assert options.status_code == 200
+        assert options.json().keys() == {"challenge_id", "expires_at"}
+        return options.json()
+
+    request_recovery()
+    display = c.get(path)
+    assert display.headers["cache-control"] == "no-store"
+    shown = display.json()["box_code"]
+    assert shown is not None
+    assert shown["code"] == box_code(c) and shown["what"] == "reset a OneMind password"
+    uid["value"] = 0
+    assert c.get(path).status_code == 404
+    uid["value"] = SCREEN_UID
+    assert c.get(path, headers={"Forwarded": "for=203.0.113.9"}).status_code == 404
+    lan = TestClient(c.app, client=LOCAL_PEER, base_url=GATEWAY)
+    assert lan.get(path).status_code == 404
+
+    clock.advance(121)
+    assert c.get(path).json()["box_code"] is None
+    options = request_recovery()
+    new_code = c.get(path).json()["box_code"]["code"]
+    reset = c.post("/v1/auth/recovery/reset", json={
+        "challenge_id": options["challenge_id"], "box_code": new_code,
+        "recovery_code": kit["recovery_code"], "new_password": "a replacement fixture password",
+    })
+    assert reset.status_code == 200
+    assert c.get(path).json()["box_code"] is None
 
 
 def test_an_expired_code_is_not_shown(screen, clock):

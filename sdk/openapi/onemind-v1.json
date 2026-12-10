@@ -66798,7 +66798,7 @@
     },
     "/v1/instance/kiosk/screen": {
       "get": {
-        "description": "What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an\nowner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone\nelse (the LAN, apps, other local accounts), so it is no oracle.",
+        "description": "The current setup or password recovery code, or the phone pairing QR opened on the box's own screen.\nAnswers only the box screen's own account over loopback; 404 to the LAN, apps and other local accounts.",
         "operationId": "instance.kiosk.screen",
         "responses": {
           "200": {

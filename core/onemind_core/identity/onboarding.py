@@ -93,7 +93,7 @@ class AccountSetup:
                            ChallengeRow.used_at.is_(None)) >= MAX_PENDING_SCREEN_CODES:
             raise ApiError(429, "rate_limited", "too many screen codes requested; try again in two minutes",
                            reason="too_many_pending", retry_after_s=int(CHALLENGE_TTL.total_seconds()))
-        box_hash = self.svc.presence.issue(label, now + CHALLENGE_TTL)
+        box_hash = self.svc.presence.issue(label, now + CHALLENGE_TTL, purpose=purpose)
         row, _ = self.svc._new_challenge(purpose, user_id=user.id if user else None,
                                          data={"box_sha256": box_hash})
         return {"challenge_id": row.id, "expires_at": iso(row.expires_at)}
