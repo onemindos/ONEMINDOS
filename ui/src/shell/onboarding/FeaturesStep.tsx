@@ -141,6 +141,11 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
                   <div>
                     <p>In the OneMind app, choose Pair with your box and scan this code. Nothing joins until you approve it.</p>
                     <p className="oms-feature-code"><code>{phone.pairing.code}</code></p>
+                    <details>
+                      <summary>Pairing text</summary>
+                      <p>Copy the full text into the Pairing text field in the OneMind app.</p>
+                      <code className="om-net-pairing-text">{phone.pairing.payload}</code>
+                    </details>
                   </div>
                 </div>
               )}

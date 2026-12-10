@@ -147,7 +147,7 @@ export function ConnectScreen() {
         <Card testID="pair-card">
           <H2>Pair with your box</H2>
           {scanning ? (
-            <JoinScanner onCode={(text) => void pairWith(text)} onCancel={() => setScanning(false)} />
+            <JoinScanner onCode={(text) => void pairWith(text)} onManual={() => setScanning(false)} />
           ) : paired ? (
             <View style={{ gap: space.sm }}>
               <Notice tone="ok" text={trustNotice(paired.pin)} />
@@ -208,16 +208,19 @@ export function ConnectScreen() {
             </View>
           ) : (
             <View style={{ gap: space.sm }}>
+              <P muted small>On your box, open Pair your phone during setup, or go to Network → Add a device → Phone.</P>
               <View style={base.wrap}>
-                <Button testID="scan-join" label="Scan the box's code" disabled={busy} onPress={() => setScanning(true)} />
+                <Button testID="scan-join" label="Scan pairing QR" disabled={busy} onPress={() => setScanning(true)} />
               </View>
+              <P small>Pairing text</P>
+              <P muted small>If you can’t scan, open Pairing text next to the QR on your box. Copy the full text and paste it here.</P>
               <TextInput
                 testID="join-code"
+                accessibilityLabel="Pairing text"
                 style={input}
                 value={joinText}
                 onChangeText={setJoinText}
-                placeholder="Or type the code: onemind-join:v2?…"
-                placeholderTextColor={t.subtle}
+                editable={!busy}
                 autoCapitalize="none"
                 autoCorrect={false}
               />
@@ -225,12 +228,11 @@ export function ConnectScreen() {
                 <Button
                   testID="use-join-code"
                   variant="secondary"
-                  label={busy ? 'Checking…' : 'Use this code'}
+                  label={busy ? 'Checking…' : 'Pair with this text'}
                   disabled={busy || !joinText.trim()}
                   onPress={() => void pairWith(joinText)}
                 />
               </View>
-              <P muted small>The code tells the phone where to find the box and which certificate to check.</P>
               {signInPin && <PasswordSignIn pin={signInPin} busy={busy} run={run} connect={connect} />}
             </View>
           )}

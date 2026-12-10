@@ -103,6 +103,8 @@ export async function readJoin(text: string): Promise<JoinQR> {
   try {
     q = parseJoinQR(v);
   } catch (e) {
+    if (e instanceof JoinQRError && e.reason === 'prefix')
+      throw new PairError('code', 'Open Pairing text in Pair your phone on the box and paste the full text here. You can also scan the pairing QR.');
     if (e instanceof JoinQRError && (e.reason === 'hub' || e.reason === 'alt') && PLAIN_HTTP.test(v))
       throw new PairError('insecure', 'This code points at a plain http:// address. The phone pairs only over https, so nothing was sent.');
     throw new PairError('code', e instanceof Error ? e.message : String(e));
