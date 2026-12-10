@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: security-key-and-usb-tools
+summary: Supply a USBGuard learning policy, security-key PAM support and offline file encryption.
+lives: os/rootfs/packages/debian-security.txt
+reach:
+  cli: age, usbguard --help
+licence: Debian main (GPL-2.0-or-later, BSD-2-Clause, BSD-3-Clause)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-security.txt: usbguard'
+  - 'os/rootfs/packages/debian-security.txt: libpam-u2f'
+  - 'os/rootfs/packages/debian-security.txt: age'

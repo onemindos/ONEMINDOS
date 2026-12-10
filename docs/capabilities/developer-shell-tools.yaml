@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: developer-shell-tools
+summary: Track changes, resume shell sessions and inspect files and processes.
+lives: os/rootfs/packages/debian-developer.txt
+reach:
+  cli: git, tmux, rg, fdfind, strace, tree, xxd
+licence: Debian main (GPL-2.0-only, ISC, MIT, Apache-2.0, LGPL-2.1-or-later, Vim)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-developer.txt: git'
+  - 'os/rootfs/packages/debian-developer.txt: tmux'
+  - 'os/rootfs/packages/debian-developer.txt: ripgrep'
+  - 'os/rootfs/packages/debian-developer.txt: fd-find'
+  - 'os/rootfs/packages/debian-developer.txt: strace'
+  - 'os/rootfs/packages/debian-developer.txt: tree'
+  - 'os/rootfs/packages/debian-developer.txt: xxd'

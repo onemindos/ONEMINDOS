@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: host-security-diagnostics
+summary: Inspect package integrity, Debian security support, AppArmor status and audit logs.
+lives: os/rootfs/packages/debian-security.txt
+reach:
+  cli: debsums, debsecan, check-support-status, aa-status, ausearch
+licence: Debian main (GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-or-later, LGPL-2.1-only)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-security.txt: auditd'
+  - 'os/rootfs/packages/debian-security.txt: apparmor-utils'
+  - 'os/rootfs/packages/debian-security.txt: debsums'
+  - 'os/rootfs/packages/debian-security.txt: debsecan'
+  - 'os/rootfs/packages/debian-security.txt: debian-security-support'

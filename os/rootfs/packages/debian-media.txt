@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+ffmpeg alsa-utils gstreamer1.0-tools gphoto2

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+id: storage-recovery-tools
+summary: Inspect and recover disks, archives and damaged files from the owner shell.
+lives: os/rootfs/packages/debian-rescue.txt
+reach:
+  cli: ddrescue, testdisk, par2, hdparm, compsize, fsck.exfat, ntfs-3g, bsdtar
+licence: Debian main (GPL-2.0-or-later, BSD-2-Clause, LGPL-2.0-or-later)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-rescue.txt: gddrescue'
+  - 'os/rootfs/packages/debian-rescue.txt: testdisk'
+  - 'os/rootfs/packages/debian-rescue.txt: par2'
+  - 'os/rootfs/packages/debian-rescue.txt: hdparm'
+  - 'os/rootfs/packages/debian-rescue.txt: btrfs-compsize'
+  - 'os/rootfs/packages/debian-rescue.txt: exfatprogs'
+  - 'os/rootfs/packages/debian-rescue.txt: ntfs-3g'
+  - 'os/rootfs/packages/debian-rescue.txt: libarchive-tools'

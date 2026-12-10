@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 id: gpu-diagnostics
 summary: Inspect OpenCL and Vulkan devices and monitor GPU activity.
-lives: os/rootfs/packages/debian-m1-1.txt
+lives: os/rootfs/packages/debian-diagnostics.txt
 reach:
   cli: clinfo, vulkaninfo, nvtop
 licence: Debian main (GPL-3.0-or-later, Apache-2.0, MIT)
 added_by_pr: 2039
 covers:
   packages:
-  - 'os/rootfs/packages/debian-m1-1.txt: clinfo'
-  - 'os/rootfs/packages/debian-m1-1.txt: vulkan-tools'
-  - 'os/rootfs/packages/debian-m1-1.txt: nvtop'
+  - 'os/rootfs/packages/debian-diagnostics.txt: clinfo'
+  - 'os/rootfs/packages/debian-diagnostics.txt: vulkan-tools'
+  - 'os/rootfs/packages/debian-diagnostics.txt: nvtop'

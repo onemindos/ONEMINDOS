@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 id: linux-maintenance-tools
 summary: Provide Debian journal, container, memory and interrupt tools for maintenance.
-lives: os/rootfs/packages/debian-m1-1.txt
+lives: os/rootfs/packages/debian-diagnostics.txt
 reach:
   cli: systemd-nspawn, /usr/lib/systemd/systemd-journal-remote, earlyoom, irqbalance
 licence: Debian main (LGPL-2.1-or-later, MIT, GPL-2.0-only)
 added_by_pr: 2039
 covers:
   packages:
-  - 'os/rootfs/packages/debian-m1-1.txt: systemd-journal-remote'
-  - 'os/rootfs/packages/debian-m1-1.txt: systemd-container'
-  - 'os/rootfs/packages/debian-m1-1.txt: earlyoom'
-  - 'os/rootfs/packages/debian-m1-1.txt: irqbalance'
+  - 'os/rootfs/packages/debian-diagnostics.txt: systemd-journal-remote'
+  - 'os/rootfs/packages/debian-diagnostics.txt: systemd-container'
+  - 'os/rootfs/packages/debian-diagnostics.txt: earlyoom'
+  - 'os/rootfs/packages/debian-diagnostics.txt: irqbalance'

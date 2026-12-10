@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+git tmux ripgrep fd-find strace tree xxd

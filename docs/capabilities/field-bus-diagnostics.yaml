@@ -1,22 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 id: field-bus-diagnostics
 summary: Inspect CAN, GPIO, I²C, SPI, serial, Modbus, 1-Wire and video devices.
-lives: os/rootfs/packages/debian-m1-1.txt
+lives: os/rootfs/packages/debian-diagnostics.txt
 reach:
   cli: candump, gpioinfo, i2cdetect, spi-config, picocom, mbpoll, digitemp, v4l2-ctl
 licence: Debian main (GPL-2.0-or-later, LGPL-2.1-or-later, BSD-3-Clause, MIT)
 added_by_pr: 2039
 covers:
   packages:
-  - 'os/rootfs/packages/debian-m1-1.txt: can-utils'
-  - 'os/rootfs/packages/debian-m1-1.txt: gpiod'
-  - 'os/rootfs/packages/debian-m1-1.txt: python3-libgpiod'
-  - 'os/rootfs/packages/debian-m1-1.txt: i2c-tools'
-  - 'os/rootfs/packages/debian-m1-1.txt: python3-smbus'
-  - 'os/rootfs/packages/debian-m1-1.txt: spi-tools'
-  - 'os/rootfs/packages/debian-m1-1.txt: python3-serial'
-  - 'os/rootfs/packages/debian-m1-1.txt: picocom'
-  - 'os/rootfs/packages/debian-m1-1.txt: python3-pymodbus'
-  - 'os/rootfs/packages/debian-m1-1.txt: mbpoll'
-  - 'os/rootfs/packages/debian-m1-1.txt: digitemp'
-  - 'os/rootfs/packages/debian-m1-1.txt: v4l-utils'
+  - 'os/rootfs/packages/debian-diagnostics.txt: can-utils'
+  - 'os/rootfs/packages/debian-diagnostics.txt: gpiod'
+  - 'os/rootfs/packages/debian-diagnostics.txt: python3-libgpiod'
+  - 'os/rootfs/packages/debian-diagnostics.txt: i2c-tools'
+  - 'os/rootfs/packages/debian-diagnostics.txt: python3-smbus'
+  - 'os/rootfs/packages/debian-diagnostics.txt: spi-tools'
+  - 'os/rootfs/packages/debian-diagnostics.txt: python3-serial'
+  - 'os/rootfs/packages/debian-diagnostics.txt: picocom'
+  - 'os/rootfs/packages/debian-diagnostics.txt: python3-pymodbus'
+  - 'os/rootfs/packages/debian-diagnostics.txt: mbpoll'
+  - 'os/rootfs/packages/debian-diagnostics.txt: digitemp'
+  - 'os/rootfs/packages/debian-diagnostics.txt: v4l-utils'

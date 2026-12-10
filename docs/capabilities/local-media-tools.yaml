@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: local-media-tools
+summary: Work with local audio, video and cameras using Debian command-line tools.
+lives: os/rootfs/packages/debian-media.txt
+reach:
+  cli: ffmpeg, aplay, gst-launch-1.0, gphoto2
+licence: Debian main (GPL-2.0-or-later, LGPL-2.1-or-later, MIT)
+added_by_pr: 2088
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-media.txt: ffmpeg'
+  - 'os/rootfs/packages/debian-media.txt: alsa-utils'
+  - 'os/rootfs/packages/debian-media.txt: gstreamer1.0-tools'
+  - 'os/rootfs/packages/debian-media.txt: gphoto2'
+  - 'os/rootfs/packages/debian-media-pipewire.txt: pipewire-alsa'
+  - 'os/rootfs/packages/debian-media-pipewire.txt: gstreamer1.0-pipewire'

@@ -277,34 +277,42 @@ COPY brand/generated/os/plymouth/onemind/ /usr/share/plymouth/themes/onemind/
 COPY brand/logo/png/on-dark/onemind-mark-on-dark-256.png /usr/share/plymouth/themes/onemind/logo.png
 COPY os/rootfs/sources/strip-build-ssl-cert.sh /tmp/onemind/strip-build-ssl-cert.sh
 RUN set -eu; \
+    board_pkgs=$(ls /tmp/onemind/board/packages-${LEG}.txt 2>/dev/null || true); \
+    if [ "$LEG" = debian ]; then \
+      selector=/tmp/onemind/packages/debian-layer-selection.sh; \
+      sh "$selector" select /tmp/onemind/board > /tmp/onemind/package-layers; \
+      board_pkgs=$(sh "$selector" board-packages /tmp/onemind/board /tmp/onemind/package-layers); \
+    fi; \
     arch_pkgs=/tmp/onemind/packages/${LEG}-${TARGETARCH}.txt; \
     if grep -Eq '^kernel:[[:space:]]*realtime[[:space:]]*$' /tmp/onemind/board/board.yaml; then \
       if [ "${LEG}/${TARGETARCH}" != debian/amd64 ]; then echo "The realtime board requires Debian amd64" >&2; exit 1; fi; \
       arch_pkgs=/tmp/onemind/board/debian-amd64.txt; \
     fi; \
     cat /tmp/onemind/packages/${LEG}-common.txt "$arch_pkgs" \
-        $(ls /tmp/onemind/board/packages-${LEG}.txt 2>/dev/null) \
+        $board_pkgs \
         $(grep -Eq '^network:[[:space:]]*networkmanager([[:space:]]|$)' /tmp/onemind/board/board.yaml && echo /tmp/onemind/packages/networkmanager.txt) | sed 's/#.*//' | tr -s ' \n' '\n' | sed '/^$/d' > /tmp/onemind/pkgs; \
     apt-get update; \
     apt-get -y upgrade; \
     apt-get install -y $(cat /tmp/onemind/pkgs); \
     sh /tmp/onemind/strip-build-ssl-cert.sh /; \
-    if [ "$LEG" = debian ]; then sh /tmp/onemind/packages/debian-additions.sh; fi; \
+    if [ "$LEG" = debian ]; then sh /tmp/onemind/packages/debian-additions.sh /tmp/onemind/package-layers; fi; \
     rm -rf /var/lib/apt/lists/*
 
 # Firmware layer (os/rootfs/firmware/README.md): CPU microcode and closed firmware, its own step so it
 # shows as its own packages in the SBOM. FIRMWARE=no installs nothing and proves nothing leaked in.
 RUN set -eu; \
-    sh /tmp/onemind/firmware/resolve.sh "${LEG}" "${TARGETARCH}" "${FIRMWARE}" \
+    fw=$FIRMWARE; \
+    if [ "$LEG" = debian ] && ! grep -Fxq firmware /tmp/onemind/package-layers; then fw=no; fi; \
+    sh /tmp/onemind/firmware/resolve.sh "${LEG}" "${TARGETARCH}" "$fw" \
         $(ls /tmp/onemind/board/packages-firmware-${LEG}.txt 2>/dev/null) > /tmp/onemind/fwpkgs; \
     if [ -s /tmp/onemind/fwpkgs ]; then \
       apt-get update; apt-get install -y $(cat /tmp/onemind/fwpkgs); rm -rf /var/lib/apt/lists/*; \
       mkdir -p /usr/lib/onemind; \
       grep -E "^($(paste -sd'|' /tmp/onemind/fwpkgs))\\|" /tmp/onemind/firmware/licences.txt > /usr/lib/onemind/firmware-licences.txt; \
-    elif [ "${FIRMWARE}" = no ]; then \
+    elif [ "$fw" = no ]; then \
       if dpkg-query -W -f='${Package}\n' | grep -E "^(intel-microcode|amd64-microcode|firmware-)"; then \
         echo "ERROR: closed firmware present in the FIRMWARE=no image" >&2; exit 1; fi; \
-      if grep -rq non-free-firmware /etc/apt/sources.list.d 2>/dev/null; then \
+      if [ "$FIRMWARE" = no ] && grep -rq non-free-firmware /etc/apt/sources.list.d 2>/dev/null; then \
         echo "ERROR: non-free-firmware enabled in the FIRMWARE=no image" >&2; exit 1; fi; \
     fi
 
@@ -506,6 +514,10 @@ RUN set -eu; \
       /var/lib/power-profiles-daemon; \
     grep -q '^SYSEXT_LEVEL=' /usr/lib/os-release || grep -E '^[A-Z_]+=' /usr/lib/onemind/os-release.sysext >> /usr/lib/os-release; \
     test -L /var/lib/extensions && test -L /var/lib/confexts; \
+    if [ "$LEG" = debian ] && grep -Fxq security /tmp/onemind/package-layers; then \
+      python3 -I /tmp/onemind/packages/debian-security-support-report.py > /usr/lib/onemind/debian-security-support.json; \
+      chmod 0644 /usr/lib/onemind/debian-security-support.json; \
+    fi; \
     dpkg-query -W -f='${Package} ${Version} ${Architecture} ${Installed-Size}\n' | sort > /usr/lib/onemind/packages.txt; \
     printf 'leg=%s board=%s arch=%s kernel=%s firmware=%s\n' "${LEG}" "${BOARD}" "${TARGETARCH}" "$kver" "${FIRMWARE}" > /usr/lib/onemind/build-info.txt; \
     rm -rf /tmp/onemind /var/cache/apt/*.bin /var/log/apt /var/log/dpkg.log; \
