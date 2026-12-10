@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ToastProvider } from '@onemind/ui';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MockApi } from '../../api/mock';
@@ -29,16 +30,16 @@ function json(value: unknown, status = 200, link?: string) {
   });
 }
 
-function mount(handle: (url: URL, req?: RequestInit) => Response) {
+function mount(handle: (url: URL, req?: RequestInit) => Response, path = '/daily-ops') {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 11, 9, 12));
   const fetch = vi.fn(async (url: string, req?: RequestInit) => handle(new URL(url), req));
   vi.stubGlobal('fetch', fetch);
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
-  render(<MemoryRouter initialEntries={['/daily-ops']}>
+  render(<MemoryRouter initialEntries={[path]}>
     <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'),
       knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
-      <ScreenRoutes />
+      <ToastProvider><ScreenRoutes /></ToastProvider>
     </SessionProvider>
   </MemoryRouter>);
   return fetch;
@@ -49,12 +50,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it('keeps the day usable when neither source has anything scheduled', async () => {
-  mount(({ pathname }) => json(pathname === '/v1/builtin-apps' ? [calendar] : []));
+it('opens from Work and keeps the day usable when neither source has anything scheduled', async () => {
+  mount(({ pathname }) => json(pathname === '/v1/builtin-apps' ? [calendar] : []), '/work');
+  await userEvent.setup().click(await screen.findByRole('link', { name: 'Daily Ops' }));
   expect(await screen.findByRole('heading', { name: 'Daily Ops' })).toBeVisible();
-  expect(screen.getByText(new RegExp(Intl.DateTimeFormat().resolvedOptions().timeZone))).toBeVisible();
+  expect(screen.getByText((content) => content.endsWith(Intl.DateTimeFormat().resolvedOptions().timeZone))).toBeVisible();
   expect(await screen.findByText('No events scheduled today.')).toBeVisible();
-  expect(await screen.findByText('No open Inbox tasks for today.')).toBeVisible();
+  expect(await screen.findByText('No open tasks for today.')).toBeVisible();
 });
 
 it('shows overlapping agenda entries across local midnight and saves an Inbox task completion', async () => {
@@ -69,9 +71,14 @@ it('shows overlapping agenda entries across local midnight and saves an Inbox ta
         : json([late], 200, `<${calendarPath}?cursor=more>; rel="next"`);
     }
     if (url.pathname === workPath) {
+      if (url.searchParams.get('view') === 'today') {
+        return json(completed ? [] : [{ ...task, revision: 2, assignee: { id: 'owner', kind: 'person' } }]);
+      }
       expect(url.searchParams.get('view')).toBe('inbox');
-      return url.searchParams.get('cursor') ? json([{ id: 'future', project_id: 'inbox', title: 'Future task',
-        status: 'todo', due_at: tomorrow }])
+      return url.searchParams.get('cursor') ? json([
+        { ...task, id: 'future', title: 'Future task', due_at: tomorrow },
+        { ...task, id: 'other', title: 'Return the library book' },
+      ])
         : json([{ ...task, status: completed ? 'done' : 'todo' }], 200, `<${workPath}?cursor=inbox%2Fown>; rel="next"`);
     }
     if (url.pathname === ownTaskPath && req?.method === 'PATCH') {
@@ -88,6 +95,7 @@ it('shows overlapping agenda entries across local midnight and saves an Inbox ta
   expect(within(planning.closest('li')!).getByText(/Overlaps another event/)).toBeVisible();
   expect(screen.queryByText('Tomorrow only')).not.toBeInTheDocument();
   expect(screen.queryByText('Future task')).not.toBeInTheDocument();
+  expect(await screen.findByText('Return the library book')).toBeVisible();
 
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Complete Bring documents' }));
   expect(await screen.findByText('Completed Bring documents.')).toBeVisible();
@@ -113,6 +121,21 @@ it('keeps the checklist available without Calendar access and reloads a changed 
   const done = await screen.findByRole('button', { name: 'Complete Bring documents' });
   await userEvent.setup().click(done);
   expect(await screen.findByText(/That task changed meanwhile/)).toBeVisible();
-  expect(done).toBeEnabled();
+  await waitFor(() => expect(done).toBeEnabled());
   expect(fetch.mock.calls.some(([url]) => new URL(url).pathname === calendarPath)).toBe(false);
+});
+
+it('shows the signed-in person’s due project tasks even when their Inbox is empty', async () => {
+  mount((url) => {
+    if (url.pathname !== workPath || url.searchParams.get('view') !== 'today') return json([]);
+    expect(url.searchParams.get('tz')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const due_at = new Date(2026, 11, 9, 23, 45).toISOString();
+    return json([
+      { ...task, project_id: 'workshop', title: 'My project task', due_at, assignee: { id: 'owner', kind: 'person' } },
+      { ...task, id: 'other', project_id: 'workshop', title: 'Someone else’s task', due_at, assignee: { id: 'other', kind: 'person' } },
+    ]);
+  });
+  expect(await screen.findByRole('button', { name: 'Complete My project task' })).toBeVisible();
+  expect(screen.queryByText('Someone else’s task')).not.toBeInTheDocument();
+  expect(screen.queryByText('No open tasks for today.')).not.toBeInTheDocument();
 });
