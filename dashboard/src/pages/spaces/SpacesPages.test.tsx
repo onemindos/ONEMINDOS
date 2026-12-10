@@ -9,13 +9,17 @@ import { HealthSpace } from './Health';
 
 const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', calls: [] as string[], signOut: vi.fn() }));
 vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
-vi.mock('../../shell/Shell', () => ({ useShell: () => ({ role: state.role, view: 'pro' }) }));
+vi.mock('../../shell/Shell', () => ({ useShell: () => ({ role: state.role, view: state.role === 'guest' ? 'simple' : 'pro' }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: state.mock }),
   useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({
-  instance: { data: { hub_node_id: 'hub' } }, apps: { data: [{ id: 'notebook', installed: true, icon: null }] },
+  instance: { data: { hub_node_id: 'hub' } }, apps: { data: [
+    { id: 'notebook', installed: true, icon: null },
+    { id: 'nextcloud', name: 'Nextcloud', installed: true, status: 'installed', icon: null },
+    { id: 'jellyfin', name: 'Jellyfin', installed: false, status: 'not_installed', icon: null },
+  ] },
 }) }));
 
 beforeEach(() => {
@@ -27,6 +31,14 @@ beforeEach(() => {
       case '/v1/system-apps': return Response.json([
         { id: 'photos', name: 'Photos', kind: 'native', disable: 'allowed', enabled: false, can_disable: true },
         { id: 'notebook', name: 'Notebook', kind: 'container', disable: 'allowed', enabled: true, can_disable: true, status: 'installed' },
+      ]);
+      case '/v1/builtin-apps': return Response.json([
+        { id: 'notes', name: 'Notes', route: '/apps/notes', state: 'records' },
+        { id: 'photos', name: 'Photos', route: '/photos', state: 'existing' },
+        { id: 'studio', name: 'Studio', route: '/studio', state: 'existing' },
+        { id: 'terminal', name: 'Terminal', route: '/terminal', state: 'existing' },
+        { id: 'vault', name: 'Vault', route: '/vault', state: 'unavailable' },
+        { id: 'wellness', name: 'Wellness', route: '/apps/:appId', state: 'records' },
       ]);
       case '/v1/usage': return Response.json({ nodes: [
         { node_id: 'hub', hostname: 'Home hub', cpu_pct: 23, mem_used_mb: 2048, mem_total_mb: 4096,
@@ -49,19 +61,27 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('launches real routes, adds signed built-ins, and gives unavailable apps no link', async () => {
+it('launches registered destinations with concrete IDs and leaves unavailable apps out of the grid', async () => {
   render(<MemoryRouter><AppsSpace /></MemoryRouter>);
   const apps = screen.getByRole('list', { name: 'OneMind apps' });
   expect(within(apps).getByRole('link', { name: /OneMap/ })).toHaveAttribute('href', '/map');
   expect(await within(apps).findByRole('link', { name: /Notebook installed/ })).toHaveAttribute('href', '/installed/notebook');
-  expect(within(apps).getByText('Photos').closest('li')).toHaveTextContent('Off');
-  expect(within(apps).queryByRole('link', { name: /Photos/ })).toBeNull();
-  // Studio's screen is registered now (hidden, Pro), so its tile launches it; Wellness has no screen yet and stays a plain tile.
-  expect(within(apps).getByRole('link', { name: /Studio/ })).toHaveAttribute('href', '/studio');
-  expect(within(apps).getByText('Wellness').closest('li')).toHaveTextContent('Not connected yet');
-  expect(within(apps).queryByRole('link', { name: /Wellness/ })).toBeNull();
+  expect(await within(apps).findByRole('link', { name: /Notes/ })).toHaveAttribute('href', '/apps/notes');
+  expect(within(apps).getByRole('link', { name: /Nextcloud installed/ })).toHaveAttribute('href', '/installed/nextcloud');
+  expect(within(apps).getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio');
+  expect(within(apps).getByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
+  for (const name of ['Photos', 'Jellyfin', 'Vault', 'Wellness']) expect(within(apps).queryByText(name)).toBeNull();
+  expect(within(apps).getAllByRole('listitem')).toHaveLength(within(apps).getAllByRole('link').length);
   expect(SCREENS.find(screen => screen.id === 'apps')?.path).toBe('/spaces-apps');
   expect(toRoute('/apps')).toBe('/market');
+});
+
+it('keeps permitted records apps and excludes owner and Pro tools for a viewer', async () => {
+  state.role = 'guest';
+  render(<MemoryRouter><AppsSpace /></MemoryRouter>);
+  expect(await screen.findByRole('link', { name: 'Notes' })).toHaveAttribute('href', '/apps/notes');
+  expect(screen.queryByText('Terminal')).toBeNull();
+  expect(screen.queryByText('Studio')).toBeNull();
 });
 
 it('shows measurements and actual disk and service states, highlighting a reported problem', async () => {
