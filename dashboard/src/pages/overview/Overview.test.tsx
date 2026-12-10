@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   placeDataUnavailable: false,
   offlineMap: false,
   spacesRoute: false,
+  role: 'owner' as 'owner' | 'adult',
+  runsDenied: false,
   briefing: false,
   briefOff: false,
   homePut: undefined as unknown,
@@ -27,7 +29,7 @@ const state = vi.hoisted(() => ({
   paths: [] as string[],
 }));
 vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
-vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette }) }));
+vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette, role: state.role }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({
     token: 'fixture', mock: state.mock, api: {
@@ -43,6 +45,7 @@ vi.mock('../../session', () => ({
 }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({
   now: Date.parse(NOW),
+  freshness: 'stale',
   instance: { data: { hub_node_id: 'hub' } },
   nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online', last_seen: NOW }] },
   actions: { data: [], error: state.staleApprovals ? new Error('Approvals stopped answering') : undefined },
@@ -68,7 +71,7 @@ beforeEach(() => {
   Object.assign(state, {
     enabled: true, mock: false, unavailable: false, placeDataUnavailable: false, offlineMap: false, spacesRoute: false,
     alertsUnavailable: false, noAttention: false, staleApprovals: false,
-    briefing: false, briefOff: false, homePut: undefined, paths: [],
+    role: 'owner', runsDenied: false, briefing: false, briefOff: false, homePut: undefined, paths: [],
   });
   state.openPalette.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
@@ -82,7 +85,13 @@ beforeEach(() => {
       return Response.json({ version: 3, seen: { whats_new: null, welcome_tips_closed: ['overview-brief'] } }, { headers: { etag: '"h1"' } });
     }
     if (url.pathname === '/v1/legacy/briefing' && state.briefing) {
-      return Response.json({ text: 'Good evening. 1 alert · 1 approval.' });
+      return Response.json({
+        text: 'Good evening. 1 alert · 1 approval.',
+        generated_at: NOW,
+        worded_by: 'rules',
+        sections: [{ id: 'backups', title: 'Backups', state: 'ok', source: 'backup status',
+          lines: [{ text: 'Last verified backup', as_of: '2026-11-28T11:00:00Z' }] }],
+      });
     }
     if (url.pathname === '/v1/sites') return Response.json([
       { id: 'home', name: 'Home', anchors: anchor(1, 2), floors: [], areas: [] },
@@ -102,6 +111,14 @@ beforeEach(() => {
       return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
     }
     if (url.pathname === '/v1/agents') return Response.json([{ id: 'planner', pending_approvals: 3, cancelled: false }]);
+    if (url.pathname === '/v1/agents/legacy/runs') return Response.json({ state: 'ready', runs: [] });
+    if (url.pathname === '/v1/agents/planner/runs') {
+      if (state.runsDenied) return Response.json({ error: 'permission_denied' }, { status: 403 });
+      return Response.json({ state: 'ready', runs: [
+        { run_id: 'r1', state: 'running', started_at: NOW, records: [{ kind: 'prompt', detail: { text: 'Private prompt' } }] },
+        { run_id: 'r2', state: 'completed', started_at: NOW, records: [] },
+      ] });
+    }
     if (url.pathname === '/v1/alerts') {
       if (state.alertsUnavailable || state.placeDataUnavailable) return Response.json({ error: 'permission_denied' }, { status: 403 });
       return Response.json(state.noAttention ? [] : [
@@ -112,7 +129,7 @@ beforeEach(() => {
     if (url.pathname === '/v1/audit/verify') return Response.json({ head: { seq: 17 } });
     if (url.pathname === '/v1/audit/events') return Response.json([
       { seq: 16, event: 'action.requested', ts: NOW },
-      { seq: 17, event: 'action.approved', ts: NOW },
+      { seq: 17, event: 'geo.site_created', ts: NOW, data: { site_id: 'shed' } },
     ]);
     return Response.json({}, { status: 404 });
   }));
@@ -157,12 +174,13 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
   expect(await within(places).findByRole('link', { name: 'Home 1 open alert 1 mapped node' })).toBeVisible();
   expect(within(places).getByRole('link', { name: 'Workshop No open alerts 0 mapped nodes' })).toBeVisible();
   const agents = screen.getByRole('region', { name: 'AI is working on' });
-  expect(await within(agents).findByText('planner')).toBeVisible();
-  expect(within(agents).getByText('3 approvals waiting')).toBeVisible();
+  expect((await within(agents).findByText('3 approvals waiting')).closest('li')).toHaveTextContent('planner');
   const feed = screen.getByRole('region', { name: 'Feed' });
   expect((await within(feed).findAllByRole('listitem')).map(el => el.textContent)).toEqual([
-    expect.stringContaining('action.approved'), expect.stringContaining('action.requested'),
+    expect.stringContaining('Site created'), expect.stringContaining('Action requested'),
   ]);
+  expect(within(feed).getByRole('link', { name: 'Site created' })).toHaveAttribute('href', '/activity?entry=17');
+  expect(within(feed).getByText('Workshop')).toBeVisible();
   expect(state.paths).toContain('/v1/audit/events?after_seq=11&limit=6');
 
   await user.click(screen.getByRole('button', { name: 'Ask' }));
@@ -262,7 +280,44 @@ it('uses the authenticated Legacy briefing when the gateway can produce it', asy
   state.briefing = true;
   show();
   expect(await screen.findByText('Good evening. 1 alert · 1 approval.')).toBeVisible();
+  expect(screen.getByText(/From hub records/).querySelector('time')).toHaveAttribute('datetime', NOW);
+  expect(screen.getByText('Hub data is stale')).toBeVisible();
+  await userEvent.setup().click(screen.getByText('Briefing sources'));
+  expect(screen.getByText('Backups · backup status')).toBeVisible();
+  expect(screen.getByText(/^Last verified backup/).querySelector('time')).toHaveAttribute('datetime', '2026-11-28T11:00:00Z');
   expect(state.paths.some(path => path.startsWith('/v1/legacy/briefing?timezone='))).toBe(true);
+});
+
+it('labels a missing briefing and keeps the independent alert and approval counts', async () => {
+  show();
+  expect(await screen.findByText('Briefing unavailable.')).toBeVisible();
+  expect(await screen.findByText('1 open alert · 1 approval waiting')).toBeVisible();
+});
+
+it('shows only current, permitted run records for the selected agent', async () => {
+  show();
+  const user = userEvent.setup();
+  expect(await screen.findByText('No running entries in the ledger.')).toBeVisible();
+  await screen.findByRole('option', { name: 'planner' });
+  await user.selectOptions(screen.getByLabelText('Run history for'), 'planner');
+  expect(await screen.findByText('1 run recorded as running.')).toBeVisible();
+  expect(screen.queryByText('Private prompt')).toBeNull();
+});
+
+it('does not read the owner run ledger for other roles', async () => {
+  state.role = 'adult';
+  show();
+  expect(await screen.findByText('Run history is available to the hub owner.')).toBeVisible();
+  expect(state.paths.some(path => /^\/v1\/agents\/[^/]+\/runs$/.test(path))).toBe(false);
+});
+
+it('shows the run history denial without inventing current work', async () => {
+  state.runsDenied = true;
+  show();
+  await screen.findByRole('option', { name: 'planner' });
+  await userEvent.setup().selectOptions(await screen.findByLabelText('Run history for'), 'planner');
+  expect(await screen.findByText('Run history is unavailable for this account.')).toBeVisible();
+  expect(screen.queryByText(/recorded as running/)).toBeNull();
 });
 
 it('the brief turned off in the first run shows the plain counts, and one tap turns it back on', async () => {

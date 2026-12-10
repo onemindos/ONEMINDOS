@@ -15,13 +15,14 @@
 .om-overview-brief h2,
 .om-overview-brief p { margin: 0; }
 .om-overview-brief h2 { font-size: var(--om-font-size-sm); }
-.om-overview-actions { display: flex; gap: var(--om-space-2); margin-inline-start: auto; }
+.om-overview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); margin-inline-start: auto; }
 .om-overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(14rem, 2fr);
   gap: var(--om-space-3);
 }
 .om-overview-map { grid-row: span 2; }
+.om-overview-agent-select { max-width: 100%; }
 .om-overview-rows,
 .om-overview-places { list-style: none; margin: 0; padding: 0; }
 .om-overview-rows li {
