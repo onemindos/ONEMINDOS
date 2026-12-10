@@ -27,7 +27,11 @@ function askIntent(value: string) {
   return { name: query.replace(/^(?:open|switch to|go to|show) /, ''), scope: app ? 'app' : space ? 'space' : 'either' };
 }
 
-function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | null>; onOpened?: () => void }) {
+function AskForm({ focus, voiceFocus, onOpened }: {
+  focus?: RefObject<HTMLInputElement | null>;
+  voiceFocus?: RefObject<HTMLButtonElement | null>;
+  onOpened?: () => void;
+}) {
   const { api, mock, token } = useSignedIn();
   const { apps } = useHub();
   const { nav, requestApp } = useShell();
@@ -42,7 +46,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
-  // Push-to-talk fills the field with what was heard. Nothing is sent until the person presses Search.
+  // Releasing the mic transcribes the clip. The transcript stays in the field until the person submits it.
   const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => { setValue(heard.slice(0, 200)); setError(''); });
   useTalkKey(talk);
   const { name, scope } = askIntent(value);
@@ -201,9 +205,12 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
         onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
-      <VoiceMic talk={talk} className="ask-bar-mic" />
+      <VoiceMic talk={talk} buttonRef={voiceFocus} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
+    {voiceFocus && <p className="om-hint">{talk.supported
+      ? 'Hold the microphone to speak. Release it to transcribe, then review the text and select Search.'
+      : 'Voice is unavailable on this box or browser. You can type instead.'}</p>}
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
     {(error || talk.note) && <p role="status">{error || talk.note}</p>}
     {pending && <p role="status" aria-label="Panel preview">{pending.preview}{' '}<Button type="button" size="sm" onClick={() => {
@@ -230,10 +237,14 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   </form>;
 }
 
-export function AskBar({ onClose }: { onClose: () => void }) {
+export type AskMode = 'ask' | 'voice';
+
+export function AskBar({ mode, onClose }: { mode: AskMode; onClose: () => void }) {
   const focus = useRef<HTMLInputElement>(null);
-  return <Dialog open title="Ask" size="lg" onClose={onClose} initialFocus={focus}>
-    <AskForm focus={focus} onOpened={onClose} />
+  const mic = useRef<HTMLButtonElement>(null);
+  const voice = mode === 'voice';
+  return <Dialog open title={voice ? 'Voice' : 'Ask'} size="lg" onClose={onClose} initialFocus={voice ? mic : focus}>
+    <AskForm focus={focus} voiceFocus={voice ? mic : undefined} onOpened={onClose} />
   </Dialog>;
 }
 
