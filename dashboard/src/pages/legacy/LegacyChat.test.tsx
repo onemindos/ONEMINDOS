@@ -2,6 +2,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
+import { OneMindError } from '@onemind/sdk';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { LegacyChat } from './LegacyChat';
 
@@ -79,6 +80,97 @@ it('retries a truncated response with the same key and keeps the confirmed conve
   await waitFor(() => expect(fixture.turn.mock.calls[2]?.[0]).toMatchObject({ conversation_id: 'conversation-fixture' }));
 });
 
+it('stops the active stream and ignores late events while a new reply is in progress', async () => {
+  let finishStopped!: () => void;
+  let finishNext!: () => void;
+  const stopped = new Promise<void>(resolve => { finishStopped = resolve; });
+  const next = new Promise<void>(resolve => { finishNext = resolve; });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text: 'Partial reply' };
+    await stopped;
+    yield { type: 'text', text: 'Late text' };
+    yield { type: 'done', conversation_id: 'stopped-conversation' };
+  });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text: 'Next reply' };
+    await next;
+    yield { type: 'done', conversation_id: 'next-conversation' };
+  });
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat initialPrompt="First question" /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Partial reply')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stop reply' }));
+  expect(fixture.turn.mock.calls[0]?.[2].aborted).toBe(true);
+  expect(screen.getByText('Reply stopped.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry reply' })).toBeNull();
+
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Next question');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Next reply')).toBeVisible();
+  await act(async () => { finishStopped(); });
+  expect(screen.queryByText(/Late text/)).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('Legacy is answering');
+  expect(fixture.turn.mock.calls[1]?.[0].conversation_id).toBeUndefined();
+  await act(async () => { finishNext(); });
+});
+
+it('waits out gateway cleanup when sending a follow-up after stopping a saved chat', async () => {
+  const saved = { id: 'saved-conversation', place: '', rows: [
+    { key: 'saved-turn', prompt: 'Earlier question', reply: 'Earlier reply', sources: [], references: [], approvals: [] },
+  ] };
+  fixture.turn.mockImplementationOnce(async function* (_body, _key, signal: AbortSignal) {
+    yield { type: 'text', text: 'Partial reply' };
+    if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield await Promise.reject(new OneMindError(409, 'conflict', 'A Legacy turn is still running', { reason: 'legacy_turn_busy' }));
+  });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'error', error: 'legacy_turn_busy' };
+  });
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text: 'Follow-up reply' };
+    yield { type: 'done', conversation_id: saved.id };
+  });
+
+  const user = userEvent.setup();
+  render(<MemoryRouter><LegacyChat saved={saved} /></MemoryRouter>);
+  const input = screen.getByRole('textbox', { name: 'Message Legacy' });
+  const send = screen.getByRole('button', { name: 'Send' });
+  await user.type(input, 'Interrupt this reply');
+  await user.click(send);
+  expect(await screen.findByText('Partial reply')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Stop reply' }));
+  await user.type(input, 'Follow-up question');
+  await user.click(send);
+  expect(await screen.findByText('Follow-up reply')).toBeVisible();
+  expect(screen.getAllByText('Follow-up question')).toHaveLength(1);
+  expect(fixture.turn.mock.calls[1]?.[0]).toMatchObject({ conversation_id: saved.id, prompt: 'Follow-up question' });
+  expect(fixture.turn.mock.calls.slice(1)).toEqual(Array(3).fill(fixture.turn.mock.calls[1]));
+});
+
+it('renders safe Markdown and copies the original reply', async () => {
+  const text = '# Summary\n\n- **Ready**\n\n```sh\necho ready\n```\n\n'
+    + '<script>unsafe()</script>\n\n[Bad link](javascript:unsafe) ![Remote](https://example.org/pixel.png)';
+  fixture.turn.mockImplementationOnce(async function* () {
+    yield { type: 'text', text };
+    yield { type: 'done', conversation_id: 'conversation-fixture' };
+  });
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, 'writeText');
+  const { container } = render(<MemoryRouter><LegacyChat initialPrompt="Summarise" /></MemoryRouter>);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('heading', { name: 'Summary' })).toBeVisible();
+  expect(screen.getByText('Ready').tagName).toBe('STRONG');
+  expect(screen.getByText('echo ready').tagName).toBe('CODE');
+  expect(container.querySelector('script, img, a[href^="javascript:"]')).toBeNull();
+  await user.click(await screen.findByRole('button', { name: 'Copy reply' }));
+  expect(copy).toHaveBeenCalledWith(text);
+  expect(screen.getByRole('status')).toHaveTextContent('Reply copied.');
+  copy.mockRestore();
+});
+
 it('carries on past the box turn cap in a linked conversation and says so', async () => {
   fixture.canDecide = 'no';
   let n = 0;
@@ -123,7 +215,6 @@ it('reads a finished answer aloud through the box voice and says so when the box
   expect(fixture.speak).toHaveBeenCalledWith('All quiet.', undefined);
   expect(await screen.findByRole('button', { name: 'Stop reading' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Stop reading' }));
-  const { OneMindError } = await import('@onemind/sdk');
   fixture.speak.mockRejectedValueOnce(new OneMindError(503, 'unavailable', 'no voice'));
   await user.click(await screen.findByRole('button', { name: 'Read aloud' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('no voice set up');
