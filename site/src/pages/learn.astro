@@ -1,0 +1,77 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Learn: the numbered lessons in docs/learning/ (listed at build time by src/lib/lessons.ts),
+// the docs entry points and the newest blog posts.
+import { getCollection } from 'astro:content';
+import Site from '../layouts/Site.astro';
+import { loadLessons } from '../lib/lessons';
+
+const base = import.meta.env.BASE_URL;
+const lessons = loadLessons();
+const posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && e.data.date))
+  .sort((a, b) => b.data.date!.getTime() - a.data.date!.getTime())
+  .slice(0, 4);
+const paths: [string, string, string][] = [
+  ['docs/getting-started/install/', 'Run it', 'Install the hub on Debian 13, or try a practice hub on a Mac first.'],
+  ['docs/concepts/approvals-and-agents/', 'Understand it', 'Approvals, trust cards, updates, backups and the fabric, each explained with what works today.'],
+  ['docs/guides/', 'Use it', 'Day-to-day guides: apps, agents, backups, updates, the phone and desktop apps.'],
+];
+---
+
+<Site title="Learn" description="Plain-English lessons on how an operating system is built, written while building OneMind OS." current="learn">
+  <section class="hero page-hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>Learn</span><span>{lessons.length} lessons</span></p>
+        <h1 class="display">Learn how an operating system <span class="act">is built.</span></h1>
+        <p class="lede">These lessons were written for the founder while he learned OS engineering by building OneMind OS. Each one defines its terms, links to the code it describes, and ends with questions to check yourself.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow"><span>The track</span></p>
+        <h2 class="display">Read them in order.</h2>
+        <p class="sub">Start with how a Linux base is chosen, then go on to updates, security, backups and testing. Free to read; there is no paid course or enrollment here.</p>
+      </div>
+      <ol class="rows">
+        {lessons.map((l) => (
+          <li><a href={l.url}><span class="n">{l.number}</span><span class="t">{l.title}</span><span class="m">about {l.minutes} min</span></a></li>
+        ))}
+      </ol>
+    </div>
+  </section>
+
+  <section class="sec sec-stone">
+    <div class="wrap">
+      <div class="sec-head">
+        <p class="eyebrow"><span>The docs</span></p>
+        <h2 class="display">Then put your hands on it.</h2>
+      </div>
+      <div class="three">
+        {paths.map(([href, title, text]) => (
+          <a class="card" href={`${base}${href}`}><h3>{title}</h3><p>{text}</p></a>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  {posts.length > 0 && (
+    <section class="sec">
+      <div class="wrap split">
+        <div class="stack">
+          <p class="eyebrow"><span>Blog</span></p>
+          <h2 class="display">Notes from the build.</h2>
+          <a class="btn btn-line" href={`${base}blog/`}>All posts <span class="arr" aria-hidden="true">→</span></a>
+        </div>
+        <ol class="rows">
+          {posts.map((p) => (
+            <li><a href={`${base}${p.id}/`}><span class="n">{p.data.date!.toISOString().slice(5, 10)}</span><span class="t">{p.data.title}</span><span class="m">{p.data.date!.toISOString().slice(0, 4)}</span></a></li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  )}
+</Site>

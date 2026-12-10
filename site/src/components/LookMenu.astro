@@ -1,0 +1,53 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Header menu that changes the look of the whole site. The list is the OS's theme packs
+// (src/lib/looks.ts). Without JavaScript the site stays on the default look and the menu is hidden.
+import { DEFAULT_LOOK, looks } from '../lib/looks';
+---
+
+<details class="lookmenu" data-lookmenu hidden>
+  <summary aria-label="Change the look of this site"><span class="swatch" aria-hidden="true"></span><span data-look-name>{looks.find((l) => l.id === DEFAULT_LOOK)?.name}</span></summary>
+  <div class="lookmenu-list" role="group" aria-label="Looks from OneMind OS">
+    {looks.map((l) => (
+      <button type="button" data-look-set={l.id} data-look-theme={l.theme} data-look-label={l.name} aria-pressed={l.id === DEFAULT_LOOK ? 'true' : 'false'}>
+        <span class="swatch" style={`background:${l.vars['--night'] ?? '#0b0f13'};border-color:${l.accent}`} aria-hidden="true"></span>
+        <span>{l.name}</span>
+        <small>{l.theme}</small>
+      </button>
+    ))}
+    <p>The same ten looks ship in OneMind OS.</p>
+  </div>
+</details>
+
+<script>
+  const root = document.documentElement;
+  const KEY = 'onemind-site-look';
+  function show(id: string) {
+    for (const b of document.querySelectorAll<HTMLButtonElement>('[data-look-set]')) b.setAttribute('aria-pressed', String(b.dataset.lookSet === id));
+    const label = document.querySelector<HTMLButtonElement>(`[data-look-set="${id}"]`)?.dataset.lookLabel;
+    for (const el of document.querySelectorAll<HTMLElement>('[data-look-name]')) if (label) el.textContent = label;
+  }
+  function apply(button: HTMLButtonElement) {
+    const id = button.dataset.lookSet!;
+    root.dataset.look = id;
+    root.dataset.theme = button.dataset.lookTheme ?? 'dark';
+    try {
+      localStorage.setItem(KEY, id);
+    } catch {
+      /* private mode: the look still applies to this page */
+    }
+    show(id);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--night').trim());
+  }
+  document.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement;
+    const button = target.closest<HTMLButtonElement>('[data-look-set]');
+    if (button) apply(button);
+    for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-lookmenu][open]')) if (!menu.contains(target) || button) menu.open = false;
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-lookmenu][open]')) menu.open = false;
+  });
+  for (const menu of document.querySelectorAll<HTMLElement>('[data-lookmenu]')) menu.hidden = false;
+  show(root.dataset.look ?? '');
+</script>

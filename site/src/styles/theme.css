@@ -52,3 +52,27 @@
 .om-dot--fail { background: var(--om-fail); }
 .om-dot--unknown { background: var(--om-unknown); }
 .om-install { border: 1px solid var(--sl-color-gray-5); border-radius: 0.75rem; padding: 0.75rem 1rem; }
+
+/* Docs and blog share the marketing pages' type and night palette (src/styles/site.css). */
+:root {
+  --sl-font: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+:root[data-theme='dark'] {
+  --sl-color-black: #0e1114;
+  --sl-color-gray-6: #151311;
+  --sl-color-gray-5: #2d2926;
+  --sl-color-gray-4: #5b544d;
+  --sl-color-gray-3: #9c948a;
+  --sl-color-gray-2: #cdc6bc;
+  --sl-color-gray-1: #f4f1ec;
+  --sl-color-white: #ffffff;
+}
+h1, .site-title { font-family: 'Archivo Variable', var(--sl-font); font-stretch: 112%; letter-spacing: -0.015em; }
+.site-title { color: var(--sl-color-white); }
+.om-topnav { display: none; gap: 0.25rem; margin-inline-start: 1.5rem; }
+.om-topnav a { color: var(--sl-color-gray-2); text-decoration: none; font-size: var(--sl-text-sm); font-weight: 500; padding: 0.35rem 0.6rem; border-radius: 999px; white-space: nowrap; }
+.om-topnav a:hover, .om-topnav a[aria-current='page'] { color: var(--sl-color-white); background: var(--sl-color-gray-5); }
+@media (min-width: 82rem) {
+  .om-topnav { display: flex; }
+}
