@@ -700,6 +700,22 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                  and _vkey(tf.custom.get("version", "")) >= _vkey(ver)]
         if newer:
             raise SystemExit(f"{board} {ver}: the channel already lists {newer}; versions must increase (anti-rollback)")
+        storage = rel.get("bundle_store")
+        predecessors = [tf.custom for path, tf in t.targets.items()
+                        if path.endswith(".raucb") and tf.custom.get("board") == board]
+        for previous in predecessors:
+            prior = previous.get("bundle_store")
+            if prior and (not storage or storage["base"] != prior["base"]):
+                raise SystemExit(f"{board}: existing boxes still require their configured target origin")
+        if storage and storage["mode"] == "external":
+            bridge = storage["bridge_version"]
+            if not (_vkey(bridge) < _vkey(ver) and _vkey(bridge) <= _vkey(rel["min_from_version"])):
+                raise SystemExit(f"{board}: invalid bridge version floor")
+            if not allow_dry_run and not any(
+                    c["version"] == bridge and c["compatible"] == rel["compatible"]
+                    and c.get("bundle_store") == {"base": storage["base"], "mode": "dual"}
+                    for c in predecessors):
+                raise SystemExit(f"{board}: publish the matching dual-hosted bridge {bridge} on this channel first")
         files = rel["files"]
         reports = {} if dev_only else {
             k: prefix + os.path.basename(files[k]) for k in ("sbom", "cve_report")
@@ -714,6 +730,8 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                     "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
                     **reports, "rollout": dict(rollout)}
+                if storage:
+                    tf.unrecognized_fields["custom"]["bundle_store"] = storage
             else:
                 tf.unrecognized_fields["custom"] = {"board": board, "version": ver, "kind": kind}
             t.targets[tpath] = tf
@@ -724,6 +742,10 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if p.endswith(".raucb"):
             by_board.setdefault(tf.custom.get("board"), []).append(tf.custom.get("version", ""))
     keep_dirs = {f"{b}/{v}/" for b, vs in by_board.items() for v in sorted(vs, key=_vkey)[-keep:]}
+    for path, tf in t.targets.items():
+        bridge = (tf.custom.get("bundle_store") or {}).get("bridge_version") if path.endswith(".raucb") else None
+        if bridge:
+            keep_dirs.add(f"{tf.custom['board']}/{bridge}/")
     t.targets = {p: tf for p, tf in sorted(t.targets.items()) if p[:p.rfind("/") + 1] in keep_dirs}
     tmd = Metadata(t)
     tmd.sign(tsig)
@@ -860,7 +882,7 @@ class _Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=False):
+def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=False, require_version=None):
     from tuf.ngclient import Updater
     import urllib.request
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=repo))
@@ -875,6 +897,9 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                      bootstrap=trusted)
         up.refresh()                                   # root chain, expiry, rollback, signatures
         targets = Metadata[Targets].from_file(os.path.join(work, "targets.json")).signed.targets
+        if require_version and not any(p.endswith(".raucb") and (t.custom or {}).get("version") == require_version
+                                       for p, t in targets.items()):
+            problems.append(f"no signed bundle for required version {require_version}")
         for path in sorted(targets):
             info = up.get_targetinfo(path)
             if info is None:
@@ -898,7 +923,7 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                         if c.get(ref) not in targets:
                             problems.append(f"{path}: {ref} {c.get(ref)} is not a target")
             local = os.path.join(repo, os.path.basename(path))
-            if allow_absent and not os.path.exists(local):
+            if allow_absent and (not require_version or (info.custom or {}).get("version") != require_version) and not os.path.exists(local):
                 continue                               # an older build's file, already on the channel
             if not metadata_only:
                 try:
@@ -978,6 +1003,7 @@ def main(argv=None):
     ar = sub.add_parser("add-root"); ar.add_argument("--repo", required=True); ar.add_argument("--root", required=True)
     v = sub.add_parser("verify"); v.add_argument("--repo", required=True); v.add_argument("--root", required=True)
     v.add_argument("--metadata-only", action="store_true")
+    v.add_argument("--require-version", help="require a bundle and all local target bytes of this version, even with --allow-absent")
     v.add_argument("--allow-absent", action="store_true", help="skip targets whose file is not in --repo")
     v.add_argument("--dev-only", action="store_true", help="only x86_64 lab dev releases")
     a = ap.parse_args(argv)
@@ -1027,7 +1053,7 @@ def main(argv=None):
     elif a.cmd == "add-root":
         print("\n".join(add_root(a.repo, a.root)))
     elif a.cmd == "verify":
-        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only)
+        checked, problems = verify(a.repo, a.root, a.metadata_only, a.allow_absent, a.dev_only, a.require_version)
         for p in problems:
             print("FAIL " + p)
         print(f"tuf verify: {len(checked)} target(s) checked, {len(problems)} problem(s)")

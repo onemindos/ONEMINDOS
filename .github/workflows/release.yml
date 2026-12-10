@@ -161,6 +161,7 @@ jobs:
     outputs:
       publish: ${{ steps.switch.outputs.publish }}
     env:
+      VERSION: ${{ needs.gate.outputs.version }}
       CHANNEL: ${{ inputs.channel }}
       CHANNEL_TAG: ${{ needs.gate.outputs.channel_tag }}
     steps:
@@ -218,11 +219,12 @@ jobs:
             ONEMIND_TUF_EPHEMERAL=1 $T init-root --root-key "$K/root.key" --targets-pub "$K/targets.pub" \
               --snapshot-pub "$K/snapshot.pub" --timestamp-pub "$K/timestamp.pub" --out dry-root
             root=dry-root/root.json
-            $T build --repo repo --root "$root" $rels --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
+            $T build --repo repo --root "$root" $rels --allow-dry-run --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
             rm -rf "$K"
           fi
-          $T verify --repo repo --root "$root"
-          mkdir -p meta; cp repo/*.json meta/
+          # Retained versions (including the bridge) already live on the channel.
+          $T verify --repo repo --root "$root" --allow-absent --require-version "$VERSION"
+          mkdir -p meta; cp repo/[0-9]*.root.json repo/root.json repo/targets.json repo/snapshot.json repo/timestamp.json meta/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: tuf-promote-metadata
@@ -256,6 +258,8 @@ jobs:
         with:
           name: tuf-promote-metadata
           path: meta
+      - name: Verify signed objects at the configured public origin before publishing metadata
+        run: python3 -I os/update/bundle_store.py verify meta/targets.json in/recs "$VERSION"
       - name: Tag the build's own commit for this channel (no new commit, no rebuild)
         run: |
           git tag "$NEW_TAG" "$COMMIT"
@@ -278,6 +282,7 @@ jobs:
           up() { gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "$@"; }
           for r in in/recs/release-*.json; do
             for f in $(python3 -I -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["files"].values()))' "$r"); do
+              if [[ "$f" == *.raucb && ! -e "in/pub/$f" && -f "in/pub/$f.sha256" ]]; then continue; fi
               up "in/recs/$f"
             done
           done

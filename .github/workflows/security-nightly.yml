@@ -363,7 +363,7 @@ jobs:
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
           # GitHub refuses a release asset of 2 GiB or more; publish uploads the bundle only after the tag is pushed.
-          [ "$BOARD" = x86_64-efi ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
+          [ "$BOARD" = x86_64-efi ] || [ "$(python3 -I os/update/bundle_store.py mode "$VERSION")" = external ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
           ls -la rel; cat "rel/onemind-$BOARD-$VERSION.gate.json" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove release keys
         if: always()
@@ -532,7 +532,7 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "rel/release-$BOARD.json"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
-          scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
+          [ "$(python3 -I os/update/bundle_store.py mode "$VERSION")" = external ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"   # under GitHub's 2 GiB asset limit
           ls -la rel
       - name: Remove release keys
         if: always()
@@ -731,7 +731,10 @@ jobs:
     environment: tuf-signing
     timeout-minutes: 30
     env:
+      VERSION: ${{ needs.decide.outputs.version }}
       PUBLISH: ${{ needs.decide.outputs.publish }}
+    outputs:
+      distribution: ${{ steps.distribution.outputs.mode }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -739,6 +742,13 @@ jobs:
           pattern: release-*
           path: rel
           merge-multiple: true
+      - id: distribution
+        name: Release bundle destination
+        env:
+          BUILD_VERSION: ${{ needs.decide.outputs.version }}
+        run: |
+          mode=$(python3 -I os/update/bundle_store.py mode "$BUILD_VERSION")
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Previous channel metadata (if the channel exists)
         if: env.PUBLISH == 'true'
         env:
@@ -783,7 +793,7 @@ jobs:
             $T build --repo repo --root "$root" $rels $ro --allow-dry-run --targets-key "$K/targets.key" --snapshot-key "$K/snapshot.key" --timestamp-key "$K/timestamp.key"
             rm -rf "$K"
           fi
-          $T verify --repo repo --root "$root" --allow-absent
+          $T verify --repo repo --root "$root" --allow-absent --require-version "$VERSION"
           # Only the TUF metadata: repo/ also holds the targets, and the SBOM and CVE report end in .json too. publish
           # passes meta/*.json next to rel/*.spdx.json and rel/*.cve-report.json, and GitHub refuses a second asset of
           # the same name (422 already_exists), after the tag was pushed (release preflight, 2026-12-07).
@@ -794,14 +804,53 @@ jobs:
           path: meta/
           retention-days: 30
 
-  publish:
+  bundle-store:
     needs: [decide, tuf]
-    if: needs.decide.outputs.publish == 'true'
+    if: github.ref == 'refs/heads/main' && needs.decide.outputs.publish == 'true' && needs.tuf.outputs.distribution != 'github'
+    runs-on: ubuntu-24.04
+    environment: release-storage
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify storage environment is restricted to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I os/update/check-env-policy.py release-storage --branch main
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: rel
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tuf-${{ env.CHANNEL }}-metadata
+          path: meta
+      - name: Upload signed targets and verify the public downloads
+        env:
+          ONEMIND_STORE_PUBLISH: ${{ needs.decide.outputs.publish }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.ONEMIND_SPACES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.ONEMIND_SPACES_SECRET_ACCESS_KEY }}
+          AWS_EC2_METADATA_DISABLED: 'true'
+        run: python3 -I os/update/bundle_store.py upload meta/targets.json rel "$VERSION"
+
+  publish:
+    needs: [decide, tuf, bundle-store]
+    if: >-
+      ${{ !cancelled() && needs.decide.outputs.publish == 'true' && needs.tuf.result == 'success' &&
+      ((needs.tuf.outputs.distribution == 'github' && needs.bundle-store.result == 'skipped') ||
+      (needs.tuf.outputs.distribution != 'github' && needs.bundle-store.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: write
     env:
+      DISTRIBUTION: ${{ needs.tuf.outputs.distribution }}
       SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
       VERSION: ${{ needs.decide.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -826,17 +875,20 @@ jobs:
       - name: Build release (one per security build)
         run: |
           cd rel
+          bundles=(./*.raucb)
+          if [ "${DISTRIBUTION:-github}" = external ]; then bundles=(./*.raucb.sha256); fi
           gh release create "os-$CHANNEL-$VERSION" -R "$GITHUB_REPOSITORY" --verify-tag --latest=false \
             --title "OneMind OS $VERSION ($CHANNEL)" \
             --notes "Security rebuild from snapshot.debian.org $SNAPSHOT. Install through the $CHANNEL channel (TUF-verified); see os/update/CHANNEL.md. Debian debsecan report per board: *.debsecan.txt; licences of the Lane I packages (also in the SBOM): *.licences.json." \
-            ./*.raucb ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ./*.debsecan.txt ./*.licences.json ../meta/*.json
+            "${bundles[@]}" ./*.spdx.json ./*.cve-report.json ./*.vex.json ./*.gate.json ./*.packages.txt ./*.debsecan.txt ./*.licences.json ../meta/*.json
       - name: Update the channel (targets first, timestamp.json last)
         run: |
           gh release view "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --latest=false --title "OneMind OS $CHANNEL channel" \
               --notes "TUF repository of the $CHANNEL update channel (os/update/CHANNEL.md). Do not download by hand; boxes verify every file."
           up() { gh release upload "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" --clobber "$@"; }
-          up rel/*.raucb rel/*.spdx.json rel/*.cve-report.json
+          if [ "$DISTRIBUTION" != external ]; then up rel/*.raucb; fi
+          up rel/*.spdx.json rel/*.cve-report.json
           for b in rel/release-*.json; do
             bd=$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["board"])' "$b")
             cp "rel/onemind-$bd-$VERSION.packages.txt" "current-$bd.packages.txt"

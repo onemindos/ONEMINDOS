@@ -329,6 +329,8 @@ COPY --chmod=755 os/recovery/onemind-data-check os/recovery/onemind-recovery os/
 COPY os/recovery/onemind-data-check.service os/recovery/onemind-recovery.target os/recovery/onemind-recovery.service \
      os/recovery/onemind-recovery-web.service os/recovery/onemind-factory-reset.service /usr/lib/systemd/system/
 COPY os/rootfs/layers/base/ /
+RUN --mount=type=bind,source=os/update,target=/tmp/release-config,ro \
+    python3 -I /tmp/release-config/bundle_store.py image /etc/onemind/update.conf
 # OneMind layer (docs/leap/core/IMAGES.md): agent + CLI, NATS, gateway venv, dashboard, catalog,
 # first boot. Every role unit ships disabled; onemind-firstboot starts them once the box has a role.
 COPY --from=onemind-go /out/onemindd /out/onemind /out/onemind-box-recovery /usr/bin/

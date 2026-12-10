@@ -1,6 +1,7 @@
 {
   "schema": "onemind.update-channel-config/v1",
   "comment": "CI settings for the TUF update channels. Interface: os/update/CHANNEL.md. Hosting is a founder decision; this is the documented default (GitHub Releases on this repo).",
+  "bundle_store": null,
   "base_version": "0.1",
   "min_from_version": "0.1.0",
   "keep_versions_per_board": 3,
