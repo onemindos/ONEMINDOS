@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
+import { useSignedIn } from '../../session';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import { panelScreen, type Space } from './model';
 import { availableSpaceKits, fromKit } from './kits';
@@ -17,6 +18,7 @@ export function downloadSpaceKit(space: Space) {
 }
 
 export function NewSpacePicker({ install, close, browserId, access }: { install: (space: Space) => void; close: () => void; browserId?: string; access: PanelAccess }) {
+  const { mock } = useSignedIn();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -46,7 +48,7 @@ export function NewSpacePicker({ install, close, browserId, access }: { install:
   const kits = availableSpaceKits(access);
   return <Dialog open title="New space" onClose={close} size="lg">
     <div className="spaces-thumbnails spaces-kits">
-      {kits.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit, browserId))} disabled={loading}>
+      {kits.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit, { ...access, mock, browserId }))} disabled={loading}>
         <strong>{kit.name}</strong><span>{kit.description}</span>
       </button>)}
     </div>

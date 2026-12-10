@@ -58,6 +58,7 @@ function setupSpaces(initial: Space = space, {
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
+    if (path === '/v1/studio/templates') return Response.json({ templates: [] });
     if (path === '/v1/sites') return Response.json(sites.map(site => ({ ...site, anchors: [], floors: [], areas: [] })));
     if (path === '/v1/system/display') return Response.json(displays);
     if (path !== '/v1/me/spaces') return other?.(path) ?? (path === '/v1/builtin-apps' ? Response.json([{ id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' }]) : path === '/v1/builtin-apps/notes/records' ? Response.json([]) : Response.json({ error: 'not_found' }, { status: 404 }));
@@ -228,6 +229,44 @@ it.each([
   await mount();
   expect(await screen.findByRole('button', { name: 'Open Firefox' })).toBeVisible();
   expect(openBrowser).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { token: 'owner-demo', tools: ['terminal', 'studio'] },
+  { token: 'adult-demo', tools: ['studio'] },
+  { token: 'teen-demo', tools: [] },
+])('installs the Forge preset for $token with permitted development tabs', async ({ token, tools }) => {
+  const fixture = setupSpaces(space, { token });
+  const { mount, user } = fixture;
+  const app = await mount();
+  await user.click(screen.getByRole('button', { name: 'Spaces' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+  const kits = within(screen.getByRole('dialog', { name: 'New space' }));
+  const forge = kits.getByRole('button', { name: /^Forge/ });
+  expect(forge).toHaveTextContent('CI runs require a connected read-only source.');
+  await user.click(forge);
+  expect(await screen.findByRole('heading', { name: 'Forge' })).toBeVisible();
+  expect(await within(screen.getByRole('region', { name: 'Panel 1' })).findByRole('heading', { name: 'Work' })).toBeVisible();
+  expect(screen.queryByRole('group', { name: /CI runs/ })).not.toBeInTheDocument();
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({
+    layout: tools.length ? 'two' : 'one',
+    slots: [{ tabs: ['work'], active_tab: 0 }, ...(tools.length ? [{ tabs: tools, active_tab: 0 }] : [])],
+  }));
+  if (!tools.includes('terminal')) {
+    expect(screen.queryByRole('button', { name: 'Terminal', exact: true })).not.toBeInTheDocument();
+    return;
+  }
+
+  const panel = within(screen.getByRole('region', { name: 'Panel 2' }));
+  const link = await panel.findByRole<HTMLAnchorElement>('link', { name: 'Open the terminal' });
+  expect(new URL(link.href).port).toBe('7443');
+  await user.click(within(panel.getByRole('group', { name: 'Tabs in panel 2' })).getByRole('button', { name: 'Studio' }));
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[1]?.active_tab).toBe(1));
+  app.unmount();
+  await mount();
+  const restored = within(await screen.findByRole('region', { name: 'Panel 2' }));
+  expect(restored.getByRole('button', { name: 'Studio', pressed: true })).toBeVisible();
+  expect(await restored.findByRole('heading', { name: 'Studio' })).toBeVisible();
 });
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
