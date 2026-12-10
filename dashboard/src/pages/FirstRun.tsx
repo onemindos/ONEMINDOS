@@ -35,8 +35,8 @@ import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
-import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
-import { spaceCapacity, standalonePanelScreen, type SpacesDocument } from '../shell/spaces/model';
+import { availableSpaceKits, fromKit, kitId } from '../shell/spaces/kits';
+import { spaceCapacity, type SpacesDocument } from '../shell/spaces/model';
 import { useWorkBrowsers } from '../shell/spaces/workBrowsers';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
@@ -85,7 +85,7 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
   return { status, id: site.id, name: site.name, address: site.address ?? null, ...(origin ? { location: { lat: origin.lat, lon: origin.lon } } : {}) };
 }
 
-const starterKits = SPACE_KITS.filter((kit) => kit.panels?.every((tabs) => tabs.every(standalonePanelScreen)) ?? true);
+const starterKits = availableSpaceKits({ view: 'pro', role: 'owner' });
 export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */

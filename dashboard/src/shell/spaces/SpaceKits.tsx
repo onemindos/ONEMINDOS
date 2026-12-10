@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
-import { showsNav } from '../roles';
-import { useShell } from '../Shell';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import { panelScreen, type Space } from './model';
-import { SPACE_KITS, fromKit } from './kits';
+import { availableSpaceKits, fromKit } from './kits';
+import type { PanelAccess } from './panelResolver';
 
 
 export function downloadSpaceKit(space: Space) {
@@ -17,8 +16,7 @@ export function downloadSpaceKit(space: Space) {
   try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
 
-export function NewSpacePicker({ install, close, browserId }: { install: (space: Space) => void; close: () => void; browserId?: string }) {
-  const { view, role } = useShell();
+export function NewSpacePicker({ install, close, browserId, access }: { install: (space: Space) => void; close: () => void; browserId?: string; access: PanelAccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -26,11 +24,6 @@ export function NewSpacePicker({ install, close, browserId }: { install: (space:
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-
-  function availablePanel(id: string) {
-    const screen = panelScreen(id);
-    return screen !== undefined && !screen.path.includes(':') && showsNav(id, view, role);
-  }
 
   async function importFile(file: File) {
     setLoading(true);
@@ -40,7 +33,7 @@ export function NewSpacePicker({ install, close, browserId }: { install: (space:
       const space = decodeSpaceKit(await file.text());
       const unavailable = [space, ...(space.saved_layouts ?? [])]
         .flatMap(layout => layout.slots.flatMap(slot => slot.tabs))
-        .find(id => !availablePanel(id));
+        .find(id => !panelScreen(id) && !['cloudtak', 'tak-server'].includes(id));
       if (unavailable) throw new Error(`This kit requires an unavailable panel: ${unavailable}.`);
       if (mounted.current) install(space);
     } catch (cause) {
@@ -50,7 +43,7 @@ export function NewSpacePicker({ install, close, browserId }: { install: (space:
     }
   }
 
-  const kits = SPACE_KITS.filter(kit => kit.panels?.every(tabs => tabs.every(availablePanel)) ?? true);
+  const kits = availableSpaceKits(access);
   return <Dialog open title="New space" onClose={close} size="lg">
     <div className="spaces-thumbnails spaces-kits">
       {kits.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit, browserId))} disabled={loading}>

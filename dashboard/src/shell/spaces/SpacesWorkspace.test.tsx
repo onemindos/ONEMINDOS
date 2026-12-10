@@ -354,14 +354,26 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
-    ...fixture.doc.spaces[1]!, slots: [{ tabs: ['projects'], active_tab: 0 }],
+    ...fixture.doc.spaces[1]!, slots: [{ tabs: ['missing-project-panel'], active_tab: 0 }],
   })));
-  expect(await kits.findByText('This kit requires an unavailable panel: projects.')).toBeVisible();
+  expect(await kits.findByText('This kit requires an unavailable panel: missing-project-panel.')).toBeVisible();
   expect(fixture.doc.spaces).toHaveLength(2);
-  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
+  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
+    ...fixture.doc.spaces[1]!, name: 'Shared workshop', slots: [{ tabs: ['cloudtak'], active_tab: 0 }],
+  })));
   expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
   await waitFor(() => expect(fixture.doc.spaces[2]?.saved_layouts?.map(layout => layout.name)).toEqual(['Monitor', 'Incident']));
   expect(fixture.doc.spaces[2]?.id).not.toBe(fixture.doc.spaces[1]?.id);
+  expect(fixture.doc.spaces[2]?.slots).toEqual([{ tabs: ['cloudtak'], active_tab: 0 }]);
+  const legacy = within(screen.getByRole('region', { name: 'Panel 1' }));
+  expect(legacy.getByText(/This tab is unavailable.*Add tab/)).toBeVisible();
+  expect(legacy.queryByRole('button', { name: /Pop out/ })).toBeNull();
+  await user.click(legacy.getByRole('button', { name: 'Add tab to panel 1' }));
+  const picker = within(screen.getByRole('dialog', { name: 'Choose a panel' }));
+  expect(picker.queryByRole('button', { name: 'Browser' })).toBeNull();
+  await user.click(picker.getByRole('button', { name: 'Cameras' }));
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[0]).toEqual({ tabs: ['cloudtak', 'cameras'], active_tab: 1 }));
+  expect(legacy.getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
 
   const presets = await openKits();
   await user.click(presets.getByRole('button', { name: /^Health/ }));

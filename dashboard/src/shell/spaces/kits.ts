@@ -3,6 +3,7 @@
 import { uuid4 } from '@onemind/sdk';
 import type { Layout, Space } from './model';
 import { browserTab } from './workBrowsers';
+import { resolvePanel, type PanelAccess } from './panelResolver';
 
 export type Kit = {
   name: string;
@@ -29,6 +30,10 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },
 ];
+
+export function availableSpaceKits(access: PanelAccess) {
+  return SPACE_KITS.filter(kit => kit.panels?.every(tabs => tabs.every(tab => resolvePanel(tab, access))) ?? true);
+}
 
 /** A stable ID for a kit (first-run Spaces step): its name in lowercase words. */
 export const kitId = (kit: Pick<Kit, 'name'>) => kit.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
+import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import type { CatalogApp } from '../../api/types';
-import { appWebPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { BrowserWindowView } from '../BrowserWindow';
 import { href } from '../routes';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, panelScreen, removePanelTab, selectSpace, spaceCapacity, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, panelScreen, removePanelTab, selectSpace, spaceCapacity, SPLIT_MAX, SPLIT_MIN, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
@@ -19,6 +18,7 @@ import { SpaceLayoutPicker, SpaceWallpaperPicker } from './SpaceAppearance';
 import { displayLabel, displayOption, kioskHref, useDisplayTargets, type DisplayTargets } from './displayTargets';
 import { SpaceChoices } from './SpaceChoices';
 import { browserTab, useWorkBrowsers } from './workBrowsers';
+import { panelChoices, resolvePanel, type PanelAccess } from './panelResolver';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -43,8 +43,8 @@ function BrowserPanel({ app }: { app: CatalogApp }) {
     : <Button onClick={() => setOpen(true)}>Open {name}</Button>;
 }
 
-function Panels({ space, update, pick, browsers }: {
-  space: Space; update: (space: Space) => void; pick: (index: number) => void; browsers: CatalogApp[];
+function Panels({ space, update, pick, browsers, access }: {
+  space: Space; update: (space: Space) => void; pick: (index: number) => void; browsers: CatalogApp[]; access: PanelAccess;
 }) {
   const navigate = useNavigate();
   const style = { gridTemplateAreas: LAYOUTS[space.layout].areas, '--space-split': `${space.split * 100}%` } as CSSProperties;
@@ -56,11 +56,8 @@ function Panels({ space, update, pick, browsers }: {
       const active = slot.tabs[slot.active_tab];
       const title = active ? panelTitle(active, browsers) : 'tab';
       const browser = browsers.find(app => browserTab(app.id) === active);
-      const registered = active ? panelScreen(active) : undefined;
-      const screen = registered?.path.includes(':') ? undefined : registered;
-      const path = (active === 'notes' || active === 'clock') ? appWebPath(active)
-        : browser ? href.browser(browser.id)
-        : screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+      const screen = active ? resolvePanel(active, access) : undefined;
+      const path = browser ? href.browser(browser.id) : screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
@@ -77,7 +74,7 @@ function Panels({ space, update, pick, browsers }: {
         <div className="spaces-panel-body">
           {browser ? <BrowserPanel key={browser.id} app={browser} />
             : path ? <ScreenRoutes location={path} />
-            : <p>{active?.startsWith('browser-') ? 'This browser is unavailable for this account.' : 'Panel is not connected yet.'}</p>}
+            : <p role="status">{active?.startsWith('browser-') ? 'This browser is unavailable for this account.' : 'This tab is unavailable. Keep it for later, or use Add tab to open a panel you can use.'}</p>}
         </div>
       </section>;
     })}
@@ -160,7 +157,7 @@ function Customize({ space, sites, displays, open, close, update, duplicate, rem
   </Dialog>;
 }
 
-export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: NavItem[] } & LayoutWindows) {
+export function SpacesWorkspace({ access, captureWindows, restoreWindows }: { access: PanelAccess } & LayoutWindows) {
   const { token, mock } = useSignedIn();
   const browsers = useWorkBrowsers();
   const client = useGateway(token);
@@ -260,10 +257,6 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const canAdd = doc.spaces.length < spaceCapacity(doc);
   const overview = space.id === 'overview';
   const pinnedDisplays = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id);
-  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
-    const screen = panelScreen(id);
-    return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
-  })];
   const background = choice ? {
     '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
     '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
@@ -288,7 +281,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     {issue && <p role="alert">{issue}</p>}
     {overview ? (routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>)
       : space.kind === 'desktop' ? <ScreenRoutes location="/" />
-        : space.slots.length ? <Panels space={space} update={change} pick={setPicker} browsers={browsers} />
+        : space.slots.length ? <Panels space={space} update={change} pick={setPicker} browsers={browsers} access={access} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
       <SpaceChoices spaces={doc.spaces} active={space.id} choose={switchTo} />
@@ -297,7 +290,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         <Link to="/settings/desktop" onClick={() => setMenu(false)}>Manage display pins</Link>
       </div>
     </Dialog>
-    {creating && <NewSpacePicker browserId={browsers[0]?.id} close={() => setCreating(false)} install={next => {
+    {creating && <NewSpacePicker access={access} browserId={browsers[0]?.id} close={() => setCreating(false)} install={next => {
       append(next);
       setCreating(false);
     }} />}
@@ -309,12 +302,12 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         setCustomize(false);
       }} />}
     <Dialog open={picker !== null} title="Choose a panel" onClose={() => setPicker(null)}>
-      <div className="spaces-actions">{panelOptions.map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
+      <div className="spaces-actions">{panelChoices(access).map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
         const next = addPanel(space, item.id, picker === -1 ? undefined : picker ?? undefined);
         if (next) { change(next); setIssue(''); }
         else setIssue('This panel has reached its tab limit.');
         setPicker(null);
-      }}><Icon name={item.icon} size={16} /> {item.label}</Button>)}</div>
+      }}><Icon name={item.icon} size={16} /> {item.title}</Button>)}</div>
     </Dialog>
   </section>;
 }
