@@ -86,6 +86,36 @@ func TestRestoreFileAndUndo(t *testing.T) {
 	}
 }
 
+func TestFileRestoreDoesNotRefreshStaleBackupBadge(t *testing.T) {
+	f := newFixture(t)
+	run := f.run(ReasonScheduled)
+	snapshot := appSnapshot(t, f)
+	app := unitNamed(t, f.agent, "app:photos")
+	verified, err := f.agent.VerifyRestoreMinAge(t.Context(), app, "", 0)
+	if err != nil || verified.Verdict != VerdictPassed {
+		t.Fatalf("verify backup: %+v %v", verified, err)
+	}
+
+	f.clock = f.clock.Add(3 * time.Hour)
+	f.write("data/onemind/storage/photos/a.jpg", "edited later")
+	result, err := f.agent.RestorePath(t.Context(), RestoreRequest{
+		SnapshotID: snapshot.ID,
+		Path:       f.path("data/onemind/storage/photos/a.jpg"),
+	})
+	if err != nil || result.PreRestoreSnapshotID == "" {
+		t.Fatalf("file restore: %+v %v", result, err)
+	}
+
+	status, err := f.agent.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badge := status.Units[app.Name]
+	if badge.State != BadgeStale || badge.LastSuccessAt == nil || !badge.LastSuccessAt.Equal(*run.FinishedAt) {
+		t.Fatalf("backup badge after file restore = %+v, want stale since %s", badge, run.FinishedAt)
+	}
+}
+
 func TestRestoreDeletedDirectory(t *testing.T) {
 	f := newFixture(t)
 	f.run(ReasonScheduled)

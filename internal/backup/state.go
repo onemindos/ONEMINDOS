@@ -226,8 +226,12 @@ func (st State) UnitBadge(unit string, now time.Time) Badge {
 	var b Badge
 	var results []string // newest last
 	for _, r := range st.Runs {
+		// A pre-restore snapshot can cover just the path being replaced.
+		if r.State == StateRunning || r.Reason == ReasonPreRestore {
+			continue
+		}
 		for _, u := range r.Units {
-			if u.Unit != unit || r.State == StateRunning {
+			if u.Unit != unit {
 				continue
 			}
 			results = append(results, u.State)
