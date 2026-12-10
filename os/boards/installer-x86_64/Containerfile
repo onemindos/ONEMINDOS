@@ -9,6 +9,11 @@
 #     $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) --output type=tar,dest=installer.tar .
 ARG BASE=docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
 
+# Keep private checkout modes out of shared paths used by the installer and its network services.
+FROM --platform=$BUILDPLATFORM ${BASE} AS installer-context
+COPY os/boards/installer-x86_64/rootfs/ /installer-context/
+RUN chmod -R u=rwX,go=rX /installer-context
+
 FROM ${BASE} AS installer
 ARG SNAPSHOT=20261111T000000Z
 ARG TARGETARCH
@@ -21,7 +26,7 @@ RUN set -eu; onemind-configure-apt debian "$SNAPSHOT"; \
     apt-get install -y $K initramfs-tools grub-common systemd systemd-sysv udev dbus kmod \
       util-linux mount iproute2 procps gdisk e2fsprogs dosfstools mtools zstd efibootmgr sbsigntool python3 avahi-daemon; \
     rm -rf /var/lib/apt/lists/* /usr/local/sbin/onemind-configure-apt
-COPY os/boards/installer-x86_64/rootfs/ /
+COPY --from=installer-context /installer-context/ /
 RUN set -eu; \
     systemctl enable systemd-networkd.service avahi-daemon.service onemind-installer-web.service >/dev/null; \
     for t in tty1 ttyS0; do systemctl enable "onemind-installer@$t.service" >/dev/null; done; \
