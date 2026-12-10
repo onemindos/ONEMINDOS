@@ -9,6 +9,7 @@ import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { inKiosk } from '../../shell/lock/state';
 import { showsNav } from '../../shell/roles';
+import { SpacePlaceContext } from '../../shell/spaces/spacePlace';
 import { ScreenRoutes } from '../../shell/wm/ScreenRoutes';
 import { SCREENS } from '../registry';
 import { DISPLAY_PATH } from './screen';
@@ -37,7 +38,9 @@ function DisplayPanel({ id, place, kiosk }: { id?: string; place: Space['place_i
   const path = screen.id === 'map' && place ? `${screen.path}?site=${encodeURIComponent(place)}` : screen.path;
   return <>
     <h2>{screen.title}</h2>
-    <div inert={kiosk || undefined}><ScreenRoutes location={path} /></div>
+    <div inert={kiosk || undefined}>
+      <SpacePlaceContext.Provider value={place ?? null}><ScreenRoutes location={path} /></SpacePlaceContext.Provider>
+    </div>
   </>;
 }
 

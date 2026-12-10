@@ -11,6 +11,7 @@ import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, pane
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, SpaceKitPicker } from './SpaceKits';
+import { SpacePlaceContext } from './spacePlace';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -37,7 +38,8 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
       const active = slot.tabs[slot.active_tab];
       const registered = active ? panelScreen(active) : undefined;
       const screen = registered?.path.includes(':') ? undefined : registered;
-      const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+      const siteAware = screen?.id === 'map' || screen?.id === 'projects';
+      const path = siteAware && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
@@ -51,7 +53,11 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
           }}><Icon name="external" size={16} /></Button>}
           <Button variant="ghost" size="sm" aria-label={`Close ${active ? panelTitle(active) : 'tab'} in panel ${index + 1}`} onClick={() => update(removePanelTab(space, index))}><Icon name="x" size={16} /></Button>
         </header>
-        <div className="spaces-panel-body">{path ? <ScreenRoutes location={path} /> : <p>Panel is not connected yet.</p>}</div>
+        <div className="spaces-panel-body">
+          <SpacePlaceContext.Provider value={space.place_id ?? null}>
+            {path ? <ScreenRoutes location={path} /> : <p>Panel is not connected yet.</p>}
+          </SpacePlaceContext.Provider>
+        </div>
       </section>;
     })}
     {space.slots.length > 1 && <input
@@ -212,7 +218,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   }
   const change = (next: Space) => update(current => editSpace(current, next));
   const overview = space.id === 'overview';
-  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
+  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health', 'projects'].flatMap(id => {
     const screen = panelScreen(id);
     return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
   })];
