@@ -1,29 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { ToastProvider } from '@onemind/ui';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SCREENS } from '../../screens/registry';
+import { BrowserWindow } from '../../shell/BrowserWindow';
 import { toRoute } from '../../shell/routes';
 import { AppsSpace } from './Apps';
 import { HealthSpace } from './Health';
 
 const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', calls: [] as string[], signOut: vi.fn() }));
+const browserApi = vi.hoisted(() => ({ openAppSession: vi.fn(), openBrowser: vi.fn() }));
 vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ role: state.role, view: state.role === 'guest' ? 'simple' : 'pro' }) }));
 vi.mock('../../session', () => ({
-  useSignedIn: () => ({ token: 'fixture', mock: state.mock }),
+  useSignedIn: () => ({ api: browserApi, token: 'fixture', mock: state.mock }),
   useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({
   instance: { data: { hub_node_id: 'hub' } }, apps: { data: [
     { id: 'notebook', installed: true, icon: null },
     { id: 'nextcloud', name: 'Nextcloud', installed: true, status: 'installed', icon: null },
+    { id: 'firefox', name: 'Firefox', installed: true, browser: true, status: 'installed', icon: null },
     { id: 'jellyfin', name: 'Jellyfin', installed: false, status: 'not_installed', icon: null },
   ] },
 }) }));
 
 beforeEach(() => {
   Object.assign(state, { enabled: true, mock: false, role: 'owner', calls: [] });
+  browserApi.openAppSession.mockReset().mockResolvedValue(undefined);
+  browserApi.openBrowser.mockReset().mockResolvedValue({ url: 'https://firefox.hub.test/' });
   vi.stubGlobal('fetch', vi.fn(async (raw: string) => {
     const url = new URL(raw);
     state.calls.push(url.pathname + url.search);
@@ -65,15 +71,26 @@ it('launches registered destinations with concrete IDs and leaves unavailable ap
   render(<MemoryRouter><AppsSpace /></MemoryRouter>);
   const apps = screen.getByRole('list', { name: 'OneMind apps' });
   expect(within(apps).getByRole('link', { name: /OneMap/ })).toHaveAttribute('href', '/map');
-  expect(await within(apps).findByRole('link', { name: /Notebook installed/ })).toHaveAttribute('href', '/installed/notebook');
   expect(await within(apps).findByRole('link', { name: /Notes/ })).toHaveAttribute('href', '/apps/notes');
-  expect(within(apps).getByRole('link', { name: /Nextcloud installed/ })).toHaveAttribute('href', '/installed/nextcloud');
+  expect(within(apps).getByRole('link', { name: /Firefox installed/ })).toHaveAttribute('href', '/browser/firefox');
   expect(within(apps).getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio');
   expect(within(apps).getByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
-  for (const name of ['Photos', 'Jellyfin', 'Vault', 'Wellness']) expect(within(apps).queryByText(name)).toBeNull();
+  for (const name of ['Photos', 'Jellyfin', 'Vault', 'Wellness', 'Notebook', 'Nextcloud']) expect(within(apps).queryByText(name)).toBeNull();
   expect(within(apps).getAllByRole('listitem')).toHaveLength(within(apps).getAllByRole('link').length);
   expect(SCREENS.find(screen => screen.id === 'apps')?.path).toBe('/spaces-apps');
   expect(toRoute('/apps')).toBe('/market');
+});
+
+it('starts the selected browser app through its own signed-in window', async () => {
+  render(<MemoryRouter initialEntries={['/spaces-apps']}><ToastProvider><Routes>
+    <Route path="/spaces-apps" element={<AppsSpace />} />
+    <Route path="/browser/:appId" element={<BrowserWindow />} />
+  </Routes></ToastProvider></MemoryRouter>);
+  fireEvent.click(screen.getByRole('link', { name: /Firefox installed/ }));
+  expect(await screen.findByTitle('Firefox, your profile')).toHaveAttribute('src', 'https://firefox.hub.test/');
+  expect(browserApi.openAppSession).toHaveBeenCalledOnce();
+  expect(browserApi.openBrowser).toHaveBeenCalledWith('firefox');
+  expect(browserApi.openAppSession.mock.invocationCallOrder[0]!).toBeLessThan(browserApi.openBrowser.mock.invocationCallOrder[0]!);
 });
 
 it('keeps permitted records apps and excludes owner and Pro tools for a viewer', async () => {

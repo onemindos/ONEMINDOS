@@ -2,11 +2,13 @@
 import { Link } from 'react-router';
 import { AppIcon, BrandMark, PageHeader, StatusPill } from '@onemind/ui';
 import { useBuiltinApps } from '../../apps/registry';
+import { openUrl } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { readSystemApps } from '../../data/systemApps';
 import { appWebPath, builtInScreenPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
+import { openAppOrSay } from '../../lib/openApp';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenDef } from '../../screens/types';
 import { useSignedIn } from '../../session';
@@ -27,6 +29,7 @@ interface AppTile {
   id: string;
   name: string;
   to: string;
+  external?: boolean;
   screen?: ScreenDef;
   icon?: string | null;
   status?: string | null;
@@ -42,7 +45,7 @@ export function AppsSpace() {
 }
 
 function LauncherGrid() {
-  const { token } = useSignedIn();
+  const { api, token } = useSignedIn();
   const { view, role } = useShell();
   const gateway = useGateway(token);
   const { apps } = useHub();
@@ -55,15 +58,18 @@ function LauncherGrid() {
   const shownIds = new Set<string>();
 
   const add = (tile: AppTile) => {
-    const route = routeFor(tile.to);
-    const screen = route?.screen ?? (tile.to === '/' ? SCREENS.find(item => item.id === 'home') : undefined);
-    if (!screen || !showsNav(screen.id, view, role)) return;
-    if ((route?.owner || screen.id === 'terminal' || screen.id === 'troubleshoot') && role !== 'owner') return;
-    if (route?.section && !Array.from(SETTINGS_PAGES.values()).some(page => page.id === route.section)) return;
-    if (unavailable.has(tile.id) || systemApps.get(tile.id)?.enabled === false || systemApps.get(screen.id)?.enabled === false) return;
     if (shownIds.has(tile.id) || entries.has(tile.to)) return;
+    if (unavailable.has(tile.id) || systemApps.get(tile.id)?.enabled === false) return;
+    if (!tile.external) {
+      const route = routeFor(tile.to);
+      const screen = route?.screen ?? (tile.to === '/' ? SCREENS.find(item => item.id === 'home') : undefined);
+      if (!screen || !showsNav(screen.id, view, role) || systemApps.get(screen.id)?.enabled === false) return;
+      if ((route?.owner || screen.id === 'terminal' || screen.id === 'troubleshoot') && role !== 'owner') return;
+      if (route?.section && !Array.from(SETTINGS_PAGES.values()).some(page => page.id === route.section)) return;
+      if (screen.id !== 'app' && screen.id !== 'browser') tile.screen = screen;
+    }
     shownIds.add(tile.id);
-    entries.set(tile.to, { ...tile, screen: screen.id === 'app' || screen.id === 'installed' ? undefined : screen });
+    entries.set(tile.to, tile);
   };
 
   for (const [id, name] of SHELL_DESTINATIONS) {
@@ -82,20 +88,25 @@ function LauncherGrid() {
   }
   for (const app of apps.error ? [] : apps.data ?? []) {
     if (!app.installed || !appWebPath(app.id)) continue;
-    add({ id: app.id, name: app.name ?? systemApps.get(app.id)?.name ?? app.id, to: href.manage(app.id),
+    const to = app.browser ? href.browser(app.id) : openUrl(app);
+    if (to) add({ id: app.id, name: app.name ?? systemApps.get(app.id)?.name ?? app.id, to, external: !app.browser,
       icon: app.icon, status: app.status ?? systemApps.get(app.id)?.status });
   }
 
   return <>
     {(signed.loading || builtins.loading || apps.loading) && <p className="om-hint" role="status">Checking available apps…</p>}
     {(signed.error || builtins.error || apps.error) && <p className="om-hint" role="status">Some app lists could not be loaded.</p>}
-    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, screen, icon, status }) => (
-      <li key={id}><Link className="dsk-apps-tile" to={to}>
+    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, external, screen, icon, status }) => {
+      const contents = <>
         {id === 'home' ? <BrandMark size={38} /> : screen ? <ScreenTile id={screen.id} icon={screen.icon} size={44} />
           : <AppIcon size={44} app={{ id, name, icon: icon ?? null }} />}
         <strong>{name}</strong>
         {status && <StatusPill tone={['failed', 'unhealthy'].includes(status) ? 'bad' : 'info'} label={status.replaceAll('_', ' ')} />}
-      </Link></li>
-    ))}</ul>
+      </>;
+      return <li key={id}>{external
+        ? <button type="button" className="dsk-apps-tile" onClick={() => openAppOrSay(api, name, to)}>{contents}</button>
+        : <Link className="dsk-apps-tile" to={to}>{contents}</Link>}
+      </li>;
+    })}</ul>
   </>;
 }
