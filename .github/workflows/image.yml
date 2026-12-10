@@ -16,21 +16,21 @@ on:
   push:
     branches: [main, release/next]
     paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
-  # Nightly, 3:17 AM ET (08:17 UTC in winter, 09:17 in summer; off the hour on purpose). Builds tier 1 + 2.
+  # Nightly, 3:17 AM ET (08:17 UTC in winter, 09:17 in summer; off the hour on purpose). Builds tier 1.
   schedule:
     - cron: '17 8 * * *'
   workflow_dispatch:
     inputs:
       full:
-        description: 'Also build tier 3 (vm-do, rpi5, aws, azure, gcp, hetzner) and run the vm-do and arm64-efi batteries'
+        description: 'Full run: also build arm64-efi and rpi5 and run the arm64-efi battery (a dev build needs such a run)'
         type: boolean
         default: false
       trial:
-        description: 'Also make the trial VM files (UTM bundle for Apple-silicon Macs, OVA, VHDX, qcow2) from the tier 1 + 2 builds'
+        description: 'Also make the trial VM files (OVA, VHDX, qcow2; with full also the UTM bundle for Apple-silicon Macs) from this run''s builds'
         type: boolean
         default: false
       # Fast rerun of one failing area (founder, 2026-12-04): run only this leg on the chosen ref, nothing else (no
-      # image, cloud, installer, dataenc or tier 3 jobs, no aggregate checks). Smoke legs: firstboot, rollback,
+      # image, installer, dataenc or tier 3 jobs, no aggregate checks). Smoke legs: firstboot, rollback,
       # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
       # `all` (the default, and every push, pull request and nightly run) runs everything as before.
       only:
@@ -47,15 +47,20 @@ permissions:
 #     image x86_64-efi, the installer job (x86 USB installer), smoke (first boot F0-F4 + boot menu lock),
 #     battery x86_64-efi up to T5 (with first boot and its firewall check), run as parallel legs (see `battery`
 #     and `battery-secureboot`).
-#   Tier 2 (same runs): image arm64-efi, image vm (generic VM), cloud proxmox.
-#   Tier 3 (ONLY workflow_dispatch with full=true): images vm-do and rpi5 (rpi5 has no QEMU boot: structure check
-#     + LT-PI5-01), clouds aws, azure, gcp, hetzner, and the vm-do and arm64-efi batteries. Jetson is tier 3 too
-#     and is not built here yet.
+#   TWO TIERS SINCE 2026-12-08 (founder: "remove the cloud image from being built, period ... focus on the
+#     foundation images"). Tier 1 above is all that a pull request, a push and the nightly build and test here, and all
+#     that a release ships (x86_64-efi and its installer stick). Tier 2 is every other board: arm64-efi, vm, vm-do
+#     (DigitalOcean), the cloud images (proxmox, aws, gcp, azure, hetzner), rpi5, jetson-orin and the GPU and realtime
+#     variants. Tier 2 never gates a merge or a release; boards-weekly.yml builds every tier 2 board once a week and
+#     one named board on demand. Their board folders, os/cloud/ and the make targets stay in the repo.
+#   A FULL DISPATCH (workflow_dispatch with full=true) still adds, here: images arm64-efi and rpi5 (rpi5 has no QEMU
+#     boot: structure check + LT-PI5-01) and the arm64-efi battery, because a dev build (dev-build.yml) and the UTM
+#     trial bundle are made from one such run. Nothing else builds them in this workflow.
 #   dataenc stays manual (dispatch) as before.
 # The arm64-efi battery (T1) is tier 3 for now, not tier 2: F11 (time_to_dashboard 93.9 s against the 90 s budget)
 # failed on the hosted arm64 runner. TODO: investigate that runner's speed (the budget is NOT to be changed);
 # move the arm64-efi battery into the always-on matrix once F11 passes there. The arm64-efi IMAGE still builds.
-# PARALLEL, NOT SERIAL (founder, 2026-12-02: CI wall-clock time held merges for hours). battery, cloud and installer
+# PARALLEL, NOT SERIAL (founder, 2026-12-02: CI wall-clock time held merges for hours). battery and installer
 # need only `scope`, not `smoke`: they start together with smoke instead of after it. They used to wait so that a
 # broken image failed once in smoke instead of in every heavy job; that saved runner minutes but cost about 95 minutes
 # of wall-clock time on every run, and the runner pool now has room. Nothing flows from smoke to them: each heavy job
@@ -64,7 +69,7 @@ permissions:
 # pass/fail rules (battery.yml, input `part`). Measured on PR #1458 (run 46965171641): smoke 95 min, then the serial
 # battery 190 min, about 4 h 45 min in all; in parallel the run is as long as its longest job (the T-test leg).
 # A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
-# tier 1 + 2 runs do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
+# runs (tier 1 only) do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
 # they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
 # main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).
@@ -78,8 +83,8 @@ env:
 jobs:
   # CI-14 (leap run): which part of this workflow the PR needs (scripts/ci-image-scope.py). A PR that only
   # changes the image's payload (core/, dashboard/, ui/src/, apps/, sdk/) gets the x86_64-efi first-boot smoke
-  # (the gateway really starts on the image) plus e2e.yml's golden path; the tier 1 + 2 image builds, battery,
-  # cloud and installer jobs run for OS PRs, on every push and on every dispatch. Tier 3 only on a full dispatch.
+  # (the gateway really starts on the image) plus e2e.yml's golden path; the tier 1 image build, battery,
+  # and installer jobs run for OS PRs, on every push and on every dispatch. arm64-efi and rpi5 only on a full dispatch.
   scope:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
@@ -134,8 +139,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # tier 1 + 2: x86_64-efi, vm, arm64-efi. full dispatch adds tier 3: vm-do, rpi5 (no QEMU boot: structure check + LT-PI5-01)
-        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"vm","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"},{"board":"vm-do","runner":"ubuntu-24.04"},{"board":"rpi5","runner":"ubuntu-24.04-arm"}]' || '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"vm","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"}]') }}
+        # tier 1: x86_64-efi. A full dispatch adds arm64-efi and rpi5 (no QEMU boot: structure check + LT-PI5-01).
+        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"},{"board":"rpi5","runner":"ubuntu-24.04-arm"}]' || '[{"board":"x86_64-efi","runner":"ubuntu-24.04"}]') }}
     runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || matrix.runner }}
     timeout-minutes: 90
     steps:
@@ -182,16 +187,16 @@ jobs:
           path: ${{ runner.temp }}/licence/out/
           retention-days: 14
           if-no-files-found: ignore
-      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). vm and
-      # arm64-efi stay on GRUB: the vm image is the GRUB-route x86 image (the route vm, cloud, cloud-proxmox, the GPU
-      # variant and the realtime board keep).
+      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). arm64-efi
+      # and rpi5 (full dispatch) stay on GRUB, the route the tier 2 boards keep (vm, the cloud images, the GPU variant
+      # and the realtime board; boards-weekly.yml builds those).
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
       - name: Boot route (x86_64-efi signed-UKI route with its db certificate; every other board GRUB, without one)
         run: |
           if [ "${{ matrix.board }}" = x86_64-efi ]; then test -s out/image-x86_64-efi/db.crt
           else test ! -e "out/image-${{ matrix.board }}/db.crt"; fi
-      - name: Convert (raw.xz; VM formats for vm / vm-do)
+      - name: Convert (raw.xz; qcow2 for arm64-efi)
         run: |
           rm -f out/rootfs-*.tar
           make convert BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci
@@ -217,7 +222,7 @@ jobs:
   # push to main, the nightly and a dispatch that ticks `trial`, never on a pull request, so a PR's image time does
   # not grow. Development images with throwaway keys: uploaded as workflow artifacts only (no release, no signing).
   trial:
-    needs: [image]
+    needs: [scope, image]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.image.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.trial)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -226,7 +231,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [x86_64-efi, arm64-efi]
+        # arm64-efi (the UTM bundle) only when this run built it: a full dispatch. Every other run builds x86_64-efi only.
+        board: ${{ fromJSON(needs.scope.outputs.full == 'true' && '["x86_64-efi","arm64-efi"]' || '["x86_64-efi"]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
@@ -247,7 +253,7 @@ jobs:
           compression-level: 0
   # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the printing, rollback, power-cut and
   # boot-lock checks. It also runs on payload-only PRs, where the heavy jobs are skipped. Since 2026-12-02 it runs
-  # beside battery, cloud and installer, not before them (see PARALLEL, NOT SERIAL at the top).
+  # beside battery and installer, not before them (see PARALLEL, NOT SERIAL at the top).
   # SMOKE LEGS (founder, 2026-12-03; fast pipeline approved 2026-12-02 on proven coverage equality): the same suites,
   # commands and pass criteria as the single serial job, run as four legs side by side, one VM per R530 runner.
   # The one list of cases and the leg assignment live in test/qemu/smoke_legs.py; the `ci` unit job checks this job
@@ -311,8 +317,9 @@ jobs:
             --load -t onemind-tools:ci .
       # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
       # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
-      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures, the vm-do
-      # battery, and the Ubuntu-leg nightly. The bootlock leg makes only the GRUB-route fixtures.
+      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures and the
+      # Ubuntu-leg nightly (the vm-do battery left with the cloud images, 2026-12-08). The bootlock leg makes only the
+      # GRUB-route fixtures.
       - name: Fixtures
         if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
@@ -465,7 +472,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds vm-do and arm64-efi (T1: its F11
+        # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds arm64-efi (T1: its F11
         # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
         include: ${{ fromJSON(needs.scope.outputs.battery) }}
     uses: ./.github/workflows/battery.yml
@@ -526,80 +533,6 @@ jobs:
           python3 -I test/qemu/battery_legs.py union battery-secureboot-evidence || ok=1
           if [ "$LEGS_RESULT" != success ]; then echo "::error::Secure Boot legs: needs.battery-secureboot.result=$LEGS_RESULT"; ok=1; fi
           exit $ok
-  # Cloud images (docs/leap/core/CLOUD-IMAGES.md): one `cloud` rootfs, one image per cloud in the format
-  # that cloud imports, then the cloud test on that exact artifact (test/qemu/CRITERIA-CLOUD.md).
-  # Uploading to a cloud account is never done here (os/cloud/*-import.sh, run by the owner).
-  cloud:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
-    needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
-    strategy:
-      fail-fast: false
-      matrix:
-        # tier 2: proxmox. Full dispatch (tier 3) adds aws, gcp, azure, hetzner.
-        cloud: ${{ fromJSON(needs.scope.outputs.full == 'true' && '["proxmox","aws","gcp","azure","hetzner"]' || '["proxmox"]') }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Free disk space
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
-          df -h /
-      - name: KVM
-        run: |
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::R530 runner cannot use /dev/kvm"; exit 1; }
-          elif [ -e /dev/kvm ]; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          fi
-          ls -l /dev/kvm 2>/dev/null && echo "accel: kvm" || echo "accel: tcg (no /dev/kvm on this runner)"
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
-      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build the cloud rootfs
-        run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-cloud -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=cloud $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-cloud.tar .
-      - name: Build tools image
-        run: |
-          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
-            $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --load -t onemind-tools:ci .
-      - name: Assemble and package (throwaway dev keys, destroyed in the container)
-        run: |
-          make cloud-image CLOUD=${{ matrix.cloud }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
-          rm -f out/rootfs-*.tar
-      - name: Cloud test (C0-C6 on the artifact)
-        run: make cloud-test CLOUD=${{ matrix.cloud }} TOOLS=onemind-tools:ci
-      - name: Summary; keep only the compressed artifacts
-        if: always()
-        run: |
-          d=out/cloudboot-${{ matrix.cloud }}
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chmod -R a+rw out; fi
-          if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
-          # The masked last 400 lines too: the AWS C1 flake hangs before any evidence line is printed.
-          if [ -f $d/serial.log ]; then
-            test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log
-            test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
-            test/qemu/trim-log.sh --diag $d/serial.log > $d/serial-diag.log
-            rm -f $d/serial.log
-          fi
-          rm -rf $d/work
-          rm -f out/image-cloud-${{ matrix.cloud }}/*.raw out/image-cloud-${{ matrix.cloud }}/*.vhd
-          cat out/image-cloud-${{ matrix.cloud }}/SHA256SUMS || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: image-debian-cloud-${{ matrix.cloud }}
-          path: |
-            out/image-cloud-${{ matrix.cloud }}/
-            out/cloudboot-${{ matrix.cloud }}/
-          retention-days: 14
-          compression-level: 0
   # USB installer (os/boards/installer-x86_64/README.md): the x86_64-efi image packed onto a live
   # stick, then I1-I5 (test/qemu/CRITERIA-INSTALLER.md): boot the stick, install to an NVMe disk
   # through the menu, verify, reboot into OneMind. KVM here; TCG runs exceed the write budget.

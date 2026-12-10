@@ -30,7 +30,7 @@ on:
       secureboot: {type: boolean, default: false}
       firewall: {type: boolean, default: false}
       # Boot route of the fixtures (Lane S part S-K, CRITERIA.md section 5): '' = the board's default (the signed-UKI
-      # route on x86_64-efi, GRUB on vm-do), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
+      # route on x86_64-efi, GRUB on every other board), 'grub' = GRUB-route fixtures (SECUREBOOT=0) on x86_64-efi too.
       route: {type: string, default: ''}
       part: {type: string, default: all}
       cases: {type: string, default: ''}

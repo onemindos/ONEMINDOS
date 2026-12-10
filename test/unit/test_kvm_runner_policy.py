@@ -46,7 +46,7 @@ EXCEPTIONS = {
     ("battery.yml", "battery"): ("inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly'",
                                  "(inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04'"),
 }
-MOVED |= {("image.yml", job) for job in ("smoke", "cloud", "installer")}
+MOVED |= {("image.yml", job) for job in ("smoke", "installer")}
 
 # Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
 # docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
