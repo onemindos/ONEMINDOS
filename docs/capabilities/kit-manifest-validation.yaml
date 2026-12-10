@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 id: kit-manifest-validation
-name: Debian kit manifest validation
-description: Resolve declared software kits against the image's frozen Debian index.
-source: scripts/kits/resolve.py
-requirement: W0-3
+summary: Validate software kit manifests and verify the selected binaries against the image's signed Debian snapshot.
+lives: scripts/kits/validate.py and scripts/kits/resolve.py
+reach:
+  cli: python3 scripts/kits/validate.py kits/examples/terminal-comfort.yaml
+licence: Apache-2.0 tooling. The example uses fzf from Debian main under MIT.
+added_by_pr: 2036
+covers:
+  kits:
+    - kits/examples/terminal-comfort.yaml

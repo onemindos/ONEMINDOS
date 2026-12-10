@@ -26,8 +26,9 @@ snapshot. A board that explicitly allows a component can pass
 
 The resolver uses APT to verify the Debian index at the timestamp in
 `os/versions.lock.yaml` and reports exact versions and direct sizes for each
-declared architecture. PR checks run the validator and fixture tests. The live
-snapshot step runs after a relevant change reaches `main` and on manual dispatch.
+declared architecture. Ready PRs run the validator and fixture tests first, then
+resolve the submitted manifests in a separate snapshot job. Rerun that job if
+the snapshot service is temporarily unavailable.
 Licence notices come from Debian copyright evidence.
 AGPL and unfamiliar licences are flagged for review. Dependency closure,
 copyright verification of built contents, pack installation and health-check

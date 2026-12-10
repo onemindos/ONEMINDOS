@@ -43,6 +43,18 @@ jobs:
       - run: |
           PYTHONPATH=scripts/kits python3 -m unittest discover -s scripts/kits/tests -v
           find kits -name '*.yaml' -type f -exec python3 scripts/kits/validate.py {} +
+  kit-snapshot:
+    if: ${{ !github.event.pull_request.draft }}
+    needs: kit-manifests
+    runs-on: ubuntu-24.04
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates python3-apt python3-jsonschema python3-yaml
       - name: Resolve against the signed Debian snapshot
-        if: ${{ github.event_name != 'pull_request' }}
         run: find kits -name '*.yaml' -type f -exec python3 scripts/kits/resolve.py {} +

@@ -31,11 +31,17 @@ class KitTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
                 validate({**self.kit, field: value})
 
-    def test_snapshot_service_is_outside_the_pr_gate(self):
+    def test_snapshot_job_resolves_submitted_manifests_on_ready_prs(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/kits.yml").read_text())
-        steps = workflow["jobs"]["kit-manifests"]["steps"]
-        live, = [step for step in steps if "scripts/kits/resolve.py" in step.get("run", "")]
-        self.assertEqual(live["if"], "${{ github.event_name != 'pull_request' }}")
+        self.assertIn("pull_request", workflow[True])
+        job = workflow["jobs"]["kit-snapshot"]
+        self.assertEqual(job["needs"], "kit-manifests")
+        self.assertEqual(job["if"], "${{ !github.event.pull_request.draft }}")
+        self.assertNotIn("continue-on-error", job)
+        live, = [step for step in job["steps"] if "scripts/kits/resolve.py" in step.get("run", "")]
+        self.assertNotIn("if", live)
+        self.assertNotIn("continue-on-error", live)
+        self.assertIn("find kits -name '*.yaml' -type f", live["run"])
 
     def test_strict_yaml(self):
         with tempfile.TemporaryDirectory() as tmp:
