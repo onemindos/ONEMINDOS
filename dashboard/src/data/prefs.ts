@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// Per-person preferences: appearance, Home layout, read notifications, recent palette commands.
-// Today they live in this browser's localStorage, one slot per signed-in person (`personKey`), so
-// two people sharing a browser keep their own. A hub copy is not in contract §12 (its `/v1/me/…`
-// paths are not used, §12.21); `preferenceStores` switches to the ui's ApiPreferencesStore only if
-// `GET /v1/instance` lists the `me.preferences` feature, which needs a contract PR first.
+// Per-person storage for appearance, the Home layout cache, notifications and palette history.
+// The Home layout syncs through /v1/me/home (homePreferences.tsx). Appearance uses the UI's
+// ApiPreferencesStore when the hub advertises me.preferences.
 import {
   ApiPreferencesStore,
   LocalPreferencesStore,
@@ -58,7 +56,7 @@ export function preferenceStores(personId: string, opts: { features?: string[]; 
   return { store: local };
 }
 
-/** Home layout per person (the layout store already keys by person id). */
+/** Home layout cache per person, also used to read layouts saved by older dashboards. */
 export function homeLayoutStore(): HomeLayoutStore {
   return browserHomeLayoutStore(storage() ?? undefined);
 }

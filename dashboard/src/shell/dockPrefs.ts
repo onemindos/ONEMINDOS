@@ -7,6 +7,8 @@ import { personStorage } from '../data/prefs';
 
 /** The shipped pins (Atlas dock): Home, OneMap, Approvals, Files, Market, Backups, Machines, Fabric. */
 export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric'];
+/** The Home document accepts up to eight ordered dock pins. */
+export const MAX_DOCK_PINS = 8;
 /** How many recently opened places stay in the dock beside the running ones. */
 export const RECENT_LIMIT = 4;
 const KEY = 'dock.v1';

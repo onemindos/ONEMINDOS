@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import JSON, DateTime, String, update
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -113,6 +113,34 @@ class Widget(BaseModel):
         return _items([v])[0]
 
 
+class DashboardTile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/*-]{0,80}$")
+    kind: Literal["approvals", "system", "activity", "backups", "updates", "mesh", "trust", "storage", "app"]
+    size: Literal["S", "M", "L"]
+    nodeId: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{1,64}$")
+    appId: str | None = Field(default=None, pattern=APP_ID_RE.pattern)
+    widgetId: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:/*-]{0,80}$")
+
+    @model_validator(mode="after")
+    def target_for_kind(self):
+        if self.kind == "app":
+            if not self.appId or not self.widgetId:
+                raise ValueError("an app tile needs an app and widget id")
+        elif self.appId is not None or self.widgetId is not None:
+            raise ValueError("only an app tile may refer to an app widget")
+        if self.nodeId is not None and self.kind != "system":
+            raise ValueError("only a System tile may refer to one machine")
+        return self
+
+
+class DashboardLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1] = 1
+    widgets: list[DashboardTile] = Field(max_length=MAX_WIDGETS)
+    pinned: list[Annotated[str, Field(pattern=APP_ID_RE.pattern)]] = Field(max_length=MAX_DOCK)
+
+
 class Seen(BaseModel):
     model_config = ConfigDict(extra="forbid")
     whats_new: str | None = Field(default=None, max_length=40)
@@ -133,8 +161,10 @@ class HomeBody(BaseModel):
     layout: Literal["desktop", "classic"] = "desktop"
     appearance: Appearance = Field(default_factory=Appearance)
     dock: list[str] = Field(default_factory=list, max_length=MAX_DOCK)
+    dock_customized: bool | None = None
     grid: Grid = Field(default_factory=Grid)
     widgets: list[Widget] = Field(default_factory=list, max_length=MAX_WIDGETS)
+    dashboard_layout: DashboardLayout | None = None
     recent: list[str] = Field(default_factory=list, max_length=MAX_RECENT)
     links: list[Link] = Field(default_factory=list, max_length=MAX_LINKS)
     seen: Seen = Field(default_factory=Seen)
@@ -178,7 +208,18 @@ def etag_of(doc: dict) -> str:
 
 def item_ids(doc: dict) -> list[str]:
     ids = list(doc["dock"]) + list(doc["grid"]["order"]) + list(doc["grid"]["hidden"])
-    return ids + [w["id"] for w in doc["widgets"]] + doc.get("recent", [])
+    layout = doc.get("dashboard_layout") or {}
+    return (ids + [w["id"] for w in doc["widgets"]] + doc.get("recent", [])
+            + [f"app:{app}" for app in layout.get("pinned", [])]
+            + [ref for w in layout.get("widgets", []) if (ref := tile_target(w))])
+
+
+def tile_target(widget: dict) -> str | None:
+    if widget.get("appId"):
+        return f"app:{widget['appId']}"
+    if widget.get("nodeId"):
+        return f"node:{widget['nodeId']}"
+    return None
 
 
 def normalise(doc: dict, *, owner: bool) -> dict:
@@ -191,8 +232,13 @@ def normalise(doc: dict, *, owner: bool) -> dict:
 
 def drop_invisible(doc: dict, visible) -> dict:
     """Read-time filter: ids the person can no longer see disappear without rewriting what is stored."""
+    layout = doc.get("dashboard_layout")
+    if layout is not None:
+        layout = {**layout, "pinned": [app for app in layout["pinned"] if visible(f"app:{app}")],
+                  "widgets": [w for w in layout["widgets"] if not (ref := tile_target(w)) or visible(ref)]}
     return {
         **doc,
+        "dashboard_layout": layout,
         "dock": [d for d in doc["dock"] if visible(d)],
         "grid": {"order": [d for d in doc["grid"]["order"] if visible(d)],
                  "hidden": [d for d in doc["grid"]["hidden"] if visible(d)]},
