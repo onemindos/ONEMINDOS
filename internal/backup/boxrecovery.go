@@ -166,6 +166,14 @@ func StageExactRecovery(ctx context.Context, repo Repo, cfg Config, point BoxRec
 	return stage, nil
 }
 
+// Use the kit password only for this restic client. Activation still checks
+// the installed configuration, including the real device key path.
+func recoveryUSBRepository(cfg Config, mount, keyFile string) (*Restic, error) {
+	cfg.DeviceKeyFile = keyFile
+	cfg.Restic.CacheDir = ""
+	return NewRestic(&cfg, Target{Kind: KindUSB, MountRoot: filepath.Dir(mount), USBUUID: filepath.Base(mount)}, nil)
+}
+
 // RecoverExactUSB opens the existing repository with the kit's password.
 // Staging is read-only; explicit activation writes one fence to the USB disk.
 func RecoverExactUSB(ctx context.Context, cfg Config, mount, box, run string, key io.Reader, parent string, apply bool) (string, error) {
@@ -225,9 +233,7 @@ func RecoverExactUSB(ctx context.Context, cfg Config, mount, box, run string, ke
 	if err := keyFile.Close(); err != nil {
 		return "", err
 	}
-	cfg.DeviceKeyFile = keyFile.Name()
-	cfg.Restic.CacheDir = ""
-	repo, err := NewRestic(&cfg, Target{Kind: KindUSB, MountRoot: filepath.Dir(mount), USBUUID: filepath.Base(mount)}, nil)
+	repo, err := recoveryUSBRepository(cfg, mount, keyFile.Name())
 	if err != nil {
 		return "", err
 	}

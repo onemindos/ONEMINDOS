@@ -1,14 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CI-15: DigitalOcean droplets as ephemeral runners (label onemind-do) for trusted, secret-free, non-KVM jobs.
-
-A job may pick the `onemind-do` pool only if (1) the choice is behind the DO_RUNNER switch and falls back
-to the Mac pool or GitHub-hosted, (2) a pull request from a fork can never select it, and no event that runs
-untrusted code with repo context can start its workflow, (3) nothing in the job or its workflow's top level
-can read a secret, an environment or write to the repo, and (4) the job needs no KVM and no Docker (droplets
-have neither /dev/kvm nor Docker inside the job container). The kit must give every job a fresh container,
-keep tokens off the droplets, and guard the cost. Nothing here creates a droplet or spends money: doctl and
-gh are stubs.
-"""
+"""The legacy droplet kit still uses stubbed tests, and its CI jobs now use the R530 or hosted runners."""
 import json
 import os
 import re
@@ -19,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, GUARD, HOSTED, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner-do"
@@ -27,19 +20,7 @@ LABEL = "onemind-do"
 UNTRUSTED_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
 # The first safe set (lint, unit, hygiene, the SQLite core shards): no secrets, no Docker, no KVM.
 DO_JOBS = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene"), ("ci-core.yml", "test")}
-TRUST = ("(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)")
-MAC = f"(vars.LOCAL_RUNNER == 'on' && {TRUST}) && fromJSON('[\"self-hosted\",\"onemind-local\"]') || 'ubuntu-24.04'"
-# The merge-queue pool (MQ_RUNNER) is the first branch, only for merge_group; the DO pool follows it.
-MQ = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
-# CI speed-up 2 (changes/ci-hosted-to-droplets.md): the standing onemind-kvm droplets (KVM_RUNNER, image.yml's fork guard)
-# come right after the merge-queue branch; the DO pool and the Mac follow, unchanged, for when KVM_RUNNER is off.
-KVM = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
-       "github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == "
-       "github.repository))) && fromJSON('[\"self-hosted\",\"onemind-kvm\"]') || ")
-WANT_DO = f"(vars.DO_RUNNER == 'on' && {TRUST}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || {MAC} }}}}"
-WANT = f"${{{{ {MQ}{KVM}{WANT_DO}"
-# The SQLite core shards stay off the droplets (about 3x slower there, past their 30-minute net): no KVM branch.
-WANT_BY_JOB = {("ci-core.yml", "test"): f"${{{{ {MQ}{WANT_DO}"}
+WANT = f"${{{{ {GUARD} || 'ubuntu-24.04' }}}}"
 NEEDS_HOSTED = re.compile(
     r"/dev/kvm|\bkvm\b|qemu-system|setup-qemu-action|setup-buildx-action|docker[ /]|docker\b\s+compose|"
     r"ANDROID_HOME|xcodebuild|make image|make battery|battery\.yml|\bk3d\b", re.I)
@@ -59,10 +40,10 @@ def workflows():
         yield p.name, yaml.safe_load(p.read_text())
 
 
-def do_jobs():
+def former_do_jobs():
     for wf, d in workflows():
         for name, job in d["jobs"].items():
-            if LABEL in str(job.get("runs-on", "")):
+            if (wf, name) in DO_JOBS:
                 yield wf, d, name, job
 
 
@@ -74,34 +55,34 @@ def triggers(d):
 
 
 class DoRunnerPolicy(unittest.TestCase):
-    def test_exactly_the_first_safe_set_uses_it(self):
-        self.assertEqual({(wf, name) for wf, _, name, _ in do_jobs()}, DO_JOBS)
+    def test_no_workflow_targets_the_legacy_droplets(self):
+        for wf, d in workflows():
+            for name, job in d["jobs"].items():
+                self.assertNotIn(LABEL, str(job.get("runs-on", "")), f"{wf}:{name}")
 
     def test_selection_is_exactly_the_reviewed_expression(self):
-        # Whole-string match: dropping the fork guard, the switch, or the fallback fails here.
-        for wf, _, name, job in do_jobs():
-            self.assertEqual(without_docs_lane(job["runs-on"]), WANT_BY_JOB.get((wf, name), WANT), f"{wf}:{name}")
+        self.assertEqual({(wf, name) for wf, _, name, _ in former_do_jobs()}, DO_JOBS)
+        for wf, _, name, job in former_do_jobs():
+            self.assertEqual(without_docs_lane(job["runs-on"]), WANT, f"{wf}:{name}")
 
-    def test_off_by_default_the_expression_falls_through_to_mac_then_hosted(self):
-        # DO_RUNNER unset or off: the first operand is false, so the Mac / hosted tail decides, as before.
-        for wf, _, name, job in do_jobs():
-            self.assertIn("vars.DO_RUNNER == 'on' &&", job["runs-on"])
-            self.assertTrue(job["runs-on"].endswith(MAC + " }}"), f"{wf}:{name}")
+    def test_r530_switch_off_uses_hosted_even_with_the_legacy_switches_on(self):
+        variables = {**EVERY_VAR_ON, "R530_RUNNER": "off"}
+        for wf, _, name, job in former_do_jobs():
+            self.assertEqual(evaluate(job["runs-on"], "pull_request", variables=variables), HOSTED, f"{wf}:{name}")
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 ro = str(job.get("runs-on", ""))
                 if "self-hosted" in ro:
-                    self.assertTrue(any(x in ro for x in (LABEL, "onemind-local", "onemind-gate", "onemind-kvm")),
-                                    f"{wf}:{name} asks for an unreviewed self-hosted runner")
+                    self.assertIn("onemind-r530", ro, f"{wf}:{name} asks for an unreviewed self-hosted runner")
 
     def test_no_untrusted_trigger_reaches_it(self):
-        for wf, d, name, _ in do_jobs():
+        for wf, d, name, _ in former_do_jobs():
             self.assertFalse(triggers(d) & UNTRUSTED_TRIGGERS, f"{wf}:{name}")
 
     def test_no_job_that_can_pick_it_can_read_a_secret_or_write(self):
-        for wf, d, name, job in do_jobs():
+        for wf, d, name, job in former_do_jobs():
             where = f"{wf}:{name}"
             self.assertNotRegex(json.dumps(job), SECRET_USE, where)
             self.assertNotRegex(json.dumps(d.get("env", {})), SECRET_USE, f"{wf} top-level env")
@@ -114,14 +95,14 @@ class DoRunnerPolicy(unittest.TestCase):
                 self.assertNotEqual(perms, "write-all", where)
 
     def test_no_job_that_can_pick_it_needs_kvm_or_docker(self):
-        for wf, d, name, job in do_jobs():
+        for wf, d, name, job in former_do_jobs():
             where = f"{wf}:{name}"
             self.assertNotIn("services", job, where)
             self.assertNotIn("container", job, where)
             self.assertNotRegex(json.dumps({k: v for k, v in job.items() if k != "runs-on"}), NEEDS_HOSTED, where)
 
     def test_signing_release_and_image_workflows_stay_off_it(self):
-        for wf, _, name, _ in do_jobs():
+        for wf, _, name, _ in former_do_jobs():
             self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
                                   "image.yml", "battery.yml", "dev-build.yml"})
 
@@ -129,7 +110,7 @@ class DoRunnerPolicy(unittest.TestCase):
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 if SECRET_USE.search(json.dumps(job)):
-                    self.assertNotIn(LABEL, str(job.get("runs-on", "")), f"{wf}:{name}")
+                    self.assertNotIn("onemind-r530", str(job.get("runs-on", "")), f"{wf}:{name}")
 
 
 class Kit(unittest.TestCase):
