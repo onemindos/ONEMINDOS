@@ -245,7 +245,7 @@ class SetupKit(BaseModel):
 
 class SetupFinishBody(JsonBody):
     saved: bool
-    method: Literal["download", "print"]
+    method: Literal["download", "print", "paper"]
     recovery_code: str = Field(max_length=128)
     disk_recovery_key: SecretStr | None = Field(
         default=None, min_length=1, max_length=128,
