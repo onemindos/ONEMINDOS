@@ -117,3 +117,20 @@ nvme-cli
 dnsmasq-base
 modemmanager
 lisgd
+
+# Atlas-Base M1.3 PC desktop packages (Debian main).
+cliphist
+fonts-jetbrains-mono
+fonts-liberation
+fonts-noto-color-emoji
+fonts-noto-core
+fonts-unifont
+libnotify-bin
+slurp
+swappy
+wdisplays
+wf-recorder
+wlsunset
+wob
+xdg-terminal-exec
+xdg-user-dirs

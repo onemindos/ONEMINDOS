@@ -18,6 +18,10 @@ def run_selector(*args):
     return subprocess.run(["sh", SELECTOR, *args], capture_output=True, text=True)
 
 
+def package_names(path):
+    return {name for line in path.read_text().splitlines() for name in line.partition("#")[0].split()}
+
+
 class DebianPackageLayers(unittest.TestCase):
     def test_main_pc_and_light_node_profiles(self):
         for board, expected in (("x86_64-efi", FULL), ("arm64-efi", LIGHT),
@@ -41,6 +45,20 @@ class DebianPackageLayers(unittest.TestCase):
             layers.write_text("\n".join(FULL) + "\n")
             self.assertEqual(run_selector("board-packages", pc, layers).stdout.strip(),
                              str(pc / "packages-debian.txt"))
+
+    def test_pc_desktop_finishing_packages_and_licence_watch(self):
+        expected = set("""
+            fonts-noto-core fonts-noto-color-emoji fonts-liberation fonts-jetbrains-mono fonts-unifont
+            cliphist slurp swappy wf-recorder wlsunset wob wdisplays xdg-terminal-exec xdg-user-dirs libnotify-bin
+        """.split())
+        pc = BOARDS / "x86_64-efi" / "packages-debian.txt"
+        self.assertEqual(expected - package_names(pc), set())
+        self.assertEqual(expected - package_names(ROOT / "os/update/licence-watch.txt"), set())
+        for path in (*BOARDS.glob("*/packages-debian.txt"), *PACKAGES.glob("debian-*.txt")):
+            if path != pc:
+                self.assertFalse(expected & package_names(path), path)
+        # Existing firstboot F24 requires polkitd absent. lxpolkit depends on it.
+        self.assertFalse({"lxpolkit", "polkitd"} & package_names(pc))
 
     def test_invalid_board_layer_lists_fail(self):
         with tempfile.TemporaryDirectory() as temp:
