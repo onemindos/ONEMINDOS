@@ -8,6 +8,7 @@ reach:
   api: "`POST /v1/legacy/turns` and `GET /v1/builtin-apps/legacy/records/{record_id}`"
   mcp: "`get_legacy_records`"
 licence: Apache-2.0
+added_by_pr: 2050
 covers:
   openapi:
     - POST /v1/legacy/turns
