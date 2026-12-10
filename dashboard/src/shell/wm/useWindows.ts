@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { SETTINGS_SECTIONS, useToast } from '@onemind/ui';
 import { PRO_SETTINGS } from '../proSettings';
@@ -7,7 +7,7 @@ import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
-import { useSpacesDesktop } from '../spacesDesktop';
+import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { routeFor } from './ScreenRoutes';
 import { isSpaceWindowPath, type Space, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
@@ -38,7 +38,7 @@ function readWindowStack(storage: Storage | null, key: string, space: WindowSpac
   return layout ? JSON.stringify(layout.windows.map(item => ({ ...item, ws: workspace }))) : previous;
 }
 
-export function useWindows(space?: WindowSpace) {
+export function useWindows(activeSpace?: WindowSpace) {
   const { api, principal } = useSignedIn();
   const [hubPerson, setHubPerson] = useState<string>();
   // Live sessions rotate tokens. Only the principal returned by the hub owns this slot.
@@ -55,6 +55,9 @@ export function useWindows(space?: WindowSpace) {
   const person = principal?.id ?? hubPerson;
   const { view, role } = useShell();
   const { enabled: spacesOn } = useSpacesDesktop();
+  const doc = useContext(SpacesStoreContext)?.doc;
+  const activeId = doc?.active_space_id;
+  const space = activeSpace ?? (spacesOn ? doc?.spaces.find(item => item.id === activeId) : undefined);
   const toast = useToast();
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
@@ -73,7 +76,8 @@ export function useWindows(space?: WindowSpace) {
   const loaded = useRef<{ person: string; key: string } | undefined>(undefined);
   const stacks = useRef(new Map<string, Windows>());
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
-  const key = space ? `${WINDOWS_KEY}.${space.id}` : spacesOn && loaded.current?.person === person ? loaded.current?.key ?? WINDOWS_KEY : WINDOWS_KEY;
+  const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
+  const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
   const scope = JSON.stringify([person, key]);
   const pendingRestore = useRef<{ from: string; to: string } | undefined>(undefined);
   const allowed = useCallback((path: string) => {
