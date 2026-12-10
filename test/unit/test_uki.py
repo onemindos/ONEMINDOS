@@ -61,16 +61,19 @@ class Commands(unittest.TestCase):
             self.assertIn(want, c)
 
     def test_every_uki_carries_an_sbat_section(self):
-        # S-E: ukify gets one --sbat=<line> per SBAT line; the first is the SBAT header, the second names OneMind.
-        c = uki.ukify_cmd("k", "i", "root=x", "osr", "out.efi", "key", "crt")
-        sbat = [a[len("--sbat="):] for a in c if a.startswith("--sbat=")]
-        self.assertEqual(len(sbat), 2)
-        self.assertTrue(sbat[0].startswith("sbat,1,SBAT Version,"))
-        gen = sbat[1].split(",")
-        self.assertEqual(gen[0], "onemind-uki")
-        self.assertEqual(int(gen[1]), uki.SBAT_GENERATION)     # generation is a number that only goes up
-        self.assertGreaterEqual(uki.SBAT_GENERATION, 1)
-        self.assertEqual(len(gen), 6)                          # component,gen,vendor,package,version,url
+        signed = uki.ukify_cmd("k", "i", "root=x", "osr", "out.efi", "key", "crt")
+        unsigned = uki.unsigned_ukify_cmd("k", "i", "root=x", "osr", "out.efi")
+        for command in (signed, unsigned):
+            with self.subTest(signed=command is signed):
+                sbat = [arg.removeprefix("--sbat=") for arg in command if arg.startswith("--sbat=")]
+                self.assertEqual(len(sbat), 1)
+                header, product = sbat[0].splitlines()
+                self.assertTrue(header.startswith("sbat,1,SBAT Version,"))
+                fields = product.split(",")
+                self.assertEqual(len(fields), 6)  # component, generation, vendor, package, version, URL
+                self.assertEqual(fields[0], "onemind-uki")
+                self.assertEqual(int(fields[1]), uki.SBAT_GENERATION)
+                self.assertGreaterEqual(uki.SBAT_GENERATION, 1)
 
     def test_enroll_has_no_microsoft_keys_and_turns_secure_boot_on(self):
         c = uki.enroll_cmd("in.fd", "out.fd", "/k")
