@@ -41,12 +41,12 @@ describe('TAK', () => {
     expect(screen.getByTestId('tak-page-cloudtak')).toBeTruthy();
     expect(screen.getByText(/does not report connected TAK devices or positions/)).toBeTruthy();
   });
-  it('keeps a stopped service installed and shows its separate service state', async () => {
+  it.each(['stopped', 'configuring'])('keeps a %s service installed and shows its separate service state', async (status) => {
     await mount(<TakApp />, { apps: async () => [
-      app({ id: 'tak-server', installed: false, status: 'stopped' }),
+      app({ id: 'tak-server', installed: false, status }),
       app({ id: 'cloudtak', installed: true, status: 'installed' }),
     ] });
-    expect(await screen.findByText('Service stopped')).toBeTruthy();
+    expect(await screen.findByText(`Service ${status}`)).toBeTruthy();
     expect(screen.getAllByText('installed')).toHaveLength(2);
     expect(screen.queryByText('not installed')).toBeNull();
     expect(screen.queryByTestId('tak-page-tak-server')).toBeNull();
