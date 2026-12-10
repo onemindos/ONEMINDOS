@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Contour } from './Contour';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { ActionState, NodeStatus, PrincipalKind } from '../api/types';
+import { errorDetail, refreshMessage } from '../api/errors';
+import type { ActionState, ApiError, NodeStatus, PrincipalKind } from '../api/types';
 import { useHubData } from '../data';
 import { safeHttpUrl } from '../lib/scan';
 import { formatAgo } from '../lib/time';
@@ -37,14 +38,26 @@ export function DataAge() {
   const t = useTheme();
   const { error, fetchedAt } = useHubData();
   if (!error) return null;
-  const age = fetchedAt ? formatAgo(Math.floor((Date.now() - fetchedAt) / 1000)) : undefined;
+  const age = fetchedAt === undefined ? undefined : formatAgo(Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000)));
   return (
-    <View style={[s.note, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]} accessibilityRole="alert">
-      <Text style={{ color: t.warn, fontWeight: '600' }}>Could not refresh from the hub</Text>
-      <Text style={{ color: t.warn }}>
-        {error.message}
-        {age ? `. Showing data from ${age}; it may be out of date.` : '.'}
-      </Text>
+    <View style={[s.note, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]}>
+      <Text accessibilityRole="alert" style={{ color: t.warn }}>{refreshMessage(error, age)}</Text>
+      <ErrorDetails error={error} />
+    </View>
+  );
+}
+
+export function ErrorDetails({ error }: { error: ApiError }) {
+  const t = useTheme();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        onPress={() => setExpanded(!expanded)}
+        style={{ alignSelf: 'flex-start', justifyContent: 'center', minHeight: touchTarget }}>
+        <Text style={{ color: t.text }}>{expanded ? 'Hide details' : 'Details'}</Text>
+      </Pressable>
+      {expanded && <P muted small>{errorDetail(error)}</P>}
     </View>
   );
 }

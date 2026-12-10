@@ -23,6 +23,7 @@ import (
 
 func filesCommands(a *App) []*cobra.Command {
 	root := &cobra.Command{Use: "files", Short: "Your files: browse, quotas, folder grants for apps and agents (changes wait for an owner)"}
+	root.AddCommand(newSearchCommand(a, "file,folder"))
 
 	root.AddCommand(&cobra.Command{
 		Use:   "roots",

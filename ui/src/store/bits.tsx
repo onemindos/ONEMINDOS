@@ -25,7 +25,8 @@ export function ClassPills({ app }: { app: Pick<CatalogApp, 'deploy_class' | 'pl
   return (
     <span className="om-store-pills">
       {app.app_kind && <StatusPill tone="neutral" label={app.app_kind} dot={false} />}
-      <StatusPill tone={c.tone} label={c.label} dot={app.deploy_class === 'market-verified'} className={app.deploy_class === 'private' ? 'om-store-pill-private' : undefined} />
+      {(app.tier !== 'blocked' || app.deploy_class !== 'market-verified') &&
+        <StatusPill tone={c.tone} label={c.label} dot={app.deploy_class === 'market-verified'} className={app.deploy_class === 'private' ? 'om-store-pill-private' : undefined} />}
       {/* Violet is reserved for agents (PRINCIPLES P3); a plugin is not one. */}
       {app.plugin && <StatusPill tone="info" label="Plugin" dot={false} />}
       {app.tier === 'blocked' && <StatusPill tone="bad" label="Blocked" />}

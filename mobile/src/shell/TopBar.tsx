@@ -4,14 +4,14 @@
 // while something waits. The chip and Stop appear only when the box serves them, never as a stub. Search (G1g) joins
 // the same row in its own change.
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BoxesSection } from '../boxes/BoxesSection';
 import { useHubData, useNow } from '../data';
 import { connectionPath, type PathKind } from '../lib/path';
-import { formatAgo, secondsSince } from '../lib/time';
-import type { RootParams, TabParams } from '../nav';
+import { formatAgo } from '../lib/time';
+import type { RootParams } from '../nav';
 import { NeedsYouPill } from '../needs/NeedsYou';
 import { useSession, useSignedIn } from '../session';
 import { ModeChip } from './ModeChip';
@@ -30,14 +30,16 @@ export function BoxButton() {
   const now = useNow();
   const { connection } = useSignedIn();
   const { boxes } = useSession();
-  const { instance, error, fetchedAt } = useHubData();
+  const { instance, lastSeenBox, error, fetchedAt } = useHubData();
   const [open, setOpen] = useState(false);
   const path = connectionPath(connection.hubUrl);
   const offline = error !== undefined;
   const here = boxes.find((b) => { try { return new URL(b.hubUrl).origin === new URL(connection.hubUrl).origin; } catch { return false; } });
-  const name = instance?.name ?? here?.label ?? 'Your box';
+  const name = lastSeenBox?.name ?? instance?.name ?? here?.label ?? 'Your box';
+  const seenAt = lastSeenBox?.at ?? fetchedAt;
+  const lastSeen = offline && seenAt !== undefined ? formatAgo(Math.max(0, Math.floor((now - seenAt) / 1000))) : undefined;
   const state = offline
-    ? `not reachable${fetchedAt ? `, last synced ${formatAgo(secondsSince(new Date(fetchedAt).toISOString(), now))}` : ''}`
+    ? `not reachable${lastSeen ? `, last seen ${lastSeen}` : ''}`
     : path.label;
   return (
     <>
@@ -49,7 +51,10 @@ export function BoxButton() {
         style={{ minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', gap: space.sm, flexShrink: 1 }}
       >
         <View testID="path-dot" style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dotColor(path.kind, offline, t) }} />
-        <Text numberOfLines={1} style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold, flexShrink: 1 }}>{name}</Text>
+        <View style={{ flexShrink: 1 }}>
+          <Text numberOfLines={1} style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>{name}</Text>
+          {lastSeen && <Text style={{ color: t.muted, fontSize: font.xs }}>Last seen {lastSeen}</Text>}
+        </View>
         <Text style={{ color: t.muted, fontSize: font.sm }}>▾</Text>
       </Pressable>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
@@ -78,7 +83,7 @@ export function AvatarButton() {
       testID="avatar"
       accessibilityRole="button"
       accessibilityLabel={name ? `${name}: you and your box` : 'You and your box'}
-      onPress={() => nav.navigate('You')}
+      onPress={() => nav.navigate('Tabs', { screen: 'Me' })}
       style={{ width: touchTarget, minHeight: touchTarget, alignItems: 'center', justifyContent: 'center' }}
     >
       <View style={{ backgroundColor: t.raised, borderRadius: 18, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
@@ -88,20 +93,21 @@ export function AvatarButton() {
   );
 }
 
-export function TopBar() {
+export function TopBar({ children }: { children?: ReactNode }) {
   const t = useTheme();
-  const nav = useNavigation<NavigationProp<TabParams>>();
+  const nav = useNavigation<NavigationProp<RootParams>>();
   const insets = useSafeAreaInsets();
   return (
     <View testID="top-bar" style={{ backgroundColor: t.card, paddingTop: insets.top }}>
       <View style={{ minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: space.lg, paddingRight: space.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {children}
         <BoxButton />
         <View style={{ flex: 1 }} />
         <ModeChip />
         <StopButton />
         <AvatarButton />
       </View>
-      <NeedsYouPill review={(id) => nav.navigate('Approvals', id ? { id, reviewKey: Date.now() } : undefined)} />
+      <NeedsYouPill review={(id) => nav.navigate('Tabs', { screen: 'Approvals', params: id ? { id, reviewKey: Date.now() } : undefined })} />
     </View>
   );
 }

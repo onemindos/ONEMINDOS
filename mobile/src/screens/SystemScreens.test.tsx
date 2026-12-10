@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // OS updates, System controls, Device info, Live usage and Network against a fake gateway.
 import { NavigationContainer } from '@react-navigation/native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 import { Features, OP } from '../api/client';
 import { INSTANCE, makeNodes } from '../api/fixtures';
@@ -48,6 +48,20 @@ const status: OsUpdateStatus = {
 };
 
 describe('OS updates', () => {
+  it('keeps the page and its heading visible while the update read is delayed', async () => {
+    let deliver!: (answer: OsUpdateStatus) => void;
+    const response = new Promise<OsUpdateStatus>(resolve => { deliver = resolve; });
+    await mount(<OsUpdatesScreen />, [OP.me, OP.osUpdates], { osUpdates: () => response });
+    const frame = within(await screen.findByTestId('os-updates'));
+    expect(frame.getByRole('header', { name: 'Updates' })).toBeOnTheScreen();
+    expect(frame.getByRole('progressbar', { name: 'Loading OS updates' })).toBeOnTheScreen();
+    expect(frame.queryByText('Running version')).toBeNull();
+    await act(async () => deliver(status));
+    expect(frame.getByRole('header', { name: 'Updates' })).toBeOnTheScreen();
+    expect(frame.queryByRole('progressbar')).toBeNull();
+    expect(frame.getByText('Running version')).toBeOnTheScreen();
+  });
+
   it('is hidden-state when the hub does not serve it', async () => {
     await mount(<OsUpdatesScreen />, []);
     expect(await screen.findByText(/does not serve this yet/)).toBeTruthy();

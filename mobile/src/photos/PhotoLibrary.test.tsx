@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Photos on the box: the library, one photo, places, and the Photos switch (an owner approval), from a fake gateway.
 import { NavigationContainer } from '@react-navigation/native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Features, OP } from '../api/client';
 import { HubDataProvider } from '../data';
@@ -9,6 +9,8 @@ import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
 import { v0Api } from '../test/fakes';
 import { PhotoLibraryScreen } from './PhotoLibraryScreen';
+import { discoverPhotos, type Availability } from './discovery';
+import { makeApps } from '../api/fixtures';
 import { PhotoBackupContext } from './context';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
@@ -19,7 +21,7 @@ function Gate({ children }: { children: ReactNode }) {
 }
 const ITEM = { id: 'p1', file_name: 'IMG_1.jpg', level: 'in_verified_backup' as const, size: 2_000_000, taken_at: '2026-12-01T10:00:00Z' };
 
-async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.photosLibrary, OP.photosPins, OP.photosSwitch]) {
+async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP.me, OP.photosLibrary, OP.photosPins, OP.photosSwitch], availability: Availability = { state: 'not_in_catalog' }) {
   const api = v0Api({
     features: async () => new Features(ops, 'openapi'), me: async () => OWNER, actions: async () => [],
     photosLibrary: async () => ({ items: [ITEM], next_cursor: null }), photoDetails: async () => ({ width: 4000, height: 3000 }),
@@ -27,7 +29,7 @@ async function mount(over: Parameters<typeof v0Api>[0] = {}, ops: string[] = [OP
     ...over,
   });
   const deps: SessionDeps = { load: async () => LIVE, save: async () => undefined, clear: async () => undefined, makeApi: () => api };
-  const backup = { ledger: { sourceId: 'src1' } } as never;
+  const backup = { ledger: { sourceId: 'src1' }, availability, settings: { enabled: false } } as never;
   await render(
     <SessionProvider deps={deps}>
       <Gate>
@@ -55,6 +57,46 @@ describe('Photos on the box', () => {
   it('says plainly when nothing is on the box yet', async () => {
     await mount({ photosLibrary: async () => ({ items: [], next_cursor: null }) });
     expect(await screen.findByText(/No photos on the box yet/)).toBeTruthy();
+  });
+
+  it.each([
+    [{ state: 'not_in_catalog' } as const, false],
+    [{ state: 'not_running', status: 'stopped' } as const, false],
+    [{ state: 'needs_https', hubUrl: 'http://box.example' } as const, false],
+    [{ state: 'ok', baseUrl: 'https://hub.example' } as const, true],
+  ])('offers backup setup only when the library and phone receiver are available (%j)', async (availability, canSend) => {
+    await mount({
+      photosLibrary: async () => ({ items: [], next_cursor: null }),
+      photosSwitch: async () => ({ enabled: true, can_change: true, operator_off: false, owner_switch_on: true, pending_action_id: null }),
+    }, undefined, availability);
+    expect(await screen.findByText('No photos on the box yet')).toBeTruthy();
+    expect(await screen.findByText('On')).toBeTruthy();
+    expect(!!screen.queryByText(/Turn on photo backup/)).toBe(canSend);
+    expect(!!screen.queryByRole('button', { name: 'Photo backup settings' })).toBe(canSend);
+  });
+
+  it('waits for the Photos switch and keeps setup hidden if the switch read fails', async () => {
+    let fail!: (reason: Error) => void;
+    await mount({
+      photosLibrary: async () => ({ items: [], next_cursor: null }),
+      photosSwitch: () => new Promise((_, reject) => { fail = reject; }),
+    }, undefined, { state: 'ok', baseUrl: LIVE.hubUrl });
+    expect(await screen.findByText('Checking whether Photos is turned on.')).toBeTruthy();
+    expect(screen.queryByText('Photo backup settings')).toBeNull();
+    await act(async () => fail(new Error('offline')));
+    expect(await screen.findByText('The Photos switch status is unavailable.')).toBeTruthy();
+    expect(screen.queryByText(/Turn on photo backup/)).toBeNull();
+    expect(screen.queryByText('Photo backup settings')).toBeNull();
+  });
+
+  it('shows service guidance for the stopped catalog row returned by the gateway', async () => {
+    const row = { ...makeApps()[0]!, id: 'photos', installed: false, status: 'stopped' };
+    await mount({
+      photosLibrary: async () => ({ items: [], next_cursor: null }),
+      photosSwitch: async () => ({ enabled: true, can_change: true, operator_off: false, owner_switch_on: true, pending_action_id: null }),
+    }, undefined, discoverPhotos(LIVE, [row]));
+    expect(await screen.findByText(/service must be running/)).toBeTruthy();
+    expect(screen.queryByText(/install the Photos service/)).toBeNull();
   });
 
   it('counts photos with a place and what this phone sent', async () => {

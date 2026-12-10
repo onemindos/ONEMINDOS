@@ -109,7 +109,7 @@ function Chip({ text, on, onPress, testID, icon }: { text: string; on: boolean; 
       }}
     >
       {icon && <ShapeIcon f={icon} />}
-      <Text style={{ color: on ? t.accentText : t.text, fontSize: font.sm }}>{text}</Text>
+      <Text style={{ color: t.text, fontSize: font.sm }}>{text}</Text>
     </Pressable>
   );
 }

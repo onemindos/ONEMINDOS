@@ -8,11 +8,11 @@ import { AppState } from 'react-native';
 import { useHubData } from '../data';
 import { useSignedIn } from '../session';
 import { setBackgroundBackup } from './background';
-import { PhotoBackupContext, type BackgroundState, type PhotoBackupState } from './context';
+import { PhotoBackupContext, type AlbumAccess, type BackgroundState, type PhotoBackupState } from './context';
 import { discoverPhotos } from './discovery';
 import { isRunning, runBackup, type Conditions, type Progress } from './engine';
 import { DEFAULT_SETTINGS, type BackupSettings, type BackupStore, type Ledger } from './ledger';
-import type { MediaAlbum, MediaPermission, MediaSource } from './media';
+import type { MediaPermission, MediaSource } from './media';
 import { ExpoMedia, FileStore, PLATFORM, readConditions } from './native';
 import { HttpPhotosApi } from './protocol';
 
@@ -36,7 +36,6 @@ export function PhotoBackupProvider({ children }: { children: ReactNode }) {
   const [background, setBackground] = useState<BackgroundState>('unknown');
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<Progress>();
-  const [albums, setAlbums] = useState<MediaAlbum[]>();
   const signal = useRef({ aborted: false });
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -108,7 +107,12 @@ export function PhotoBackupProvider({ children }: { children: ReactNode }) {
   );
 
   const requestPermission = useCallback(async () => setPermission(await parts.media.permission(true)), [parts]);
-  const loadAlbums = useCallback(async () => setAlbums(await parts.media.albums()), [parts]);
+  const loadAlbums = useCallback(async (request = false): Promise<AlbumAccess> => {
+    const access = await parts.media.permission(request);
+    setPermission(access);
+    if (access === 'denied' || access === 'undetermined') return { kind: access };
+    return { kind: 'ready', albums: await parts.media.albums(), limited: access === 'limited' };
+  }, [parts]);
   const stop = useCallback(() => {
     signal.current.aborted = true;
   }, []);
@@ -122,7 +126,6 @@ export function PhotoBackupProvider({ children }: { children: ReactNode }) {
     background,
     running,
     progress,
-    albums,
     host: api?.host,
     runNow,
     stop,
