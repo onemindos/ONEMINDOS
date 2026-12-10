@@ -65,6 +65,15 @@ describe('app shell', () => {
     expect(screen.queryByTestId('demo-agent-demo')).toBeNull();
   });
 
+  it('keeps the Connect form inside the native navigation insets', async () => {
+    await render(<AppRoot deps={deps()} />);
+    const safeArea = await screen.findByTestId('connect-safe-area');
+    expect(safeArea).toHaveProp('edges', { top: 'off', right: 'additive', bottom: 'additive', left: 'additive' });
+    await fireEvent.press(within(safeArea).getByTestId('use-token'));
+    expect(within(safeArea).getByTestId('token')).toBeTruthy();
+    expect(within(safeArea).getByTestId('connect')).toBeTruthy();
+  });
+
   it('the onemind://demo link connects nothing, at start or while open', async () => {
     const listeners: ((e: { url: string }) => void)[] = [];
     jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('onemind://demo?as=owner');
