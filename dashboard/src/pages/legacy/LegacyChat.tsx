@@ -180,8 +180,9 @@ export function LegacyChat({ initialPrompt, initialPlaceId, saved, onSaved }: {
     const update = (change: (row: Exchange) => Exchange) => {
       setRows(current => current.map(row => row.key === attempt.key ? change(row) : row));
     };
+    const sendTurn: OneMind['legacy']['turn'] = (body, key, signal) => gateway.legacy.turn(body, key, signal);
     try {
-      for await (const event of turnWithRetry(gateway.legacy.turn, attempt, controller.signal)) {
+      for await (const event of turnWithRetry(sendTurn, attempt, controller.signal)) {
         if (controller.signal.aborted) return;
         switch (event.type) {
           case 'sources':
