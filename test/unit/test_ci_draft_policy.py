@@ -11,10 +11,14 @@ from pathlib import Path
 import yaml
 
 WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-# The jobs a draft PR still runs: dco, hygiene, lint, unit (and the change-fragment check beside them).
+# The jobs a draft PR still runs: the required checks and the change-fragment check beside them.
 # docs-classify (docs fast lane, scripts/docs_only.py) is a few seconds on GitHub-hosted and those cheap jobs need its answer.
-CHEAP = {"ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"}, "hygiene.yml": {"docs-classify", "hygiene"}}
-# Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises PR runs.
+CHEAP = {
+    "ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"},
+    "hygiene.yml": {"docs-classify", "hygiene"},
+    "gate.yml": {"merge-gate"},
+}
+# Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises channel writes.
 OWN_CONCURRENCY = {"gate.yml", "security-nightly.yml"}
 
 
@@ -26,20 +30,22 @@ def load():
 
 
 class DraftPolicy(unittest.TestCase):
-    def test_pr_workflows_listen_to_ready_for_review(self):
+    def test_pr_workflows_listen_to_draft_and_ready_transitions(self):
         for name, d, on in load():
             if "pull_request" in on:
                 types = (on["pull_request"] or {}).get("types", [])
+                self.assertIn("converted_to_draft", types, name)
                 self.assertIn("ready_for_review", types, name)
                 self.assertIn("synchronize", types, name)
 
     def test_heavy_jobs_skip_on_drafts(self):
         for name, d, on in load():
-            if "pull_request" not in on or name == "gate.yml":
+            if "pull_request" not in on:
                 continue
             for job, spec in d["jobs"].items():
                 if job in CHEAP.get(name, ()):
                     self.assertNotIn("pull_request.draft", str(spec.get("if", "")), f"{name}:{job} is cheap")
+                    self.assertNotIn("matrix", spec.get("strategy", {}), f"{name}:{job} runs on drafts")
                     continue
                 cond = str(spec.get("if", ""))
                 # A job that only `needs` a guarded job is skipped with it, unless its own condition
@@ -63,7 +69,7 @@ class DraftPolicy(unittest.TestCase):
 class Concurrency(unittest.TestCase):
     def test_every_pr_workflow_cancels_only_superseded_pr_runs(self):
         for name, d, on in load():
-            if "pull_request" not in on or name == "security-nightly.yml":
+            if "pull_request" not in on:
                 continue
             c = d.get("concurrency")
             self.assertIsNotNone(c, f"{name} has no concurrency group")
@@ -77,6 +83,13 @@ class Concurrency(unittest.TestCase):
         c = yaml.safe_load((WF / "gate.yml").read_text())["concurrency"]
         self.assertIn("pull_request.number", c["group"])
         self.assertIn("github.sha", c["group"])
+
+    def test_security_prs_cancel_only_their_own_runs_and_keep_channel_writes_serial(self):
+        c = yaml.safe_load((WF / "security-nightly.yml").read_text())["concurrency"]
+        self.assertEqual(c["group"],
+                         "${{ github.event_name == 'pull_request' && format('security-pr-{0}', github.ref)"
+                         " || 'security-channel' }}")
+        self.assertEqual(c["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
     def test_nothing_cancels_unconditionally(self):
         for name, d, on in load():

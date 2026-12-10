@@ -5,7 +5,7 @@
 name: reproducible
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths: ['os/rootfs/**', 'os/assemble/**', 'os/boards/x86_64-efi/**', 'os/versions.lock.yaml', 'Makefile', '.github/workflows/reproducible.yml']
   push:
     branches: [main]

@@ -12,7 +12,7 @@
 name: tailscale-build
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths: ['os/rootfs/build-tailscale.sh', 'os/rootfs/check-tailscale-hosts.sh', 'os/rootfs/tailscale/**', 'os/rootfs/fetch-onemind.sh', 'os/versions.lock.yaml', 'deploy/pins.env', 'cmd/onemind-meshd/**', '.github/workflows/tailscale-build.yml']
   push:
     branches: [main]

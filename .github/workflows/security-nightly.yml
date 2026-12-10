@@ -65,7 +65,7 @@ on:
       rollout_version: {type: string, default: '', description: 'Build nothing: change the staged rollout of this published version (e.g. 0.1.20261203022301)'}
       rollout_channel: {type: choice, options: [security, stable], default: security, description: 'Channel of rollout_version'}
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths: ['os/update/**', 'scripts/tuf-bootstrap-root.sh', 'scripts/rauc-ca.sh', 'scripts/ceremony-offline.sh',
             'scripts/ceremony-guide.py', '.github/workflows/security-nightly.yml']
 permissions:
@@ -74,7 +74,7 @@ concurrency:
   # One writer for the channel; PR runs (unit tests only) get their own group so a PR push can never
   # displace a pending timestamp re-sign or nightly run.
   group: ${{ github.event_name == 'pull_request' && format('security-pr-{0}', github.ref) || 'security-channel' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CHANNEL: security
   CHANNEL_TAG: os-channel-security

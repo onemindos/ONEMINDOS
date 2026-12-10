@@ -19,7 +19,7 @@ run-name: "${{ (github.event.action == 'labeled' || github.event.action == 'unla
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review, labeled, unlabeled]
     paths:
       - 'ui/**'
       - 'dashboard/**'
