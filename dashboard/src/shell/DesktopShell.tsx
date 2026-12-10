@@ -50,7 +50,7 @@ import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar } from './PreviewMenuBar';
-import { AskBar } from './ask/AskBar';
+import { AskBar, type AskMode } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
 
 const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
@@ -111,8 +111,9 @@ export interface DesktopShellProps {
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
-  askOpen?: boolean;
-  onAskClose?: () => void;
+  askMode?: AskMode;
+  onAskOpen: (mode: AskMode) => void;
+  onAskClose: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -321,7 +322,9 @@ function DesktopShellContent(props: DesktopShellProps) {
             demo={demo}
             attention={props.knownAttention}
             canStop={props.canStop}
+            onAsk={() => props.onAskOpen('ask')}
             onSearch={onSearch}
+            onVoice={() => props.onAskOpen('voice')}
             front={front && frontTitle ? {
               title: frontTitle,
               maximised: front.maximised,
@@ -470,7 +473,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
-      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
+      {props.askMode && <AskBar mode={props.askMode} onClose={props.onAskClose} />}
       <Ambient />
     </div>
     </DiscProvider>

@@ -31,16 +31,18 @@ interface PreviewMenuBarProps {
   demo?: boolean;
   attention?: boolean;
   canStop?: boolean;
+  onAsk: () => void;
   onSearch: () => void;
+  onVoice: () => void;
   front?: FrontWindow;
 }
 
-type Sheet = 'spaces' | 'voice' | 'stop';
-const titles: Record<Sheet, string> = { spaces: 'Spaces', voice: 'Voice', stop: 'Stop' };
+type Sheet = 'spaces' | 'stop';
+const titles: Record<Sheet, string> = { spaces: 'Spaces', stop: 'Stop' };
 
 export function PreviewMenuBar({
   workspace, onSwitchWorkspace, clock, controlCentre, notifications, account,
-  demo, attention, canStop, onSearch, front,
+  demo, attention, canStop, onAsk, onSearch, onVoice, front,
 }: PreviewMenuBarProps) {
   const [sheet, setSheet] = useState<Sheet>();
   const close = () => setSheet(undefined);
@@ -53,7 +55,6 @@ export function PreviewMenuBar({
   const spaces = !demo && routeFor('/spaces') ?'/spaces?chooser=1' : undefined;
   const overview = spaces ? '/spaces?show=overview' : routeFor('/overview') ? '/overview' : href.home;
   const modes = routeFor('/modes') ? '/modes' : undefined;
-  const ask = routeFor('/ask') ? '/ask' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
 
   // The active Space stays beside the window menu. Other shortcuts live in Control Centre.
@@ -64,11 +65,6 @@ export function PreviewMenuBar({
       <li>{spaces
         ? <a className="dsk-quick-link" href={spaces}><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></a>
         : <button type="button" className="dsk-quick-link" onClick={showSpaces} aria-haspopup="dialog"><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></button>}</li>
-      <li>{ask
-        ? <a className="dsk-quick-link" href={ask}><Icon name="agent" size={16} /><span>Ask</span></a>
-        : <button type="button" className="dsk-quick-link" onClick={onSearch} aria-haspopup="dialog"><Icon name="agent" size={16} /><span>Ask</span></button>}</li>
-      <li><button type="button" className="dsk-quick-link" onClick={onSearch} aria-haspopup="dialog"><Icon name="search" size={16} /><span>Search</span></button></li>
-      <li><button type="button" className="dsk-quick-link" onClick={() => setSheet('voice')} aria-haspopup="dialog"><Icon name="microphone" size={16} /><span>Voice</span></button></li>
     </ul>
     <MoreStatus demo={demo} />
   </section>;
@@ -96,6 +92,15 @@ export function PreviewMenuBar({
         : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setSheet('stop')} aria-haspopup="dialog">STOP</button>}
     </div>
     <div className="dsk-preview-group dsk-preview-tools" role="group" aria-label="Tools">
+      <button type="button" className="dsk-preview-control" aria-label="Ask" title="Ask" aria-haspopup="dialog" onClick={onAsk}>
+        <Icon name="agent" size={16} /><span className="dsk-preview-wide-text">Ask</span>
+      </button>
+      <button type="button" className="dsk-preview-control" aria-label="Search" title="Search" aria-haspopup="dialog" onClick={onSearch}>
+        <Icon name="search" size={16} /><span className="dsk-preview-wide-text">Search</span>
+      </button>
+      <button type="button" className="dsk-preview-control" aria-label="Voice" title="Voice" aria-haspopup="dialog" onClick={onVoice}>
+        <Icon name="microphone" size={16} /><span className="dsk-preview-wide-text">Voice</span>
+      </button>
       <QuickExtraContext.Provider value={shortcuts}>{controlCentre}</QuickExtraContext.Provider>
       {account}
     </div>
@@ -108,7 +113,6 @@ export function PreviewMenuBar({
           </Button>
         ))}
       </div>}
-      {sheet === 'voice' && <p>Voice is not connected yet.</p>}
       {sheet === 'stop' && <>
         <p>The Stop panel is not connected yet.</p>
         {canStop && <a href={href.setting('agents')} onClick={close}>Open the agent kill switch</a>}

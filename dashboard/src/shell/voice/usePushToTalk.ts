@@ -31,6 +31,7 @@ export function usePushToTalk(api: Pick<OneMindApi, 'voiceCommand'>, labels: () 
   const [state, setState] = useState<TalkState>('idle');
   const [note, setNote] = useState('');
   const held = useRef(false);
+  const mounted = useRef(false);
   const recorder = useRef<MediaRecorder | undefined>(undefined);
   const cap = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const latest = useRef({ api, labels, onText });
@@ -58,6 +59,7 @@ export function usePushToTalk(api: Pick<OneMindApi, 'voiceCommand'>, labels: () 
         release();
         recorder.current = undefined;
         held.current = false;
+        if (!mounted.current) return;
         const clip = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
         chunks.length = 0;
         if (!clip.size) { setState('idle'); return; }
@@ -75,6 +77,13 @@ export function usePushToTalk(api: Pick<OneMindApi, 'voiceCommand'>, labels: () 
   }, [supported, finish]);
 
   const stop = useCallback(() => { held.current = false; finish(); }, [finish]);
-  useEffect(() => () => { held.current = false; clearTimeout(cap.current); if (recorder.current?.state === 'recording') recorder.current.stop(); }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      held.current = false;
+      finish();
+    };
+  }, [finish]);
   return { supported, state, note, start, stop };
 }
