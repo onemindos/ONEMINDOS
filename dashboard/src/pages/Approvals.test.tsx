@@ -13,6 +13,7 @@ import { toActionPlan } from '../data/adapters';
 import { PASSKEY_NOT_USED, PASSKEY_UNAVAILABLE, approveWithStepUp } from '../lib/approve';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { SessionProvider } from '../session';
+import { seriousViolations } from '../test/helpers';
 
 vi.mock('../lib/webauthn', async (orig) => ({
   ...(await orig<typeof import('../lib/webauthn')>()),
@@ -25,7 +26,7 @@ const PLAN = { summary: 'Install Ollama.', objects: [], images: [], volumes: [{ 
 const SHA = 'sha256:plan-one';
 const future = () => new Date(Date.now() + 3600_000).toISOString();
 
-function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string; hold?: { plan: boolean; stepUp?: boolean }; additionalAction?: Action; legacy?: boolean; wantsPasskey?: boolean; otherOwnerPasskey?: boolean; refuseSigned?: boolean; licenceOnSigned?: boolean; who?: { action: Partial<Action>; users?: unknown[]; agents?: unknown[] }; levelUnmet?: boolean; level?: Action['required_level'] } = {}) {
+function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string; hold?: { plan: boolean; stepUp?: boolean }; additionalAction?: Action; legacy?: boolean; wantsPasskey?: boolean; otherOwnerPasskey?: boolean; refuseSigned?: boolean; licenceOnSigned?: boolean; who?: { action: Partial<Action>; users?: unknown[]; agents?: unknown[] }; levelUnmet?: boolean; level?: Action['required_level']; rateLimit?: { reason: string; seconds: string } } = {}) {
   const calls: Array<{ id: string; body?: ApproveBody }> = [];
   const options: string[] = [];
   const api = new MockApi('owner-demo');
@@ -45,6 +46,14 @@ function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string;
   if (opts.level) action.required_level = opts.level;
   const actions = opts.additionalAction ? [action, opts.additionalAction] : [action];
   const byId = (id: string) => actions.find((a) => a.id === id)!;
+  const approvalClient = new HttpApi({ token: 'owner-demo', fetchFn: async (url, init) => {
+    expect(new URL(url).pathname).toBe('/v1/actions/act-plan/approve');
+    expect(init?.method).toBe('POST');
+    if (calls.length === 1) return Response.json({ error: 'rate_limited', message: 'too many requests', reason: opts.rateLimit?.reason }, {
+      status: 429, headers: { 'Retry-After': opts.rateLimit!.seconds },
+    });
+    return Response.json({ ...action, state: 'accepted' });
+  } });
   Object.assign(api, {
     ...(opts.who ? { users: async () => opts.who!.users ?? [], agents: async () => opts.who!.agents ?? [] } : {}),
     actions: async () => actions,
@@ -52,6 +61,7 @@ function setup(opts: { passkey?: boolean; secrets?: boolean; serverSha?: string;
     me: async () => ({ principal: { id: 'owner', kind: 'person', role: 'owner' }, token: null, session: null, passkeys: opts.passkey && !opts.otherOwnerPasskey ? 1 : 0, scopes: [], capabilities: [], step_up: { passkeys_active: !!opts.passkey, require_passkey_approval: false } }),
     approveOptions: async (id: string) => { options.push(id); if (opts.levelUnmet) throw new ApiError(409, 'conflict', 'this needs your proven key (L2); add one under Settings > Security > Sign-in keys', 'verification_level_unmet'); return { challenge: 'c', action_sha256: 'a', plan_sha256: opts.hold && !opts.hold.plan ? undefined : (opts.serverSha ?? (id === action.id ? SHA : byId(id).plan_sha256)), expires_at: future(), publicKey: { challenge: 'c' } }; },
     approve: async (id: string, body?: ApproveBody) => {
+      if (opts.rateLimit) { calls.push({ id, body }); return approvalClient.approve(id, body); }
       if ((opts.hold?.stepUp || opts.wantsPasskey) && !body?.webauthn) { calls.push({ id, body }); throw new ApiError(401, 'unauthenticated', 'passkey needed', 'step_up_required'); }
       if (opts.refuseSigned && body?.webauthn) { calls.push({ id, body }); throw new ApiError(401, 'unauthenticated', 'passkey check failed: passkey belongs to another account', 'step_up_required'); }
       if (opts.licenceOnSigned && body?.webauthn) { calls.push({ id, body }); throw new ApiError(409, 'stale_precondition', 'app has licence class unknown', 'licence_unconfirmed'); }
@@ -75,6 +85,32 @@ afterEach(() => {
 });
 
 describe('Approvals page', () => {
+  it('explains a pace refusal and retries the same signed approval after Retry-After', async () => {
+    const { calls, options, user } = setup({ passkey: true, rateLimit: { reason: 'rate', seconds: '1' } });
+    const approve = await screen.findByRole('button', { name: 'Approve Install Ollama' }, T);
+    await user.click(approve);
+    const notice = await screen.findByText('The hub is busy. Retrying your approval in 1 second.', {}, T);
+    expect(notice).toBeVisible();
+    const liveRegion = notice.closest('[role="status"]');
+    expect(liveRegion).toHaveAttribute('aria-live', 'polite');
+    expect(approve).toBeDisabled();
+    expect(calls).toHaveLength(1);
+    await waitFor(() => expect(calls).toHaveLength(2), T);
+    expect(calls[1]).toEqual(calls[0]);
+    expect(calls[1]?.body).toMatchObject({ plan_sha256: SHA, webauthn: { id: 'cred-1' } });
+    expect(options).toEqual(['act-plan']);
+    expect(getPasskey).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Approved', {}, T)).toBeVisible();
+    expect(await seriousViolations(liveRegion!)).toEqual([]);
+  });
+
+  it('explains a sign-in backoff without resending an approval', async () => {
+    const { calls, user } = setup({ rateLimit: { reason: 'auth_backoff', seconds: '1' } });
+    await user.click(await screen.findByRole('button', { name: 'Approve Install Ollama' }, T));
+    expect(await screen.findByText('The hub is receiving too many requests. Wait and approve again.', {}, T)).toBeVisible();
+    expect(calls).toHaveLength(1);
+  });
+
   it('shows a built-in record proposal before approval', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({
       change: 'create',
@@ -495,6 +531,28 @@ it('issues an invitation directly from People after verifying the exact change',
 });
 
 describe('approveWithStepUp', () => {
+  it.each([false, true])('waits for Retry-After and limits the retry when cancelled is %s', async (cancelled) => {
+    vi.useFakeTimers();
+    try {
+      const signal = new AbortController();
+      const refusal = new ApiError(429, 'rate_limited', 'too many requests', 'rate', undefined, 1);
+      const approve = vi.fn(async () => { throw refusal; });
+      const onWait = vi.fn();
+      const outcome = approveWithStepUp({ approve }, { id: 'action' }, {
+        retryOnPace: { signal: signal.signal, onWait },
+      }).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(approve).toHaveBeenCalledTimes(1);
+      expect(onWait).toHaveBeenCalledExactlyOnceWith(1);
+      if (cancelled) signal.abort();
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(approve).toHaveBeenCalledTimes(cancelled ? 1 : 2);
+      expect(await outcome).toBe(cancelled ? signal.signal.reason : refusal);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   const opts = { challenge: 'c', action_sha256: 'a', plan_sha256: SHA, expires_at: '', publicKey: { challenge: 'c' } };
   const act = { id: 'x', plan_sha256: SHA };
 

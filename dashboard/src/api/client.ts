@@ -407,7 +407,7 @@ export class HttpApi implements OneMindApi {
     return this.req<NodeRecord>('GET', `/v1/nodes/${encodeURIComponent(nodeId)}`);
   }
   apps() {
-    return this.req<CatalogApp[]>('GET', '/v1/apps', undefined, 'array');
+    return this.sharedRead('apps', 1000, () => this.req<CatalogApp[]>('GET', '/v1/apps', undefined, 'array'));
   }
   /**
    * POST /v1/actions with the outcome rules every request shares: a lost reply (network, 408,
@@ -456,7 +456,7 @@ export class HttpApi implements OneMindApi {
       if (e instanceof OneMindError) {
         const fallback = e.status === 401 ? 'unauthenticated' : 'unknown';
         const code = KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : fallback;
-        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details]);
+        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details], e.retryAfterS);
       }
       throw e;
     }
@@ -578,10 +578,12 @@ export class HttpApi implements OneMindApi {
     if (!Array.isArray(raw.declared) || !Array.isArray(raw.conflicts) || !raw.declared.every(port) || !raw.conflicts.every((c) => port(c) && typeof c.with === 'string')) throw new ApiError(200, 'unknown', 'Invalid gateway host ports');
     return raw;
   }
-  async sources() {
-    const raw = await this.sdkCall<CommunitySource[]>('GET', '/v1/sources', undefined, true);
-    if (raw.some((s) => !s || typeof s.id !== 'string' || typeof s.name !== 'string' || typeof s.commit !== 'string' || !Array.isArray(s.apps) || !Array.isArray(s.errors))) throw new ApiError(200, 'unknown', 'Invalid gateway sources');
-    return raw;
+  sources() {
+    return this.sharedRead('sources', 1000, async () => {
+      const raw = await this.sdkCall<CommunitySource[]>('GET', '/v1/sources', undefined, true);
+      if (raw.some((s) => !s || typeof s.id !== 'string' || typeof s.name !== 'string' || typeof s.commit !== 'string' || !Array.isArray(s.apps) || !Array.isArray(s.errors))) throw new ApiError(200, 'unknown', 'Invalid gateway sources');
+      return raw;
+    });
   }
   requestSourceAdd(params: SourceAddParams, key: { idempotency_key: string; expires_at: string }) {
     return this.fileAction({ type: 'source.add', params, ...key }, (action) => {
