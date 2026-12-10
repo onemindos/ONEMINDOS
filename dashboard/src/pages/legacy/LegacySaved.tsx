@@ -2,10 +2,13 @@
 import { Card, EmptyState } from '@onemind/ui';
 import { BuiltinAppScreen } from '../../apps/BuiltinAppScreen';
 import presentation from '../../apps/legacy/presentation';
-import { useBuiltinApps } from '../../apps/registry';
+import { getRecord, useBuiltinApps, useBuiltinClient } from '../../apps/registry';
+import { usePoll } from '../../lib/hooks';
 import { Load } from '../parts';
+import { LegacyChat } from './LegacyChat';
+import { readSavedChat } from './savedConversation';
 
-/** The conversations a person saved by hand, from the Legacy app's records. */
+/** The Legacy app's records, including conversations saved by chat. */
 export function LegacySaved() {
   const apps = useBuiltinApps();
   return <Load res={apps} what="Saved conversations">{(rows) => {
@@ -16,5 +19,14 @@ export function LegacySaved() {
       </EmptyState>
     </Card>;
     return <BuiltinAppScreen app={{ ...app, name: 'Saved conversations' }} presentation={presentation} header={false} />;
+  }}</Load>;
+}
+
+export function SavedLegacyChat({ id, onSaved }: { id: string; onSaved: (id: string) => void }) {
+  const client = useBuiltinClient();
+  const res = usePoll(() => getRecord(client, 'legacy', id), 0);
+  return <Load res={res} what="saved conversation">{record => {
+    const saved = readSavedChat(record);
+    return saved ? <LegacyChat saved={saved} onSaved={onSaved} /> : <p role="alert">This saved record cannot be continued as a chat.</p>;
   }}</Load>;
 }
