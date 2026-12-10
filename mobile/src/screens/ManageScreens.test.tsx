@@ -4,7 +4,7 @@ import { NavigationContainer } from '@react-navigation/native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import type { ReactElement, ReactNode } from 'react';
 import { Features, OP } from '../api/client';
-import { ApiError, type Action } from '../api/types';
+import { ApiError, type Action, type BackupStatus } from '../api/types';
 import { HubDataProvider } from '../data';
 import { SessionProvider, useSession, type SessionDeps } from '../session';
 import type { Connection } from '../storage';
@@ -15,7 +15,7 @@ import { FilesScreen, join, parentOf } from './FilesScreen';
 import { MigrateScreen } from './MigrateScreen';
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
-const ALL = [OP.me, OP.backupStatus, OP.backupDestinations, OP.backupRuns, OP.backupRequestRun, OP.automationRules, OP.filesRoots, OP.migratePlans];
+const ALL = [OP.me, OP.backupStatus, OP.backupDestinations, OP.backupRuns, OP.backupRequestRun, OP.backupVerify, OP.automationRules, OP.filesRoots, OP.migratePlans];
 const OWNER_ME = { principal: { id: 'owner', kind: 'person' as const, role: 'owner' as const }, token: null, session: null, passkeys: 0, capabilities: ['can_approve', 'can_request'] };
 const ADULT_ME = { principal: { id: 'alex', kind: 'person' as const, role: 'adult' as const }, token: null, session: null, passkeys: 0, capabilities: [] };
 const forbidden = async () => {
@@ -50,6 +50,52 @@ describe('Backups screen', () => {
     backupDestinations: async () => [{ id: 'dst_0000000000000001', kind: 'usb', label: 'Blue USB disk', primary: true, free_bytes: 400_000_000_000 }],
     backupRuns: async () => [{ id: 'run1', state: 'succeeded', started_at: ago(3700), reason: 'scheduled' }],
   };
+
+  it('guides setup and keeps both requests off until the box reports configured backups', async () => {
+    const requestBackupRun = jest.fn();
+    const requestBackupVerify = jest.fn();
+    const backupStatus = jest.fn<Promise<BackupStatus>, []>(base.backupStatus)
+      .mockResolvedValueOnce({ health: 'not_configured', copies: 0 });
+    await mount(<BackupsScreen />, { ...base, backupStatus, requestBackupRun, requestBackupVerify });
+    expect(await screen.findByText(/Open Backups on the box dashboard to complete setup/)).toBeTruthy();
+    expect(screen.getByTestId('backup-run')).toBeDisabled();
+    expect(screen.getByTestId('backup-verify')).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('backup-run'));
+    await fireEvent.press(screen.getByTestId('backup-verify'));
+    expect(requestBackupRun).not.toHaveBeenCalled();
+    expect(requestBackupVerify).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh backup status' }));
+    expect(await screen.findByText('Protected')).toBeTruthy();
+    expect(screen.getByTestId('backup-run')).toBeEnabled();
+    expect(screen.getByTestId('backup-verify')).toBeEnabled();
+  });
+
+  it('offers the first backup and keeps the restore check off until a successful backup', async () => {
+    const backupStatus = jest.fn<Promise<BackupStatus>, []>(base.backupStatus)
+      .mockResolvedValueOnce({ health: 'stale', copies: 1, last_success_at: null });
+    await mount(<BackupsScreen />, {
+      ...base,
+      backupStatus,
+      backupRuns: async () => [],
+    });
+    expect(await screen.findByText(/after the first successful backup/)).toBeTruthy();
+    expect(screen.getByTestId('backup-run')).toBeEnabled();
+    expect(screen.getByTestId('backup-verify')).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Refresh backup status' }));
+    expect(await screen.findByText('Protected')).toBeTruthy();
+    expect(screen.getByTestId('backup-verify')).toBeEnabled();
+  });
+
+  it('offers only the request operation the box advertises', async () => {
+    await mount(<BackupsScreen />, {
+      ...base,
+      features: async () => new Features(ALL.filter((op) => op !== OP.backupVerify), 'openapi'),
+    });
+    expect(await screen.findByTestId('backup-run')).toBeEnabled();
+    expect(screen.queryByTestId('backup-verify')).toBeNull();
+  });
 
   it('shows health, destinations and recent runs', async () => {
     await mount(<BackupsScreen />, base);
