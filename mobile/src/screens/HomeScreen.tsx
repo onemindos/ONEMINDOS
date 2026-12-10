@@ -149,11 +149,6 @@ export function HomeScreen() {
   const pending = sortByRecent((actions ?? []).filter(isPending));
   const first = pending[0];
   const expiry = first ? formatIn(first.expires_at, hubTime) : null;
-  const plan = first?.plan;
-  const rollbackAt = plan && 'rollback_at' in plan && typeof plan.rollback_at === 'string'
-    ? new Date(plan.rollback_at) : undefined;
-  const rollbackTime = rollbackAt && Number.isFinite(rollbackAt.getTime())
-    ? rollbackAt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : undefined;
   const installed = (apps ?? []).filter((a) => a.installed).slice(0, 4);
   const counts: Record<NodeStatus, number> = { online: 0, stale: 0, offline: 0 };
   for (const n of nodes ?? []) counts[effectiveStatus(n.status, n.last_seen, now, { fetchedAt, hubOffsetMs })]++;
@@ -175,8 +170,7 @@ export function HomeScreen() {
             {pending.length > 1 && <P muted small>1 of {pending.length}</P>}
           </View>
           <P muted small>{principalLabel(first.requested_by)}{expiry === 'unknown' ? '' : expiry === 'expired' ? ' · expired' : ` · expires ${expiry}`}</P>
-          <Text accessibilityRole="header" style={{ color: t.text, fontSize: 22, fontWeight: font.bold }}>{plan?.summary || actionTitle(first)}</Text>
-          {rollbackTime && <P muted small>Goes back by {rollbackTime}</P>}
+          <Text accessibilityRole="header" style={{ color: t.text, fontSize: 22, fontWeight: font.bold }}>{first.plan?.summary || actionTitle(first)}</Text>
           <Button testID="review-first" label="Review and decide" onPress={() => nav.navigate('Tabs', {
             screen: 'Approvals', params: { id: first.id, reviewKey: Date.now() },
           })} />

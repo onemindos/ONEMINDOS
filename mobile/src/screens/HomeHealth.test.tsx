@@ -99,17 +99,14 @@ it('shows the hub request and hides the sensor card when the hub has no readings
   expect(screen.queryByTestId('live-temperature')).toBeNull();
 });
 
-it('shows the rollback time from the first waiting request’s plan', async () => {
+it('shows the most recent waiting request and the queue size', async () => {
   const now = Date.now();
-  const action = makeActions(now)[0]!;
-  const rollbackAt = new Date(now + 45 * 60_000);
-  const first = { ...action, plan: { ...action.plan, rollback_at: rollbackAt.toISOString() } };
-  const other = { ...action, id: 'act-0002', updated_at: new Date(now - 300_000).toISOString() };
+  const first = makeActions(now)[0]!;
+  const other = { ...first, id: 'act-0002', plan: { summary: 'Older request' }, updated_at: new Date(now - 300_000).toISOString() };
   await mount(<HomeScreen />, { actions: async () => [other, first] });
   const card = await screen.findByTestId('pending-card');
-  const time = rollbackAt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   expect(within(card).getByText('1 of 2')).toBeTruthy();
-  expect(within(card).getByText(`Goes back by ${time}`)).toBeTruthy();
+  expect(within(card).getByText(first.plan!.summary!)).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Review and decide' })).toHaveStyle({ minHeight: 48 });
 });
 
