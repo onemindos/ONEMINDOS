@@ -93,8 +93,7 @@ def package_expression(text):
     for clause in re.split(r",\s*(?:and\s+)?", text, flags=re.I):
         choices = []
         for choice in re.split(r"\s+or\s+|\|", clause, flags=re.I):
-            terms = [re.split(r"\s+with\s+", term.strip(" ()\t"), maxsplit=1, flags=re.I)[0]
-                     for term in re.split(r"\s+and\s+", choice, flags=re.I) if term.strip()]
+            terms = [term.strip(" ()\t") for term in re.split(r"\s+and\s+", choice, flags=re.I) if term.strip(" ()\t")]
             if terms:
                 choices.append(terms)
         if choices:
@@ -155,6 +154,11 @@ def policy_matches(licence, rule):
     return name == rule or name.startswith(rule + "-") or family(name) == rule
 
 
+def split_exception(term):
+    parts = re.split(r"\s+with(?:\s+|$)", term, maxsplit=1, flags=re.I)
+    return parts[0], " ".join(parts[1].lower().split()) if len(parts) == 2 else None
+
+
 def package_licences(rootfs, name):
     path = in_root(rootfs, f"usr/share/doc/{name}/copyright")
     if not path or not os.path.isfile(path):
@@ -164,7 +168,12 @@ def package_licences(rootfs, name):
     fmt = paras[0].get("Format", "").lower() if paras else ""
     if "copyright-format" not in fmt and "dep5" not in fmt:  # DEP-5 1.0, or its draft URLs
         return [], "debian/copyright is not machine-readable (DEP-5)"
-    licences = sorted({p["License"] for p in paras[1:] if "Files" in p and p.get("License")})
+    files = [p for p in paras[1:] if "Files" in p]
+    licences = sorted({p["License"] for p in files if p.get("License")})
+    missing = sum(not p.get("License") for p in files)
+    if missing:
+        stanzas = "stanza lacks" if missing == 1 else "stanzas lack"
+        return licences, f"{missing} DEP-5 Files {stanzas} a License short name"
     return licences, "" if licences else "no licence in the DEP-5 Files stanzas"
 
 
@@ -182,31 +191,41 @@ def check_package(rootfs, st, allowed_areas, policy, date):
     row["licences"], metadata_note = package_licences(rootfs, name)
     notes = [metadata_note] if metadata_note else []
 
-    def package_kind(licence):
+    clauses = [clause for lic in row["licences"] for clause in package_expression(lic)]
+    terms = {term: split_exception(term) for clause in clauses for choice in clause for term in choice}
+    unknown_exceptions = {
+        term for term, (name, exception) in terms.items()
+        if exception is not None and family(name) not in policy["exceptions"].get(exception, [])
+    }
+    if unknown_exceptions:
+        notes.append("unrecognised licence exception: " + ", ".join(sorted(unknown_exceptions)))
+
+    def package_kind(term):
+        licence, _ = terms[term]
         if any(policy_matches(licence, rule) for rule in policy["deny"]):
             return "denied"
+        kind = classify(licence)
+        # The existing board and firmware build steps require a licence row for closed packages.
         if area in {"non-free", "non-free-firmware"} and family(licence) in {"non-free", "nonfree", "proprietary"}:
-            # The existing board and firmware build steps require a licence row for closed packages.
-            return "open"
-        return classify(licence)
+            kind = "open"
+        return "review" if kind != "denied" and term in unknown_exceptions else kind
 
     def choice_verdict(choice):
         return verdict_of([[licence] for licence in choice], package_kind)
 
-    clauses = [clause for lic in row["licences"] for clause in package_expression(lic)]
     verdict = verdict_of(clauses, choice_verdict)
-    names = {licence for clause in clauses for choice in clause for licence in choice}
     if verdict == "denied":
-        denied = sorted(name for name in names if package_kind(name) == "denied")
-        row.update(verdict="denied", reason="non-open licence: " + ", ".join(denied))
+        denied = sorted(term for term in terms if package_kind(term) == "denied")
+        row.update(verdict="denied", reason="; ".join(["non-open licence: " + ", ".join(denied), *notes]))
         return row
     for rule, reason in policy["review"].items():
-        found = sorted(licence for licence in names if policy_matches(licence, rule))
+        found = sorted({name for name, _ in terms.values() if policy_matches(name, rule)})
         if found:
             reasons.append(f"{reason} ({', '.join(found)})")
-    if verdict == "review" and names:
-        unknown = sorted(name for name in names if package_kind(name) != "open")
-        notes.append("not on the open list: " + ", ".join(unknown))
+    if verdict == "review":
+        unknown = sorted(term for term in terms.keys() - unknown_exceptions if package_kind(term) != "open")
+        if unknown:
+            notes.append("not on the open list: " + ", ".join(unknown))
     if reasons:
         row["review"] = {"owner": policy["review_owner"], "date": date}
     row["verdict"] = "review" if reasons or notes else verdict

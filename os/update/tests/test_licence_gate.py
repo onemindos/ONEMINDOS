@@ -128,6 +128,34 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.report()["denied"], ["required"])
         self.assertEqual(self.report()["summary"]["open"], 1)
 
+    def test_unknown_exception_needs_review_and_does_not_override_a_denial(self):
+        r = (Rootfs(self.d).add("unknown-exception", files("GPL-2+ with Board exception"))
+             .add("standard-exception", files("GPL-2+ with OpenSSL exception"))
+             .add("denied-exception", files("BUSL-1.1 with Board exception")))
+        md = os.path.join(self.d, "licences.md")
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out, "--markdown", md])
+        self.assertEqual(code, 1, err)
+        rows = {row["name"]: row for row in self.report()["packages"]}
+        self.assertEqual(rows["standard-exception"]["verdict"], "open")
+        self.assertEqual(rows["unknown-exception"]["verdict"], "review")
+        self.assertIn("unrecognised licence exception: GPL-2+ with Board exception", rows["unknown-exception"]["reason"])
+        with open(md) as f:
+            self.assertIn("UNVERIFIED (unrecognised licence exception: GPL-2+ with Board exception)", f.read())
+        self.assertEqual(self.report()["denied"], ["denied-exception"])
+
+    def test_incomplete_files_stanzas_stay_unverified_and_do_not_hide_denials(self):
+        missing = "Files: missing\nCopyright: someone\n\nFiles: blank\nCopyright: someone\nLicense:\n\n"
+        r = (Rootfs(self.d).add("partial", files("MIT") + missing)
+             .add("partial-and-denied", files("MIT", "SSPL-1.0") + missing))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out])
+        self.assertEqual(code, 1, err)
+        rows = {row["name"]: row for row in self.report()["packages"]}
+        self.assertEqual(rows["partial"]["verdict"], "review")
+        self.assertIn("2 DEP-5 Files stanzas lack a License short name", rows["partial"]["reason"])
+        self.assertEqual(self.report()["denied"], ["partial-and-denied"])
+        self.assertIn("SSPL-1.0", rows["partial-and-denied"]["reason"])
+        self.assertIn("2 DEP-5 Files stanzas lack a License short name", rows["partial-and-denied"]["reason"])
+
     def test_agpl_dependency_is_listed_for_review_and_build_passes(self):
         r = Rootfs(self.d).add("ghostscript", files("AGPL-3+ with font exception", "AGPL-3.0-or-later AND FTL"))
         md = os.path.join(self.d, "licences.md")

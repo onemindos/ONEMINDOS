@@ -14,4 +14,8 @@ deny:
   - sspl
 review:
   agpl: AGPL terms require release review
+# DEP-5 §7.1 names these exceptions. List the base families they apply to.
+exceptions:
+  font exception: [agpl, gpl]
+  openssl exception: [gpl]
 review_owner: OneMind OS release owner
