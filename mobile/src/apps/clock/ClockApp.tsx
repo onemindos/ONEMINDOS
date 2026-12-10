@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useFocusEffect } from '@react-navigation/native';
 import type { components } from '@onemind/sdk';
-import { useCallback, useEffect, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import { Notifications } from '../../device/notifications';
 import { scheduleClockNotification } from '../../notify';
 import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
+import { Field } from '../../ui/atlas';
+import { radiusControl, space, touchTarget, useTheme } from '../../ui/theme';
 import { Button, Card, H2, Loading, P } from '../../ui/bits';
 
 const APP = 'clock';
@@ -16,7 +18,44 @@ function timeIn(zone: string, instant: number) {
   return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: zone }).format(instant);
 }
 
+const forms = {
+  zone: { name: 'World clock', field: 'Time zone', hint: 'Use a time zone such as Europe/Paris.', submit: 'Add world clock' },
+  timer: { name: 'Timer', field: 'Minutes', hint: 'Enter the duration in minutes, such as 10.', submit: 'Start timer' },
+  alarm: { name: 'Alarm', field: 'Local date and time', hint: 'Enter a year-month-day and 24-hour time, for example 2027-01-15 09:30.', submit: 'Set alarm' },
+} as const;
+type Kind = keyof typeof forms;
+const yearMs = 365 * 24 * 60 * 60 * 1000;
+
+function alarmTime(input: string) {
+  const local = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(input);
+  if (!local) return Date.parse(input);
+  const [year, month, day, hour, minute] = local.slice(1).map(Number) as [number, number, number, number, number];
+  const date = new Date(year, month - 1, day, hour, minute);
+  // JavaScript normalizes invalid dates and skipped local times. Ask for another time instead.
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    && date.getHours() === hour && date.getMinutes() === minute ? date.getTime() : NaN;
+}
+
+function valueError(kind: Kind, input: string, now: number) {
+  if (!input) return forms[kind].hint;
+  if (kind === 'zone') {
+    try { timeIn(input, 0); } catch { return 'This time zone is unknown. Try Europe/Paris.'; }
+  } else if (kind === 'timer') {
+    const duration = Number(input) * 60_000;
+    if (!Number.isFinite(duration) || duration < 1 || duration > yearMs) {
+      return 'Enter a positive duration of up to 525,600 minutes.';
+    }
+  } else {
+    const due = alarmTime(input);
+    if (!Number.isFinite(due)) return forms.alarm.hint;
+    if (due <= now || due > now + yearMs) return 'Choose a time in the next 365 days.';
+  }
+  return undefined;
+}
+
 export function ClockApp() {
+  const theme = useTheme();
+  const [kind, setKind] = useState<Kind>('zone');
   const { api } = useSignedIn();
   const [items, setItems] = useState<RecordRow[] | null>();
   const [label, setLabel] = useState('');
@@ -46,23 +85,20 @@ export function ClockApp() {
     return () => clearInterval(timer);
   }, []);
 
-  const save = async (kind: 'zone' | 'timer' | 'alarm') => {
+  const input = value.trim();
+  const alarmNow = kind === 'alarm' ? now : 0;
+  const error = useMemo(() => valueError(kind, input, alarmNow), [kind, input, alarmNow]);
+
+  const save = async () => {
     if (!api.createBuiltinRecord || busy) return;
     setBusy(true);
     setNotice(undefined);
     try {
-      const input = value.trim();
-      let body = input;
-      let due: Date | undefined;
-      if (kind === 'zone') timeIn(input, now);
-      else {
-        const date = kind === 'alarm' ? Date.parse(input) : Date.now() + Number(input) * 60_000;
-        if (!Number.isFinite(date) || date <= Date.now() || date > Date.now() + 31_536_000_000) {
-          throw new Error('Choose a future alarm or a positive timer of up to one year.');
-        }
-        due = new Date(date);
-        body = due.toISOString();
-      }
+      const at = Date.now();
+      if (!label.trim() || valueError(kind, input, at)) { setNow(at); return; }
+      const due = kind === 'zone' ? undefined
+        : new Date(kind === 'alarm' ? alarmTime(input) : at + Number(input) * 60_000);
+      const body = due ? due.toISOString() : input;
       const row = await api.createBuiltinRecord(APP, { kind, title: label.trim(), body }, uuidv4());
       if (due) {
         try {
@@ -96,13 +132,28 @@ export function ClockApp() {
   return <>
     <Card>
       <H2>Add a clock item</H2>
-      <TextInput accessibilityLabel="Name" value={label} maxLength={160} onChangeText={setLabel} />
-      <TextInput accessibilityLabel="Time zone, minutes, or local date and time" value={value} maxLength={80}
-        placeholder="Europe/Paris, 10, or local date and time" onChangeText={setValue} autoCapitalize="none" />
-      <Button label="Add world clock" disabled={busy || !label.trim() || !value.trim()} onPress={() => void save('zone')} />
-      <Button label="Start timer" disabled={busy || !label.trim() || !value.trim()} onPress={() => void save('timer')} />
-      <Button label="Set alarm" disabled={busy || !label.trim() || !value.trim()} onPress={() => void save('alarm')} />
-      <P muted>Timers and alarms created on this phone use its notification settings.</P>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Clock item type"
+        style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+        {(Object.keys(forms) as Kind[]).map((type) => (
+          <Pressable key={type} accessibilityRole="radio" accessibilityLabel={forms[type].name}
+            accessibilityState={{ checked: kind === type, disabled: busy }} disabled={busy}
+            onPress={() => { if (kind !== type) { setKind(type); setValue(''); setNotice(undefined); } }}
+            style={{ minHeight: touchTarget, justifyContent: 'center', paddingHorizontal: space.md,
+              paddingVertical: space.sm, borderWidth: kind === type ? 2 : 1, borderRadius: radiusControl,
+              borderColor: kind === type ? theme.accent : theme.borderStrong,
+              backgroundColor: kind === type ? theme.accentSoft : theme.card }}>
+            <Text style={{ color: theme.text }}>{forms[type].name}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <Field label="Name" value={label} onChangeText={setLabel} maxLength={160}
+        hint={!label.trim() ? 'Enter a name for this item.' : undefined} />
+      <Field label={forms[kind].field} value={value} onChangeText={setValue} maxLength={80}
+        hint={error ?? forms[kind].hint} />
+      <Button label={forms[kind].submit} disabled={busy || !api.createBuiltinRecord || !label.trim() || !!error}
+        onPress={() => void save()} />
+      {!api.createBuiltinRecord && <P muted>This box supports viewing clock items only.</P>}
+      {kind !== 'zone' && <P muted>Timers and alarms created on this phone use its notification settings.</P>}
       {notice && <View accessibilityLiveRegion="polite"><P>{notice}</P></View>}
     </Card>
     {items.length === 0 && <P>No world clocks, timers, or alarms are saved yet.</P>}
