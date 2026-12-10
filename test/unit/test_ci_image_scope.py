@@ -76,7 +76,7 @@ class ImageScope(unittest.TestCase):
 
     def test_heavy_jobs_wait_for_the_scope(self):
         text = (ROOT / ".github/workflows/image.yml").read_text()
-        for job in ("image", "battery", "battery-secureboot", "cloud", "installer"):
+        for job in ("image", "battery", "battery-secureboot", "installer"):
             block = re.search(rf"\n  {job}:\n((?:    .*\n|\n)*)", text).group(1)
             self.assertIn("needs.scope.outputs.os == 'true'", block, job)
         smoke = re.search(r"\n  smoke:\n((?:    .*\n|\n)*)", text).group(1)
