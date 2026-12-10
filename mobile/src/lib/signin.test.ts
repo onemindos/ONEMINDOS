@@ -165,7 +165,7 @@ describe('password sign-in on the paired box (#1726)', () => {
       expect(systemFetch).not.toHaveBeenCalled();
     });
 
-    it.each(['Ag', '!'])('blocks sign-in when the stored CA is mismatched or invalid (%s)', async (der) => {
+    it.each(['', 'Ag', '!'])('blocks sign-in when the stored CA is missing, mismatched or invalid (%s)', async (der) => {
       await savePin(der);
       await expect(passwordSignIn(PIN.hubUrl, PIN, fields)).rejects.toMatchObject({ kind: 'not_pinned' });
       expect(nativeLogin).not.toHaveBeenCalled();
