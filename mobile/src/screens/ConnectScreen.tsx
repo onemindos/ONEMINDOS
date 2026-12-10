@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from 'react';
 import { Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useColorScheme, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiError } from '../api/types';
 import { loadThisPhone } from '../lib/install';
 import { platformPasskeys } from '../lib/passkeys';
@@ -36,6 +37,15 @@ function messageFor(e: unknown, hubUrl: string): string {
 }
 
 export function ConnectScreen() {
+  const t = useTheme();
+  return (
+    <SafeAreaView testID="connect-safe-area" edges={['bottom', 'left', 'right']} style={{ flex: 1, backgroundColor: t.bg }}>
+      <ConnectForm />
+    </SafeAreaView>
+  );
+}
+
+function ConnectForm() {
   const t = useTheme();
   const scheme = useColorScheme();
   const { connect, expiredHub, addingBox, cancelAddBox } = useSession();
