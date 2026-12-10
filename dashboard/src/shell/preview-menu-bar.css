@@ -60,7 +60,8 @@
 
 .dsk-preview-app { min-width: 0; max-width: 15rem; position: relative; }
 .dsk-preview-app-button { max-width: 100%; }
-.dsk-preview-current { max-width: min(13rem, 18vw); }
+.dsk-preview-current { flex: 0 1 auto; max-width: min(13rem, 18vw); }
+.dsk-preview-current .om-icon { flex: none; }
 .dsk-preview-current span, .dsk-preview-app-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dsk-preview-app .dsk-menu { right: auto; left: 0; background: var(--om-color-surface-raised); }
 .dsk-preview-app .dsk-menu[hidden] { display: none; }
