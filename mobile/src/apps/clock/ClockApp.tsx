@@ -28,7 +28,12 @@ const yearMs = 365 * 24 * 60 * 60 * 1000;
 
 function alarmTime(input: string) {
   const local = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(input);
-  if (!local) return Date.parse(input);
+  if (!local) {
+    const iso = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/i.exec(input);
+    if (!iso) return NaN;
+    const day = new Date(iso[1] + 'T00:00:00Z');
+    return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === iso[1] ? Date.parse(input) : NaN;
+  }
   const [year, month, day, hour, minute] = local.slice(1).map(Number) as [number, number, number, number, number];
   const date = new Date(year, month - 1, day, hour, minute);
   // JavaScript normalizes invalid dates and skipped local times. Ask for another time instead.

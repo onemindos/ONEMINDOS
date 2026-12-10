@@ -40,6 +40,11 @@ it('validates minutes and local alarm dates next to their fields', async () => {
   const next = new Date();
   next.setDate(next.getDate() + 2);
   const pad = (n: number) => String(n).padStart(2, '0');
-  await fireEvent.changeText(alarm, `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())} 09:30`);
+  const date = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())}`;
+  await fireEvent.changeText(alarm, date);
+  expect(screen.getByRole('button', { name: 'Set alarm' })).toBeDisabled();
+  await fireEvent.changeText(alarm, `${date}T09:30:00-05:00`);
+  expect(screen.getByRole('button', { name: 'Set alarm' })).toBeEnabled();
+  await fireEvent.changeText(alarm, `${date} 09:30`);
   expect(screen.getByRole('button', { name: 'Set alarm' })).toBeEnabled();
 });
