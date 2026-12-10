@@ -49,7 +49,14 @@ jobs:
     needs: docs-classify
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || (vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-do"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: >-
+      ${{ needs.docs-classify.outputs.docs_only != 'true' &&
+          ((vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') ||
+           (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) ||
+             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) ||
+           ((vars.DO_RUNNER == 'on' || vars.LOCAL_RUNNER == 'on') &&
+             (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))) &&
+          30 || 15 }}
     steps:
       - name: Docs only, lint skipped (scripts/docs_only.py)
         if: needs.docs-classify.outputs.docs_only == 'true'
@@ -73,7 +80,14 @@ jobs:
     needs: docs-classify
     if: ${{ !cancelled() }}
     runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || (vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-do"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 15
+    timeout-minutes: >-
+      ${{ needs.docs-classify.outputs.docs_only != 'true' &&
+          ((vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') ||
+           (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) ||
+             (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) ||
+           ((vars.DO_RUNNER == 'on' || vars.LOCAL_RUNNER == 'on') &&
+             (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))) &&
+          30 || 15 }}
     steps:
       - name: Docs only, unit skipped (scripts/docs_only.py)
         if: needs.docs-classify.outputs.docs_only == 'true'
