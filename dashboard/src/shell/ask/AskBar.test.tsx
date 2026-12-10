@@ -143,10 +143,10 @@ it('switches Spaces by name, moves a panel to its display, and opens a panel sea
   expect(doc.spaces[2]?.slots[0]?.active_tab).toBe(0);
 });
 
-function placeWorkspace(canSave = true) {
+function placeWorkspace(canSave = true, workspaceSitesUnavailable = false) {
   const sites = [
-    { id: 'north-barn', name: 'Barn', address: 'North farm' },
-    { id: 'south-barn', name: 'Barn', address: 'South farm' },
+    { id: 'north-barn', name: 'Barn', address: 'North farm', anchors: [] },
+    { id: 'south-barn', name: 'Barn', address: 'South farm', anchors: [] },
   ];
   let doc = newSpacesDocument({ active_space_id: 'home' });
   let revision = 1;
@@ -157,6 +157,7 @@ function placeWorkspace(canSave = true) {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') {
       siteReads++;
+      if (workspaceSitesUnavailable && siteReads === 1) return Response.json({}, { status: 503 });
       return readSites();
     }
     if (path !== '/v1/me/spaces') return Response.json({}, { status: 404 });
@@ -188,6 +189,21 @@ it('opens a named place through Spaces and reuses the saved workspace', async ()
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ask' })).not.toBeInTheDocument());
   expect(fixture.doc.active_space_id).toBe(spaceId);
   expect(fixture.doc.spaces.filter(space => space.place_id === 'north-barn')).toHaveLength(1);
+});
+
+it('reports the workspace site read failure even when Ask finds the place', async () => {
+  const fixture = placeWorkspace(true, true);
+  const user = userEvent.setup();
+  await screen.findByRole('heading', { name: 'Home' });
+  await waitFor(() => expect(fixture.siteReads).toBe(1));
+  const { dialog, field } = await ask();
+  await user.type(field, 'Make a Space for north-barn{Enter}');
+
+  expect(await screen.findByText('Could not read this place from the hub.')).toBeVisible();
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Home' })).toBeVisible();
+  expect(fixture.siteReads).toBe(2);
+  expect(fixture.writes).toEqual([]);
 });
 
 it('asks which place the owner meant and only writes after they pick one', async () => {
