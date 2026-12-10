@@ -321,6 +321,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           <DesktopShell
             boxName={boxName}
             nav={nav}
+            panelAccess={{ view, role }}
             current={navId(location.pathname)}
             status={status}
             bell={bell}

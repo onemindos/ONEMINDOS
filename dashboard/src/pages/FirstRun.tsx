@@ -35,7 +35,7 @@ import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
-import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
+import { availableSpaceKits, fromKit, kitId } from '../shell/spaces/kits';
 import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
@@ -85,11 +85,12 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
 }
 
 /** The starter kits the first run offers, by stable ID. */
-export const FIRST_RUN_KITS = SPACE_KITS.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
+const starterKits = availableSpaceKits({ view: 'pro', role: 'owner' });
+export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
 export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
-  const source = SPACE_KITS.find((k) => kitId(k) === kit);
+  const source = starterKits.find((k) => kitId(k) === kit);
   if (!source) throw new Error('That starter Space is not offered on this box.');
   if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
   const space = { ...fromKit(source), place_id: placeId };

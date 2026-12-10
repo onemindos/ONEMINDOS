@@ -3,7 +3,8 @@ import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import type { Space } from './model';
-import { SPACE_KITS, fromKit } from './kits';
+import { availableSpaceKits, fromKit } from './kits';
+import type { PanelAccess } from './panelResolver';
 
 
 export function downloadSpaceKit(space: Space) {
@@ -15,7 +16,7 @@ export function downloadSpaceKit(space: Space) {
   try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
 
-export function SpaceKitPicker({ install, close }: { install: (space: Space) => void; close: () => void }) {
+export function SpaceKitPicker({ install, close, access }: { install: (space: Space) => void; close: () => void; access: PanelAccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -40,7 +41,7 @@ export function SpaceKitPicker({ install, close }: { install: (space: Space) => 
 
   return <Dialog open title="New space from kit" onClose={close} size="lg">
     <div className="spaces-thumbnails spaces-kits">
-      {SPACE_KITS.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit))} disabled={loading}>
+      {availableSpaceKits(access).map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit))} disabled={loading}>
         <strong>{kit.name}</strong><span>{kit.description}</span>
       </button>)}
     </div>

@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
-import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
+import { WORKSPACES, onWorkspace, position, toggleMax, type DesktopWindow } from './wm/store';
 import { LAYOUT_LABELS, nextLayout } from './wm/tiling';
 import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
@@ -46,6 +46,7 @@ import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
+import { resolvePanel, type PanelAccess } from './spaces/panelResolver';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { PreviewMenuBar } from './PreviewMenuBar';
 import { AskBar } from './ask/AskBar';
@@ -76,6 +77,7 @@ export interface DesktopShellProps {
   knownAttention?: boolean;
   canStop?: boolean;
   nav: NavItem[];
+  panelAccess: PanelAccess;
   /** Nav id of the current route ('home' = the desktop). */
   current: string;
   /** Apps pinned on Home, in the dock after the screens. */
@@ -237,6 +239,17 @@ function DesktopShellContent(props: DesktopShellProps) {
       document.startViewTransition(() => flushSync(() => wm.dismiss(id)));
     } else wm.dismiss(id);
   }
+  function dockPanel(item: DesktopWindow) {
+    if (activeSpace?.kind !== 'panels' || activeSpace.id === 'overview') return undefined;
+    const panel = resolvePanel(item.id, props.panelAccess, item.path);
+    const next = panel && addPanel(activeSpace, panel.id);
+    if (!next) return undefined;
+    return () => {
+      updateSpaces(doc => editSpace(doc, next));
+      wm.dismiss(item.id);
+      navigate('/');
+    };
+  }
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
@@ -384,20 +397,14 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace access={props.panelAccess} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
-          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
-            const next = addPanel(activeSpace, item.id);
-            if (!next) return;
-            updateSpaces(doc => editSpace(doc, next));
-            wm.dismiss(item.id);
-            navigate('/');
-          } : undefined}
+          onMakePanel={dockPanel(item)}
           onSend={n => wm.sendWindow(item.id, n)}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}

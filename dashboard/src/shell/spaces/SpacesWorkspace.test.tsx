@@ -157,18 +157,29 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.keyboard('{Escape}');
 
   const kits = await openKits();
-  expect(kits.getAllByRole('button', { name: /operations|greenhouse|warehouse|property management|family|wellness|health|nats fabric|desk work|full desktop|blank/i })).toHaveLength(11);
+  expect(kits.getByRole('button', { name: /health/i })).toBeVisible();
+  expect(kits.queryByRole('button', { name: /greenhouse|family|desk work/i })).toBeNull();
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
-  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
+  await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
+    ...fixture.doc.spaces[1]!, name: 'Shared workshop', slots: [{ tabs: ['projects'], active_tab: 0 }],
+  })));
   expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
   await waitFor(() => expect(fixture.doc.spaces[2]?.saved_layouts?.map(layout => layout.name)).toEqual(['Monitor', 'Incident']));
   expect(fixture.doc.spaces[2]?.id).not.toBe(fixture.doc.spaces[1]?.id);
+  expect(fixture.doc.spaces[2]?.slots).toEqual([{ tabs: ['projects'], active_tab: 0 }]);
+  const legacy = within(screen.getByRole('region', { name: 'Panel 1' }));
+  expect(legacy.getByText(/This tab is unavailable.*Add tab/)).toBeVisible();
+  expect(legacy.queryByRole('button', { name: /Pop out/ })).toBeNull();
+  await user.click(legacy.getByRole('button', { name: 'Add tab to panel 1' }));
+  const picker = within(screen.getByRole('dialog', { name: 'Choose a panel' }));
+  expect(picker.queryByRole('button', { name: 'Browser' })).toBeNull();
+  await user.click(picker.getByRole('button', { name: 'Cameras' }));
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[0]).toEqual({ tabs: ['projects', 'cameras'], active_tab: 1 }));
+  expect(legacy.getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
 
   const presets = await openKits();
-  await user.click(presets.getByRole('button', { name: /Greenhouse/ }));
-  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Greenhouse', layout: 'grid' }));
-  // Cameras is a built-in screen now (Frigate availability), so its panel hosts it; Projects has no screen yet.
-  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Panel 4' })).getByText('Panel is not connected yet.')).toBeVisible();
+  await user.click(presets.getByRole('button', { name: /Health/ }));
+  await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Health', layout: 'main-two' }));
+  expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Health' })).toBeVisible();
 });
