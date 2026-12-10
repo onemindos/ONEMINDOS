@@ -7,10 +7,10 @@ File server in one program: browse, upload, download and share files from a brow
 
 | | |
 |---|---|
-| Version | 1.20.28 (upstream release `v1.20.28`, published 2026-11-24) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-04) |
-| Tier | `blocked` (set by CI: sdk/tools/app-gate) |
-| Quality | `none` (computed by the gate from its evidence, never set by hand) |
+| Version | 1.20.29 (upstream release `v1.20.29`, published 2026-12-04) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-08) |
+| Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | files |
 | GitHub | <https://github.com/9001/copyparty> |
 | Website | <https://github.com/9001/copyparty#readme> |
@@ -34,7 +34,7 @@ Storage: PVC `copyparty-config` 1Gi, PVC `copyparty-data` 100Gi.
 
 Images:
 
-- `docker.io/copyparty/ac:1.20.28@sha256:75c58da287339fc4fd93974b4f19b72a2e7efe5431edf405b4b3295f0662a711`
+- `docker.io/copyparty/ac:1.20.29@sha256:ffcff10d6af531bc237ab09a2df6e591fb46bfd580366e956f8c964f138d2a1c`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -85,14 +85,16 @@ Source: [scripts/docker/README.md](https://github.com/9001/copyparty/blob/v1.20.
 Tier was **blocked** from 2026-11-12 (ci-apps run 43212771377, job `gate (copyparty)`) to 2026-11-23: `docker.io/copyparty/ac:1.20.26` had CRITICAL CVE-2026-111497 in `brotli-libs` 1.2.0-r1 (fixed in 1.2.1-r0, Alpine base).
 
 **Unblocked (2026-11-23, #147):** the [CI app gate](https://github.com/onemindos/ONEMINDOS/actions/runs/45148630564) passed the pinned `v1.20.27` image for amd64 and arm64. Trivy found no fixable CRITICAL findings, ClamAV found no infected files, and the smoke test passed. The tier moves from `blocked` to `community`.
+
+**Reverified on 1.20.29:** The [catalogue scan for 1.20.28](https://github.com/onemindos/ONEMINDOS/actions/runs/48367904286) found nine fixable critical vulnerabilities. The [app-refresh gate for 1.20.29](https://github.com/onemindos/ONEMINDOS/actions/runs/48084149632) found zero fixable critical vulnerabilities on amd64 and arm64, and the install smoke test passed.
 <!-- onemind:notes:end -->
 
 ## Latest security scan
 
-Scanned 2026-12-04T01:37:45Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-12-08T15:02:21Z by `sdk/tools/app-gate`: **pass**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/copyparty/ac:1.20.27@sha256:a49363016be176a6eaaa78c6bb6af04ca22a4dd43806da8f9421c9336b92c8f4` | amd64, arm64 | 9 (9) | 160 | 0 infected (daily-28200) | 0 | unsigned |
+| `docker.io/copyparty/ac:1.20.29@sha256:ffcff10d6af531bc237ab09a2df6e591fb46bfd580366e956f8c964f138d2a1c` | amd64, arm64 | 0 (0) | 0 | 0 infected (daily-28205) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
