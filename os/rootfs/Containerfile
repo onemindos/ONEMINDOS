@@ -255,7 +255,7 @@ RUN set -eu; \
 
 # Git tracks executable files, but checkout umask still determines the modes of public files and directories.
 # Set the image context modes before COPY can replace shared runtime directories such as /etc and /usr/bin.
-FROM --platform=$BUILDPLATFORM ${BASE} AS image-context
+FROM --platform=$BUILDPLATFORM base-${LEG}-build AS image-context
 ARG BOARD=x86_64-efi
 COPY os/rootfs/layers/ /image-context/layers/
 COPY os/boards/${BOARD}/rootfs/ /image-context/board/
