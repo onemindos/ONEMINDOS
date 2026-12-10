@@ -175,13 +175,15 @@ class LegacyBus:
         finally:
             self.pending.pop(key, None)
             with CancelScope(shield=True):
-                if task and not task[0].done():
-                    task[0].cancel()
-                    with suppress(asyncio.CancelledError):
-                        await task[0]
                 try:
-                    if self.runs is not None and ticket in self.runs.live:
-                        # The ledger keeps counts without chat text.
-                        await self._close_run(ticket, chunks, size, outcome, reason)
+                    if task and not task[0].done():
+                        task[0].cancel()
+                        with suppress(asyncio.CancelledError):
+                            await task[0]
                 finally:
-                    await sub.unsubscribe()
+                    try:
+                        if self.runs is not None and ticket in self.runs.live:
+                            # The ledger keeps counts without chat text.
+                            await self._close_run(ticket, chunks, size, outcome, reason)
+                    finally:
+                        await sub.unsubscribe()

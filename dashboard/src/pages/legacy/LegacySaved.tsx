@@ -22,11 +22,11 @@ export function LegacySaved() {
   }}</Load>;
 }
 
-export function SavedLegacyChat({ id }: { id: string }) {
+export function SavedLegacyChat({ id, onSaved }: { id: string; onSaved: (id: string) => void }) {
   const client = useBuiltinClient();
   const res = usePoll(() => getRecord(client, 'legacy', id), 0);
   return <Load res={res} what="saved conversation">{record => {
     const saved = readSavedChat(record);
-    return saved ? <LegacyChat saved={saved} /> : <p role="alert">This saved record cannot be continued as a chat.</p>;
+    return saved ? <LegacyChat saved={saved} onSaved={onSaved} /> : <p role="alert">This saved record cannot be continued as a chat.</p>;
   }}</Load>;
 }

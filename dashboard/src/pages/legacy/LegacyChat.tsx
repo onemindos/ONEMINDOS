@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
-import { OneMindError, type components, type paths } from '@onemind/sdk';
+import { OneMindError, type OneMind, type components, type paths } from '@onemind/sdk';
 import { Button } from '@onemind/ui';
 import { Markdown } from '../../apps/notes/Markdown';
 import { sessionLapsed, useGateway, viaSdk } from '../../lib/gateway';
@@ -17,6 +17,30 @@ type Attempt = { key: string; body: Turn };
 
 /** The box keeps 5 turns per conversation; the 6th starts a linked one with a recap the box writes. */
 const TURN_CAP = 5;
+const TURN_BUSY = 'legacy_turn_busy';
+
+function turnBusy(error: unknown) {
+  return error instanceof OneMindError && error.status === 409 && error.reason === TURN_BUSY;
+}
+
+async function* turnWithRetry(turn: OneMind['legacy']['turn'], attempt: Attempt, signal: AbortSignal) {
+  for (const wait of [100, 200, 400, 800, 0]) {
+    try {
+      for await (const event of turn(attempt.body, attempt.key, signal)) {
+        if (event.type === 'error' && event.error === TURN_BUSY) {
+          throw new OneMindError(409, 'conflict', event.message ?? 'A Legacy turn is still running', { reason: TURN_BUSY });
+        }
+        yield event;
+      }
+      return;
+    } catch (error) {
+      if (!wait || signal.aborted || !turnBusy(error)) throw error;
+      // After Stop, the gateway may still be closing the old stream. Retry the same request key.
+      await new Promise<void>(resolve => window.setTimeout(resolve, wait));
+      if (signal.aborted) return;
+    }
+  }
+}
 
 const SOURCE_NAMES: Record<string, string> = {
   alerts: 'Alerts', approvals: 'Approvals', calendar: 'Calendar', feed: 'Feed',
@@ -111,10 +135,11 @@ function CopyReply({ text }: { text: string }) {
   </>;
 }
 
-export function LegacyChat({ initialPrompt, initialPlaceId, saved }: {
+export function LegacyChat({ initialPrompt, initialPlaceId, saved, onSaved }: {
   initialPrompt?: string;
   initialPlaceId?: string;
   saved?: SavedConversation;
+  onSaved?: (id: string) => void;
 }) {
   const { token, canDecide, canRequest, signOut } = useSignedIn();
   const gateway = useGateway(token);
@@ -156,7 +181,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId, saved }: {
       setRows(current => current.map(row => row.key === attempt.key ? change(row) : row));
     };
     try {
-      for await (const event of gateway.legacy.turn(attempt.body, attempt.key, controller.signal)) {
+      for await (const event of turnWithRetry(gateway.legacy.turn, attempt, controller.signal)) {
         if (controller.signal.aborted) return;
         switch (event.type) {
           case 'sources':
@@ -177,6 +202,7 @@ export function LegacyChat({ initialPrompt, initialPlaceId, saved }: {
             if (!event.conversation_id) throw new Error('Legacy could not confirm that this conversation was saved.');
             conversation.current = { id: event.conversation_id, place: attempt.body.place_id ?? '',
               turns: attempt.body.conversation_id ? (conversation.current?.turns ?? 0) + 1 : 1 };
+            onSaved?.(event.conversation_id);
             return;
           case 'error':
             throw new Error(event.message || 'Legacy could not finish this reply.');
@@ -186,8 +212,9 @@ export function LegacyChat({ initialPrompt, initialPlaceId, saved }: {
     } catch (error) {
       if (controller.signal.aborted) return;
       if (sessionLapsed(error)) { signOut(); return; }
-      const message = error instanceof OneMindError && error.status === 0 ? 'Could not reach Legacy.'
-        : error instanceof Error ? error.message : 'Legacy could not finish this reply.';
+      const message = turnBusy(error) ? 'Legacy is still finishing a reply in this conversation.'
+        : error instanceof OneMindError && error.status === 0 ? 'Could not reach Legacy.'
+          : error instanceof Error ? error.message : 'Legacy could not finish this reply.';
       update(row => ({ ...row, error: message }));
       setRetry(attempt);
     } finally {

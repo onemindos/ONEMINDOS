@@ -44,6 +44,8 @@ SUMMARY_CHARS = 700
 WORDING = ("Word these brief facts for the person in at most four short sentences. Use only these facts, "
            "keep every number, and say plainly when something could not be read.")
 TURNS = "/v1/legacy/turns"
+TURN_BUSY = "legacy_turn_busy"
+BUSY_MESSAGE = "A Legacy turn is still running for this conversation"
 SPEAK = "/v1/legacy/speak"
 BRIEFING = "/v1/legacy/briefing"
 register_route_scope("POST", TURNS, ("builtin-records:write",))
@@ -325,7 +327,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if not replay and len(turns) >= MAX_TURNS:
             raise ApiError(409, "conflict", "Start another Legacy conversation")
         if record_id in active:
-            raise ApiError(409, "conflict", "A Legacy turn is still running for this conversation")
+            raise ApiError(409, "conflict", BUSY_MESSAGE, reason=TURN_BUSY)
 
         async def generate():
             if replay:
@@ -401,7 +403,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
         async def response():
             if record_id in active:
-                yield b'{"type":"error","error":"conflict","message":"A Legacy turn is still running"}\n'
+                yield (json.dumps({"type": "error", "error": TURN_BUSY, "message": BUSY_MESSAGE}) + "\n").encode()
                 return
             active.add(record_id)
             try:

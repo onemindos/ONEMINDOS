@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The built-in apps that used to share one generic editor each have their own list, empty state and fields.
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType, type Location } from 'react-router';
 import { ToastProvider } from '@onemind/ui';
 import { encodeContactBody, encodeWellnessBody, parseWellnessDay } from '@onemind/sdk';
 import { MockApi } from '../api/mock';
@@ -173,4 +173,64 @@ it('opens a saved Legacy transcript and sends a follow-up in the same conversati
   await user.click(screen.getByRole('button', { name: 'Send' }));
   expect(await screen.findByText('Next step')).toBeVisible();
   expect(requests).toEqual([expect.objectContaining({ conversation_id: row.id, place_id: 'yard', prompt: 'And then?' })]);
+});
+
+it('opens the linked Legacy chat after a reload and sends the next turn there', async () => {
+  const firstTurns = Array.from({ length: 5 }, (_, index) => ({
+    key: `turn-${index + 1}`, input: { prompt: `Question ${index + 1}` }, answer: `Answer ${index + 1}`,
+  }));
+  const earlier = record({ kind: 'conversation', tags: ['legacy-chat'], body: JSON.stringify({ turns: firstTurns }) });
+  const linked = record({ id: '00000000-0000-4000-8000-000000000002', kind: 'conversation', tags: ['legacy-chat'],
+    body: JSON.stringify({ carried: { from: earlier.id }, turns: [
+      { key: 'turn-6', input: { prompt: 'Question 6' }, answer: 'Answer 6' },
+    ] }) });
+  const requests: unknown[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const { pathname } = new URL(input, window.location.origin);
+    if (pathname === `/v1/builtin-apps/legacy/records/${earlier.id}`) return json(earlier);
+    if (pathname === `/v1/builtin-apps/legacy/records/${linked.id}`) return json(linked);
+    if (pathname === '/v1/legacy/turns') {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response(`{"type":"text","text":"Answer ${5 + requests.length}"}\n{"type":"done","conversation_id":"${linked.id}"}\n`, {
+        headers: { 'Content-Type': 'application/x-ndjson' },
+      });
+    }
+    return json([]);
+  }));
+  const route: { location?: Location; action?: string } = {};
+  function TrackedLegacy() {
+    route.location = useLocation();
+    route.action = useNavigationType();
+    return <Legacy />;
+  }
+
+  function open(entry: string | Location) {
+    window.sessionStorage.setItem('onemind.token', 'owner-demo');
+    return render(<MemoryRouter initialEntries={[entry]}>
+      <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'),
+        knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
+        <Routes><Route path="/legacy" element={<TrackedLegacy />} /></Routes>
+      </SessionProvider>
+    </MemoryRouter>);
+  }
+
+  const user = userEvent.setup();
+  const { unmount } = open(`/legacy?conversation=${earlier.id}`);
+  expect(await screen.findByText('Answer 5')).toBeVisible();
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Question 6');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Answer 6')).toBeVisible();
+  await waitFor(() => expect(route.location?.search).toBe(`?conversation=${linked.id}`));
+  expect(route.action).toBe('REPLACE');
+  expect(screen.getByText('Answer 5')).toBeVisible();
+  expect(requests[0]).toMatchObject({ continue_from: earlier.id, prompt: 'Question 6' });
+
+  const reloaded = route.location!;
+  unmount();
+  open(reloaded);
+  expect(await screen.findByText('Answer 6')).toBeVisible();
+  await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'Question 7');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Answer 7')).toBeVisible();
+  expect(requests[1]).toMatchObject({ conversation_id: linked.id, prompt: 'Question 7' });
 });
