@@ -27,7 +27,7 @@ function SourceNote({ label, state }: { label: string; state: SourceState }) {
 }
 
 const NeedsYouContext = createContext<{
-  alerts: AlertInfo[];
+  alerts: Polled<AlertInfo[]>;
   waiting: number | undefined;
   alertCount: number | undefined;
   loading: boolean;
@@ -59,7 +59,7 @@ export function NeedsYouProvider({ children }: { children: ReactNode }) {
   const openAlerts = (alerts.data ?? []).filter(alert => alert.state === 'open' && alert.type !== 'approval.requested');
   const close = () => setOpen(false);
   const value = {
-    alerts: openAlerts,
+    alerts,
     waiting: hub.actions.data === undefined ? undefined : pending.length,
     alertCount: alerts.data === undefined ? undefined : openAlerts.length,
     loading: approvalsState === 'loading' || alertsState === 'loading',

@@ -9,8 +9,10 @@ Every file under DIR is either an artefact (copied flat into --out, and so signe
 checked by check-signed.py), a known non-artefact (checksum lists, test results, logs: skipped), or
 unknown, which refuses the whole release (exit 2): nothing reaches the release unclassified, so nothing
 can slip past signing. Also refused: development builds (`-dev` in the name; they are signed with
-throwaway keys), a name collision between two artifacts, and a release that lacks any class of artefact
-(disk image, RAUC bundle, installer stick, cloud image). This script never makes keys.
+throwaway keys), a name collision between two artifacts, and a release that lacks a required class of
+artefact (disk image, RAUC bundle, installer stick). Cloud images are not required since 2026-12-08 (founder:
+no cloud image is built); one that is present is still classified, so it is signed and checked like the rest.
+This script never makes keys.
 """
 import argparse, json, os, re, shutil, sys
 
@@ -24,7 +26,7 @@ KINDS = [
 ]
 # Not artefacts: per-artifact checksum lists (the release makes its own SHA256SUMS), test evidence, logs.
 SKIP = re.compile(r"^(SHA256SUMS|results\.json|t0\.json|[\w.-]*\.log)$")
-REQUIRED = ("image", "rauc-bundle", "installer", "cloud")
+REQUIRED = ("image", "rauc-bundle", "installer")
 
 
 def refuse(msg):

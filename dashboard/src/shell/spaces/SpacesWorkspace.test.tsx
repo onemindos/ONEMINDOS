@@ -32,13 +32,13 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space) {
+function setupSpaces(initial: Space = space, sites: { id: string; name: string }[] = []) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
-    if (path === '/v1/sites') return Response.json([]);
+    if (path === '/v1/sites') return Response.json(sites.map(site => ({ ...site, anchors: [], floors: [], areas: [] })));
     if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
@@ -59,6 +59,36 @@ function setupSpaces(initial: Space = space) {
   }
   return { requests, user, mount, get doc() { return doc; } };
 }
+
+it('reuses a saved place Space and gives a new place a single usable Map panel', async () => {
+  const fixture = setupSpaces({ ...space, place_id: 'home' }, [
+    { id: 'home', name: 'Home' }, { id: 'shed', name: 'Workshop' },
+  ]);
+  const { mount, user } = fixture;
+  await mount();
+  async function openPlace(name: string) {
+    const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+    await user.click(desk.getByRole('button', { name: 'Spaces' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: /^Overview/ }));
+    const places = within(await screen.findByRole('region', { name: 'Places' }));
+    await user.click(await places.findByRole('link', { name: new RegExp(`^${name}`) }));
+  }
+
+  await openPlace('Home');
+  await waitFor(() => expect(fixture.doc.active_space_id).toBe('work'));
+  expect(fixture.doc.spaces.filter(item => item.place_id === 'home')).toHaveLength(1);
+  expect(fixture.doc.spaces.find(item => item.id === 'work')?.slots).toEqual([]);
+
+  await openPlace('Workshop');
+  expect(await screen.findByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
+  await waitFor(() => expect(fixture.doc.spaces.find(item => item.id === fixture.doc.active_space_id))
+    .toMatchObject({ place_id: 'shed', slots: [{ tabs: ['map'], active_tab: 0 }] }));
+  const saved = fixture.doc.active_space_id;
+
+  await openPlace('Workshop');
+  await waitFor(() => expect(fixture.doc.active_space_id).toBe(saved));
+  expect(fixture.doc.spaces.filter(item => item.place_id === 'shed')).toHaveLength(1);
+});
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   const fixture = setupSpaces();
