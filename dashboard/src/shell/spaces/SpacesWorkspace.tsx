@@ -17,7 +17,8 @@ type Site = components['schemas']['GeoSite'];
 const paneAreas = ['a', 'b', 'c', 'd'];
 const displayId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const newSpace = (name: string, place_id: string | null = null): Space => ({
-  id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [],
+  id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default',
+  slots: place_id ? [{ tabs: ['map'], active_tab: 0 }] : [],
 });
 
 function panelTitle(id: string) {
@@ -159,15 +160,16 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   }, [chooser, doc, navigate, show, update]);
 
   useEffect(() => {
-    if (!place || !doc || !sites.data) return;
-    if (!target) {
-      setIssue('This place is no longer available on the hub.');
+    if (!place || !doc || (!sites.data && !sites.error)) return;
+    if (sites.error || !target) {
+      setIssue(sites.error ? 'Could not read this place from the hub.' : 'This place is no longer available on the hub.');
       navigate('/', { replace: true });
       return;
     }
     const match = doc.spaces.find(s => s.place_id === target.id);
     if (!match && doc.spaces.length >= MAX_SPACES) { setIssue('Delete a space before making one for this place.'); }
     else {
+      setIssue('');
       const next = match ?? newSpace(target.name, target.id);
       update(current => {
         const existing = current.spaces.find(item => item.place_id === target.id);
@@ -177,7 +179,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       });
     }
     navigate('/', { replace: true });
-  }, [doc, navigate, place, sites.data, target, update]);
+  }, [doc, navigate, place, sites.data, sites.error, target, update]);
 
   useEffect(() => {
     if (!doc) return;

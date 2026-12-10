@@ -3,12 +3,16 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
 import { Overview } from './Overview';
 
 const state = vi.hoisted(() => ({
   enabled: true,
   mock: false,
   unavailable: false,
+  placeDataUnavailable: false,
+  offlineMap: false,
+  spacesRoute: false,
   briefing: false,
   briefOff: false,
   homePut: undefined as unknown,
@@ -30,13 +34,22 @@ vi.mock('../../data/hub', () => ({ useHub: () => ({
   actionList: [{ state: 'awaiting_approval' }, { state: 'denied' }],
   nodeStatus: () => 'online',
 }) }));
-vi.mock('../../shell/wm/ScreenRoutes', () => ({ routeFor: () => undefined }));
+vi.mock('../../shell/wm/ScreenRoutes', () => ({ routeFor: (path: string) => path === '/spaces' && state.spacesRoute ? {} : undefined }));
+vi.mock('../map/StreetMap', () => ({
+  default: ({ points }: { points: { id: string; label: ReactNode }[] }) =>
+    <div role="region" aria-label="Street pins">{points.map(point => <span key={point.id}>{point.label}</span>)}</div>,
+}));
 
-const anchor = (lat: number, lon: number) => [{ lat, lon, x: 0, y: 0 }];
+const anchor = (lat: number, lon: number) => [
+  { lat, lon, x: 0, y: 0 }, { lat, lon: lon + 0.001, x: 100, y: 0 }, { lat: lat + 0.001, lon, x: 0, y: 100 },
+];
 const NOW = '2026-11-28T12:00:00Z';
 
 beforeEach(() => {
-  Object.assign(state, { enabled: true, mock: false, unavailable: false, briefing: false, briefOff: false, homePut: undefined, paths: [] });
+  Object.assign(state, {
+    enabled: true, mock: false, unavailable: false, placeDataUnavailable: false, offlineMap: false, spacesRoute: false,
+    briefing: false, briefOff: false, homePut: undefined, paths: [],
+  });
   state.openPalette.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
@@ -55,16 +68,23 @@ beforeEach(() => {
       { id: 'home', name: 'Home', anchors: anchor(1, 2), floors: [], areas: [] },
       { id: 'shed', name: 'Workshop', anchors: anchor(2, 3), floors: [], areas: [] },
     ]);
-    if (url.pathname === '/v1/map/packs') return Response.json({ packs: [], free_bytes: null });
+    if (url.pathname === '/v1/map/packs') return Response.json({
+      packs: state.offlineMap ? [{ id: 'home-pack', sha256: 'test' }] : [], free_bytes: null,
+    });
+    if (url.pathname === '/v1/map/twin') return state.placeDataUnavailable
+      ? Response.json({ error: 'permission_denied' }, { status: 403 })
+      : Response.json({ places: [{ key: 'box', lat: 1, lon: 2, set_at: NOW }] });
     if (url.pathname === '/v1/events') {
       const body = new ReadableStream<Uint8Array>({ start(controller) {
-        controller.enqueue(new TextEncoder().encode('data: {"type":"stream.snapshot","data":{"count":0,"state":"ready"}}\n\n'));
+        controller.enqueue(new TextEncoder().encode(`data: {"type":"stream.snapshot","data":{"count":0,"state":"${state.placeDataUnavailable ? 'off' : 'ready'}"}}\n\n`));
         init?.signal?.addEventListener('abort', () => controller.close(), { once: true });
       } });
       return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
     }
     if (url.pathname === '/v1/agents') return Response.json([{ id: 'planner', pending_approvals: 3, cancelled: false }]);
-    if (url.pathname === '/v1/alerts') return Response.json([{ id: 'a1', title: 'Disk pressure', subject: { site_id: 'home' } }]);
+    if (url.pathname === '/v1/alerts') return state.placeDataUnavailable
+      ? Response.json({ error: 'permission_denied' }, { status: 403 })
+      : Response.json([{ id: 'a1', title: 'Disk pressure', subject: { site_id: 'home' } }]);
     if (url.pathname === '/v1/audit/verify') return Response.json({ head: { seq: 17 } });
     if (url.pathname === '/v1/audit/events') return Response.json([
       { seq: 16, event: 'action.requested', ts: NOW },
@@ -81,6 +101,7 @@ function show() {
       <Route path="/" element={<h1>Home desktop</h1>} />
       <Route path="/overview" element={<Overview />} />
       <Route path="/map" element={<h1>Map route</h1>} />
+      <Route path="/spaces" element={<h1>Spaces route</h1>} />
     </Routes>
   </MemoryRouter>);
 }
@@ -100,8 +121,8 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
   expect(state.paths.filter(path => path === '/v1/sites')).toHaveLength(1);
   const places = screen.getByRole('region', { name: 'Places' });
   expect(within(places).getAllByRole('link')).toHaveLength(2);
-  expect(within(places).getByRole('link', { name: 'Home 1 open alert' })).toBeVisible();
-  expect(within(places).getByRole('link', { name: 'Workshop Health not connected yet' })).toBeVisible();
+  expect(await within(places).findByRole('link', { name: 'Home 1 open alert 1 mapped node' })).toBeVisible();
+  expect(within(places).getByRole('link', { name: 'Workshop No open alerts 0 mapped nodes' })).toBeVisible();
   const agents = screen.getByRole('region', { name: 'AI is working on' });
   expect(await within(agents).findByText('planner')).toBeVisible();
   expect(within(agents).getByText('3 approvals waiting')).toBeVisible();
@@ -121,6 +142,29 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
 
   await user.click(within(places).getByRole('link', { name: /Workshop/ }));
   expect(screen.getByRole('heading', { name: 'Map route' })).toBeVisible();
+});
+
+it('uses the same saved-place destination for a street pin and its card', async () => {
+  state.spacesRoute = true;
+  state.offlineMap = true;
+  const user = userEvent.setup();
+  show();
+  const pins = await screen.findByRole('region', { name: 'Street pins' });
+  const pin = within(pins).getByRole('link', { name: 'Workshop' });
+  const card = within(screen.getByRole('region', { name: 'Places' })).getByRole('link', { name: /^Workshop/ });
+  expect(pin).toHaveAttribute('href', '/spaces?place=shed');
+  expect(card).toHaveAttribute('href', '/spaces?place=shed');
+  await user.click(pin);
+  expect(screen.getByRole('heading', { name: 'Spaces route' })).toBeVisible();
+});
+
+it('keeps place cards usable when alerts, node locations and camera previews are unavailable', async () => {
+  state.placeDataUnavailable = true;
+  show();
+  const places = screen.getByRole('region', { name: 'Places' });
+  expect(await within(places).findByRole('link', { name: 'Home Alert count unavailable Node locations unavailable' }))
+    .toHaveAttribute('href', '/map?site=home');
+  expect(within(places).queryByRole('img')).not.toBeInTheDocument();
 });
 
 it('redirects a deep link when preview is off and keeps demo values out of the live screen', () => {
