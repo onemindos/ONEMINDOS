@@ -10,6 +10,7 @@ the way os/update/tuf-repo.py build leaves it (targets copied next to the metada
 Run: python3 -I -m unittest discover -s test/unit -p 'test_nightly_publish_assets.py' (needs PyYAML).
 """
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -21,7 +22,12 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NIGHTLY = os.path.join(ROOT, ".github", "workflows", "security-nightly.yml")
 V = "0.1.20261207083805"
-BOARDS = ("x86_64-efi", "arm64-efi", "vm", "vm-do")
+# Tier 1 (founder, 2026-12-08): the one board the nightly builds, gates on and publishes; its installer stick is
+# attached after publishing. Every other board is tier 2 (boards-weekly.yml: built weekly and on demand, never a
+# release gate). test_the_nightly_builds_exactly_these_boards holds the workflow to this list.
+BOARDS = ("x86_64-efi",)
+TIER2_BOARDS = ("arm64-efi", "vm", "vm-do", "cloud", "cloud-aws", "cloud-azure", "cloud-gcp", "cloud-hetzner",
+                "cloud-proxmox", "rpi5", "jetson-orin", "x86_64-efi-nvidia", "x86_64-efi-rt")
 
 GH = textwrap.dedent("""\
     #!/bin/sh
@@ -112,6 +118,28 @@ class PublishAssets(unittest.TestCase):
                 self.assertIn(f"onemind-{b}-{V}.{ext}", names)
         for name in ("root.json", "1.root.json", "targets.json", "snapshot.json", "timestamp.json"):
             self.assertIn(name, names)
+
+
+    def test_the_nightly_builds_exactly_these_boards(self):
+        # check and build walk the same boards; what is built is what is scanned, bundled and published.
+        for job in ("check", "build"):
+            boards = [row["board"] for row in self.jobs[job]["strategy"]["matrix"]["include"]]
+            self.assertEqual(sorted(boards), sorted(BOARDS), job)
+        with open(NIGHTLY, encoding="utf-8") as f:
+            code = "\n".join(line for line in f.read().splitlines() if not line.lstrip().startswith("#"))
+        for board in TIER2_BOARDS:
+            self.assertNotRegex(code, rf"(?<![\w-]){re.escape(board)}(?![\w-])", f"{board} is named outside a comment")
+
+    def test_every_published_board_has_a_battery_that_gates_publishing(self):
+        # Every board the nightly publishes has a battery, and that battery must pass before tuf (and so publish)
+        # can start. No tier 2 board has one here: it could then hold a release back.
+        batteries = sorted(n for n in self.jobs if n.startswith("battery-"))
+        self.assertEqual(batteries, sorted("battery-" + b for b in BOARDS))
+        for name in batteries:
+            self.assertIn(name, self.jobs["tuf"]["needs"])
+            self.assertEqual(self.jobs[name]["with"]["board"], name[len("battery-"):])
+            self.assertEqual(self.jobs[name]["with"]["upto"], "T5")
+        self.assertIn("tuf", self.jobs["publish"]["needs"])
 
 
 if __name__ == "__main__":
