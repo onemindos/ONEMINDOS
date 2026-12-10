@@ -23,12 +23,13 @@ from .sections import config_section
 _DOC_NETS = tuple(ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
 
 
-def route_lan_addr() -> str | None:
-    """The IPv4 address this box's default route leaves from, now (#1719: the LAN address can change after first
-    boot). connect() on a UDP socket sends no packet; 192.0.2.1 is TEST-NET-1 (RFC 5737), never answered."""
+def route_lan_addr(destination: str = "192.0.2.1") -> str | None:
+    """Ask the kernel which IPv4 source reaches a destination. UDP connect sends no packets.
+    The default TEST-NET-1 destination selects the usual outbound route."""
     try:
+        socket.inet_pton(socket.AF_INET, destination)  # accept numeric destinations only
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
+            s.connect((destination, 9))
             addr = s.getsockname()[0]
     except OSError:
         return None
@@ -105,10 +106,15 @@ class NetSettings:
         return self.box_name or box_name_from_hostname(socket.gethostname())
 
     def lan_addrs(self) -> tuple[str, ...]:
-        """The box's LAN IPv4 addresses for its certificate and join QR (#1719): the one first boot found
-        (ONEMIND_NET_LAN_ADDR) and the one the default route uses now, private ranges only, without repeats."""
+        """Private IPv4 addresses for pairing. Keep the configured address only while the kernel owns it."""
+        route = route_lan_addr()
+        configured = self.lan_addr
+        # A route to an address on this host uses that address as its source. This also works
+        # offline, inside the gateway unit which allows IPv4 sockets and restricts netlink.
+        if configured and configured != route and route_lan_addr(configured) != configured:
+            configured = None
         out: list[str] = []
-        for a in (self.lan_addr, route_lan_addr()):
+        for a in (configured, route):
             try:
                 ip = ipaddress.ip_address(a) if a else None
             except ValueError:

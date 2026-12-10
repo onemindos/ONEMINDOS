@@ -633,6 +633,7 @@ class FabricDeps:
 class FabricService:
     def __init__(self, deps: FabricDeps):
         self.d = deps
+        self.served_https_ips = deps.box_ca.https_ips
         self.repo = FabricRepository(deps.db)
         self.limiter = SourceLimiter(deps.clock)
         self._tick_lock = threading.Lock()
@@ -672,7 +673,7 @@ class FabricService:
         mdns = box_local if _QR_MDNS_RE.fullmatch(box_local) else ""
         hub = f"https://{box_local}" if screen else self.hub_url()
         if kind not in JOIN_MACHINE_KINDS and hub == f"https://{box_local}" and self.d.net.tls:
-            served = set(self.d.box_ca.https_ips())
+            served = set(self.served_https_ips())
             ip = next((a for a in self.d.net.lan_addrs() if a in served), None)
             if ip:
                 hub = f"https://{ip}"
