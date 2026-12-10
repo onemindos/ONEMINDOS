@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { BrowserSession } from '../../api/client';
+import { makeApps } from '../../api/fixtures';
+import { MockApi } from '../../api/mock';
 import { renderApp } from '../../test/helpers';
 import { reportedDisplays, sameModelDisplays } from '../../test/spacesHub';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
@@ -10,7 +13,10 @@ import { encodeSpaceKit } from './kitFile';
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it('calculates the five layouts and keeps the tabs when a layout shrinks', () => {
   expect(Object.values(LAYOUTS).map(layout => layout.size)).toEqual([1, 2, 2, 3, 4]);
@@ -34,8 +40,8 @@ it('treats repeated and unknown Space links as no-ops', () => {
 });
 
 function setupSpaces(initial: Space = space, {
-  sites = [], display_pins = {}, displays = reportedDisplays, other, extra = [], capacity,
-}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays; other?: (path: string) => Response | undefined; extra?: Space[]; capacity?: number } = {}) {
+  sites = [], display_pins = {}, displays = reportedDisplays, other, extra = [], capacity, token, openBrowser,
+}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays; other?: (path: string) => Response | undefined; extra?: Space[]; capacity?: number; token?: string; openBrowser?: (appId: string) => Promise<BrowserSession> } = {}) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial, ...extra], max_spaces: capacity };
   const requests: string[] = [];
@@ -43,7 +49,7 @@ function setupSpaces(initial: Space = space, {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json(sites.map(site => ({ ...site, anchors: [], floors: [], areas: [] })));
     if (path === '/v1/system/display') return Response.json(displays);
-    if (path !== '/v1/me/spaces') return other?.(path) ?? Response.json({ error: 'not_found' }, { status: 404 });
+    if (path !== '/v1/me/spaces') return other?.(path) ?? (path === '/v1/builtin-apps' ? Response.json([{ id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' }]) : path === '/v1/builtin-apps/notes/records' ? Response.json([]) : Response.json({ error: 'not_found' }, { status: 404 }));
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
       requests.push(match ?? 'missing');
@@ -55,7 +61,8 @@ function setupSpaces(initial: Space = space, {
   }));
   const user = userEvent.setup();
   async function mount() {
-    const app = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
+    const app = renderApp({ token: token ?? 'owner-demo', route: '/settings/desktop', mock: false });
+    if (openBrowser) Object.assign(app.getApi(), { openBrowser: openBrowser });
     const toggle = await screen.findByRole('checkbox', { name: 'Spaces desktop' });
     if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
     await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
@@ -109,8 +116,8 @@ it('installs Spirit with the existing Clock and private Notes screens', async ()
   } });
   await fixture.mount();
   await fixture.user.click(await screen.findByRole('button', { name: 'Spaces' }));
-  await fixture.user.click(screen.getByRole('button', { name: 'New space from kit' }));
-  await fixture.user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /Spirit/ }));
+  await fixture.user.click(within(screen.getByRole('dialog', {name: 'Spaces'})).getByRole('button', { name: 'New space' }));
+  await fixture.user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /Spirit/ }));
 
   const clock = within(await screen.findByRole('region', { name: 'Panel 1' }));
   expect(await clock.findByRole('heading', { name: 'Clock' })).toBeVisible();
@@ -158,6 +165,58 @@ it('finds a Space past the first ten and preserves shortcuts while grouping dupl
 
   fireEvent.keyDown(document.body, { code: 'Digit9', altKey: true });
   await waitFor(() => expect(fixture.doc.active_space_id).toBe('other-7'));
+});
+
+it.each([
+  ['installed', 'owner-demo', true, true],
+  ['absent', 'owner-demo', false, false],
+  ['prohibited', 'teen-demo', true, false],
+] as const)('installs the Desk work preset when the browser is %s and keeps the original Work Space', async (_case, token, installed, hasBrowser) => {
+  const browser = {
+    ...makeApps()[0]!, id: 'firefox', name: 'Firefox', browser: true,
+    web_port: 8080, installed, status: installed ? 'installed' : 'not_installed',
+  };
+  vi.spyOn(MockApi.prototype, 'apps').mockResolvedValue([browser]);
+  const openBrowser = vi.fn<(id: string) => Promise<BrowserSession>>().mockResolvedValue({
+    app_id: 'firefox', person_key: '0000000000000000', state: 'starting',
+    url: 'https://browser.invalid/', profile: 'fixture', password: null,
+  });
+  const original: Space = { ...space, slots: [{ tabs: ['work', 'approvals'], active_tab: 1 }] };
+  const fixture = setupSpaces(original, { token, openBrowser });
+  const { mount, user } = fixture;
+  const app = await mount();
+  await user.click(screen.getByRole('button', { name: 'Spaces' }));
+  await user.click(within(screen.getByRole('dialog', {name: 'Spaces'})).getByRole('button', { name: 'New space' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Desk work/ }));
+  const files = within(await screen.findByRole('region', { name: 'Panel 2' }));
+  const rightTabs = within(files.getByRole('group', { name: 'Tabs in panel 2' }));
+  expect(rightTabs.getByRole('button', { name: 'Files', pressed: true })).toBeVisible();
+  const left = within(screen.getByRole('region', { name: 'Panel 1' }));
+  expect(left.getByRole('button', { name: 'Notes', pressed: true })).toBeVisible();
+  expect(await left.findByRole('heading', { name: 'Notes' })).toBeVisible();
+  const tabs = hasBrowser ? ['files', 'browser-firefox'] : ['files'];
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({
+    name: 'Desk work', layout: 'two', slots: [{ tabs: ['notes', 'work'] }, { tabs }],
+  }));
+  expect(fixture.doc.spaces[1]).toEqual(original);
+  if (!hasBrowser) {
+    expect(rightTabs.queryByRole('button', { name: 'Firefox' })).not.toBeInTheDocument();
+    expect(openBrowser).not.toHaveBeenCalled();
+    return;
+  }
+
+  await user.click(within(left.getByRole('group', { name: 'Tabs in panel 1' })).getByRole('button', { name: 'Work' }));
+  expect(await left.findByRole('heading', { name: 'Work' })).toBeVisible();
+  await user.click(rightTabs.getByRole('button', { name: 'Firefox' }));
+  expect(openBrowser).not.toHaveBeenCalled();
+  await user.click(files.getByRole('button', { name: 'Open Firefox' }));
+  expect(await files.findByTitle('Firefox, your profile')).toHaveAttribute('src', 'https://browser.invalid/');
+  expect(openBrowser).toHaveBeenCalledExactlyOnceWith('firefox');
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[1]?.active_tab).toBe(1));
+  app.unmount();
+  await mount();
+  expect(await screen.findByRole('button', { name: 'Open Firefox' })).toBeVisible();
+  expect(openBrowser).toHaveBeenCalledTimes(1);
 });
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
@@ -346,8 +405,8 @@ it('opens Home panels beside an existing full desktop and keeps its named layout
   await mount();
   const desktop = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
   await user.click(desktop.getByRole('button', { name: 'Spaces' }));
-  await user.click(screen.getByRole('button', { name: 'New space from kit' }));
-  const kits = within(screen.getByRole('dialog', { name: 'New space from kit' }));
+  await user.click(within(screen.getByRole('dialog', {name: 'Spaces'})).getByRole('button', { name: 'New space' }));
+  const kits = within(screen.getByRole('dialog', { name: 'New space' }));
   expect(kits.getByRole('button', { name: /^Full desktop/ })).toBeVisible();
   await user.click(kits.getByRole('button', { name: /^Home panels/ }));
 

@@ -355,6 +355,9 @@ it('adds the picked kit as a new active Space whose place is the saved site, wit
   expect(doc.active_space_id).toBe(doc.spaces[1]!.id);
   expect(doc.spaces[1]!.id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
   expect(withFirstSpace(spacesDoc, 'blank', null).doc.spaces[1]!.place_id).toBeNull();
+  expect(withFirstSpace(spacesDoc, 'desk-work', null, 'firefox').doc.spaces[1]?.slots).toEqual([
+    { tabs: ['notes', 'work'], active_tab: 0 }, { tabs: ['files', 'browser-firefox'], active_tab: 0 },
+  ]);
   expect(() => withFirstSpace(spacesDoc, 'no-such-kit', null)).toThrow(/not offered/);
   const full = { ...spacesDoc, spaces: Array.from({ length: 10 }, (_, i) => ({ ...spacesDoc.spaces[0]!, id: i ? `s${i}` : 'overview' })) };
   expect(() => withFirstSpace(full, 'health', null)).toThrow(/10 Spaces/);
