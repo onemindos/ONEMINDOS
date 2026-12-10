@@ -26,6 +26,8 @@ export interface BuiltinRecordPresentation {
   subtitle?: (record: BuiltinRecord) => string | undefined;
   /** A small badge on the right of a list row. */
   badge?: (record: BuiltinRecord) => string | undefined;
+  /** Use the recorded calendar day, and order this page by it, when the app tracks dated readings. */
+  recordDate?: (record: BuiltinRecord) => string | undefined;
   /** Shown instead of a bare "No records yet": why it is empty and one clear first action. */
   empty?: { icon?: IconName; title: string; hint: string; action: string };
   /** `grid` draws the list as cards side by side (boards, contacts); the default is one row per record. */
@@ -95,22 +97,30 @@ export function BuiltinRecordList({ app, label: given, presentation = {}, onNew 
       <Button type="submit">Search</Button>
     </form>
     <RecordPages key={JSON.stringify([q, place, tag])} load={(cursor) => listRecords(client, app.id, q, cursor, { place, tag })} label={`${app.name} ${label}s`}>
-      {(records) => records.length
-        ? <ul className={`builtin-rows${presentation.layout === 'grid' ? ' builtin-grid' : ''}`}>{records.map((record) => <li key={record.id} className="builtin-row">
+      {(records) => {
+        const rows = records.map(record => ({
+          record, date: presentation.recordDate?.(record), subtitle: presentation.subtitle?.(record), badge: presentation.badge?.(record),
+        }));
+        if (presentation.recordDate) rows.sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
+        return rows.length
+        ? <ul className={`builtin-rows${presentation.layout === 'grid' ? ' builtin-grid' : ''}`}>{rows.map(({ record, date, subtitle, badge }) => <li key={record.id} className="builtin-row">
           <span className="builtin-row-main">
             <Link className="builtin-row-link" to={`${app.route}/records/${encodeURIComponent(record.id)}`}>{record.title}</Link>
-            {presentation.subtitle?.(record) && <span className="builtin-row-sub">{presentation.subtitle(record)}</span>}
+            {subtitle && <span className="builtin-row-sub">{subtitle}</span>}
           </span>
           <span className="builtin-row-side">
-            {presentation.badge?.(record) && <span className="builtin-row-badge">{presentation.badge(record)}</span>}
-            <time dateTime={record.updated_at}>{new Date(record.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</time>
+            {badge && <span className="builtin-row-badge">{badge}</span>}
+            <time dateTime={date ?? record.updated_at}>
+              {date ?? new Date(record.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+            </time>
           </span>
         </li>)}</ul>
         : q || place || tag ? <p role="status">No matching {label}s. Try a different word or clear the filters.</p>
           : <EmptyState icon={presentation.empty?.icon ?? 'apps'} title={presentation.empty?.title ?? `No ${label}s yet`}
             action={onNew && <Button variant="primary" onClick={onNew}>{presentation.empty?.action ?? `New ${label}`}</Button>}>
             {presentation.empty?.hint ?? `Your ${label}s will appear here once you add one.`}
-          </EmptyState>}
+          </EmptyState>;
+      }}
     </RecordPages>
   </>;
 }
