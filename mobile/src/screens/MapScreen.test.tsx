@@ -61,7 +61,10 @@ it.each(['light', 'dark'] as const)('keeps the enabled layer label readable in %
   setThemeChoice(mode);
   try {
     await render(<MapScreen />);
-    await act(async () => { streams[0]!.onState?.('open'); });
+    await act(async () => {
+      streams[0]!.onState?.('open');
+      streams[0]!.onEvent(snap(0));
+    });
     const palette = tokens[mode];
     const devices = screen.getByTestId('layer-devices');
     expect(devices.props.accessibilityState.selected).toBe(true);
