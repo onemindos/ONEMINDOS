@@ -34,8 +34,8 @@ it('treats repeated and unknown Space links as no-ops', () => {
 });
 
 function setupSpaces(initial: Space = space, {
-  sites = [], display_pins = {}, displays = reportedDisplays,
-}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays } = {}) {
+  sites = [], display_pins = {}, displays = reportedDisplays, other,
+}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays; other?: (path: string) => Response | undefined } = {}) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial] };
   const requests: string[] = [];
@@ -43,7 +43,7 @@ function setupSpaces(initial: Space = space, {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json(sites.map(site => ({ ...site, anchors: [], floors: [], areas: [] })));
     if (path === '/v1/system/display') return Response.json(displays);
-    if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
+    if (path !== '/v1/me/spaces') return other?.(path) ?? Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
       requests.push(match ?? 'missing');
@@ -92,6 +92,38 @@ it('reuses a saved place Space and gives a new place a single usable Map panel',
   await openPlace('Workshop');
   await waitFor(() => expect(fixture.doc.active_space_id).toBe(saved));
   expect(fixture.doc.spaces.filter(item => item.place_id === 'shed')).toHaveLength(1);
+});
+
+it('installs Spirit with the existing Clock and private Notes screens', async () => {
+  const localNote = {
+    id: '00000000-0000-4000-8000-000000000001', kind: 'note', title: 'Private reflection',
+    body: 'A note saved on this hub.', tags: [], author: 'owner', shared_roles: [], shared_agents: [],
+  };
+  const fixture = setupSpaces(space, { other: path => {
+    if (path === '/v1/builtin-apps') return Response.json([
+      { id: 'clock', name: 'Clock', state: 'records', route: '/apps/clock' },
+      { id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' },
+    ]);
+    if (path === '/v1/builtin-apps/clock/records') return Response.json([]);
+    if (path === '/v1/builtin-apps/notes/records') return Response.json([localNote]);
+  } });
+  await fixture.mount();
+  await fixture.user.click(await screen.findByRole('button', { name: 'Spaces' }));
+  await fixture.user.click(screen.getByRole('button', { name: 'New space from kit' }));
+  await fixture.user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /Spirit/ }));
+
+  const clock = within(await screen.findByRole('region', { name: 'Panel 1' }));
+  expect(await clock.findByRole('heading', { name: 'Clock' })).toBeVisible();
+  await fixture.user.selectOptions(clock.getByLabelText('Type'), 'timer');
+  expect(clock.getByLabelText('Minutes')).toBeVisible();
+  const notes = within(screen.getByRole('region', { name: 'Panel 2' }));
+  expect(await notes.findByRole('link', { name: 'Private reflection' })).toBeVisible();
+
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({
+    name: 'Spirit', layout: 'two', slots: [{ tabs: ['clock'] }, { tabs: ['notes'] }],
+  }));
+  expect(fixture.doc.spaces.slice(0, 2)).toEqual([overview, space]);
+  expect(JSON.stringify(fixture.doc)).not.toContain(localNote.title);
 });
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {

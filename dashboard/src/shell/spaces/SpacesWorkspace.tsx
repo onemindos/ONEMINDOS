@@ -3,6 +3,7 @@ import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBac
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
+import { appWebPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -38,7 +39,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
     {space.slots.map((slot, index) => {
       const active = slot.tabs[slot.active_tab];
       const screen = active ? standalonePanelScreen(active) : undefined;
-      const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+      const path = active === 'clock' || active === 'notes' ? appWebPath(active) : screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
@@ -46,7 +47,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
             {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
           </div>
           <Button variant="ghost" size="sm" aria-label={`Add tab to panel ${index + 1}`} onClick={() => pick(index)}><Icon name="plus" size={16} /></Button>
-          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
+          {active && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${panelTitle(active)}`} onClick={() => {
             update(removePanelTab(space, index));
             navigate(path);
           }}><Icon name="external" size={16} /></Button>}
