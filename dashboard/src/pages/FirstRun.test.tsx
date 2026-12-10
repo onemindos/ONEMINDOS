@@ -292,17 +292,18 @@ const spacesDoc = { version: 1 as const, classic_desktop: false, active_space_id
 ] };
 
 it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
-  expect(FIRST_RUN_KITS.find((k) => k.id === 'family')).toMatchObject({ name: 'Family' });
-  const { doc, name } = withFirstSpace(spacesDoc, 'family', 'rivera-home');
-  expect(name).toBe('Family');
+  expect(FIRST_RUN_KITS.find((k) => k.id === 'health')).toMatchObject({ name: 'Health' });
+  expect(() => withFirstSpace(spacesDoc, 'family', null)).toThrow(/not offered/);
+  const { doc, name } = withFirstSpace(spacesDoc, 'health', 'rivera-home');
+  expect(name).toBe('Health');
   expect(doc.spaces).toHaveLength(2);
-  expect(doc.spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home', layout: 'main-side' });
+  expect(doc.spaces[1]).toMatchObject({ name: 'Health', place_id: 'rivera-home', layout: 'main-two' });
   expect(doc.active_space_id).toBe(doc.spaces[1]!.id);
   expect(doc.spaces[1]!.id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
   expect(withFirstSpace(spacesDoc, 'blank', null).doc.spaces[1]!.place_id).toBeNull();
   expect(() => withFirstSpace(spacesDoc, 'no-such-kit', null)).toThrow(/not offered/);
   const full = { ...spacesDoc, spaces: Array.from({ length: 10 }, (_, i) => ({ ...spacesDoc.spaces[0]!, id: i ? `s${i}` : 'overview' })) };
-  expect(() => withFirstSpace(full, 'family', null)).toThrow(/10 Spaces/);
+  expect(() => withFirstSpace(full, 'health', null)).toThrow(/10 Spaces/);
 });
 
 it('saves the first Space with the ETag it read, and the brief and theme in the Home document', async () => {
@@ -325,11 +326,11 @@ it('saves the first Space with the ETag it read, and the brief and theme in the 
     expect(h.props.spaceKits).toEqual(FIRST_RUN_KITS);
     expect(h.props.networkHref).toBe('/network');
     const saveSpace = h.props.onSaveSpace as (kit: string, place?: unknown) => Promise<unknown>;
-    await expect(saveSpace('family', { status: 'saved', id: 'rivera-home', name: 'Rivera Home' })).resolves.toEqual({ name: 'Family', placed: true });
+    await expect(saveSpace('health', { status: 'saved', id: 'rivera-home', name: 'Rivera Home' })).resolves.toEqual({ name: 'Health', placed: true });
     const put = calls.find((c) => c.url === '/v1/me/spaces' && c.method === 'PUT')!;
     expect(put.match).toBe('"1-abc"');
-    expect((put.body as typeof spacesDoc).spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home' });
-    await expect(saveSpace('family')).resolves.toEqual({ name: 'Family', placed: false });
+    expect((put.body as typeof spacesDoc).spaces[1]).toMatchObject({ name: 'Health', place_id: 'rivera-home' });
+    await expect(saveSpace('health')).resolves.toEqual({ name: 'Health', placed: false });
 
     const saveFeatures = h.props.onSaveFeatures as (d: unknown) => Promise<void>;
     await saveFeatures({ brief: false, theme: 'dark' });

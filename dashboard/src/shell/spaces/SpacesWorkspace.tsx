@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -11,6 +11,7 @@ import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, pane
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, SpaceKitPicker } from './SpaceKits';
+import { panelChoices, resolvePanel, type PanelAccess } from './panelResolver';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -26,7 +27,7 @@ function panelTitle(id: string) {
   return panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
-function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
+function Panels({ space, update, pick, access }: { space: Space; update: (space: Space) => void; pick: (index: number) => void; access: PanelAccess }) {
   const navigate = useNavigate();
   const style = { gridTemplateAreas: LAYOUTS[space.layout].areas, '--space-split': `${space.split * 100}%` } as CSSProperties;
   function setTab(slotIndex: number, tabIndex: number) {
@@ -35,8 +36,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
   return <div className="spaces-panels" data-layout={space.layout} style={style}>
     {space.slots.map((slot, index) => {
       const active = slot.tabs[slot.active_tab];
-      const registered = active ? panelScreen(active) : undefined;
-      const screen = registered?.path.includes(':') ? undefined : registered;
+      const screen = active ? resolvePanel(active, access) : undefined;
       const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
@@ -51,7 +51,9 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
           }}><Icon name="external" size={16} /></Button>}
           <Button variant="ghost" size="sm" aria-label={`Close ${active ? panelTitle(active) : 'tab'} in panel ${index + 1}`} onClick={() => update(removePanelTab(space, index))}><Icon name="x" size={16} /></Button>
         </header>
-        <div className="spaces-panel-body">{path ? <ScreenRoutes location={path} /> : <p>Panel is not connected yet.</p>}</div>
+        <div className="spaces-panel-body">{path ? <ScreenRoutes location={path} /> : <p role="status">
+          This tab is unavailable. Keep it for later, or use Add tab to open a panel you can use.
+        </p>}</div>
       </section>;
     })}
     {space.slots.length > 1 && <input
@@ -128,7 +130,7 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
   </Dialog>;
 }
 
-export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: NavItem[] } & LayoutWindows) {
+export function SpacesWorkspace({ access, captureWindows, restoreWindows }: { access: PanelAccess } & LayoutWindows) {
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
@@ -212,10 +214,6 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   }
   const change = (next: Space) => update(current => editSpace(current, next));
   const overview = space.id === 'overview';
-  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
-    const screen = panelScreen(id);
-    return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
-  })];
   const background = choice ? {
     '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
     '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
@@ -234,7 +232,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     {issue && <p role="alert">{issue}</p>}
     {overview ? (routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>)
       : space.kind === 'desktop' ? <ScreenRoutes location="/" />
-        : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
+        : space.slots.length ? <Panels space={space} update={change} pick={setPicker} access={access} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
       <div className="spaces-thumbnails">
@@ -249,7 +247,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         <Button variant="secondary" disabled={doc.spaces.length >= MAX_SPACES} onClick={() => { setMenu(false); setKitPicker(true); }}>New space from kit</Button>
       </div>
     </Dialog>
-    {kitPicker && <SpaceKitPicker close={() => setKitPicker(false)} install={next => {
+    {kitPicker && <SpaceKitPicker access={access} close={() => setKitPicker(false)} install={next => {
       append(next);
       setKitPicker(false);
     }} />}
@@ -260,12 +258,12 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         setCustomize(false);
       }} />}
     <Dialog open={picker !== null} title="Choose a panel" onClose={() => setPicker(null)}>
-      <div className="spaces-actions">{panelOptions.map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
+      <div className="spaces-actions">{panelChoices(access).map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
         const next = addPanel(space, item.id, picker === -1 ? undefined : picker ?? undefined);
         if (next) { change(next); setIssue(''); }
         else setIssue('This panel has reached its tab limit.');
         setPicker(null);
-      }}><Icon name={item.icon} size={16} /> {item.label}</Button>)}</div>
+      }}><Icon name={item.icon} size={16} /> {item.title}</Button>)}</div>
     </Dialog>
   </section>;
 }
