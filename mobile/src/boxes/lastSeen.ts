@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useState } from 'react';
 import type { OneMindApi } from '../api/client';
-import { onForgetHub } from '../session';
 import type { LiveConnection } from '../storage';
 import { readBoxLastSeen, rememberBoxLastSeen } from './boxes';
 
@@ -11,7 +10,10 @@ export interface LastSeenBox {
 }
 
 const forgotten = new WeakSet<OneMindApi>();
-onForgetHub(async api => { forgotten.add(api); });
+
+export function stopLastSeenUpdates(api: OneMindApi): void {
+  forgotten.add(api);
+}
 
 export function useLastSeenBox(api: OneMindApi, { hubUrl, localAccount }: LiveConnection) {
   const [lastSeenBox, setLastSeenBox] = useState<LastSeenBox>();
