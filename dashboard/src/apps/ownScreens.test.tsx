@@ -146,6 +146,7 @@ it('opens a saved Legacy transcript and sends a follow-up in the same conversati
     if (pathname === '/v1/builtin-apps') return json(registry);
     if (pathname === '/v1/builtin-apps/legacy/records') return json([row]);
     if (pathname === `/v1/builtin-apps/legacy/records/${row.id}`) return json(row);
+    if (pathname === '/v1/agents/discovered') return json({ connection: 'live', agents: [] });
     if (pathname === '/v1/legacy/turns') {
       requests.push(JSON.parse(String(init?.body)));
       return new Response(`{"type":"text","text":"Next step"}\n{"type":"done","conversation_id":"${row.id}"}\n`, {
@@ -167,6 +168,7 @@ it('opens a saved Legacy transcript and sends a follow-up in the same conversati
   await user.click(await screen.findByRole('link', { name: 'Planning' }));
   await user.click(await screen.findByRole('link', { name: 'Open in chat' }));
   expect(await screen.findByText('Start here')).toBeVisible();
+  expect(screen.getByRole('complementary', { name: 'Chat context' })).toBeVisible();
   expect(screen.getByText('Plan the shed')).toBeVisible();
   expect(screen.getByRole('link', { name: 'Review approval action-fixture' })).toBeVisible();
   await user.type(screen.getByRole('textbox', { name: 'Message Legacy' }), 'And then?');
@@ -189,6 +191,7 @@ it('opens the linked Legacy chat after a reload and sends the next turn there', 
     const { pathname } = new URL(input, window.location.origin);
     if (pathname === `/v1/builtin-apps/legacy/records/${earlier.id}`) return json(earlier);
     if (pathname === `/v1/builtin-apps/legacy/records/${linked.id}`) return json(linked);
+    if (pathname === '/v1/agents/discovered') return json({ connection: 'live', agents: [] });
     if (pathname === '/v1/legacy/turns') {
       requests.push(JSON.parse(String(init?.body)));
       return new Response(`{"type":"text","text":"Answer ${5 + requests.length}"}\n{"type":"done","conversation_id":"${linked.id}"}\n`, {

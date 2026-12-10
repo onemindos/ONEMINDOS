@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ModeChip, ModeControls, ModeEffects } from './ModeControls';
 import { HubModeProvider } from './hubMode';
+import { PreviewMenuBar } from '../PreviewMenuBar';
 
-const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', now: 0, mode: 'calm', previous: 'calm', expiry: 0,
+const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', now: 0, mode: 'calm', previous: 'calm', expiry: 0, refuse: false,
   writes: [] as string[], signOut: vi.fn() }));
 vi.mock('../spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../Shell', () => ({ useShell: () => ({ role: state.role }) }));
-vi.mock('../../data/hub', () => ({ useHub: () => ({ now: state.now }) }));
+vi.mock('../../data/hub', () => ({ useHub: () => ({ now: state.now, freshness: 'live' }) }));
 vi.mock('../../session', () => ({
-  useSignedIn: () => ({ token: 'fixture', mock: state.mock, signOut: state.signOut }),
+  useSignedIn: () => ({ token: 'fixture', mock: state.mock, signOut: state.signOut, api: {} }),
   useSession: () => ({ signOut: state.signOut }),
 }));
 
 beforeEach(() => {
-  Object.assign(state, { enabled: true, mock: false, role: 'owner', now: Date.now(), mode: 'calm', previous: 'calm', expiry: 0, writes: [] });
+  Object.assign(state, { enabled: true, mock: false, role: 'owner', now: Date.now(), mode: 'calm', previous: 'calm', expiry: 0, refuse: false, writes: [] });
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     if (new URL(path).pathname !== '/v1/instance/mode') return Response.json({}, { status: 404 });
     if (init?.method === 'PUT') {
+      if (state.refuse) return Response.json({ error: 'forbidden', message: 'The hub refused this mode.' }, { status: 403 });
       const { mode } = JSON.parse(String(init.body));
       state.writes.push(mode);
       if (mode === 'omni') {
@@ -37,12 +39,50 @@ afterEach(() => vi.unstubAllGlobals());
 
 const tree = () => <MemoryRouter><HubModeProvider><ModeChip /><ModeControls /><ModeEffects /></HubModeProvider></MemoryRouter>;
 
+function CurrentSpace() {
+  return <main aria-label="Current Space">{useLocation().pathname}</main>;
+}
+
+it('opens the live chooser from the menu bar, keeps the Space visible and traps Omni behind confirmation', async () => {
+  const user = userEvent.setup();
+  render(<MemoryRouter initialEntries={['/spaces']}><HubModeProvider>
+    <PreviewMenuBar workspace={0} onSwitchWorkspace={vi.fn()} clock={null} controlCentre={null}
+      notifications={null} account={null} onSearch={vi.fn()} />
+    <CurrentSpace />
+  </HubModeProvider></MemoryRouter>);
+  const chip = await screen.findByRole('button', { name: 'Mode: Calm' });
+  await user.click(chip);
+  let chooser = within(screen.getByRole('dialog', { name: 'Mode' }));
+  expect(chooser.getByRole('button', { name: /^Calm/ })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('main', { name: 'Current Space' })).toHaveTextContent('/spaces');
+  state.refuse = true;
+  await user.click(chooser.getByRole('button', { name: /^Night/ }));
+  expect(await chooser.findByRole('alert')).toHaveTextContent('The hub refused this mode.');
+  expect(chip).toHaveAccessibleName('Mode: Calm');
+  await user.click(chooser.getByRole('button', { name: /^Omni Emergency/ }));
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  expect(screen.getByRole('dialog', { name: 'Activate Omni mode?' })).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(chip).toHaveFocus();
+  expect(state.writes).toEqual([]);
+
+  state.refuse = false;
+  await user.click(chip);
+  chooser = within(screen.getByRole('dialog', { name: 'Mode' }));
+  await user.click(chooser.getByRole('button', { name: /^Omni Emergency/ }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Activate Omni mode?' })).getByRole('button', { name: 'Activate Omni' }));
+  expect(await screen.findByRole('button', { name: 'Mode: Omni' })).toBeVisible();
+  expect(within(screen.getByRole('dialog', { name: 'Mode' })).getByRole('timer')).toHaveTextContent('30:00');
+  expect(state.writes).toEqual(['omni']);
+});
+
 it('uses the hub mode, confirms Omni, draws its timer and frame, and restores Night', async () => {
   const user = userEvent.setup();
   const { container, rerender } = render(tree());
-  expect(await screen.findByRole('link', { name: 'Mode: Calm' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Mode: Calm' })).toBeVisible();
   await user.click(screen.getByRole('button', { name: /^Night/ }));
-  expect(await screen.findByRole('link', { name: 'Mode: Night' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Mode: Night' })).toBeVisible();
   expect(container.querySelector('.dsk-night-veil')).not.toBeNull();
   await user.click(screen.getByRole('button', { name: /^Omni Emergency/ }));
   let confirm = screen.getByRole('dialog', { name: 'Activate Omni mode?' });
@@ -58,7 +98,7 @@ it('uses the hub mode, confirms Omni, draws its timer and frame, and restores Ni
   rerender(tree());
   expect(screen.getByRole('timer')).toHaveTextContent('28:59 left');
   await user.click(within(banner).getByRole('button', { name: 'End Omni' }));
-  expect(await screen.findByRole('link', { name: 'Mode: Night' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Mode: Night' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Omni active' })).toBeNull();
   expect(state.writes).toEqual(['night', 'omni', 'end-omni']);
 });
@@ -69,15 +109,20 @@ it('clears the frame when the hub expiry passes, including for read-only viewers
   const banner = await screen.findByRole('region', { name: 'Omni active' });
   expect(within(banner).queryByRole('button', { name: 'End Omni' })).toBeNull();
   expect(screen.getByRole('button', { name: /^Night/ })).toBeDisabled();
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Mode: Omni' }));
+  const chooser = within(screen.getByRole('dialog', { name: 'Mode' }));
+  expect(chooser.getByRole('button', { name: /^Night/ })).toBeDisabled();
+  expect(chooser.getByRole('timer')).toHaveTextContent('01:00');
   state.now += 60_000;
   rerender(tree());
   expect(screen.queryByRole('region', { name: 'Omni active' })).toBeNull();
-  expect(screen.getByRole('link', { name: 'Mode: Focus' })).toBeVisible();
+  expect(chooser.queryByRole('timer')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Mode: Focus' })).toBeVisible();
 });
 
 it('makes no mode calls with preview disabled', async () => {
   state.enabled = false;
   await act(async () => { render(tree()); });
-  expect(screen.queryByRole('link', { name: 'Mode' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Mode' })).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
 });

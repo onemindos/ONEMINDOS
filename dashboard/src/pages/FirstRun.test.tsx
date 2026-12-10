@@ -5,16 +5,17 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OneMind } from '@onemind/sdk';
 import { FIRST_RUN_KITS, FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending, withFirstSpace } from './FirstRun';
+import { panelScreen } from '../shell/spaces/model';
 
 const h = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), state: vi.fn(), issue: vi.fn(), confirm: vi.fn(), plan: vi.fn(), request: vi.fn(), destinations: vi.fn(), done: vi.fn(), navigate: vi.fn(),
-  setupStatus: vi.fn(), toast: vi.fn(),
+  setupStatus: vi.fn(), instanceName: vi.fn(), toast: vi.fn(),
   props: {} as Record<string, unknown>,
 }));
 vi.mock('../session', () => {
   const api = { onboardingSettings: h.get, saveOnboardingSettings: h.save, backupDestinations: h.destinations, onboardingState: h.state,
     issueKit: h.issue, confirmKit: h.confirm, appPlan: h.plan };
-  const anon = { setupStatus: h.setupStatus };
+  const anon = { setupStatus: h.setupStatus, instanceName: h.instanceName };
   return { useSignedIn: () => ({ api, anon, token: 'owner-token', mock: false }) };
 });
 // The real gateway client: the place is saved through it (POST /v1/sites below); the recovery screen that also uses it is mocked.
@@ -32,6 +33,7 @@ vi.mock('@onemind/ui', async (actual) => ({
 const noKit = { state: 'missing', confirmed_at: null, fingerprint: null, positions: [] };
 h.state.mockResolvedValue({ complete: false, settings_saved: false, backups_enabled: true, destinations: 0, kit: noKit });
 h.setupStatus.mockResolvedValue({ state: 'ready', screen: true });
+h.instanceName.mockResolvedValue({ name: '' });
 const values = { box_name: 'home-hub', time_zone: 'UTC', backup_choice: 'usb', backup_destination_id: 'dst_0123456789abcdef' };
 
 it('opens recovery from the headless wizard when a backup kit is still required', async () => {
@@ -77,6 +79,19 @@ it('shows load failure and retries without presenting an empty destination list 
   expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
   await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }));
   await waitFor(() => expect(screen.getByText('Existing wizard')).toBeInTheDocument());
+});
+
+it.each([
+  [{ name: 'Workshop Box' }, 'workshop-box'],
+  [new Error('Offline'), ''],
+])('uses the installer box name when available (%j)', async (answer, boxName) => {
+  h.get.mockResolvedValueOnce({ box_name: null, time_zone: null, backup_choice: 'later', backup_destination_id: null, saved: false });
+  h.destinations.mockResolvedValue([]);
+  if (answer instanceof Error) h.instanceName.mockRejectedValueOnce(answer);
+  else h.instanceName.mockResolvedValueOnce(answer);
+  render(<FirstRun onDone={h.done} />);
+  await screen.findByText('Existing wizard');
+  expect(h.props.initial).toMatchObject({ boxName });
 });
 
 it('offers the recovery kit only when a destination exists, and the key goes through issue once, unstored', async () => {
@@ -291,18 +306,39 @@ const spacesDoc = { version: 1 as const, classic_desktop: false, active_space_id
   { id: 'overview', name: 'Overview', place_id: null, kind: 'panels' as const, layout: 'one' as const, split: 0.6, wallpaper: 'dusk', slots: [] },
 ] };
 
+it('only offers starter Spaces whose tabs can open on the desktop', () => {
+  expect(FIRST_RUN_KITS.map((kit) => kit.id)).toContain('full-desktop');
+  const brokenTabs = FIRST_RUN_KITS.flatMap(({ id }) => {
+    const { doc } = withFirstSpace(spacesDoc, id, null);
+    return doc.spaces[1]!.slots.flatMap(({ tabs }) => tabs.filter((tab) => {
+      const screen = panelScreen(tab);
+      return !screen || screen.path.includes(':');
+    }));
+  });
+  expect(brokenTabs).toEqual([]);
+  expect(() => withFirstSpace(spacesDoc, 'family', null)).toThrow(/not offered/);
+  expect(() => withFirstSpace(spacesDoc, 'desk-work', null)).toThrow(/not offered/);
+});
+
 it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
-  expect(FIRST_RUN_KITS.find((k) => k.id === 'family')).toMatchObject({ name: 'Family' });
-  const { doc, name } = withFirstSpace(spacesDoc, 'family', 'rivera-home');
-  expect(name).toBe('Family');
+  expect(FIRST_RUN_KITS.find((k) => k.id === 'health')).toMatchObject({ name: 'Health' });
+  const { doc, name } = withFirstSpace(spacesDoc, 'health', 'rivera-home');
+  expect(name).toBe('Health');
   expect(doc.spaces).toHaveLength(2);
-  expect(doc.spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home', layout: 'main-side' });
+  expect(doc.spaces[1]).toMatchObject({
+    name: 'Health', place_id: 'rivera-home', layout: 'main-two',
+    slots: [
+      { tabs: ['health'], active_tab: 0 },
+      { tabs: ['activity'], active_tab: 0 },
+      { tabs: ['updates', 'approvals'], active_tab: 0 },
+    ],
+  });
   expect(doc.active_space_id).toBe(doc.spaces[1]!.id);
   expect(doc.spaces[1]!.id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
   expect(withFirstSpace(spacesDoc, 'blank', null).doc.spaces[1]!.place_id).toBeNull();
   expect(() => withFirstSpace(spacesDoc, 'no-such-kit', null)).toThrow(/not offered/);
   const full = { ...spacesDoc, spaces: Array.from({ length: 10 }, (_, i) => ({ ...spacesDoc.spaces[0]!, id: i ? `s${i}` : 'overview' })) };
-  expect(() => withFirstSpace(full, 'family', null)).toThrow(/10 Spaces/);
+  expect(() => withFirstSpace(full, 'health', null)).toThrow(/10 Spaces/);
 });
 
 it('saves the first Space with the ETag it read, and the brief and theme in the Home document', async () => {
@@ -325,11 +361,11 @@ it('saves the first Space with the ETag it read, and the brief and theme in the 
     expect(h.props.spaceKits).toEqual(FIRST_RUN_KITS);
     expect(h.props.networkHref).toBe('/network');
     const saveSpace = h.props.onSaveSpace as (kit: string, place?: unknown) => Promise<unknown>;
-    await expect(saveSpace('family', { status: 'saved', id: 'rivera-home', name: 'Rivera Home' })).resolves.toEqual({ name: 'Family', placed: true });
+    await expect(saveSpace('health', { status: 'saved', id: 'rivera-home', name: 'Rivera Home' })).resolves.toEqual({ name: 'Health', placed: true });
     const put = calls.find((c) => c.url === '/v1/me/spaces' && c.method === 'PUT')!;
     expect(put.match).toBe('"1-abc"');
-    expect((put.body as typeof spacesDoc).spaces[1]).toMatchObject({ name: 'Family', place_id: 'rivera-home' });
-    await expect(saveSpace('family')).resolves.toEqual({ name: 'Family', placed: false });
+    expect((put.body as typeof spacesDoc).spaces[1]).toMatchObject({ name: 'Health', place_id: 'rivera-home' });
+    await expect(saveSpace('health')).resolves.toEqual({ name: 'Health', placed: false });
 
     const saveFeatures = h.props.onSaveFeatures as (d: unknown) => Promise<void>;
     await saveFeatures({ brief: false, theme: 'dark' });

@@ -1,72 +1,112 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Link } from 'react-router';
-import { AppIcon, BrandMark, PageHeader, StatusPill, type Tone } from '@onemind/ui';
+import { AppIcon, BrandMark, PageHeader, StatusPill } from '@onemind/ui';
+import { useBuiltinApps } from '../../apps/registry';
+import { openUrl } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { readSystemApps } from '../../data/systemApps';
+import { appWebPath, builtInScreenPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
-import { SCREENS } from '../../screens/registry';
+import { openAppOrSay } from '../../lib/openApp';
+import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
+import type { ScreenDef } from '../../screens/types';
 import { useSignedIn } from '../../session';
 import { showsNav } from '../../shell/roles';
-import { href } from '../../shell/routes';
+import { href, toRoute } from '../../shell/routes';
 import { useShell } from '../../shell/Shell';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { ScreenTile } from '../../shell/tiles';
+import { routeFor } from '../../shell/wm/ScreenRoutes';
 import './spacesPages.css';
 
-// The launcher's design lists these tools by name. Routes and enabled status come from the registry and hub.
-const APPS: readonly (readonly [id: string, name: string, screenId?: string])[] = [
-  ['home', 'Home'], ['map', 'OneMap'], ['approvals', 'Approvals'], ['files', 'Files'], ['market', 'Market'],
-  ['backups', 'Backups'], ['machines', 'Machines'], ['fabric', 'Fabric'], ['legacy', 'Legacy'],
-  ['notifications', 'Feed', 'activity'], ['health', 'Health'], ['notes', 'Notes'], ['projects', 'Projects', 'work'],
-  ['calendar', 'Calendar'], ['contacts', 'Contacts'], ['photos', 'Photos'], ['wellness', 'Wellness'],
-  ['vault', 'Vault'], ['cameras', 'Cameras'], ['tak', 'TAK'], ['automation', 'Automation'], ['family', 'Family'],
-  ['network', 'Network'], ['updates', 'Updates'], ['agents', 'Agents'], ['settings', 'Settings'],
-  ['terminal', 'Terminal'], ['studio', 'Studio'],
-];
-const SHOWN_IDS = new Set(APPS.map(([id]) => id));
+// Shell destinations are available independently of the app registries. The
+// rest of the grid is sourced from the signed-in account's app inventory.
+const SHELL_DESTINATIONS = new Map([['home', 'Home'], ['map', 'OneMap'], ['activity', 'Activity'], ['health', 'Health']]);
+const STATIC_PATHS = new Map(SCREENS.filter(screen => !screen.path.includes(':')).map(screen => [screen.id, screen.path]));
+
+interface AppTile {
+  id: string;
+  name: string;
+  to: string;
+  external?: boolean;
+  screen?: ScreenDef;
+  icon?: string | null;
+  status?: string | null;
+}
 
 export function AppsSpace() {
   const { enabled } = useSpacesDesktop();
+  const { mock } = useSignedIn();
   return <div className="dash-stack"><PageHeader title="Apps" />
-    {enabled ? <LauncherGrid /> : <Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link>}
+    {!enabled ? <Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link>
+      : mock ? <p role="status">Connect to a real hub to see available apps.</p> : <LauncherGrid />}
   </div>;
 }
 
 function LauncherGrid() {
-  const { token, mock } = useSignedIn();
+  const { api, token } = useSignedIn();
   const { view, role } = useShell();
   const gateway = useGateway(token);
-  const hub = useHub();
-  const signed = usePoll(() => mock ? Promise.resolve([]) : readSystemApps(gateway), mock ? 0 : 30_000);
-  const known = signed.error?.status === 403 ? [] : signed.data ?? [];
-  const byId = new Map(known.map(app => [app.id, app]));
-  const entries = [...APPS, ...known.filter(app => !SHOWN_IDS.has(app.id)).map(app => [app.id, app.name] as const)];
+  const { apps } = useHub();
+  const builtins = useBuiltinApps();
+  const signed = usePoll(() => readSystemApps(gateway), 30_000);
+  const systemApps = new Map((signed.error ? [] : signed.data ?? []).map(app => [app.id, app]));
+  const nativeApps = builtins.error ? [] : builtins.data ?? [];
+  const unavailable = new Set(nativeApps.filter(app => app.state === 'unavailable').map(app => app.id));
+  const entries = new Map<string, AppTile>();
+  const shownIds = new Set<string>();
+
+  const add = (tile: AppTile) => {
+    if (shownIds.has(tile.id) || entries.has(tile.to)) return;
+    if (unavailable.has(tile.id) || systemApps.get(tile.id)?.enabled === false) return;
+    if (!tile.external) {
+      const route = routeFor(tile.to);
+      const screen = route?.screen ?? (tile.to === '/' ? SCREENS.find(item => item.id === 'home') : undefined);
+      if (!screen || !showsNav(screen.id, view, role) || systemApps.get(screen.id)?.enabled === false) return;
+      if ((route?.owner || screen.id === 'terminal' || screen.id === 'troubleshoot') && role !== 'owner') return;
+      if (route?.section && !Array.from(SETTINGS_PAGES.values()).some(page => page.id === route.section)) return;
+      if (screen.id !== 'app' && screen.id !== 'browser') tile.screen = screen;
+    }
+    shownIds.add(tile.id);
+    entries.set(tile.to, tile);
+  };
+
+  for (const [id, name] of SHELL_DESTINATIONS) {
+    const to = STATIC_PATHS.get(id);
+    if (to) add({ id, name, to });
+  }
+  for (const app of nativeApps) {
+    const to = toRoute(app.route);
+    if (!to || (to.startsWith('/apps/') && to !== appWebPath(app.id))) continue;
+    add({ id: app.id, name: app.name, to, status: systemApps.get(app.id)?.status });
+  }
+  for (const app of systemApps.values()) {
+    if (app.kind !== 'native') continue;
+    const to = builtInScreenPath(app.id, '', STATIC_PATHS);
+    if (to) add({ id: app.id, name: app.name, to, status: app.status });
+  }
+  for (const app of apps.error ? [] : apps.data ?? []) {
+    if (!app.installed || !appWebPath(app.id)) continue;
+    const to = app.browser ? href.browser(app.id) : openUrl(app);
+    if (to) add({ id: app.id, name: app.name ?? systemApps.get(app.id)?.name ?? app.id, to, external: !app.browser,
+      icon: app.icon, status: app.status ?? systemApps.get(app.id)?.status });
+  }
+
   return <>
-    {!mock && signed.loading && <p className="om-hint" role="status">Checking built-in apps…</p>}
-    {!mock && signed.error && <p className="om-hint" role="status">
-      {known.length ? 'Could not refresh built-in app status. Showing the last report.' : 'Built-in app status is unavailable.'}
-    </p>}
-    <ul className="dsk-apps-grid" aria-label="OneMind apps">{entries.map(([id, name, screenId = id]) => {
-      const app = byId.get(id);
-      const catalog = !mock && hub.apps.data?.find(row => row.id === id);
-      const route = SCREENS.find(screen => screen.id === screenId);
-      const allowed = route && showsNav(route.id, view, role);
-      const go = app?.enabled === false ? undefined
-        : id === 'family' && view === 'pro' ? '/settings/users'
-        : allowed ? route.path
-        : !route && app?.kind === 'container' && catalog && catalog.installed ? href.manage(app.id) : undefined;
-      // TODO(spaces): Replace unavailable tiles as their screens are registered.
-      const status = app?.enabled === false ? 'Off' : app?.status?.replaceAll('_', ' ')
-        ?? (go ? 'Available' : route && !allowed ? 'Unavailable for this account' : 'Not connected yet');
-      const tone: Tone = !go ? 'neutral' : status === 'unhealthy' ? 'bad' : 'info';
+    {(signed.loading || builtins.loading || apps.loading) && <p className="om-hint" role="status">Checking available apps…</p>}
+    {(signed.error || builtins.error || apps.error) && <p className="om-hint" role="status">Some app lists could not be loaded.</p>}
+    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, external, screen, icon, status }) => {
       const contents = <>
-        {id === 'home' ? <BrandMark size={38} /> : route ? <ScreenTile id={route.id} icon={route.icon} size={44} />
-          : <AppIcon size={44} app={{ id, name, icon: catalog ? catalog.icon : null }} />}
-        <strong>{name}</strong><StatusPill tone={tone} label={status} />
+        {id === 'home' ? <BrandMark size={38} /> : screen ? <ScreenTile id={screen.id} icon={screen.icon} size={44} />
+          : <AppIcon size={44} app={{ id, name, icon: icon ?? null }} />}
+        <strong>{name}</strong>
+        {status && <StatusPill tone={['failed', 'unhealthy'].includes(status) ? 'bad' : 'info'} label={status.replaceAll('_', ' ')} />}
       </>;
-      return <li key={id}>{go ? <Link className="dsk-apps-tile" to={go}>{contents}</Link>
-        : <div className="dsk-apps-tile">{contents}</div>}</li>;
+      return <li key={id}>{external
+        ? <button type="button" className="dsk-apps-tile" onClick={() => openAppOrSay(api, name, to)}>{contents}</button>
+        : <Link className="dsk-apps-tile" to={to}>{contents}</Link>}
+      </li>;
     })}</ul>
   </>;
 }

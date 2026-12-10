@@ -24,7 +24,8 @@
   border-radius: var(--om-radius-sm);
   overflow-wrap: anywhere;
 }
-a.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
+.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
+button.dsk-apps-tile { width: 100%; font: inherit; cursor: pointer; }
 .dsk-health-table { max-width: 100%; overflow-x: auto; }
 .dsk-health-table table { width: 100%; min-width: 34rem; }
 .dsk-health-table .om-meter { min-width: 3rem; }

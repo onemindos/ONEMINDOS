@@ -27,3 +27,12 @@
 .om-legacy-composer textarea { display: block; width: 100%; resize: vertical; }
 .om-legacy-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-3); }
 .om-legacy-controls select { margin-inline-start: var(--om-space-2); max-width: min(14rem, 60vw); }
+
+.om-legacy-workspace { container: legacy / inline-size; }
+.om-legacy-chat-layout { display: grid; gap: var(--om-space-4); align-items: start; }
+.om-legacy-context { min-width: 0; overflow-wrap: anywhere; }
+.om-legacy-roster { display: grid; gap: var(--om-space-2); list-style: none; margin: 0; padding: 0; }
+.om-legacy-roster li { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: baseline; }
+@container legacy (min-width: 44rem) {
+  .om-legacy-chat-layout:has(> .om-legacy-context) { grid-template-columns: minmax(0, 1fr) minmax(14rem, 18rem); }
+}
