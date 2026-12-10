@@ -35,7 +35,8 @@ import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
-import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
+import { viewFor } from '../shell/roles';
+import { SPACE_KITS, fromKit, kitId, type KitAccess } from '../shell/spaces/kits';
 import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
@@ -88,11 +89,11 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
 export const FIRST_RUN_KITS = SPACE_KITS.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
-export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
+export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null, access?: KitAccess): { doc: SpacesDocument; name: string } {
   const source = SPACE_KITS.find((k) => kitId(k) === kit);
   if (!source) throw new Error('That starter Space is not offered on this box.');
   if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
-  const space = { ...fromKit(source), place_id: placeId };
+  const space = { ...fromKit(source, access), place_id: placeId };
   return { doc: { ...doc, spaces: [...doc.spaces, space], active_space_id: space.id }, name: space.name };
 }
 
@@ -103,7 +104,7 @@ export function landingAfterSetup(requests: number, screens: ReadonlyArray<{ pat
 }
 
 export function FirstRun({ onDone }: { onDone: () => void }) {
-  const { api, account, anon, token, mock } = useSignedIn();
+  const { api, account, anon, token, mock, principal } = useSignedIn();
   const sdk = useGateway(token);
   const hub = useHub();
   const toast = useToast();
@@ -166,7 +167,8 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   };
   const onSaveSpace = mock ? undefined : async (kit: string, place?: SavedPlace) => {
     const { spaces, etag } = await viaSdk(() => sdk.me.spaces.get());
-    const next = withFirstSpace(spaces, kit, place?.id ?? null);
+    const role = (account ?? principal)?.role;
+    const next = withFirstSpace(spaces, kit, place?.id ?? null, { role, view: viewFor(role), mock });
     await viaSdk(() => sdk.me.spaces.save(next.doc, etag));
     return { name: next.name, placed: !!place?.id };
   };
