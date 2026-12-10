@@ -58,7 +58,7 @@ function Panels({ space, update, pick, browsers, access }: {
       const title = active ? panelTitle(active, browsers) : 'tab';
       const browser = browsers.find(app => browserTab(app.id) === active);
       const screen = active ? resolvePanel(active, access) : undefined;
-      const path = browser ? href.browser(browser.id) : (screen?.id === 'map' || screen?.id === 'projects') && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+      const path = browser ? href.browser(browser.id) : (screen?.id === 'map' || screen?.id === 'projects' || screen?.id === 'rooms') && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
       return <section className="spaces-panel" style={{ gridArea: paneAreas[index] }} key={index} aria-label={`Panel ${index + 1}`}>
         <header className="spaces-panel-tabs">
           <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>

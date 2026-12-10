@@ -12,14 +12,17 @@ const MAX_PREVIEW_BYTES = 64 * 1024 * 1024;
 const folderKey = (space: FileRoot) => JSON.stringify([space.root, space.path]);
 const parent = (path: string) => path.replace(/\/[^/]+$/, '') || '/';
 
-export function FilesPhotos({ token }: { token: string }) {
+export function FilesPhotos({ token, sharedOnly = false }: { token: string; sharedOnly?: boolean }) {
   const api = useMemo(() => new FilesApi(token), [token]);
-  const spaces = usePoll(() => api.roots(), 0);
+  const spaces = usePoll(async () => {
+    const roots = await api.roots();
+    return sharedOnly ? roots.filter(root => root.root === 'shared') : roots;
+  }, 0);
   const [picked, setPicked] = useState('');
   const label = useId();
   return <Load res={spaces} what="Files spaces">{(roots) => {
     const space = roots.find((root) => folderKey(root) === picked) ?? roots[0];
-    if (!space) return <p>This account has no Files spaces.</p>;
+    if (!space) return <p>{sharedOnly ? 'This account has no shared photo folders.' : 'This account has no Files spaces.'}</p>;
     return <>
       <div className="dash-row">
         <label htmlFor={label}>File space</label>
