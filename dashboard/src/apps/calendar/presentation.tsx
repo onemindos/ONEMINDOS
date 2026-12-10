@@ -120,9 +120,9 @@ function CalendarList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
   </>;
 }
 
-function CalendarDays({ app, days, month, q, onNew }: { app: BuiltinApp; days: Date[]; month: boolean; q: string; onNew?: () => void }) {
+function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
   const client = useBuiltinClient();
-  const pages = usePoll(async () => {
+  return usePoll(async () => {
     const results: BuiltinRecord[] = [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
@@ -136,7 +136,46 @@ function CalendarDays({ app, days, month, q, onNew }: { app: BuiltinApp; days: D
       }
     } while (cursor);
     return results;
-  }, 0);
+  }, interval);
+}
+
+export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
+  const pages = useCalendarRecords(app, '', 30_000);
+  const start = addDays(day, 0);
+  const end = addDays(day, 1);
+  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const dateTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const format = (value: Date) => (value >= start && value < end ? time : dateTime).format(value);
+
+  return <>
+    {pages.error && pages.data && <p role="status">Calendar could not refresh. Showing the last schedule.</p>}
+    <Load res={pages} what="Calendar events">{(records) => {
+      const scheduled = records.flatMap((record) => {
+        const details = event(record);
+        if (!details) return [];
+        const begin = new Date(details.starts_at);
+        const finish = new Date(details.ends_at);
+        return begin < end && finish > start && finish > begin ? [{ record, begin, finish }] : [];
+      }).sort((a, b) => +a.begin - +b.begin);
+
+      if (!scheduled.length) return <p>No events scheduled today.</p>;
+      let latestEnd = -Infinity;
+      return <ul className="dash-stack">{scheduled.map(({ record, begin, finish }, index) => {
+        const next = scheduled[index + 1];
+        const overlaps = +begin < latestEnd || (next !== undefined && next.begin < finish);
+        latestEnd = Math.max(latestEnd, +finish);
+        return <li key={record.id}>
+          <Link to={`${app.route}/records/${encodeURIComponent(record.id)}`}>{record.title}</Link>
+          <div><time dateTime={begin.toISOString()}>{format(begin)}</time> – <time dateTime={finish.toISOString()}>{format(finish)}</time>
+            {overlaps && <> · Overlaps another event</>}</div>
+        </li>;
+      })}</ul>;
+    }}</Load>
+  </>;
+}
+
+function CalendarDays({ app, days, month, q, onNew }: { app: BuiltinApp; days: Date[]; month: boolean; q: string; onNew?: () => void }) {
+  const pages = useCalendarRecords(app, q);
 
   const link = (record: BuiltinRecord) => `${app.route}/records/${encodeURIComponent(record.id)}`;
   const title = new Intl.DateTimeFormat(undefined, month
