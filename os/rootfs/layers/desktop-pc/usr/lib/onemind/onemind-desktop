@@ -158,8 +158,10 @@ def seed_home(home: Path, config: Path, box: str) -> None:
 
 
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
+    # Labwc hides the native top bar while the fullscreen dashboard is in front and restores it
+    # when a native window takes the foreground. Exiting fullscreen leaves a maximized dashboard.
     mode = ["--kiosk", url] if kiosk else [
-        f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
+        f"--app={url}", "--class=onemind-dashboard", "--start-maximized", "--start-fullscreen",
     ]
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",

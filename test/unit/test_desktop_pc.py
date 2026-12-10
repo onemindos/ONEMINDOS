@@ -28,10 +28,15 @@ class Desktop(unittest.TestCase):
         profile = Path("/run/user/965/session/browser")
         desktop = args(profile, kiosk=False)
         self.assertIn("--app=http://localhost:8080/?kiosk=1", desktop)
+        self.assertIn("--start-fullscreen", desktop)
         self.assertIn("--start-maximized", desktop)
         self.assertIn("--class=onemind-dashboard", desktop)
+        # Chromium suppresses its pointer and touch fullscreen exit in kiosk and forced app mode.
+        self.assertNotIn("--kiosk", desktop)
+        self.assertNotIn("--force-app-mode", desktop)
         kiosk = args(profile, kiosk=True)
         self.assertEqual(kiosk[-2:], ["--kiosk", "http://localhost:8080/?kiosk=1"])
+        self.assertNotIn("--start-fullscreen", kiosk)
         for command in (desktop, kiosk):
             self.assertIn(f"--user-data-dir={profile}", command)
             self.assertIn("--incognito", command)
@@ -204,7 +209,7 @@ class EverydayApps(unittest.TestCase):
         self.assertEqual(command[0], "/usr/bin/chromium")
         self.assertIn("--user-data-dir=/home/onemind-kiosk/.config/chromium", command)
         self.assertEqual(command[-3:], ["--", "--no-sandbox", "https://example.org"])
-        for flag in ("--incognito", "--kiosk", "--app=", "--class=onemind-dashboard"):
+        for flag in ("--incognito", "--kiosk", "--app=", "--class=onemind-dashboard", "--start-fullscreen"):
             self.assertFalse(any(a.startswith(flag) for a in command[:command.index("--")]), flag)
         self.assertEqual(self.launcher["app_command"]("terminal", [], Path("/h")),
                          ["/usr/bin/foot", "--config=/etc/xdg/onemind-foot/foot.ini"])
