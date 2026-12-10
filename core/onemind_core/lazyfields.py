@@ -122,30 +122,44 @@ def installed() -> bool:
 
 
 def route_fields(app: Any) -> list[Any]:
-    """Every FastAPI `ModelField` of the app's routes: response, body, and each dependant's parameters."""
-    from fastapi.routing import APIRoute, APIWebSocketRoute
+    """Every FastAPI `ModelField` of the app's routes: response, body, and each dependant's parameters.
 
+    Walks included routers too: FastAPI >= 0.16x keeps an `include_router()` as one nested node whose
+    original routes, and the per-include copies it builds from them, each carry their own fields.
+    """
     fields: list[Any] = []
     seen: set[int] = set()
 
-    def walk(dependant: Any) -> None:
+    def walk_dependant(dependant: Any) -> None:
         if dependant is None or id(dependant) in seen:
             return
         seen.add(id(dependant))
         for name in ("path_params", "query_params", "header_params", "cookie_params", "body_params"):
             fields.extend(getattr(dependant, name, None) or ())
         for sub in getattr(dependant, "dependencies", None) or ():
-            walk(sub)
+            walk_dependant(sub)
 
-    for route in app.routes:
-        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
-            continue
+    def walk_route(route: Any) -> None:
+        if route is None or id(route) in seen:
+            return
+        seen.add(id(route))
+        original_router = getattr(route, "original_router", None)
+        if original_router is not None:  # an included router
+            for child in getattr(original_router, "routes", ()):
+                walk_route(child)
+            candidates = getattr(route, "effective_candidates", None)
+            for child in candidates() if callable(candidates) else ():
+                walk_route(child)
+            return
         for name in ("response_field", "body_field"):
             if getattr(route, name, None) is not None:
                 fields.append(getattr(route, name))
         fields.extend((getattr(route, "response_fields", None) or {}).values())
-        walk(getattr(route, "dependant", None))
-    return fields
+        walk_dependant(getattr(route, "dependant", None))
+
+    for route in app.routes:
+        walk_route(route)
+    return [f for f in fields if hasattr(f, "_type_adapter")]
 
 
 def build_all(app: Any) -> int:

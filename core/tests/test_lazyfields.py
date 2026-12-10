@@ -173,3 +173,83 @@ def test_gateway_startup_stays_lean(tmp_path):
     assert result["v1"] is False
     assert result["models"] > 500
     assert result["built"] <= result["models"] // 10, result
+
+
+# --- Upgrade guard: the FastAPI and pydantic hook points this relies on ----------------------------
+# If a FastAPI, Starlette or pydantic upgrade moves any of these, the savings would silently vanish
+# (install() returns False) or a deferred build could misbehave. These fail loudly instead.
+
+
+def test_fastapi_hook_points_still_exist():
+    import inspect
+
+    from fastapi import encoders
+    from fastapi._compat import shared, v2
+
+    # ModelField is a dataclass whose __post_init__ builds `_type_adapter` with pydantic's TypeAdapter,
+    # and every validate/serialize goes through that attribute.
+    assert lazyfields._original_post_init is not None
+    source = inspect.getsource(lazyfields._original_post_init)
+    assert "self._type_adapter" in source and "TypeAdapter(" in source
+    for method in ("validate", "serialize", "serialize_json"):
+        assert "self._type_adapter." in inspect.getsource(getattr(v2.ModelField, method)), method
+    assert v2.TypeAdapter is TypeAdapter
+    # The pydantic.v1 checks FastAPI calls while registering routes and encoding responses.
+    for module, name in ((shared, "is_pydantic_v1_model_class"), (shared, "is_pydantic_v1_model_instance"),
+                         (encoders, "is_pydantic_v1_model_instance")):
+        check = getattr(module, name)
+        assert hasattr(check, "__wrapped__"), f"{module.__name__}.{name} is not guarded"
+    assert "is_pydantic_v1_model_class(" in inspect.getsource(shared.annotation_is_pydantic_v1)
+    assert lazyfields.install() is True and lazyfields.install_v1_guard() is True
+
+
+def test_pydantic_hook_points_still_exist():
+    # defer_build inherited from BaseModel's config, and a deferred TypeAdapter that can be finished.
+    class Later(BaseModel):
+        x: int
+
+    assert Later.__pydantic_complete__ is False
+    assert Later.model_validate({"x": "2"}).x == 2
+    assert Later.__pydantic_complete__ is True
+    adapter = TypeAdapter(Later)
+    assert hasattr(adapter, "pydantic_complete") and callable(adapter.rebuild)
+
+
+def test_an_included_router_serves_its_routes_lazily():
+    """The gateway's shape: routes on an APIRouter, included in the app, all fields built on first use."""
+    from fastapi import APIRouter, Depends, Header, Query
+    from fastapi.routing import APIRoute
+
+    class Note(BaseModel):
+        text: str
+        tags: list[str] = []
+
+    def caller(x_who: str = Header(...)) -> str:
+        return x_who
+
+    router = APIRouter(prefix="/notes")
+
+    @router.post("/{note_id}", response_model=Note, status_code=201)
+    def make(note_id: int, note: Note, who: str = Depends(caller), limit: int = Query(5, le=10)) -> Note:
+        return Note(text=f"{who}:{note_id}:{limit}:{note.text}", tags=note.tags)
+
+    @router.get("", response_model=list[Note])
+    def listing() -> list[Note]:
+        return [Note(text="a"), Note(text="b", tags=["t"])]
+
+    app = FastAPI()
+    app.include_router(router)
+    routes = [r for r in router.routes if isinstance(r, APIRoute)]
+    fields = lazyfields.route_fields(app)
+    assert len(routes) == 2 and len(fields) >= 6
+    assert not any(f._type_adapter.built for f in fields if isinstance(f._type_adapter, lazyfields.DeferredTypeAdapter))
+    client = TestClient(app)
+    made = client.post("/notes/3?limit=7", json={"text": "hi", "tags": ["x"]}, headers={"x-who": "zeus"})
+    assert made.status_code == 201 and made.json() == {"text": "zeus:3:7:hi", "tags": ["x"]}
+    assert client.get("/notes").json() == [{"text": "a", "tags": []}, {"text": "b", "tags": ["t"]}]
+    refused = client.post("/notes/3?limit=11", json={"text": "hi"})
+    assert refused.status_code == 422
+    assert {tuple(e["loc"]) for e in refused.json()["detail"]} == {("query", "limit"), ("header", "x-who")}
+    spec = app.openapi()
+    assert set(spec["paths"]) == {"/notes/{note_id}", "/notes"}
+    assert spec["paths"]["/notes/{note_id}"]["post"]["parameters"][1]["schema"]["maximum"] == 10
