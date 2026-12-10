@@ -39,24 +39,51 @@ class RootfsPermissions(unittest.TestCase):
         command = next(line.removeprefix("RUN ") for line in stage.splitlines() if line.startswith("RUN chmod "))
         chmod, recursive, mode, source = shlex.split(command)
         self.assertEqual(source, "/image-context")
+        for source_tree, staged_tree in (
+            ("os/rootfs/layers/", "/image-context/layers/"),
+            ("os/boards/${BOARD}/rootfs/", "/image-context/board/"),
+        ):
+            with self.subTest(source_tree=source_tree):
+                self.assertLess(stage.index(f"COPY {source_tree} {staged_tree}"), stage.index(f"RUN {command}"))
+
         with tempfile.TemporaryDirectory() as temp:
             context = Path(temp, "image-context")
-            etc = context / "layers/base/etc"
-            etc.mkdir(parents=True)
-            config = etc / "fstab"
-            program = context / "layers/base/gate"
-            for path, contents, initial_mode in ((config, "# root filesystem\n", 0o600),
-                                                 (program, "#!/bin/sh\n", 0o700)):
-                path.write_text(contents)
-                path.chmod(initial_mode)
-            for directory in (context, context / "layers", etc.parent, etc):
+            base = context / "layers/base"
+            # These are the installed directories found at 0700 on the failed disk.
+            for name in ("etc", "usr/bin", "usr/lib", "var"):
+                (base / name).mkdir(parents=True)
+            config = base / "etc/fstab"
+            config.write_text("# root filesystem\n")
+            config.chmod(0o600)
+            program = base / "usr/bin/gate"
+            program.write_text("#!/bin/sh\n")
+            program.chmod(0o700)
+            context.chmod(0o700)
+            for directory in (path for path in context.rglob("*") if path.is_dir()):
                 directory.chmod(0o700)
 
             subprocess.run([chmod, recursive, mode, context], check=True)
 
-            self.assertEqual(stat.S_IMODE(etc.stat().st_mode), 0o755)
+            for name in ("etc", "usr", "usr/bin", "usr/lib", "var"):
+                with self.subTest(directory=name):
+                    self.assertEqual(stat.S_IMODE((base / name).stat().st_mode), 0o755)
             self.assertEqual(stat.S_IMODE(config.stat().st_mode), 0o644)
             self.assertEqual(stat.S_IMODE(program.stat().st_mode), 0o755)
         self.assertIn("COPY --from=image-context /image-context/layers/base/ /", recipe)
         self.assertIn("COPY --from=image-context /image-context/layers/onemind/ /", recipe)
         self.assertIn("COPY --from=image-context /image-context/board/ /", recipe)
+
+    def test_runtime_overlays_are_staged_before_preserving_their_modes(self):
+        recipe = (ROOT / "os/rootfs/Containerfile").read_text()
+        desktop_install = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        for layer, install in (
+            ("networkmanager", recipe),
+            ("desktop-pc", desktop_install),
+            ("debian-services", recipe),
+        ):
+            with self.subTest(layer=layer):
+                self.assertIn(
+                    f"COPY --from=image-context /image-context/layers/{layer}/ /tmp/onemind/{layer}/",
+                    recipe.splitlines(),
+                )
+                self.assertIn(f"cp -a /tmp/onemind/{layer}/. /", install)
