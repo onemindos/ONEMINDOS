@@ -366,16 +366,22 @@ clean:
 # USB installer (os/boards/installer-x86_64/README.md): a live stick that writes the target board's
 # image to an internal disk, verified by sha256, with the first-boot role set.
 #   make installer      BOARD=installer-x86_64   -> out/installer-x86_64/ (stick .img, SHA256SUMS)
+#   make installer-iso  BOARD=installer-x86_64   -> out/installer-x86_64-iso/ (lab-signed .iso, SHA256SUMS)
 #   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5 and I7, CRITERIA-INSTALLER.md)
 #   make installer-sb-test BOARD=installer-x86_64 -> out/test-installer-x86_64/sb-* (I6, I8: Secure Boot enrolment, signed stick)
-TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
-.PHONY: installer installer-test installer-sb-test
-installer: tools
+TARGET_OF   = $(shell sed -n 's/^target_board: *\([^[:space:]]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
+INSTALLER_SUFFIX = $(if $(filter iso,$(INSTALLER_MEDIA)),-iso)
+.PHONY: installer installer-iso installer-test installer-sb-test
+installer: INSTALLER_MEDIA := usb
+installer-iso: INSTALLER_MEDIA := iso
+installer installer-iso: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
+	@test "$(INSTALLER_MEDIA)" != iso || { test "$(BOARD)" = installer-x86_64 && test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS; } || \
+	  { echo "installer-iso needs BOARD=installer-x86_64 and an existing signed lab image"; exit 1; }
 	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
-	$(CACHED) installer-$(LEG)-$(BOARD) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
-	  --output type=tar,dest=$(OUT)/rootfs-$(BOARD).tar .
-	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
+	$(CACHED) installer-$(LEG)-$(BOARD)$(INSTALLER_SUFFIX) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
+	  --build-arg INSTALLER_MEDIA=$(INSTALLER_MEDIA) --output type=tar,dest=$(OUT)/rootfs-$(BOARD)$(INSTALLER_SUFFIX).tar .
+	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD)$(INSTALLER_SUFFIX).tar /out/image-$(TARGET_OF) /out/$(BOARD)$(INSTALLER_SUFFIX)$(if $(filter iso,$(INSTALLER_MEDIA)), iso)
 
 installer-test:
 	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)

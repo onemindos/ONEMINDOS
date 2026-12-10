@@ -22,6 +22,7 @@ RUN set -eu; onemind-configure-apt debian "$SNAPSHOT"; \
       util-linux mount iproute2 procps gdisk e2fsprogs dosfstools mtools zstd efibootmgr sbsigntool python3 avahi-daemon; \
     rm -rf /var/lib/apt/lists/* /usr/local/sbin/onemind-configure-apt
 COPY os/boards/installer-x86_64/rootfs/ /
+ARG INSTALLER_MEDIA=usb
 RUN set -eu; \
     systemctl enable systemd-networkd.service avahi-daemon.service onemind-installer-web.service >/dev/null; \
     for t in tty1 ttyS0; do systemctl enable "onemind-installer@$t.service" >/dev/null; done; \
@@ -30,6 +31,9 @@ RUN set -eu; \
     for f in onemind_installer sb_enrol; do python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "/usr/lib/onemind-installer/$f.py"; done; \
     kver=$(ls /lib/modules | sort -V | tail -n1); \
     ln -sf "vmlinuz-$kver" /boot/vmlinuz; ln -sf "initrd.img-$kver" /boot/initrd.img; \
+    if [ "$INSTALLER_MEDIA" = iso ]; then \
+      printf '%s\n' isofs sr_mod >> /etc/initramfs-tools/modules; \
+    fi; \
     update-initramfs -u -k "$kver"; \
     dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' | sort > /usr/share/onemind-installer-packages.txt; \
     rm -rf /var/cache/apt/*.bin /var/log/apt /var/log/dpkg.log; \
