@@ -9,7 +9,7 @@
 # image, checked against its SHA256SUMS before it is packed.
 # Secure Boot (Lane S part S-F, README.md "Secure Boot"): the stick's boot file is a UKI signed with a db key, and the
 # stick carries the PUBLIC PK, KEK and db certificates its installer enrols in setup mode. Two ways to get them:
-#   release: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with the public PK.crt, KEK.crt>;
+#   release/rehearsal: SB_KEY + SB_CERT (the db key that signs every UKI) and SB_ENROL=<dir with public PK.crt, KEK.crt>;
 #   release without the key (<image-dir>/secureboot/ exists): the ceremony's public PK.crt, KEK.crt and the release
 #     db.crt from there, never throwaway keys; the stick's boot file is then the unsigned GRUB one;
 #   dev/test (default when <image-dir>/db.crt exists, i.e. a signed-UKI dev image; SB_TEST_KEYS=0 turns it off):
@@ -89,6 +89,9 @@ if [ -n "$SIGN_KEY" ]; then
   if grep -q "PRIVATE KEY" "$SIGN_CERT" "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt"; then
     echo "SB_CERT and SB_ENROL must hold public certificates only" >&2; exit 2; fi
   mkdir -p "$SBD"; cp "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db.crt"
+  if python3 -I "$SRC/os/assemble/sbrelease.py" check-cert --mode rehearsal --cert "$SIGN_CERT" >/dev/null 2>&1; then
+    echo "Throwaway rehearsal keys: never enrol them on a box you keep." > "$SBD/THROWAWAY"
+  fi
 elif [ -d "$IMGDIR/secureboot" ]; then
   # A release image (installer-payload.py filled <image-dir>/secureboot/, checked above) and no db key here: never
   # throwaway keys on such a stick. The installer offers the ceremony's PK and KEK with the release db certificate
