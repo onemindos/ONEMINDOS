@@ -42,6 +42,21 @@ export async function listRecords(client: OneMind, app: string, q: string, curso
   }));
   return { records: body, next: nextCursor(headers) };
 }
+export async function listAllRecords(client: OneMind, app: string, q = '') {
+  const records: BuiltinRecord[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  do {
+    const page = await listRecords(client, app, q, cursor);
+    records.push(...page.records);
+    cursor = page.next;
+    if (cursor) {
+      if (cursors.has(cursor)) throw new Error('The hub returned a repeated record page.');
+      cursors.add(cursor);
+    }
+  } while (cursor);
+  return records;
+}
 export function getRecord(client: OneMind, app: string, id: string) {
   return viaSdk(() => client.call<BuiltinRecord>({
     method: 'GET', path: `/v1/builtin-apps/${encodeURIComponent(app)}/records/${encodeURIComponent(id)}`,

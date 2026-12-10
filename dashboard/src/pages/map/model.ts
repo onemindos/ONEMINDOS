@@ -23,6 +23,7 @@ export const SITE_REACH_M = 5_000;
 /** The parts of an onemind.datapoint/v1 the map reads (sdk/schema/onemind.datapoint.schema.json). */
 export interface Datapoint {
   time?: string;
+  source?: { kind?: string; id?: string };
   value?: unknown;
   unit?: string;
   quality?: 'live' | 'stale' | 'unknown' | 'simulated' | string;
@@ -186,7 +187,7 @@ const RANK: Record<Freshness, number> = { live: 0, stale: 1, unknown: 2, offline
 const worse = (a: Freshness, b: Freshness): Freshness => (RANK[a] >= RANK[b] ? a : b);
 const fromNode = (s: NodeStatus): Freshness => (s === 'online' ? 'live' : s);
 
-function datapointState(dp: Datapoint, now: number): Freshness {
+export function datapointState(dp: Datapoint, now: number): Freshness {
   let s = freshness(ageOf(dp.time, now) ?? Number.NaN, ASSET_LIMITS);
   if (dp.quality === 'stale') s = worse(s, 'stale');
   if (dp.quality === 'unknown') s = worse(s, 'unknown');
