@@ -36,7 +36,35 @@ RETRY_S = 5.0
 EVENT_SIGNATURE = "X-OneMind-Gateway-Signature"
 
 
-class SeedClient(Client):
+class OrderedClient(Client):
+    """nats-py's client with `flush()` (and `rtt()`) ordered after every command sent before it.
+
+    nats-py (2.16 and 2.17) writes PING straight to the socket, but SUB, UNSUB and PUB wait in a
+    pending buffer until its flusher task runs. So `await nc.subscribe(s); await nc.flush()` can
+    put PING on the wire ahead of SUB: the PONG comes back, the caller treats the subscription
+    as live, and a message another connection publishes before the server reads the SUB is
+    dropped (seen in a nats-server trace: PING, then the other client's PUB, then the SUB).
+    Writing the pending commands first, in the same event-loop step, puts PING behind them, so
+    the PONG proves the server has processed everything sent before it, as `flush()` promises.
+    """
+
+    async def _send_ping(self, future: asyncio.Future | None = None) -> None:
+        if self.is_connected and self._transport is not None and self._pending:
+            # No await between taking and clearing the buffer: the flusher cannot interleave.
+            self._transport.writelines(self._pending[:])
+            self._pending = []
+            self._pending_data_size = 0
+        await super()._send_ping(future)
+
+
+async def connect(url: str, **options) -> OrderedClient:
+    """`nats.connect` with the ordered `flush()` of OrderedClient (for clients without a seed)."""
+    nc = OrderedClient()
+    await nc.connect(url, **options)
+    return nc
+
+
+class SeedClient(OrderedClient):
     """nats-py's client, signing in with a user nkey seed file (`nkeys_seed=`) through `cryptography`.
 
     nats-py would import the `nkeys` package for that, which ships no wheel, so the image's
