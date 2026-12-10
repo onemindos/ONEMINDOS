@@ -31,6 +31,9 @@ class Desktop(unittest.TestCase):
         self.assertIn("--start-fullscreen", desktop)
         self.assertIn("--start-maximized", desktop)
         self.assertIn("--class=onemind-dashboard", desktop)
+        # Chromium suppresses its pointer and touch fullscreen exit in kiosk and forced app mode.
+        self.assertNotIn("--kiosk", desktop)
+        self.assertNotIn("--force-app-mode", desktop)
         kiosk = args(profile, kiosk=True)
         self.assertEqual(kiosk[-2:], ["--kiosk", "http://localhost:8080/?kiosk=1"])
         self.assertNotIn("--start-fullscreen", kiosk)
