@@ -94,7 +94,7 @@ export function StopHolds() {
 
   return <Card title="Scoped Stop">
     <p>Hold one part of the hub, or everything. The hub lists each target and whether it confirmed the stop.</p>
-    <div className="stop-filters">
+    {!stops.error && stops.data && <div className="stop-filters">
       <label>Stop scope <select value={choice} onChange={event => setChoice(event.currentTarget.value as ScopeChoice)}>
         {Object.entries(SCOPES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
@@ -105,7 +105,8 @@ export function StopHolds() {
         {Object.entries(DURATIONS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
       <Button variant="danger" size="sm" disabled={busy} onClick={ask}>Apply Stop</Button>
-    </div>
+    </div>}
+    {busy && <p role="status">Waiting for hub confirmation…</p>}
     {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
     {stops.error ? <p role="status">Hub state unconfirmed for scoped Stops.</p>
       : !stops.data ? <p>Checking the hub…</p>

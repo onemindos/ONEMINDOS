@@ -327,7 +327,6 @@ function ShellContent({ children }: { children: ReactNode }) {
             previewMenuBar={previewMenu}
             controlCentre={controlCentre}
             knownAttention={attention}
-            canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
             fleet={fleet}
