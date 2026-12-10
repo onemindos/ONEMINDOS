@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: desktop-display-and-session-tools
+summary: Supply display layout, colour temperature, volume overlay, notifications and desktop session helpers.
+lives: os/boards/x86_64-efi/packages-debian.txt
+reach:
+  cli: wdisplays, wlsunset, wob, notify-send, xdg-terminal-exec, xdg-user-dirs-update
+licence: Debian main (GPL-3.0-or-later, ISC, MIT, GPL-2.0-or-later, LGPL-2.1-or-later)
+added_by_pr: 2097
+covers:
+  packages:
+  - 'os/boards/x86_64-efi/packages-debian.txt: wlsunset'
+  - 'os/boards/x86_64-efi/packages-debian.txt: wob'
+  - 'os/boards/x86_64-efi/packages-debian.txt: wdisplays'
+  - 'os/boards/x86_64-efi/packages-debian.txt: xdg-terminal-exec'
+  - 'os/boards/x86_64-efi/packages-debian.txt: xdg-user-dirs'
+  - 'os/boards/x86_64-efi/packages-debian.txt: libnotify-bin'

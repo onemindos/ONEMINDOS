@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: desktop-font-fallback
+summary: Render colour emoji and supply font fallback for Chinese, Japanese and Korean text on the PC desktop.
+lives: os/boards/x86_64-efi/packages-debian.txt
+reach:
+  cli: fc-list, fc-match
+licence: Debian main (OFL-1.1, Apache-2.0, GPL-2.0-or-later)
+added_by_pr: 2097
+covers:
+  packages:
+  - 'os/boards/x86_64-efi/packages-debian.txt: fonts-noto-core'
+  - 'os/boards/x86_64-efi/packages-debian.txt: fonts-noto-color-emoji'
+  - 'os/boards/x86_64-efi/packages-debian.txt: fonts-liberation'
+  - 'os/boards/x86_64-efi/packages-debian.txt: fonts-jetbrains-mono'
+  - 'os/boards/x86_64-efi/packages-debian.txt: fonts-unifont'
