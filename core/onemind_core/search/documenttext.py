@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+from functools import partial
 
 from .. import sandbox
 from .pdftext import Extractor, TEXT_MAX
@@ -40,15 +41,16 @@ def plain(data: bytes) -> str:
     return " ".join(data.decode("utf-8-sig", "ignore").replace("\x00", " ").split())[:TEXT_MAX]
 
 
-def docx(data: bytes, *, prefix: list[str] | None = None) -> str | None:
+def docx(data: bytes, *, prefix: list[str] | None = None, seconds: int = sandbox.DEFAULT_SECONDS) -> str | None:
     if len(data) > DOCX_MAX_BYTES or not data.startswith(b"PK\x03\x04"):
         return None
     try:
-        out = sandbox.run_sandboxed([sys.executable, "-I", "-c", _DOCX, str(TEXT_MAX)], data, prefix=prefix)
+        out = sandbox.run_sandboxed([sys.executable, "-I", "-c", _DOCX, str(TEXT_MAX)], data,
+                                    prefix=prefix, seconds=seconds)
     except sandbox.SandboxError:
         return None
     return out.decode("utf-8").rstrip("\n")
 
 
-def docx_extractor() -> Extractor | None:
-    return docx if sandbox.available(sys.executable) else None
+def docx_extractor(*, seconds: int = sandbox.DEFAULT_SECONDS) -> Extractor | None:
+    return partial(docx, seconds=seconds) if sandbox.available(sys.executable) else None

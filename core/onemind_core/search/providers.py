@@ -18,9 +18,10 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from time import monotonic
 from urllib.parse import quote
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from ..builtins import Descriptor
 from ..files import paths
@@ -36,6 +37,8 @@ from .service import Asker, Provider, register_provider
 FILE_TYPES = {"file": "file", "dir": "folder"}  # files_index type -> search type; symlinks are not searched
 FILES_READ = "GET /v1/files/list"
 TEXT_PER_REFRESH = 20  # the rest wait in a cursor so one query never reads a whole library
+TEXT_SECONDS_PER_REFRESH = 0.5
+PARSER_SECONDS = 2
 log = logging.getLogger("onemind.search")
 
 
@@ -51,8 +54,8 @@ class FilesProvider(Provider):
     def __init__(self, descriptor: Descriptor, files):
         super().__init__(descriptor)
         self.files = files  # files.service.FilesService
-        self.extract_pdf = pdftext.default_extractor()  # None where the sandbox is missing: names only
-        self.extract_docx = documenttext.docx_extractor()
+        self.extract_pdf = pdftext.default_extractor(seconds=PARSER_SECONDS)
+        self.extract_docx = documenttext.docx_extractor(seconds=PARSER_SECONDS)
 
     def _extractor(self, row: IndexRow) -> tuple[pdftext.Extractor, int] | None:
         if row.type != "file":
@@ -92,24 +95,19 @@ class FilesProvider(Provider):
                     link=files_link(row.root, row.path))
 
     def refresh(self, w: Writer) -> None:
-        # Older indices have names and PDFs but no document text. Rebuild only this provider's cache.
-        version = f"2:{self.extract_pdf is not None}:{self.extract_docx is not None}"
-        if w.cursor("text-version") != version:
-            w.clear()
-            w.set_cursor("text-version", version)
         db = self.files.index.db
         with db.session() as s:
             roots = {r.root: (r.revision, r.floor) for r in s.scalars(select(IndexRootRow))}
-        budget = [TEXT_PER_REFRESH]
-        for root in sorted(roots):  # Documents left over from an earlier refresh get their text first.
-            self._catch_up_text(w, root, budget)
         for gone in w.scopes() - set(roots):
             w.delete_scope(gone)
             w.set_cursor(gone, None)
             w.set_cursor(f"text-todo:{gone}", None)
+            w.set_cursor(f"text-version:{gone}", None)
+            w.set_cursor(f"pdf-todo:{gone}", None)
         for root, (revision, floor) in sorted(roots.items()):
             cur = w.cursor(root)
             after = int(cur) if cur is not None else None
+            self._queue_older_text(w, root, after is not None)
             if after == revision:
                 continue
             q = select(IndexRow).where(IndexRow.root == root)
@@ -128,39 +126,68 @@ class FilesProvider(Provider):
                         w.delete(row.file_id)
                         todo.pop(row.file_id, None)
                     else:
-                        w.put(self._item(row, self._text_for(row, budget, todo)))
+                        w.put(self._item(row))
+                        if self._extractor(row) is not None:
+                            todo[row.file_id] = None
+                        else:
+                            todo.pop(row.file_id, None)
             w.set_cursor(f"text-todo:{root}", json.dumps(list(todo)) if todo else None)
             w.set_cursor(root, str(revision))
+        # Names and revisions land even when a parser uses the rest of this refresh's time.
+        budget = [TEXT_PER_REFRESH]
+        deadline = monotonic() + TEXT_SECONDS_PER_REFRESH
+        for root in sorted(roots):
+            self._catch_up_text(w, root, budget, deadline)
 
-    def _text_for(self, row: IndexRow, budget: list[int], todo: dict[str, None]) -> str:
-        reader = self._extractor(row)
-        if reader is None:
-            todo.pop(row.file_id, None)
-            return ""
-        if budget[0] <= 0:
-            todo[row.file_id] = None
-            return ""
-        budget[0] -= 1
-        todo.pop(row.file_id, None)
-        return self._read_text(row, *reader)
+    def _queue_older_text(self, w: Writer, root: str, indexed: bool) -> None:
+        """Keep existing filename and PDF hits while backfilling newly searchable documents."""
+        key = f"text-version:{root}"
+        prior = w.cursor(key)
+        version = f"{self.extract_pdf is not None}:{self.extract_docx is not None}"
+        if prior == version:
+            return
+        if indexed:
+            extensions = [".txt"]
+            if self.extract_docx is not None:
+                extensions.append(".docx")
+            if prior is not None and self.extract_pdf is not None:
+                extensions.append(".pdf")
+            old_pdf = f"pdf-todo:{root}"
+            todo = dict.fromkeys(self._todo(w, root) + json.loads(w.cursor(old_pdf) or "[]"))
+            q = select(IndexRow.file_id).where(
+                IndexRow.root == root, IndexRow.type == "file", IndexRow.deleted.is_(False),
+                or_(*(func.lower(IndexRow.name).endswith(ext) for ext in extensions)),
+            )
+            with self.files.index.db.session() as s:
+                todo.update(dict.fromkeys(s.scalars(q)))
+            w.set_cursor(f"text-todo:{root}", json.dumps(list(todo)) if todo else None)
+            w.set_cursor(old_pdf, None)
+        w.set_cursor(key, version)
 
     @staticmethod
     def _todo(w: Writer, root: str) -> list[str]:
         raw = w.cursor(f"text-todo:{root}")
         return json.loads(raw) if raw else []
 
-    def _catch_up_text(self, w: Writer, root: str, budget: list[int]) -> None:
-        todo = self._todo(w, root)
-        if not todo or budget[0] <= 0:
+    def _catch_up_text(self, w: Writer, root: str, budget: list[int], deadline: float) -> None:
+        if budget[0] <= 0 or monotonic() >= deadline:
             return
-        take, rest = todo[:budget[0]], todo[budget[0]:]
-        budget[0] -= len(take)
+        todo = self._todo(w, root)
+        if not todo:
+            return
+        take = todo[:budget[0]]
+        q = select(IndexRow).where(IndexRow.file_id.in_(take), IndexRow.root == root, IndexRow.deleted.is_(False))
         with self.files.index.db.session() as s:
-            rows = list(s.scalars(select(IndexRow).where(IndexRow.file_id.in_(take), IndexRow.root == root)))
-        for row in rows:
-            reader = self._extractor(row)
-            if not row.deleted and reader is not None:
+            rows = {row.file_id: row for row in s.scalars(q)}
+        done = 0
+        for file_id in take:
+            if monotonic() >= deadline:
+                break
+            if (row := rows.get(file_id)) is not None and (reader := self._extractor(row)) is not None:
+                budget[0] -= 1
                 w.put(self._item(row, self._read_text(row, *reader)))
+            done += 1
+        rest = todo[done:]
         w.set_cursor(f"text-todo:{root}", json.dumps(rest) if rest else None)
 
     def visible(self, asker: Asker) -> Callable[[Item], bool]:

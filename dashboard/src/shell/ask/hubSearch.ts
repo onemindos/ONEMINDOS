@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { OneMind, components } from '@onemind/sdk';
+import type { OneMind, operations } from '@onemind/sdk';
 import { fileLocation, fileLocationPath } from '../../files/location';
 import { getJson } from '../../pages/records';
 import { toRoute } from '../routes';
 import { routeFor } from '../wm/ScreenRoutes';
 
-type SearchHit = components['schemas']['SearchHit'];
+type SearchHits = operations['search.query']['responses'][200]['content']['application/json'];
 export type HubAction = { name: string; effect: 'read' | 'write' | 'destructive'; route: string };
 export type HubSearchResult = { id: string; label: string; detail: string; path?: string; action?: HubAction };
 
@@ -33,7 +33,7 @@ export function searchHitPath(link: string): string | undefined {
   return path && routeFor(path) ? path : undefined;
 }
 
-export async function searchHits(sdk: OneMind, query: string, signal?: AbortSignal, types?: string): Promise<SearchHit[]> {
+export async function searchHits(sdk: OneMind, query: string, signal?: AbortSignal, types?: string): Promise<SearchHits> {
   signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return [];
@@ -41,7 +41,7 @@ export async function searchHits(sdk: OneMind, query: string, signal?: AbortSign
   // The SDK owns the network timeout. A canceled Ask discards an answer that is still in flight.
   const params = new URLSearchParams({ q: text, limit: '50' });
   if (types) params.set('types', types);
-  const hits = await getJson<SearchHit[]>(sdk, `/v1/search?${params}`);
+  const hits = await getJson<SearchHits>(sdk, `/v1/search?${params}`);
   signal?.throwIfAborted();
   if (!Array.isArray(hits)) throw new Error('The hub returned an invalid search result list.');
   return hits.filter(hit => hit && typeof hit.id === 'string' && typeof hit.provider === 'string'

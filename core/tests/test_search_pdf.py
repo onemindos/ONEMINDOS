@@ -101,3 +101,19 @@ def test_pdfs_beyond_the_budget_are_read_on_later_refreshes(fc, monkeypatch):
         for word in ["alphaword", "betaword", "gammaword"]:
             seen |= titles(fc, OWNER, word, types="file")
     assert seen == {"f0.pdf", "f1.pdf", "f2.pdf"}
+
+
+@needs_pdftotext
+def test_document_backfill_keeps_pdf_text_already_in_the_index(fc):
+    ok(upload(fc, OWNER, "home:owner", "/", "original.pdf", make_pdf("existingbody")), 204)
+    svc = fc.app.state.search
+    files = svc.providers()[0]
+    files.extract_pdf = partial(pdftext.extract, prefix=[])
+    assert titles(fc, OWNER, "existingbody", types="file") == {"original.pdf"}
+
+    # The previous format already indexed this PDF. Only newly supported extensions need backfill.
+    with svc.index.writer(files.id) as w:
+        w.set_cursor("text-version", None)
+        w.set_cursor("text-version:home:owner", None)
+    files.extract_pdf = lambda _: ""
+    assert titles(fc, OWNER, "existingbody", types="file") == {"original.pdf"}
