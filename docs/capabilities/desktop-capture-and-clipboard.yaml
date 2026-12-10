@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: desktop-capture-and-clipboard
+summary: Supply Wayland region selection, recording, screenshot editing and clipboard history.
+lives: os/boards/x86_64-efi/packages-debian.txt
+reach:
+  cli: cliphist, slurp, swappy, wf-recorder
+licence: Debian main (GPL-3.0-only, MIT)
+added_by_pr: 2097
+covers:
+  packages:
+  - 'os/boards/x86_64-efi/packages-debian.txt: cliphist'
+  - 'os/boards/x86_64-efi/packages-debian.txt: slurp'
+  - 'os/boards/x86_64-efi/packages-debian.txt: swappy'
+  - 'os/boards/x86_64-efi/packages-debian.txt: wf-recorder'
