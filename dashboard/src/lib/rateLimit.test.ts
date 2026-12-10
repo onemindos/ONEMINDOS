@@ -90,6 +90,23 @@ describe('withRateLimitRetry (H-18 read budget, Retry-After)', () => {
 });
 
 describe('HttpApi reads ride out a pace refusal', () => {
+  it('debounces Market catalogue and source reads and fetches fresh data after a write or expiry', async () => {
+    vi.useFakeTimers();
+    const fetchFn = vi.fn(async (_input: string, init?: RequestInit) => ok(init?.method === 'PUT' ? {} : []));
+    const api = new HttpApi({ token: 'owner', fetchFn });
+    await Promise.all([api.apps(), api.sources()]);
+    await Promise.all([api.apps(), api.sources()]);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+
+    await api.renameInstance('box');
+    await Promise.all([api.apps(), api.sources()]);
+    expect(fetchFn).toHaveBeenCalledTimes(5);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await Promise.all([api.apps(), api.sources()]);
+    expect(fetchFn).toHaveBeenCalledTimes(7);
+  });
+
   it('apps() (the Market app page) succeeds after one 429 with Retry-After: 1', async () => {
     vi.useFakeTimers();
     const f = scripted(() => limited('1'), () => ok([]));
