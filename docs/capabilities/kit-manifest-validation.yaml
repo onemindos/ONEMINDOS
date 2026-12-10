@@ -8,4 +8,5 @@ licence: Apache-2.0 tooling. The example uses fzf from Debian main under MIT.
 added_by_pr: 2036
 covers:
   kits:
+    - kits/README.md
     - kits/examples/terminal-comfort.yaml
