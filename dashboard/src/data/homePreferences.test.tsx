@@ -33,13 +33,20 @@ function hub() {
 beforeEach(() => localStorage.clear());
 
 it('syncs widgets and dock order through If-Match and loads both in a second browser', async () => {
-  const { api, read } = hub();
+  const { api, read, put } = hub();
   const first = renderHook(() => useHomePreferencesStore(api, 'owner', true));
   await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
-  act(() => {
-    first.result.current.setLayout(layout);
-    first.result.current.setDock(['approvals', 'files']);
+  let finish!: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  api.save.mockImplementationOnce(async (next) => {
+    await saving;
+    return put(next);
   });
+  act(() => first.result.current.setLayout(layout));
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+  act(() => first.result.current.setDock(['approvals', 'files']));
+  expect(api.save).toHaveBeenCalledTimes(1);
+  await act(async () => { finish(); });
   await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
   expect(api.save.mock.calls.map(([, etag]) => etag)).toEqual(['"1"', '"2"']);
   expect(read().home.dashboard_layout).toEqual(layout);
@@ -83,4 +90,52 @@ it('shows cached preferences on a failed read and does not overwrite a conflicti
   expect(read().home.dashboard_layout).toEqual(other);
   expect(second.result.current.layout?.widgets.map(w => w.kind)).toEqual(['approvals', 'system']);
   expect(api.save).toHaveBeenCalledTimes(1);
+});
+
+it('holds the second queued edit after the first edit conflicts with another browser', async () => {
+  const { api, read, put } = hub();
+  put({ ...read().home, dashboard_layout: layout });
+  const { result } = renderHook(() => useHomePreferencesStore(api, 'owner', true));
+  await waitFor(() => expect(result.current.layout).toEqual(layout));
+  const remote = { ...layout, widgets: layout.widgets.slice(0, 1) };
+  put({ ...read().home, dashboard_layout: remote });
+
+  let finish!: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  api.save.mockImplementationOnce(async () => {
+    await saving;
+    throw new OneMindError(412, 'stale_precondition', 'Home changed');
+  });
+  act(() => result.current.setLayout({ ...layout, widgets: [...layout.widgets, { id: 'w-system', kind: 'system', size: 'S' }] }));
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(1));
+  const latest: HomeLayout = { ...layout, widgets: [...layout.widgets, { id: 'w-mesh', kind: 'mesh', size: 'M' }] };
+  act(() => result.current.setLayout(latest));
+  await act(async () => { finish(); });
+  await waitFor(() => expect(result.current.retryLabel).toContain('browser'));
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(read().home.dashboard_layout).toEqual(remote);
+  expect(result.current.layout).toEqual(latest);
+  act(() => result.current.retry?.());
+  await waitFor(() => expect(read().home.dashboard_layout).toEqual(latest));
+});
+
+it('retains an offline edit and its base after reopening before offering sync', async () => {
+  const { api, read, put } = hub();
+  put({ ...read().home, dashboard_layout: layout });
+  const first = renderHook(() => useHomePreferencesStore(api, 'owner', true));
+  await waitFor(() => expect(first.result.current.layout).toEqual(layout));
+  api.save.mockRejectedValueOnce(new Error('offline'));
+  const updated: HomeLayout = { ...layout, widgets: [...layout.widgets, { id: 'w-updates', kind: 'updates', size: 'S' }] };
+  act(() => first.result.current.setLayout(updated));
+  await waitFor(() => expect(first.result.current.warning).toContain('could not sync'));
+  first.unmount();
+
+  const second = renderHook(() => useHomePreferencesStore(api, 'owner', true));
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+  expect(second.result.current.layout).toEqual(updated);
+  expect(second.result.current.warning).toContain('unsynced');
+  expect(api.save).toHaveBeenCalledTimes(1);
+  act(() => second.result.current.retry?.());
+  await waitFor(() => expect(read().home.dashboard_layout).toEqual(updated));
+  await waitFor(() => expect(second.result.current.warning).toBe(''));
 });

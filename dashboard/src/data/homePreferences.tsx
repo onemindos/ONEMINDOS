@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { OneMindError, type HomeBody, type OneMind } from '@onemind/sdk';
 import { Button, sanitizeHomeLayout, type HomeLayout } from '@onemind/ui';
 import { matchPath, useLocation } from 'react-router';
@@ -8,30 +8,76 @@ import { useSignedIn } from '../session';
 import { loadDockPrefs, saveDockPrefs } from '../shell/dockPrefs';
 import { useSpacesDesktop } from '../shell/spacesDesktop';
 import { DISPLAY_PATH } from '../screens/display/screen';
-import { homeLayoutStore } from './prefs';
+import { homeLayoutStore, personStorage } from './prefs';
 
 type HomeApi = OneMind['me']['home'];
 type Snapshot = Awaited<ReturnType<HomeApi['get']>>;
 type Patch = Partial<Pick<HomeBody, 'dashboard_layout' | 'dock' | 'dock_customized'>>;
 const PATCH_FIELDS = ['dashboard_layout', 'dock', 'dock_customized'] as const;
+const SYNC_KEY = 'home-sync.v1';
+
+interface LocalEdits {
+  pending: Patch;
+  /** The box values the edits were based on. Retained until that preference is saved. */
+  base: Patch;
+  observed: Patch;
+  conflict?: boolean;
+}
+
+function readEdits(person: string): LocalEdits {
+  try {
+    const raw = personStorage(person)?.getItem(SYNC_KEY);
+    if (raw) {
+      const { pending, base, observed, conflict } = JSON.parse(raw) as LocalEdits;
+      if ([pending, base, observed].every(value => value && typeof value === 'object' && !Array.isArray(value))) {
+        return { pending, base, observed, conflict: conflict === true };
+      }
+    }
+  } catch { /* A fresh browser or an unreadable local cache. */ }
+  return { pending: {}, base: {}, observed: {} };
+}
+
+function preferences(home: Snapshot['home']): Patch {
+  return { dashboard_layout: home.dashboard_layout ?? null, dock: home.dock ?? [], dock_customized: home.dock_customized ?? null };
+}
+
+function changed(base: Patch, next: Patch, edited: Patch) {
+  return PATCH_FIELDS.some(field => field in edited && field in base &&
+    JSON.stringify(base[field]) !== JSON.stringify(next[field]));
+}
+
+function editBase(pending: Patch, observed: Patch, previous: Patch): Patch {
+  const values = { ...observed, ...previous };
+  return Object.fromEntries(PATCH_FIELDS.filter(field => field in pending && field in values).map(field => [field, values[field]]));
+}
 
 export function useHomePreferencesStore(api: HomeApi | undefined, person: string, active: boolean, dockPerson = person) {
   const [cachedLayout] = useState(() => homeLayoutStore().load(person));
   const cachedDock = useMemo(() => loadDockPrefs(dockPerson).pinned, [dockPerson]);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const last = useRef<Snapshot>(undefined);
-  const [pending, setPending] = useState<Patch>({});
+  const [edits, setEdits] = useState(() => readEdits(person));
+  const local = useRef(edits);
   const [readError, setReadError] = useState(false);
-  const [writeError, setWriteError] = useState('');
+  const [writeError, setWriteError] = useState(() => Object.keys(edits.pending).length
+    ? 'Home has unsynced changes saved in this browser.' : '');
   const serial = useRef(0);
   const inFlight = useRef(0);
   const queue = useRef(Promise.resolve());
   const live = useRef(true);
 
-  function accept(next: Snapshot) {
+  const remember = useCallback((next: LocalEdits) => {
+    local.current = next;
+    setEdits(next);
+    try { personStorage(person)?.setItem(SYNC_KEY, JSON.stringify(next)); }
+    catch { /* The current tab can still retry. */ }
+  }, [person]);
+
+  const accept = useCallback((next: Snapshot) => {
     last.current = next;
     setSnapshot(next);
-  }
+    remember({ ...local.current, observed: preferences(next.home) });
+  }, [remember]);
 
   useEffect(() => {
     live.current = true;
@@ -61,18 +107,21 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [api, active]);
+  }, [api, active, accept]);
 
-  function update(patch: Patch) {
-    setPending(current => ({ ...current, ...patch }));
+  function send(replace = false) {
     if (!api) return;
     serial.current++;
     inFlight.current++;
     queue.current = queue.current.then(async () => {
       try {
+        const draft = local.current;
+        const patch = draft.pending;
+        if (!live.current || (!replace && draft.conflict) || !Object.keys(patch).length) return;
+        const base = replace || !last.current ? await api.get() : last.current;
         if (!live.current) return;
-        const base = last.current ?? await api.get();
-        if (!live.current) return;
+        const expected = replace ? preferences(base.home) : draft.base;
+        if (changed(expected, preferences(base.home), patch)) throw new OneMindError(412, 'stale_precondition', 'Home changed');
         let next: Snapshot;
         try {
           next = await api.save({ ...base.home, ...patch }, base.etag);
@@ -81,30 +130,48 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
           const fresh = await api.get();
           if (!live.current) return;
           accept(fresh);
-          if (PATCH_FIELDS.some(field => field in patch &&
-              JSON.stringify(base.home[field]) !== JSON.stringify(fresh.home[field]))) throw error;
+          if (changed(preferences(base.home), preferences(fresh.home), patch)) throw error;
           next = await api.save({ ...fresh.home, ...patch }, fresh.etag);
         }
         if (!live.current) return;
         accept(next);
         setReadError(false);
-        setPending(current => {
-          const remaining = { ...current };
-          for (const field of PATCH_FIELDS) {
-            if (field in patch && current[field] === patch[field]) delete remaining[field];
-          }
-          return remaining;
-        });
+        setWriteError('');
+        const remaining = { ...local.current.pending };
+        const previous = { ...local.current.base };
+        // Rebase edits made while this request was in flight on this tab's own committed values.
+        for (const field of PATCH_FIELDS) {
+          if (!(field in patch)) continue;
+          if (remaining[field] === patch[field]) delete remaining[field];
+          delete previous[field];
+        }
+        const observed = preferences(next.home);
+        remember({ pending: remaining, observed, base: editBase(remaining, observed, previous) });
+        if (replace && Object.keys(remaining).length) send();
       } catch (error) {
-        if (live.current) setWriteError(error instanceof OneMindError && error.status === 412
-          ? 'Home changed on another device. This browser is showing your edit. Retry to save it on the box.'
-          : 'Home preferences could not sync. Changes are saved in this browser.');
+        if (!live.current) return;
+        if (error instanceof OneMindError && error.status === 412) remember({ ...local.current, conflict: true });
+        else setWriteError('Home preferences could not sync. Changes are saved in this browser.');
       } finally {
         inFlight.current--;
       }
     });
   }
 
+  function update(patch: Patch) {
+    const current = local.current;
+    const pending = { ...current.pending, ...patch };
+    const next = { ...current, pending, base: editBase(pending, current.observed, current.base) };
+    if (!api) {
+      local.current = next;
+      setEdits(next);
+      return;
+    }
+    remember(next);
+    send();
+  }
+
+  const { pending, conflict } = edits;
   const home = snapshot?.home;
   const rawLayout = pending.dashboard_layout ?? home?.dashboard_layout;
   const layout = useMemo(() => rawLayout ? sanitizeHomeLayout(rawLayout) : cachedLayout, [rawLayout, cachedLayout]);
@@ -119,8 +186,10 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
   const unsynced = Object.keys(pending).length > 0;
   return {
     layout, dock,
-    warning: unsynced ? writeError : readError ? 'The box could not load Home preferences. Showing this browser’s layout.' : '',
-    retry: unsynced && writeError ? () => update(pending) : undefined,
+    warning: conflict ? 'Home changed on another device. Your changes are saved in this browser.' :
+      unsynced && writeError ? writeError : readError ? 'The box could not load Home preferences. Showing this browser’s layout.' : '',
+    retry: api && unsynced && (conflict || writeError) ? () => send(conflict) : undefined,
+    retryLabel: conflict ? 'Save this browser’s edits' : 'Retry sync',
     setLayout: (next: HomeLayout) => update({ dashboard_layout: next }),
     setDock: (ids: string[]) => update({
       dock: ids.map(id => id.includes(':') ? id : `sys:${id}`),
@@ -148,6 +217,6 @@ export function useHomePreferences() {
 }
 
 export function HomePreferencesNote() {
-  const { warning, retry } = useHomePreferences();
-  return warning ? <p role="status" className="om-note">{warning}{retry && <> <Button size="sm" onClick={retry}>Retry sync</Button></>}</p> : null;
+  const { warning, retry, retryLabel } = useHomePreferences();
+  return warning ? <p role="status" className="om-note">{warning}{retry && <> <Button size="sm" onClick={retry}>{retryLabel}</Button></>}</p> : null;
 }
