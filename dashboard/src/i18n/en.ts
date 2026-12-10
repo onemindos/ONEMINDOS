@@ -65,6 +65,7 @@ export const en = {
   'signin.mockHint': 'Demo mode. Try token owner-demo, or account owner with password demo-password.',
   'signin.expiry': 'A sign-in with an account lasts one hour on this screen; after that you sign in again.',
   'setup.title': 'Set up this box',
+  'setup.anotherDevice': 'Set up on another device',
   'setup.lede': 'Create the first owner. You need the setup token from the install (it is printed on the console at first boot). Nothing else on this box can be changed until an owner exists.',
   'setup.token': 'Setup token',
   'setup.username': 'Username',

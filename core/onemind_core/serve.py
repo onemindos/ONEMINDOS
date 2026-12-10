@@ -7,8 +7,9 @@ With ONEMIND_NET_TLS=1, one process serves the same app on:
 - HTTPS on ONEMIND_NET_HTTPS_PORTS (default 443 and 8443) with a box-CA certificate for the box's
   names and every app name (<app>.onemind.local, <app>.<box>.local, <app>.apps.onemind.internal);
 - plain HTTP on ONEMIND_PORT, bound to loopback only (plain_http_host, H-05): local tools and the health gate;
-  the LAN is served by HTTPS only;
+  the gateway app on the LAN is served by HTTPS only;
 - optionally ONEMIND_NET_HTTP_REDIRECT_PORT (80), which only redirects to HTTPS.
+- optionally ONEMIND_NET_HTTP_TRUST_PORT, a separate app for public certificate guidance and download.
 
 Lifespan (NATS, startup hooks) runs once, on the plain listener; the others start after it.
 """
@@ -35,6 +36,7 @@ from .domain_tls import SCOPE_DOMAIN_KEY
 from .domains import DomainService
 from .netconf import MeshSettings, NetSettings
 from .netpath import SCOPE_PATH_KEY, parse_networks
+from .trust_landing import trust_pages
 
 log = logging.getLogger("onemind.serve")
 
@@ -211,11 +213,15 @@ def pinned_path_app(app, path: str, *, peers=None, enabled=None):
     return wrapped
 
 
-def https_cert(settings: Settings, net: NetSettings) -> tuple[str, str]:
+def tls_ca(settings: Settings, net: NetSettings) -> BoxCA:
     tls_dir = net.tls_dir or settings.audit_path.parent / "tls"
+    return BoxCA(tls_dir, net.tls_box(tls_dir))
+
+
+def https_cert(settings: Settings, net: NetSettings) -> tuple[str, str]:
     # The LAN addresses as the listener starts (#1719): the certificate is re-issued when they changed, and the join
     # QR offers an address only when this certificate names it (fabric.FabricService.create_ticket).
-    cert = BoxCA(tls_dir, net.tls_box(tls_dir)).ensure_https_cert(lan_ips=net.lan_addrs())
+    cert = tls_ca(settings, net).ensure_https_cert(lan_ips=net.lan_addrs())
     return str(cert.cert_path), str(cert.key_path)
 
 
@@ -263,8 +269,9 @@ async def serve_all(app, settings: Settings) -> None:
     net = settings.section(NetSettings)
     certfile, keyfile = https_cert(settings, net)
     ports = [int(p) for p in net.https_ports]
-    main = _Server(uvicorn.Config(app, host=plain_http_host(settings.host), port=settings.port,
-                                  proxy_headers=False, lifespan="on", log_config=log_config()))
+    main_config = uvicorn.Config(app, host=plain_http_host(settings.host), port=settings.port,
+                                 proxy_headers=False, lifespan="on", log_config=log_config())
+    main = _Server(main_config)
     https_config = uvicorn.Config(app, lifespan="off", proxy_headers=False, ssl_certfile=certfile, ssl_keyfile=keyfile,
                                   log_config=log_config())
     domains = getattr(getattr(app, "state", None), "domains", None)
@@ -273,6 +280,29 @@ async def serve_all(app, settings: Settings) -> None:
     https = _Server(https_config)
     https_socks = [_bind(net.https_host, p) for p in ports]
     extra: list[tuple[_Server, list[socket.socket] | None]] = [(https, https_socks)]
+    occupied = {*ports, settings.port, net.http_redirect_port, net.tor_port}
+    if net.http_trust_port and net.http_trust_port in occupied:
+        log.warning("HTTP trust page port %s is reserved by another listener", net.http_trust_port)
+    elif net.http_trust_port:
+        ca = tls_ca(settings, net)
+        addresses = (*ca.https_ips(), ca.gateway_names()[0])
+        landing, reference = trust_pages(ca.ca_der(), addresses, net.http_trust_port, ports[0])
+
+        try:
+            trust_sock = _bind(net.https_host, net.http_trust_port)
+        except OSError as exc:
+            log.warning("HTTP trust page could not bind port %s: %s", net.http_trust_port, exc)
+        else:
+            trust = _Server(uvicorn.Config(landing, lifespan="off", proxy_headers=False, ws="none",
+                                           access_log=False, log_config=log_config()))
+            extra.append((trust, [trust_sock]))
+
+            async def local_app(scope, receive, send):
+                if scope["type"] == "http" and scope["method"] == "GET" and scope["path"] == "/trust":
+                    await reference(scope, receive, send)
+                else:
+                    await app(scope, receive, send)
+            main_config.app = local_app
     if net.http_redirect_port:
         redirect = _Server(uvicorn.Config(redirect_app(ports[0]), lifespan="off", proxy_headers=False,
                                          log_config=log_config()))

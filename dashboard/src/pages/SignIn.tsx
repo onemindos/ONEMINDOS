@@ -147,6 +147,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     };
   }, [anon, lockedBox]);
   const passkeyOk = webauthnSupported();
+  const localScreen = window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).get('kiosk') === '1';
 
   const fail = (field: string, msg: string) => {
     setError(msg);
@@ -296,6 +297,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
         {view === 'setup' && (
           <>
             <h1>{t('setup.title')}</h1>
+            {localScreen && <p><a className="om-link" href="/trust">{t('setup.anotherDevice')}</a></p>}
             {legacySetup || codeEntered ? <form onSubmit={onSetup} noValidate className="dash-signin-form">
               {legacySetup && <>
                 <p className="om-hint">{t('setup.lede')}</p>
