@@ -74,7 +74,7 @@ concurrency:
   # One writer for the channel; PR runs (unit tests only) get their own group so a PR push can never
   # displace a pending timestamp re-sign or nightly run.
   group: ${{ github.event_name == 'pull_request' && format('security-pr-{0}', github.ref) || 'security-channel' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CHANNEL: security
   CHANNEL_TAG: os-channel-security

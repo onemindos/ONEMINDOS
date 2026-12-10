@@ -14,7 +14,7 @@ WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 # The jobs a draft PR still runs: dco, hygiene, lint, unit (and the change-fragment check beside them).
 # docs-classify (docs fast lane, scripts/docs_only.py) is a few seconds on GitHub-hosted and those cheap jobs need its answer.
 CHEAP = {"ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"}, "hygiene.yml": {"docs-classify", "hygiene"}}
-# Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises PR runs.
+# Own, hand-written concurrency: the gate keys on the PR number, security-nightly serialises channel writes.
 OWN_CONCURRENCY = {"gate.yml", "security-nightly.yml"}
 
 
@@ -64,7 +64,7 @@ class DraftPolicy(unittest.TestCase):
 class Concurrency(unittest.TestCase):
     def test_every_pr_workflow_cancels_only_superseded_pr_runs(self):
         for name, d, on in load():
-            if "pull_request" not in on or name == "security-nightly.yml":
+            if "pull_request" not in on:
                 continue
             c = d.get("concurrency")
             self.assertIsNotNone(c, f"{name} has no concurrency group")
@@ -78,6 +78,13 @@ class Concurrency(unittest.TestCase):
         c = yaml.safe_load((WF / "gate.yml").read_text())["concurrency"]
         self.assertIn("pull_request.number", c["group"])
         self.assertIn("github.sha", c["group"])
+
+    def test_security_prs_cancel_only_their_own_runs_and_keep_channel_writes_serial(self):
+        c = yaml.safe_load((WF / "security-nightly.yml").read_text())["concurrency"]
+        self.assertEqual(c["group"],
+                         "${{ github.event_name == 'pull_request' && format('security-pr-{0}', github.ref)"
+                         " || 'security-channel' }}")
+        self.assertEqual(c["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
 
     def test_nothing_cancels_unconditionally(self):
         for name, d, on in load():
