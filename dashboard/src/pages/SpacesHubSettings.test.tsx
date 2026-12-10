@@ -4,6 +4,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { reportedDisplays } from '../test/spacesHub';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -43,14 +44,16 @@ it('reads and saves the selected space using the hub revision', async () => {
 it('pins and unpins a kiosk display without changing the account’s active Space', async () => {
   const user = userEvent.setup();
   const shared = { place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] } as const;
-  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'overview', display_pins: {}, spaces: [
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'overview', display_pins: { 'old-wall': 'c2' }, spaces: [
     { ...shared, slots: [], id: 'overview', name: 'Overview' },
     { ...shared, slots: [], id: 'c2', name: 'C2' },
   ] };
   let revision = 1;
   const writes: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
-    if (new URL(url, window.location.origin).pathname !== '/v1/me/spaces') return new Response('{}', { status: 404 });
+    const path = new URL(url, window.location.origin).pathname;
+    if (path === '/v1/system/display') return Response.json(reportedDisplays);
+    if (path !== '/v1/me/spaces') return new Response('{}', { status: 404 });
     const etag = `"${revision}"`;
     if (options?.method === 'PUT') {
       const match = new Headers(options.headers).get('If-Match');
@@ -65,17 +68,19 @@ it('pins and unpins a kiosk display without changing the account’s active Spac
   renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
   const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Spaces desktop' });
   if (!toggle.checked) await user.click(toggle);
-  const id = await screen.findByRole('textbox', { name: 'Display ID' });
-  await user.type(id, '../wall');
+  const id = await screen.findByRole('combobox', { name: 'Display' });
+  expect(await screen.findByRole('option', { name: 'Wall TV (HDMI-A-1)' })).toHaveValue('HDMI-A-1');
+  expect(screen.getByRole('option', { name: 'Desk monitor (HDMI-A-2)' })).toHaveValue('HDMI-A-2');
+  expect(screen.queryByRole('option', { name: /old-wall|Disabled panel/ })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open kiosk for old-wall (unavailable)' })).toHaveAttribute('href', '/display/old-wall?kiosk=1');
   expect(screen.getByRole('button', { name: 'Pin Space' })).toBeDisabled();
-  await user.clear(id);
-  await user.type(id, 'HDMI-A-1');
+  await user.selectOptions(id, 'HDMI-A-1');
   await user.selectOptions(screen.getByRole('combobox', { name: 'Space for display' }), 'c2');
   await user.click(screen.getByRole('button', { name: 'Pin Space' }));
-  expect(await screen.findByRole('link', { name: 'Open kiosk for HDMI-A-1' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
-  expect(doc).toMatchObject({ active_space_id: 'overview', display_pins: { 'HDMI-A-1': 'c2' } });
-  await user.click(screen.getByRole('button', { name: 'Unpin HDMI-A-1' }));
-  await waitFor(() => expect(screen.queryByRole('link', { name: 'Open kiosk for HDMI-A-1' })).toBeNull());
-  expect(doc.display_pins).toEqual({});
+  expect(await screen.findByRole('link', { name: 'Open kiosk for Wall TV' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  expect(doc).toMatchObject({ active_space_id: 'overview', display_pins: { 'old-wall': 'c2', 'HDMI-A-1': 'c2' } });
+  await user.click(screen.getByRole('button', { name: 'Unpin Wall TV' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'Open kiosk for Wall TV' })).toBeNull());
+  expect(doc.display_pins).toEqual({ 'old-wall': 'c2' });
   expect(writes).toEqual(['"1"', '"2"']);
 });

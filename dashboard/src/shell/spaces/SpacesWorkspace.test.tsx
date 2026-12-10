@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
+import { reportedDisplays } from '../../test/spacesHub';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
 
@@ -32,13 +33,14 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space) {
+function setupSpaces(initial: Space = space, display_pins: SpacesDocument['display_pins'] = {}) {
   let revision = 0;
-  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json([]);
+    if (path === '/v1/system/display') return Response.json(reportedDisplays);
     if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
@@ -71,8 +73,8 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.type(settings.getByRole('textbox', { name: 'Name' }), 'Workshop');
   await user.tab();
   await user.selectOptions(settings.getByRole('combobox', { name: 'Layout' }), 'two');
-  await user.type(settings.getByRole('textbox', { name: 'Layout display ID' }), 'HDMI-A-1');
-  await user.tab();
+  await settings.findByRole('option', { name: 'Wall TV (HDMI-A-1)' });
+  await user.selectOptions(settings.getByRole('combobox', { name: 'Layout display' }), 'HDMI-A-1');
   await user.keyboard('{Escape}');
   await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
@@ -94,10 +96,7 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   };
   await saveLayout('Monitor');
   await user.click(screen.getByRole('button', { name: 'Customize' }));
-  const display = screen.getByRole('textbox', { name: 'Layout display ID' });
-  await user.clear(display);
-  await user.type(display, 'HDMI-A-2');
-  await user.tab();
+  await user.selectOptions(screen.getByRole('combobox', { name: 'Layout display' }), 'HDMI-A-2');
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
   await user.click(within(await screen.findByRole('region', { name: 'Approvals' })).getByRole('button', { name: 'Minimise Approvals' }));
@@ -122,6 +121,29 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await mount();
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'Saved layout' })).toHaveValue(layouts[1]!.id));
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
+});
+
+it('labels the unavailable saved hint and preserves the actual kiosk pin when changing it', async () => {
+  const fixture = setupSpaces({ ...space, display_id: 'old-display' }, { 'HDMI-A-1': 'work' });
+  const { mount, user } = fixture;
+  await mount();
+  const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  expect(await desk.findByText('Layout display · old-display (unavailable)')).toBeVisible();
+  expect(desk.getByRole('link', { name: 'Wall TV' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  await user.click(desk.getByRole('button', { name: 'Spaces' }));
+  const chooser = within(screen.getByRole('dialog', { name: 'Spaces' }));
+  expect(chooser.getByRole('link', { name: 'Manage display pins' })).toHaveAttribute('href', '/settings/desktop');
+  await user.keyboard('{Escape}');
+  await user.click(desk.getByRole('button', { name: 'Customize' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Customize space' }));
+  const select = dialog.getByRole('combobox', { name: 'Layout display' });
+  expect(select).toHaveValue('old-display');
+  expect(dialog.getByRole('option', { name: 'old-display (unavailable)' })).toBeDisabled();
+  expect(dialog.queryByRole('option', { name: /Disabled panel/ })).toBeNull();
+  await user.selectOptions(select, 'HDMI-A-2');
+  await user.keyboard('{Escape}');
+  expect(desk.getByText('Layout display · Desk monitor')).toBeVisible();
+  await waitFor(() => expect(fixture.doc).toMatchObject({ display_pins: { 'HDMI-A-1': 'work' }, spaces: [overview, { display_id: 'HDMI-A-2' }] }));
 });
 
 it('exports and installs a file with named layouts and creates a Space from a built-in kit', async () => {
