@@ -53,3 +53,13 @@ Starting state for this section (I1-I5 keep theirs):
 **Status:** PRE-REGISTERED in its own commit, before the change to `onemind_firstboot.py` and the harness. No criterion's PASS or FAIL text changes. (Numbered 4 on main; section 5 since the merge of main into train lane-s, after Lane S's section 4 (I6-I8); no criterion changed.)
 
 From this change first boot shows the owner token only on the screen's own terminals and in `/run/onemind/owner-token`, never on a serial console, unless the machine booted with the systemd system credential `onemind.secrets-serial=yes` (`CRITERIA-FIRSTBOOT.md` section 33 has the reason). The installer test's VM (`installer.py`) carries that credential (`-smbios type=11,value=io.systemd.credential:onemind.secrets-serial=yes`) on every boot, the stick's and the installed disk's; the stick and the disk image are unchanged. So I5's "exactly one `ONEMIND OWNER TOKEN: <64 hex>` line" is read from the console as before.
+
+## 6. Amendment (2026-12-10) · I9, owner setup is reachable after install
+
+**Status** · PRE-REGISTERED before the harness change. Serves #2221 and D-016. I1–I8 retain their existing checks. The dedicated release-mode framebuffer and desktop check is tracked in #2098.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| I9 | A second device can load owner setup on the freshly installed x86 hub | On the same committed installed boot checked by I5, the host uses the guest's LAN HTTPS forward without credentials. `GET /` returns HTTP 200 and includes a local dashboard module under `/assets/`. The module returns HTTP 200 with a JavaScript media type and a body. `GET /v1/auth/setup/status` returns HTTP 200 with `state: "unclaimed"` and `screen: true`. | Missing or invalid dashboard module, unreachable setup status, or the status cannot offer screen-based first-owner setup. |
+
+The check reads no setup code and leaves the owner unclaimed. It proves the LAN responses before account creation. The separate framebuffer check judges rendered pixels.

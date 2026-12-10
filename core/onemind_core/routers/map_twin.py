@@ -47,10 +47,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return MapTwin(places=store.places())
 
     @app.put("/v1/map/twin/places/{key}", tags=["geo"], operation_id="map.twin_place", response_model=TwinPlace,
-             responses=error_responses(401, 403, 422), openapi_extra=ADMIN)
+             responses=error_responses(401, 403, 409, 422), openapi_extra=ADMIN)
     def place(body: PlaceBody, key: Annotated[str, Path(pattern=PLACE_KEY_RE.pattern)], p: Principal = Depends(owner)) -> TwinPlace:
         """Set where `box`, `node:<id>` or `machine:<name>` is. The owner's word, not a measurement."""
         saved = store.place(key, body, p.id, gw.clock())
+        if saved is None:
+            raise ApiError(409, "conflict", "This item already has a map position", reason="map_position_exists")
         gw.audit.append("map.twin_placed", p.as_dict(), None, {"key": key})  # the position itself stays out of the log
         return saved
 

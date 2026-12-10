@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OneMind } from '@onemind/sdk';
+import { APPEARANCE_STORAGE_SLOT, CustomizeProvider, DEFAULT_APPEARANCE, LocalPreferencesStore } from '@onemind/ui';
+import { personStorage } from '../data/prefs';
 import { FIRST_RUN_KITS, FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending, withFirstSpace } from './FirstRun';
 
 const h = vi.hoisted(() => ({
@@ -68,6 +70,33 @@ it('loads durable settings and actual destinations, then awaits save and verifie
   await act(async () => { release({ ...values, saved: true }); await pending; });
   expect(saved).toBe(true);
   expect(h.done).not.toHaveBeenCalled();
+});
+
+it('keeps the chosen look in the desktop preference store when the optional features step is skipped', async () => {
+  h.get.mockResolvedValue({ ...values, saved: true });
+  h.destinations.mockResolvedValue([]);
+  const storage = personStorage('setup-look-test', window.sessionStorage);
+  const store = new LocalPreferencesStore({ storage });
+  const original = { ...DEFAULT_APPEARANCE, density: 'compact' as const, wallpaperBlur: 12 };
+  await store.save(original);
+  try {
+    render(<CustomizeProvider store={store} saveDelay={0} apply={false}>
+      <FirstRun onDone={vi.fn()} />
+    </CustomizeProvider>);
+    await screen.findByText('Existing wizard');
+    act(() => {
+      (h.props.onThemeChange as (theme: string) => void)('dark');
+      (h.props.onAccentChange as ((accent: string) => void) | undefined)?.('copper');
+    });
+    expect((await store.load()).prefs).toEqual(original);
+    act(() => (h.props.onLeave as () => void)());
+    await waitFor(async () => expect((await store.load()).prefs).toEqual({
+      ...original, theme: 'dark', accentSource: 'preset', accentPreset: 'copper',
+    }));
+  } finally {
+    h.navigate.mockClear();
+    storage?.removeItem(APPEARANCE_STORAGE_SLOT);
+  }
 });
 
 it('shows load failure and retries without presenting an empty destination list as real data', async () => {
@@ -214,8 +243,11 @@ it('saves the place through POST /v1/sites with the owner token, and keeps an ex
   h.destinations.mockResolvedValue([]);
   const calls: Array<{ url: string; method: string; body: unknown; auth: string | null }> = [];
   const older = { ...firstSite({ ...place, address: 'Old Mill Road', location: { lat: 10.5, lon: 20.25, source: 'typed' } })!, id: 'rivera-home' };
-  const replies = [Response.json(firstSite(place), { status: 201 }), Response.json({ error: 'conflict', message: 'Site ID already exists' }, { status: 409 }),
+  const replies = [Response.json(firstSite(place), { status: 201 }),
+    Response.json({ key: 'box', source: 'owner', lat: 40.7128, lon: -74.006 }),
+    Response.json({ error: 'conflict', message: 'Site ID already exists' }, { status: 409 }),
     Response.json([older]),
+    Response.json({ error: 'conflict', reason: 'map_position_exists', message: 'The box already has a saved position.' }, { status: 409 }),
     Response.json({ error: 'permission_denied', message: 'Only an owner can write map records' }, { status: 403 })];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
@@ -228,11 +260,48 @@ it('saves the place through POST /v1/sites with the owner token, and keeps an ex
     const saveLocation = h.props.onSaveLocation as (d: unknown) => Promise<unknown>;
     await expect(saveLocation(place)).resolves.toEqual({ status: 'saved', id: 'rivera-home', name: 'Rivera Home', address: '12 Orchard Lane', location: { lat: 40.7128, lon: -74.006 } });
     expect(calls[0]).toMatchObject({ url: '/v1/sites', method: 'POST', auth: 'Bearer owner-token', body: firstSite(place) });
+    expect(calls[1]).toMatchObject({ url: '/v1/map/twin/places/box', method: 'PUT', auth: 'Bearer owner-token',
+      body: { lat: 40.7128, lon: -74.006, create_only: true } });
     // 409: what is shown is the site already on the box, read back with GET /v1/sites.
     await expect(saveLocation(place)).resolves.toEqual({ status: 'exists', id: 'rivera-home', name: 'Rivera Home', address: 'Old Mill Road', location: { lat: 10.5, lon: 20.25 } });
-    expect(calls[2]).toMatchObject({ url: '/v1/sites', method: 'GET' });
+    expect(calls[3]).toMatchObject({ url: '/v1/sites', method: 'GET' });
+    expect(calls[4]).toMatchObject({ url: '/v1/map/twin/places/box', method: 'PUT',
+      body: { lat: 10.5, lon: 20.25, create_only: true } });
     await expect(saveLocation(place)).rejects.toThrow('Only an owner can write map records');
-    expect(calls).toHaveLength(4);
+    expect(calls).toHaveLength(6);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('can finish placing the box after the site was saved and the placement failed', async () => {
+  h.get.mockResolvedValue({ ...values, saved: true });
+  h.destinations.mockResolvedValue([]);
+  const site = firstSite(place)!;
+  const attempts = vi.fn()
+    .mockImplementationOnce(() => Response.json({ error: 'unavailable', message: 'Cannot save the box position yet' }, { status: 503 }))
+    .mockImplementationOnce(() => Response.json({ key: 'box', source: 'owner', lat: 40.7128, lon: -74.006 }));
+  let created = false;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init);
+    const path = new URL(req.url).pathname;
+    if (path === '/v1/map/twin/places/box' && req.method === 'PUT') return attempts(await req.json());
+    if (path === '/v1/sites' && req.method === 'GET') return Response.json([site]);
+    if (path === '/v1/sites' && req.method === 'POST') {
+      if (created) return Response.json({ error: 'conflict' }, { status: 409 });
+      created = true;
+      return Response.json(site, { status: 201 });
+    }
+    return Response.json({ error: 'not_found' }, { status: 404 });
+  }));
+  try {
+    render(<FirstRun onDone={vi.fn()} />);
+    await screen.findByText('Existing wizard');
+    const saveLocation = h.props.onSaveLocation as (d: unknown) => Promise<unknown>;
+    await expect(saveLocation(place)).rejects.toThrow('Cannot save the box position yet');
+    await expect(saveLocation(place)).resolves.toMatchObject({ status: 'exists', id: site.id });
+    const position = { lat: 40.7128, lon: -74.006, create_only: true };
+    expect(attempts.mock.calls).toEqual([[position], [position]]);
   } finally {
     vi.unstubAllGlobals();
   }

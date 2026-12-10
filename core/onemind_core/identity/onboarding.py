@@ -7,6 +7,8 @@ import hmac
 import json
 import os
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select, update
@@ -20,6 +22,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fastapi import Request
+    from sqlalchemy.orm import Session
+
+    from ..backups.service import BackupService
 
     from .service import AuthContext, IdentityService
 
@@ -65,7 +70,7 @@ class AccountSetup:
         self.repo = service.repo
         self.disk_key_fd = _disk_key_descriptor(service.cfg.recovery_key_file)
         # The backups service (routers/identity.py sets it): the owner recovery key goes on the setup kit too.
-        self.backups = None
+        self.backups: BackupService | None = None
 
     def status(self) -> dict:
         pending = self.repo.count(UserRow, UserRow.setup_pending.is_(True)) > 0
@@ -88,7 +93,7 @@ class AccountSetup:
                            ChallengeRow.used_at.is_(None)) >= MAX_PENDING_SCREEN_CODES:
             raise ApiError(429, "rate_limited", "too many screen codes requested; try again in two minutes",
                            reason="too_many_pending", retry_after_s=int(CHALLENGE_TTL.total_seconds()))
-        box_hash = self.svc.presence.issue(label, now + CHALLENGE_TTL)
+        box_hash = self.svc.presence.issue(label, now + CHALLENGE_TTL, purpose=purpose)
         row, _ = self.svc._new_challenge(purpose, user_id=user.id if user else None,
                                          data={"box_sha256": box_hash})
         return {"challenge_id": row.id, "expires_at": iso(row.expires_at)}
@@ -197,33 +202,40 @@ class AccountSetup:
         # Confirm the kit with the exact disk key it contained. A replacement handoff requires a fresh kit.
         return sha256_hex(f"{code}\0{disk_key}" if disk_key else code)
 
-    def kit(self, ctx: AuthContext | None) -> dict:
+    @contextmanager
+    def _setup_write(self, ctx: AuthContext | None) -> Iterator[tuple[Session, UserRow]]:
         user = self._pending_owner(ctx)
-        disk_key = self._disk_key()
-        code = new_secret("recover")
-        if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.setup_pending.is_(True)],
-                                {"recovery_hash": self._kit_hash(code, disk_key)}):
-            raise ApiError(409, "conflict", "setup already finished", reason="setup_not_pending")
-        # Founder follow-up 2026-11-28 ("setup saving the recovery key into your kit"): the same page carries the
-        # owner recovery key, so the one kit setup refuses to finish without also opens the box's console menu
-        # (25c) and every backup. The box keeps only its salted hash, as for any kit (backups/kit.py).
-        owner = self.backups.setup_owner_key(sha256_hex(code), bool(disk_key)) if self.backups is not None else None
+        # Take the backup lock before the database lock, as the normal backup kit flow does.
+        guard = self.backups.setup_kit_guard() if self.backups is not None else nullcontext()
+        with guard, self.repo.lock_user(user.id) as (session, current):
+            if current is None or current.role != "owner" or not current.setup_pending:
+                raise ApiError(409, "conflict", "setup already finished", reason="setup_not_pending")
+            yield session, current
+
+    def kit(self, ctx: AuthContext | None) -> dict:
+        with self._setup_write(ctx) as (session, user):
+            disk_key = self._disk_key()
+            code = new_secret("recover")
+            user.recovery_hash = self._kit_hash(code, disk_key)
+            owner = self.backups.setup_owner_key(session, sha256_hex(code), bool(disk_key)) if self.backups else None
+        if self.backups and owner:
+            self.backups.record_setup_kit("issued", owner["fingerprint"], destinations=0, disk_key=bool(disk_key))
         return {"recovery_code": code, "disk_recovery_key": disk_key,
                 "owner_key": owner["owner_key"] if owner else None,
                 "owner_key_check": owner["check"] if owner else None}
 
     def finish(self, ctx: AuthContext | None, saved: bool, method: str, recovery_code: str,
                saved_disk_key: str | None = None) -> None:
-        user = self._pending_owner(ctx)
-        if not saved or not user.recovery_hash or not hmac.compare_digest(
-            user.recovery_hash, self._kit_hash(recovery_code, self._disk_key(saved_disk_key))
-        ):
-            raise ApiError(422, "conflict", "download or print the recovery kit and confirm you saved it",
-                           reason="recovery_kit_required")
-        if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.setup_pending.is_(True),
-                                          UserRow.recovery_hash == user.recovery_hash],
-                                {"setup_pending": False, "recovery_hash": sha256_hex(recovery_code)}):
-            raise ApiError(409, "conflict", "open and save the latest recovery kit", reason="setup_kit_changed")
+        with self._setup_write(ctx) as (session, user):
+            if not saved or not user.recovery_hash or not hmac.compare_digest(
+                user.recovery_hash, self._kit_hash(recovery_code, self._disk_key(saved_disk_key))
+            ):
+                raise ApiError(422, "conflict", "save a private copy of the recovery kit and confirm you saved it",
+                               reason="recovery_kit_required")
+            code_hash = sha256_hex(recovery_code)
+            fingerprint = self.backups.confirm_setup_owner_key(session, code_hash) if self.backups else None
+            user.setup_pending = False
+            user.recovery_hash = code_hash
         path = self.svc.cfg.recovery_key_file
         try:
             if self.disk_key_fd is not None:
@@ -235,9 +247,10 @@ class AccountSetup:
             pass
         except OSError:
             self.svc.emit("auth", "setup.disk_key_cleanup_failed", {"user_id": user.id}, severity="warning")
-        owner_key = self.backups is not None and self.backups.confirm_setup_owner_key(sha256_hex(recovery_code))
+        if self.backups and fingerprint:
+            self.backups.record_setup_kit("confirmed", fingerprint)
         self.svc.emit("auth", "setup.completed", {"user_id": user.id, "kit_saved_by": method,
-                                                  "owner_key_in_kit": bool(owner_key)}, ctx.principal)
+                                                  "owner_key_in_kit": bool(fingerprint)}, ctx.principal)
 
     def recovery_options(self, request: Request, username: str) -> dict:
         self._require_home(request)

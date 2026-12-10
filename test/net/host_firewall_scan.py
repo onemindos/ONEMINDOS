@@ -19,7 +19,7 @@ SMB_UNIT = os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system/o
 TCP = [22, 80, 445, 443, 631, 8080, 8443, 8444, 7443, 6443, 10250, 4222, 7422]
 UDP = [5353, 3478, 41641, 8472, 51820, 9999]
 # Expected from each client (everything else must be dropped).
-LAN_TCP, LAN_UDP = {443, 631, 8443, 8444, 7443}, {5353, 3478, 41641}
+LAN_TCP, LAN_UDP = {80, 443, 631, 8443, 8444, 7443}, {5353, 3478, 41641}
 PUB_TCP, PUB_UDP = set(), set()
 POD_TCP, POD_UDP = {443, 8443, 6443}, set()   # the gateway and the k3s API; never rescue, CUPS, Headscale, Samba
 NS = {"box": "ofw-box", "lan": "ofw-lan", "pub": "ofw-pub", "pod": "ofw-pod"}

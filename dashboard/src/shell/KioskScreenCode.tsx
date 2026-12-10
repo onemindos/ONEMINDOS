@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The box code on the box's own screen while the kiosk is on (founder "Not built" list). The text screen that shows
-// the 6-digit box code (D-034) does not run while the kiosk does, so the kiosk page shows it instead: only while setup
-// is open (no account yet), and the phone pairing QR only while an owner has opened pairing at the box. The gateway
+// the 6-digit box code (D-034) does not run while the kiosk does. The kiosk page shows setup or password recovery
+// codes, and the phone pairing QR only while an owner has opened pairing at the box. The gateway
 // decides both and answers only this screen's own account over loopback (GET /v1/instance/kiosk/screen, 404 to any
 // other caller), so a phone or laptop that opens the dashboard never sees the code, even with ?kiosk=1.
 import { useEffect, useState } from 'react';

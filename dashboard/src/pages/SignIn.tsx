@@ -147,6 +147,11 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     };
   }, [anon, lockedBox]);
   const passkeyOk = webauthnSupported();
+  const localScreen = window.location.hostname === 'localhost' && new URLSearchParams(window.location.search).get('kiosk') === '1';
+  const setupCodeForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    setupCodeForm.current?.querySelector('input')?.focus();
+  }, [challengeId]);
 
   const fail = (field: string, msg: string) => {
     setError(msg);
@@ -296,6 +301,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
         {view === 'setup' && (
           <>
             <h1>{t('setup.title')}</h1>
+            {localScreen && <p><a className="om-link" href="/trust">{t('setup.anotherDevice')}</a></p>}
             {legacySetup || codeEntered ? <form onSubmit={onSetup} noValidate className="dash-signin-form">
               {legacySetup && <>
                 <p className="om-hint">{t('setup.lede')}</p>
@@ -306,15 +312,15 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
               {!legacySetup && displayName.trim() && <p className="om-hint">{t('setup.signinAs', { username: ownerUsername(displayName) })}</p>}
               <Field label={t('setup.password')} name="password" type="password" autoComplete="new-password" value={password} onChange={setPassword} invalid={bad('password')} describedBy={describe('password')} />
               <Button type="submit" variant="primary" disabled={busy}>{t('setup.submit')}</Button>
-            </form> : challengeId ? <form onSubmit={(e) => { e.preventDefault(); if (/^\d{6}$/.test(boxCode)) { setCodeEntered(true); setError(undefined); } }} className="dash-signin-form">
+            </form> : challengeId ? <form ref={setupCodeForm} onSubmit={(e) => { e.preventDefault(); if (/^\d{6}$/.test(boxCode)) { setCodeEntered(true); setError(undefined); } }} className="dash-signin-form">
               <p className="om-hint">{t('setup.codeShown')}</p>
               <Field label={t('setup.boxCode')} name="box-setup-code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={boxCode} onChange={setBoxCode} invalid={bad('box-setup-code')} describedBy={describe('box-setup-code')} />
               <Button type="submit" variant="primary" disabled={busy || !/^\d{6}$/.test(boxCode)}>{t('setup.continue')}</Button>
-              <Button type="button" variant="ghost" disabled={busy} onClick={requestSetupCode}>{t('setup.newCode')}</Button>
             </form> : <>
               <p className="om-hint">{t('setup.screen')}</p>
               <Button type="button" variant="primary" onClick={requestSetupCode} disabled={busy}>{t('setup.showCode')}</Button>
             </>}
+            {!legacySetup && challengeId && <Button type="button" variant="ghost" disabled={busy} onClick={requestSetupCode}>{t('setup.newCode')}</Button>}
             {alert}
             <button type="button" className="om-link" onClick={() => go('signin')}>
               {t('signin.back')}

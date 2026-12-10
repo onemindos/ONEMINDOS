@@ -63,7 +63,8 @@ def enable_totp(client, clock):
     return secret
 
 
-def test_first_owner_needs_screen_proof_and_explicitly_saved_recovery_kit(box, settings):
+@pytest.mark.parametrize("method", ["download", "print", "paper"])
+def test_first_owner_needs_screen_proof_and_explicitly_saved_recovery_kit(box, settings, method):
     client, disk_key = box
     assert client.get("/v1/auth/setup/status").json() == {"state": "unclaimed", "screen": True}
     assert client.post("/v1/auth/setup", json=SETUP).status_code == 401
@@ -89,7 +90,7 @@ def test_first_owner_needs_screen_proof_and_explicitly_saved_recovery_kit(box, s
     assert client.get("/v1/me").json()["setup_pending"] is True
     assert client.get("/v1/users").json()["reason"] == "recovery_kit_required"
     assert client.post("/v1/tokens", headers=csrf(client), json={"name": "before kit"}).status_code == 403
-    finish = {"saved": True, "method": "download", "recovery_code": "invented"}
+    finish = {"saved": True, "method": method, "recovery_code": "invented"}
     refused = client.post("/v1/auth/setup/finish", headers=csrf(client), json=finish)
     assert refused.status_code == 422 and refused.json()["reason"] == "recovery_kit_required"
 
@@ -105,7 +106,10 @@ def test_first_owner_needs_screen_proof_and_explicitly_saved_recovery_kit(box, s
     assert client.get("/v1/auth/setup/status").json()["state"] == "ready"
     assert client.get("/v1/users").status_code == 200
     assert client.post("/v1/auth/setup/kit", headers=csrf(client)).status_code == 409
-    assert PASSWORD not in str(audit_events(settings)) and finish["recovery_code"] not in str(audit_events(settings))
+    events = audit_events(settings)
+    completed, = [e for e in events if e["event"] == "auth.setup.completed"]
+    assert completed["data"]["payload"]["kit_saved_by"] == method
+    assert PASSWORD not in str(events) and finish["recovery_code"] not in str(events)
 
 
 def test_pending_owner_session_cannot_open_an_installed_app_until_kit_confirmation(box, clock, monkeypatch):

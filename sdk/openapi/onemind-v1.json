@@ -26074,6 +26074,12 @@
       "PlaceBody": {
         "additionalProperties": false,
         "properties": {
+          "create_only": {
+            "default": false,
+            "description": "Refuse to replace an existing position.",
+            "title": "Create Only",
+            "type": "boolean"
+          },
           "lat": {
             "maximum": 90.0,
             "minimum": -90.0,
@@ -32037,7 +32043,8 @@
           "method": {
             "enum": [
               "download",
-              "print"
+              "print",
+              "paper"
             ],
             "title": "Method",
             "type": "string"
@@ -66798,7 +66805,7 @@
     },
     "/v1/instance/kiosk/screen": {
       "get": {
-        "description": "What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an\nowner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone\nelse (the LAN, apps, other local accounts), so it is no oracle.",
+        "description": "The current setup or password recovery code, or the phone pairing QR opened on the box's own screen.\nAnswers only the box screen's own account over loopback; 404 to the LAN, apps and other local accounts.",
         "operationId": "instance.kiosk.screen",
         "responses": {
           "200": {
@@ -70999,6 +71006,16 @@
               }
             },
             "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
           },
           "413": {
             "content": {
