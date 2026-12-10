@@ -209,7 +209,7 @@ export const SETTINGS_COMMANDS: PaletteCommand[] = [
   { id: 'set:agents', group: 'Settings', title: 'Agents and tokens', subtitle: 'What each agent may request', keywords: ['ai', 'token', 'mcp', 'scope'], icon: 'agent', href: '#/settings/agents', equivalent: 'onemind tokens list' },
   { id: 'set:notifications', group: 'Settings', title: 'Notification routes', subtitle: 'Phone, email, quiet hours', keywords: ['alerts', 'push', 'ntfy', 'quiet'], icon: 'bell', href: '#/settings/notifications', equivalent: 'onemind notify channel list' },
   { id: 'set:remote', group: 'Settings', title: 'Remote access', subtitle: 'Reach the box away from home', keywords: ['vpn', 'internet', 'expose', 'mesh'], icon: 'globe', href: '#/settings/remote', equivalent: 'onemind mesh settings' },
-  { id: 'set:backups', group: 'Settings', title: 'Backup destinations and emergency kit', keywords: ['restore', 'usb', 's3', 'recovery key'], icon: 'backups', href: '#/backups', equivalent: 'onemind backup status' },
+  { id: 'set:backups', group: 'Settings', title: 'Backup destinations and recovery kit', keywords: ['restore', 'usb', 's3', 'recovery key'], icon: 'backups', href: '#/backups', equivalent: 'onemind backup status' },
 ];
 
 export const NAV_COMMANDS: PaletteCommand[] = [

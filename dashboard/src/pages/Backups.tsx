@@ -44,7 +44,7 @@ function EmergencyKit() {
   const { api } = useSignedIn();
   const status = usePoll(async () => api.kitState?.(), 0);
   if (!api.kitState) return null;
-  return <Load res={status} what="Loading the emergency kit">{(state) => {
+  return <Load res={status} what="Loading the recovery kit">{(state) => {
     const kit = state && recoveryKit(api, state);
     return kit && <RecoveryKit kit={kit} allowReplacement onConfirmed={() => void status.reload()} />;
   }}</Load>;

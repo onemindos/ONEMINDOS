@@ -140,7 +140,7 @@ func (c *Console) Run(ctx context.Context) error {
 		return fmt.Errorf("this runs only on the box itself, as root (could not read %s: %w)", c.KeyFile, err)
 	}
 	c.key = strings.TrimSpace(string(b))
-	c.say("OneMind: recover owner access with your emergency kit.")
+	c.say("OneMind: recover owner access with your recovery kit.")
 	c.say("This changes how you sign in. It deletes nothing and never shows a key.")
 	c.say("")
 	keyText, err := c.line("Type the 13 groups of the owner recovery key from your kit, then Enter:\n> ")

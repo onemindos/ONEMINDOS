@@ -330,7 +330,7 @@ export function Onboarding({
   }, [onFeatures, onReachState]);
   // The connected settings flow cannot issue a kit; it never fabricates kitSaved.
   const issues = onSaveSettings && s.id === 'backups'
-    ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : [])
+    ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your recovery kit first. Without it nobody can recover this box.'] : [])
     : stepIssues(s.id, d);
   const reach = onSaveSettings ? Math.min(step, steps.length - 2) : furthestReachable(d, steps);
   const at = (id: StepId) => steps.findIndex((x) => x.id === id);
@@ -611,7 +611,7 @@ export function Onboarding({
                 <ShellIcon name="approvals" size={16} /> Agents and family members can ask for changes. Only the owner approves.
               </li>
               <li>
-                <ShellIcon name="lock" size={16} /> {onSaveSettings ? 'Recovery keys are managed separately by the secure backup flow, not this settings wizard.' : `Lost every device? The emergency kit you save in step ${at('backups') + 1} recovers the owner.`}
+                <ShellIcon name="lock" size={16} /> {onSaveSettings ? 'Recovery keys are managed separately by the secure backup flow, not this settings wizard.' : `Lost every device? The recovery kit you save in step ${at('backups') + 1} recovers the owner.`}
               </li>
             </ul>
           </>
@@ -795,7 +795,7 @@ export function Onboarding({
               </div>
               <div className="oms-kit-text">
                 <h2 id={`${ids.kit}-t`} className="oms-kit-title">
-                  Emergency kit <span className="oms-req">Required</span>
+                  Recovery kit <span className="oms-req">Required</span>
                 </h2>
                 <p className="om-hint">
                   One page with your <strong>owner recovery key</strong> and <strong>backup key</strong>. If this box dies or you lose every device, it is the only way back in. OneMind cannot recover it for you.
@@ -810,7 +810,7 @@ export function Onboarding({
                     }}
                   >
                     <ShellIcon name={kitDownloaded ? 'check' : 'download'} size={18} />
-                    {kitDownloaded ? 'Downloaded · download again' : 'Download emergency kit (PDF)'}
+                    {kitDownloaded ? 'Downloaded · download again' : 'Download recovery kit (PDF)'}
                   </button>
                 </div>
                 <label className={cx('oms-confirm', !kitDownloaded && 'oms-confirm-off', tried && !d.backup.kitSaved && 'oms-confirm-bad')}>
@@ -892,7 +892,7 @@ export function Onboarding({
               <div>
                 <dt>Backups</dt>
                 <dd>
-                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Intention saved'}; ${kitConfirmed ? 'emergency kit confirmed.' : kitSkipped ? 'emergency kit skipped for now; create it from Backups.' : 'this does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · emergency kit saved</>}
+                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Intention saved'}; ${kitConfirmed ? 'recovery kit confirmed.' : kitSkipped ? 'recovery kit skipped for now; create it from Backups.' : 'this does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · recovery kit saved</>}
                 </dd>
               </div>
               <div>

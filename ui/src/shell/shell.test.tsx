@@ -539,9 +539,9 @@ describe('Onboarding', () => {
     await user.click(screen.getByRole('button', { name: /Continue/ }));
 
     await user.click(screen.getByRole('button', { name: /Finish setup/ }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/emergency kit/);
+    expect(screen.getByRole('alert')).toHaveTextContent(/recovery kit/);
     expect(screen.getByRole('checkbox', { name: /printed it/ })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: /Download emergency kit/ }));
+    await user.click(screen.getByRole('button', { name: /Download recovery kit/ }));
     await user.click(screen.getByRole('checkbox', { name: /printed it/ }));
     await noAxeViolations(document.body);
     await user.click(screen.getByRole('button', { name: /Finish setup/ }));

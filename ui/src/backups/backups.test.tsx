@@ -52,7 +52,7 @@ describe('backups logic', () => {
   it('puts the most urgent notice first', () => {
     expect(overviewNotice(status({ agent: 'unreachable' }))?.tone).toBe('bad');
     expect(overviewNotice(status({ destinations: [] }))?.text).toMatch(/Add a backup destination/);
-    expect(overviewNotice(status({ kit: { ...status().kit, state: 'issued' } }))?.text).toMatch(/emergency kit/);
+    expect(overviewNotice(status({ kit: { ...status().kit, state: 'issued' } }))?.text).toMatch(/recovery kit/);
     expect(overviewNotice(status())?.text).toMatch(/One copy only/);
     expect(overviewNotice(status({ copies: 2 }))).toBeNull();
   });
@@ -102,7 +102,7 @@ describe('BackupsOverview', () => {
       runs={[]} now={NOW} isOwner {...handlers} />);
     expect(screen.getByRole('button', { name: 'Back up now' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('last known state, not live');
-    await userEvent.click(screen.getByRole('button', { name: 'Save the emergency kit' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save the recovery kit' }));
     expect(handlers.onOpenKit).toHaveBeenCalledOnce();
   });
 

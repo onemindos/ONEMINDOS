@@ -13,7 +13,7 @@ it('awaits real settings persistence before summary, preserves failures for retr
   const save = vi.fn().mockRejectedValueOnce(new Error('Hub unavailable')).mockImplementationOnce(() => new Promise<void>((r) => { resolve = r; }));
   const finish = vi.fn();
   render(<Onboarding apps={[]} initialStep={BACKUPS} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub', ownerName: 'Owner', passkey: 'registered', backup: { destination: 'later', kitSaved: false } }} onSaveSettings={save} onFinish={finish} />);
-  expect(screen.queryByRole('button', { name: /Download emergency kit/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Download recovery kit/ })).toBeNull();
   await user.click(screen.getByRole('button', { name: /Finish setup/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Hub unavailable');
   expect(screen.queryByRole('heading', { level: 2, name: 'Your place is ready' })).toBeNull();
@@ -23,7 +23,7 @@ it('awaits real settings persistence before summary, preserves failures for retr
   await act(async () => resolve());
   expect(screen.getByRole('heading', { level: 2, name: 'Your place is ready' })).toBeInTheDocument();
   expect(screen.getByText(/does not enable backups/)).toBeInTheDocument();
-  expect(screen.queryByText(/emergency kit saved/)).toBeNull();
+  expect(screen.queryByText(/recovery kit saved/)).toBeNull();
   await user.click(screen.getByRole('button', { name: /Go to Home/ }));
   expect(finish).toHaveBeenCalledTimes(1);
 });
@@ -56,7 +56,7 @@ it('a wizard opened with an issued, unconfirmed kit can still skip it and finish
   const kit = { state: 'issued' as const, positions: [2, 4], issue, confirm: vi.fn() };
   render(<Onboarding apps={[]} initialStep={BACKUPS} initial={{ ...emptyDraft('UTC'), boxName: 'home-hub', ownerName: 'Owner', passkey: 'registered', backup: { destination: 'later', kitSaved: false } }} kit={kit} onSaveSettings={save} onFinish={finish} />);
   await user.click(screen.getByRole('button', { name: /Finish setup/ }));
-  expect(screen.getByRole('alert')).toHaveTextContent('Create and confirm your emergency kit first');
+  expect(screen.getByRole('alert')).toHaveTextContent('Create and confirm your recovery kit first');
   await user.click(screen.getByRole('button', { name: /I lost my copy/ }));
   expect(await screen.findByLabelText('Owner recovery key')).toBeInTheDocument();
   expect(issue).toHaveBeenCalledTimes(1);
