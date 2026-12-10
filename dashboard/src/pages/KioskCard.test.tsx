@@ -62,10 +62,11 @@ it('shows nothing when the gateway says the person is not an owner', async () =>
   expect(screen.queryByRole('button', { name: /box screen/ })).not.toBeInTheDocument();
 });
 
-it('never asks the gateway for an adult, and shows nothing in demo mode', async () => {
+it('loads personal appearance for an adult without requesting the box screen setting', async () => {
   const adult = mount({ token: 'adult-demo' });
   expect(await screen.findByRole('heading', { level: 1, name: 'Appearance' })).toBeInTheDocument();
-  // The only read is the shell's own desktop choice; the kiosk route is never asked.
-  expect(adult.filter((c) => c.path !== '/v1/me/spaces')).toHaveLength(0);
+  expect(adult.filter(({ method, path }) => method !== 'GET' || path !== '/v1/me/spaces')).toEqual([
+    { method: 'GET', path: '/v1/me/home', body: undefined },
+  ]);
   expect(screen.queryByText("This box's screen")).not.toBeInTheDocument();
 });

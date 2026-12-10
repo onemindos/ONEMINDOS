@@ -224,7 +224,10 @@ export function HomePreferencesProvider({ children }: { children: ReactNode }) {
   const sdk = useGateway(token);
   const { enabled } = useSpacesDesktop();
   const { pathname } = useLocation();
-  const active = !matchPath(DISPLAY_PATH, pathname) && (enabled || pathname === '/' || pathname.startsWith('/settings'));
+  // The Settings index shows Appearance by default.
+  const showsHomePreferences = pathname === '/' || matchPath('/settings', pathname) !== null
+    || matchPath('/settings/appearance/*', pathname) !== null;
+  const active = !matchPath(DISPLAY_PATH, pathname) && (enabled || showsHomePreferences);
   const prefs = useHomePreferencesStore(!mock && principal?.kind === 'person' ? sdk.me.home : undefined, person, active, principal?.id);
   return <HomePreferences.Provider value={prefs}>{children}</HomePreferences.Provider>;
 }
