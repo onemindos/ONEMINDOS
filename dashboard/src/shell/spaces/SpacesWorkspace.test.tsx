@@ -168,7 +168,7 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   const presets = await openKits();
   await user.click(presets.getByRole('button', { name: /Greenhouse/ }));
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Greenhouse', layout: 'grid' }));
-  // Cameras is a built-in screen now (Frigate availability), so its panel hosts it; Projects has no screen yet.
+  // Saved kit tabs open their registered screens.
   expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Panel 4' })).getByText('Panel is not connected yet.')).toBeVisible();
+  expect(await within(screen.getByRole('region', { name: 'Panel 4' })).findByRole('heading', { name: 'Projects' })).toBeVisible();
 });
