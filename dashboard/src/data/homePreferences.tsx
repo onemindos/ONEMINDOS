@@ -5,7 +5,7 @@ import { Button, sanitizeHomeLayout, type HomeLayout } from '@onemind/ui';
 import { matchPath, useLocation } from 'react-router';
 import { useGateway } from '../lib/gateway';
 import { useSignedIn } from '../session';
-import { loadDockPrefs, saveDockPrefs } from '../shell/dockPrefs';
+import { loadDockPrefs, MAX_DOCK_PINS, saveDockPrefs } from '../shell/dockPrefs';
 import { useSpacesDesktop } from '../shell/spacesDesktop';
 import { DISPLAY_PATH } from '../screens/display/screen';
 import { homeLayoutStore, personStorage } from './prefs';
@@ -39,6 +39,18 @@ function readEdits(person: string): LocalEdits {
 
 function preferences(home: Snapshot['home']): Patch {
   return { dashboard_layout: home.dashboard_layout ?? null, dock: home.dock ?? [], dock_customized: home.dock_customized ?? null };
+}
+
+function storedDock(home: Snapshot['home'] | undefined) {
+  return home?.dock_customized || home?.dock?.some(id => id !== 'sys:approvals') ? home.dock : undefined;
+}
+
+function syncable(pending: Patch): Patch {
+  if ((pending.dock?.length ?? 0) <= MAX_DOCK_PINS) return pending;
+  const patch = { ...pending };
+  delete patch.dock;
+  delete patch.dock_customized;
+  return patch;
 }
 
 function changed(base: Patch, next: Patch, edited: Patch) {
@@ -116,12 +128,17 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
     queue.current = queue.current.then(async () => {
       try {
         const draft = local.current;
-        const patch = draft.pending;
+        const patch = syncable(draft.pending);
         if (!live.current || (!replace && draft.conflict) || !Object.keys(patch).length) return;
         const base = replace || !last.current ? await api.get() : last.current;
         if (!live.current) return;
         const expected = replace ? preferences(base.home) : draft.base;
-        if (changed(expected, preferences(base.home), patch)) throw new OneMindError(412, 'stale_precondition', 'Home changed');
+        const unseenLayout = 'dashboard_layout' in patch && !('dashboard_layout' in expected) && base.home.dashboard_layout;
+        const unseenDock = 'dock' in patch && !('dock' in expected) && storedDock(base.home);
+        if (unseenLayout || unseenDock || changed(expected, preferences(base.home), patch)) {
+          accept(base);
+          throw new OneMindError(412, 'stale_precondition', 'Home changed');
+        }
         let next: Snapshot;
         try {
           next = await api.save({ ...base.home, ...patch }, base.etag);
@@ -147,7 +164,7 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
         }
         const observed = preferences(next.home);
         remember({ pending: remaining, observed, base: editBase(remaining, observed, previous) });
-        if (replace && Object.keys(remaining).length) send();
+        if (replace && Object.keys(syncable(remaining)).length) send();
       } catch (error) {
         if (!live.current) return;
         if (error instanceof OneMindError && error.status === 412) remember({ ...local.current, conflict: true });
@@ -161,7 +178,7 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
   function update(patch: Patch) {
     const current = local.current;
     const pending = { ...current.pending, ...patch };
-    const next = { ...current, pending, base: editBase(pending, current.observed, current.base) };
+    const next = { ...current, pending, base: editBase(pending, edits.observed, current.base) };
     if (!api) {
       local.current = next;
       setEdits(next);
@@ -175,19 +192,21 @@ export function useHomePreferencesStore(api: HomeApi | undefined, person: string
   const home = snapshot?.home;
   const rawLayout = pending.dashboard_layout ?? home?.dashboard_layout;
   const layout = useMemo(() => rawLayout ? sanitizeHomeLayout(rawLayout) : cachedLayout, [rawLayout, cachedLayout]);
-  const remoteDock = home?.dock;
-  const rawDock = pending.dock ?? (home?.dock_customized || remoteDock?.some(id => id !== 'sys:approvals') ? remoteDock : undefined);
+  const rawDock = pending.dock ?? storedDock(home);
   const dock = useMemo(() => rawDock?.map(id => id.startsWith('sys:') ? id.slice(4) : id) ?? cachedDock, [rawDock, cachedDock]);
   useEffect(() => {
     if (layout) homeLayoutStore().save(person, layout);
     if (dock) saveDockPrefs(dockPerson, { ...loadDockPrefs(dockPerson), pinned: dock });
   }, [layout, dock, person, dockPerson]);
 
-  const unsynced = Object.keys(pending).length > 0;
+  const unsynced = Object.keys(syncable(pending)).length > 0;
+  const tooManyPins = !!api && (pending.dock?.length ?? 0) > MAX_DOCK_PINS;
   return {
     layout, dock,
     warning: conflict ? 'Home changed on another device. Your changes are saved in this browser.' :
-      unsynced && writeError ? writeError : readError ? 'The box could not load Home preferences. Showing this browser’s layout.' : '',
+      unsynced && writeError ? writeError :
+      tooManyPins ? 'Remove pins until eight remain to save the dock order on the box.' :
+      readError ? 'The box could not load Home preferences. Showing this browser’s layout.' : '',
     retry: api && unsynced && (conflict || writeError) ? () => send(conflict) : undefined,
     retryLabel: conflict ? 'Save this browser’s edits' : 'Retry sync',
     setLayout: (next: HomeLayout) => update({ dashboard_layout: next }),

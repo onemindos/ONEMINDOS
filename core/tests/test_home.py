@@ -117,6 +117,40 @@ def test_dashboard_layout_rejects_invalid_tiles_and_hidden_app_targets(client):
     assert put(client, ADULT, doc, initial.headers["etag"]).status_code == 422
 
 
+def test_older_home_write_keeps_tiles_and_pins_for_a_temporarily_hidden_app(client):
+    initial = client.get(PATH, headers=ADULT)
+    app_id = client.get("/v1/apps", headers=ADULT).json()[0]["id"]
+    layout = {"version": 1, "widgets": [
+        {"id": "app-tile", "kind": "app", "size": "M", "appId": app_id, "widgetId": "status"},
+    ], "pinned": [app_id]}
+    saved = put(client, ADULT, {**initial.json(), "dashboard_layout": layout}, initial.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    filters = client.app.state.gateway.app_filters
+
+    def hidden(request, principal, item):
+        return item != app_id
+
+    filters.append(hidden)
+    try:
+        filtered = client.get(PATH, headers=ADULT)
+        assert filtered.json()["dashboard_layout"] == {"version": 1, "widgets": [], "pinned": []}
+        old_client = filtered.json()
+        old_client.pop("dashboard_layout")
+        old_client["appearance"]["theme"] = "dark"
+        written = put(client, ADULT, old_client, filtered.headers["etag"])
+        assert written.status_code == 200, written.text
+        assert written.json()["dashboard_layout"] == filtered.json()["dashboard_layout"]
+        # Today's client also sends an unrelated change with the filtered layout it read.
+        echoed = written.json()
+        echoed["appearance"]["theme"] = "light"
+        assert put(client, ADULT, echoed, written.headers["etag"]).status_code == 200
+    finally:
+        filters.remove(hidden)
+    again = client.get(PATH, headers=ADULT).json()
+    assert again["dashboard_layout"] == saved.json()["dashboard_layout"]
+    assert again["appearance"]["theme"] == "light"
+
+
 def test_unknown_app_is_refused_and_limits_hold(client):
     got = client.get(PATH, headers=ADULT)
     etag = got.headers["etag"]

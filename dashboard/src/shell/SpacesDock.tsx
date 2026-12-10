@@ -6,7 +6,7 @@ import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
 import { OneMindDisc } from './disc/OneMindDisc';
 import { useDisc } from './disc/DiscProvider';
-import { DEFAULT_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds, saveDockPrefs, touch, unpin, type DockPrefs } from './dockPrefs';
+import { DEFAULT_PINS, MAX_DOCK_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds, saveDockPrefs, touch, unpin, type DockPrefs } from './dockPrefs';
 import { useHomePreferences } from '../data/homePreferences';
 import { useSignedIn } from '../session';
 
@@ -114,7 +114,7 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
     if (updated.pinned === prefs.pinned || !updated.pinned) return;
     const owner = !mock && principal?.role === 'owner';
     const pins = owner ? ['approvals', ...updated.pinned.filter(id => id !== 'approvals')] : updated.pinned;
-    if (!mock && pins.length > 8) {
+    if (!mock && pins.length > MAX_DOCK_PINS && updated.pinned.length >= pinnedIds(prefs).length) {
       toast.show({ title: 'The dock has eight pin slots', body: 'Remove a pin to make room for another.' });
       return;
     }

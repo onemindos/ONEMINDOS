@@ -4,6 +4,7 @@ import { OneMindError, type HomeBody, type OneMind } from '@onemind/sdk';
 import type { HomeLayout } from '@onemind/ui';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { useHomePreferencesStore } from './homePreferences';
+import { homeLayoutStore } from './prefs';
 
 const layout: HomeLayout = { version: 1, widgets: [
   { id: 'w-approvals', kind: 'approvals', size: 'M' },
@@ -138,4 +139,24 @@ it('retains an offline edit and its base after reopening before offering sync', 
   act(() => second.result.current.retry?.());
   await waitFor(() => expect(read().home.dashboard_layout).toEqual(updated));
   await waitFor(() => expect(second.result.current.warning).toBe(''));
+});
+
+it('does not overwrite the box when an edit was made from the old browser cache before the first read', async () => {
+  homeLayoutStore().save('owner', layout);
+  const { api, read, put } = hub();
+  const remote = { ...layout, widgets: layout.widgets.slice(0, 1) };
+  put({ ...read().home, dashboard_layout: remote });
+
+  let finish!: () => void;
+  const loading = new Promise<void>(resolve => { finish = resolve; });
+  api.get.mockImplementation(async () => { await loading; return read(); });
+  const { result } = renderHook(() => useHomePreferencesStore(api, 'owner', true));
+  expect(result.current.layout).toEqual(layout);
+  const updated: HomeLayout = { ...layout, widgets: [...layout.widgets, { id: 'w-mesh', kind: 'mesh', size: 'S' }] };
+  act(() => result.current.setLayout(updated));
+  await act(async () => { finish(); });
+  await waitFor(() => expect(result.current.warning).toContain('another device'));
+  expect(api.save).not.toHaveBeenCalled();
+  expect(read().home.dashboard_layout).toEqual(remote);
+  expect(result.current.layout).toEqual(updated);
 });
