@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# M1.7 package policy. Use lower-case licence families without SPDX version suffixes.
+# Existing non-open licence names from the kit/model classifier also fail the package gate.
+deny:
+  - business-source
+  - busl
+  - cc-by-nc
+  - nc
+  - non-commercial
+  - noncommercial
+  - polyform-noncommercial
+  - research-only
+  - research-use-only
+  - sspl
+review:
+  agpl: AGPL terms require release review
+review_owner: OneMind OS release owner
