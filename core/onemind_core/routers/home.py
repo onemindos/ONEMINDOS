@@ -62,10 +62,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
                 allowed[purpose] = app_id
         return allowed
 
-    def resolved(request: Request, p: Principal) -> dict:
-        doc = svc.stored(p.id) or HomeBody().model_dump()
+    def resolved(request: Request, p: Principal, stored: dict | None) -> dict:
+        doc = stored or HomeBody().model_dump()
         doc = normalise(doc, owner=p.is_owner)
         doc.setdefault("links", [])
+        doc.setdefault("dock_customized", None)
         visible = visible_fn(request, p, frozenset(link_ids(doc)))
         doc["default_apps"] = available_defaults(doc.get("default_apps", {}), visible)
         return drop_invisible(doc, visible)
@@ -78,7 +79,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/me/home", operation_id="me.home.get", tags=["me"], response_model=HomeView,
              responses=error_responses(401, 403))
     def read(request: Request, response: Response, p: Principal = Depends(person)):
-        return send(response, resolved(request, p))
+        return send(response, resolved(request, p, svc.stored(p.id)))
 
     @app.put("/v1/me/home", operation_id="me.home.save", tags=["me"], response_model=HomeView,
              responses=error_responses(401, 403, 412, 422, 428),
@@ -90,7 +91,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         match = request.headers.get("if-match")
         if match is None:
             raise ApiError(428, "conflict", "send the ETag you read in If-Match", reason="precondition_required")
-        current = resolved(request, p)
+        before = svc.stored(p.id)
+        current = resolved(request, p, before)
         if match.strip() != "*" and match.strip().removeprefix("W/") != etag_of(current):
             raise ApiError(412, "stale_precondition", "Home changed elsewhere; read it again", reason="etag_mismatch")
         doc = normalise(body.model_dump(exclude={"updated_at"}), owner=p.is_owner)
@@ -98,17 +100,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if "recent" not in body.model_fields_set:
             # Older clients replace the document without knowing its history field.
             doc["recent"] = [item for item in current["recent"] if visible(item)]
+        if "dock_customized" not in body.model_fields_set:
+            doc["dock_customized"] = current["dock_customized"]
         # A stored id must never reveal an app this person may not see: refuse it, as if it did not exist.
         bad = [i for i in item_ids(doc) if not visible(i)]
         if bad:
             raise ApiError(422, "conflict", "unknown or hidden item: " + ", ".join(sorted(set(bad))), reason="unknown_item")
+        prior_layout = (before or {}).get("dashboard_layout")
+        if "dashboard_layout" not in body.model_fields_set or doc["dashboard_layout"] == current["dashboard_layout"]:
+            # An older client omits the layout and an unrelated write may echo the filtered view.
+            # Neither action removes stored tiles or pins for an app that is temporarily hidden.
+            doc["dashboard_layout"] = prior_layout
         if "default_apps" not in body.model_fields_set:
             doc["default_apps"] = current["default_apps"]  # older clients do not send this field
         elif available_defaults(doc["default_apps"], visible) != doc["default_apps"]:
             raise ApiError(422, "conflict", "app unavailable for this purpose", reason="unknown_item")
-        changed = sorted(k for k in doc if k != "updated_at" and doc[k] != current.get(k))
+        previous = {**current, "dashboard_layout": prior_layout}
+        changed = sorted(k for k in doc if k != "updated_at" and doc[k] != previous.get(k))
         stored = svc.save(p.id, doc, gw.clock(), current.get("updated_at"))
         if stored is None:
             raise ApiError(412, "stale_precondition", "Home changed elsewhere; read it again", reason="etag_mismatch")
         gw.audit.append("home.updated", p.as_dict(), None, {"changed": changed})
-        return send(response, stored)
+        return send(response, drop_invisible(stored, visible))

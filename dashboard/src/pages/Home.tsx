@@ -4,7 +4,7 @@
 // On the desktop layout Home is the Atlas desktop itself (DesktopHome: a column of tiles on the
 // wallpaper, windows over the rest); the Console layout keeps the launcher page (HomeScreen).
 import { useWeather } from '../apps/weather/WeatherScreen';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { DesktopHome, HomeScreen, StateView, useOptionalCustomize, useToast, type ActionSummary, type BackupStatus, type StorageStatus, type HomeData, type HomeLayout, type HomeLoadable } from '@onemind/ui';
 import { ApiError } from '../api/types';
@@ -16,7 +16,7 @@ import { useHomeBackups } from '../data/homeBackups';
 import { useDisplayName } from '../data/homeMe';
 import { useBoxStatus } from '../data/homeStatus';
 import { useHomeStorage } from '../data/homeStorage';
-import { homeLayoutStore } from '../data/prefs';
+import { HomePreferencesNote, useHomePreferences } from '../data/homePreferences';
 import type { Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
@@ -90,15 +90,15 @@ export function Home() {
 
 function ProHome({ commandBar }: { commandBar: ReactNode }) {
   const hub = useHub();
-  const { person, api } = useSignedIn();
+  const { api } = useSignedIn();
   const navigate = useNavigate();
   const personName = useDisplayName();
   const shell = useShell();
   const toast = useToast();
   const customize = useOptionalCustomize();
-  const store = useMemo(() => homeLayoutStore(), []);
+  const preferences = useHomePreferences();
   const pro = showsNav('nodes', shell.view);
-  const [layout, setLayout] = useState<HomeLayout>(() => store.load(person) ?? dashboardHomeLayout(pro));
+  const layout = preferences.layout ?? dashboardHomeLayout(pro);
   const entries = useActivity();
   const backups = useHomeBackups(pro);
   const storage = useHomeStorage(pro);
@@ -143,10 +143,6 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
     void backups.reload();
     void storage.reload();
   };
-  const onLayoutChange = (next: HomeLayout) => {
-    setLayout(next);
-    store.save(person, next);
-  };
   const links = {
     approvals: href.approvals,
     // Nodes and Backups are Pro screens (roles.ts): a guest or child gets no link to them.
@@ -170,7 +166,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
         timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
         personName={personName}
         layout={layout}
-        onLayoutChange={onLayoutChange}
+        onLayoutChange={preferences.setLayout}
         defaultLayout={dashboardHomeLayout(pro)}
         canDecide={canDecide}
         onApprove={(a) => void decide(a, 'approve')}
@@ -178,7 +174,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
         busy={hub.busy}
         onRetry={onRetry}
         commandBar={commandBar}
-        status={<HomeHealth pro={pro} status={boxStatus} />}
+        status={<><HomePreferencesNote /><HomeHealth pro={pro} status={boxStatus} /></>}
         footer={<HomeFooter />}
         links={links}
       />
@@ -193,7 +189,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
       personName={personName}
       onRetry={onRetry}
       layout={layout}
-      onLayoutChange={onLayoutChange}
+      onLayoutChange={preferences.setLayout}
       wallpaper={customize && customize.prefs.wallpaper !== 'none' ? 'host' : 'tide'}
       canDecide={canDecide}
       onApprove={(a) => void decide(a, 'approve')}
@@ -201,7 +197,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
       busy={hub.busy}
       commandBar={commandBar}
       // IA §2.1: the greeting first, then box health, the widgets and the apps; recent visits last.
-      status={<HomeHealth pro={pro} status={boxStatus} />}
+      status={<><HomePreferencesNote /><HomeHealth pro={pro} status={boxStatus} /></>}
       footer={<HomeFooter />}
       onOpenSearch={shell.openPalette}
       showDock={shell.layout === 'console'}

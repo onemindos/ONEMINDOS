@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { AppIcon, Dialog, LegacyMark, type NavItem } from '@onemind/ui';
+import { AppIcon, Dialog, LegacyMark, useToast, type NavItem } from '@onemind/ui';
 import { useEffect, useMemo, useState } from 'react';
 import type { DockApp } from './DesktopShell';
 import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
 import { OneMindDisc } from './disc/OneMindDisc';
 import { useDisc } from './disc/DiscProvider';
-import { DEFAULT_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds, saveDockPrefs, touch, unpin, type DockPrefs } from './dockPrefs';
+import { DEFAULT_PINS, MAX_DOCK_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds, saveDockPrefs, touch, unpin, type DockPrefs } from './dockPrefs';
+import { useHomePreferences } from '../data/homePreferences';
+import { useSignedIn } from '../session';
 
 export const SPACES_DOCK_ORDER = [...DEFAULT_PINS];
 
@@ -100,19 +102,42 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
     return out;
   }, [dock, more, running, apps, spacesAvailable]);
 
-  const [prefs, setPrefs] = useState<DockPrefs>(() => loadDockPrefs(personId));
+  const { dock: savedPins, setDock, warning } = useHomePreferences();
+  const { principal, mock } = useSignedIn();
+  const toast = useToast();
+  const [recent, setRecent] = useState(() => loadDockPrefs(personId).recent);
   const [loadedFor, setLoadedFor] = useState(personId);
-  if (loadedFor !== personId) { setLoadedFor(personId); setPrefs(loadDockPrefs(personId)); }
-  const change = (next: (p: DockPrefs) => DockPrefs) => setPrefs(p => { const n = next(p); if (n !== p) saveDockPrefs(personId, n); return n; });
+  if (loadedFor !== personId) { setLoadedFor(personId); setRecent(loadDockPrefs(personId).recent); }
+  const prefs: DockPrefs = { pinned: savedPins, recent };
+  const change = (next: (p: DockPrefs) => DockPrefs) => {
+    const updated = next(prefs);
+    if (updated.pinned === prefs.pinned || !updated.pinned) return;
+    const owner = !mock && principal?.role === 'owner';
+    const pins = owner ? ['approvals', ...updated.pinned.filter(id => id !== 'approvals')] : updated.pinned;
+    if (!mock && pins.length > MAX_DOCK_PINS && updated.pinned.length >= pinnedIds(prefs).length) {
+      toast.show({ title: 'The dock has eight pin slots', body: 'Remove a pin to make room for another.' });
+      return;
+    }
+    setRecent(updated.recent);
+    setDock(pins);
+  };
 
   const available = [...candidates.keys()];
   const openNow = [...candidates].filter(([, item]) => item.open).map(([id]) => id);
   // What the person opened shows up as recent (screens by route, apps and windows by running state).
   const seen = `${current}|${openNow.join(',')}`;
   useEffect(() => {
-    change(p => [current, ...openNow].reduce((acc, id) => (candidates.has(id) ? touch(acc, id) : acc), p));
+    setRecent(previous => [current, ...openNow].reduce<DockPrefs>(
+      (acc, id) => candidates.has(id) ? touch(acc, id) : acc, { pinned: savedPins, recent: previous },
+    ).recent);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
   }, [seen]);
+  useEffect(() => {
+    saveDockPrefs(personId, { ...loadDockPrefs(personId), recent });
+  }, [personId, recent]);
+  useEffect(() => {
+    if (warning) toast.show({ title: warning });
+  }, [toast, warning]);
 
   const view = dockView(prefs, available, openNow);
   const pinnedNow = pinnedIds(prefs).filter(id => candidates.has(id));
