@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Atlas-Base M1.2: security, storage, knowledge, developer and media tools from Debian main.
+auditd usbguard apparmor-utils debsums debsecan debian-security-support libpam-u2f age
+gddrescue testdisk par2 hdparm btrfs-compsize exfatprogs ntfs-3g libarchive-tools
+kiwix-tools sane-utils sane-airscan qpdf hunspell hunspell-en-us manpages
+git tmux ripgrep fd-find strace tree xxd
+ffmpeg alsa-utils gstreamer1.0-tools gphoto2
