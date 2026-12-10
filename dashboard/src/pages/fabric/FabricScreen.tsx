@@ -40,6 +40,7 @@ function FabricPanel() {
   const status = wire.stream === 'off' ? 'Fabric needs a real hub.'
     : wire.stream === 'denied' ? 'This account cannot read the live event stream.'
     : wire.stream === 'unavailable' ? 'The hub event stream is unavailable. Showing any events already received.'
+    : wire.stream === 'reconnecting' ? 'Reconnecting to the hub’s event stream. Showing any events already received.'
     : hub.freshness === 'offline' ? 'The hub stopped responding.'
     : hub.freshness === 'stale' ? 'Hub responses are stale. Showing events already received.'
     : wire.stream === 'waiting' && !recent ? 'Waiting for the hub’s event stream.'
