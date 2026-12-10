@@ -14,8 +14,11 @@ export type SceneDocument = components['schemas']['SceneDocument'];
 export const MAX_SCENES = 24;
 
 export const readTwin = (sdk: OneMind) => viaSdk(() => sdk.call<components['schemas']['MapTwin']>({ method: 'GET', path: '/v1/map/twin' })).then((t) => t.places as TwinPlace[]);
-export const placeThing = (sdk: OneMind, key: string, lat: number, lon: number) =>
-  viaSdk(() => sdk.call<TwinPlace>({ method: 'PUT', path: `/v1/map/twin/places/${encodeURIComponent(key)}`, body: { lat, lon } }));
+export function placeThing(sdk: OneMind, key: string, lat: number, lon: number, { createOnly = false } = {}) {
+  const position = { lat, lon };
+  const body = createOnly ? { ...position, create_only: true } satisfies components['schemas']['PlaceBody'] : position;
+  return viaSdk(() => sdk.call<TwinPlace>({ method: 'PUT', path: `/v1/map/twin/places/${encodeURIComponent(key)}`, body }));
+}
 export const unplaceThing = (sdk: OneMind, key: string) =>
   viaSdk(() => sdk.call<void>({ method: 'DELETE', path: `/v1/map/twin/places/${encodeURIComponent(key)}` }));
 export const readScenes = (sdk: OneMind) => viaSdk(() => sdk.call<SceneDocument>({ method: 'GET', path: '/v1/me/map-scenes' })).then((d) => d.scenes);
