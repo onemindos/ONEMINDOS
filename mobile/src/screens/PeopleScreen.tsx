@@ -11,8 +11,9 @@ import { requestError } from '../lib/manage';
 import { asksParent, limitsText, ROLE_TEXT, ROLES, roleLabel } from '../lib/people';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Screen, s } from '../ui/bits';
+import { Badge, Button, Card, H2, Notice, P, s } from '../ui/bits';
 import { font, radiusControl, space, useTheme } from '../ui/theme';
+import { ScreenFrame } from './ScreenFrame';
 
 function RoleChips({ value, onPick, testPrefix }: { value: string; onPick: (r: string) => void; testPrefix: string }) {
   const t = useTheme();
@@ -54,7 +55,6 @@ export function PeopleScreen() {
   const [invite, setInvite] = useState<{ who: string; url: string; code: string; expires?: string }>();
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
 
-  if (users.loading) return <Loading what="people" />;
   const isOwner = principal?.role === 'owner';
   const mayWrite = isOwner && features.has(OP.usersUpdate);
 
@@ -80,8 +80,7 @@ export function PeopleScreen() {
 
   const list = users.data ?? [];
   return (
-    <Screen testID="people">
-      <H1>Family</H1>
+    <ScreenFrame testID="people" title="Family" loading={users.loading ? 'family accounts' : undefined}>
       <P muted small>Who can use this box, and as what. Role changes are made by an owner and need a fresh passkey on the hub.</P>
       {users.error && !users.data ? <Notice tone={users.forbidden ? 'warn' : 'bad'} text={users.forbidden ? 'Only an owner can see people.' : `Could not read people: ${users.error.message}`} /> : null}
       {list.map((u: UserInfo) => {
@@ -151,6 +150,6 @@ export function PeopleScreen() {
         </Card>
       )}
       {msg && <Notice tone={msg.tone} text={msg.text} />}
-    </Screen>
+    </ScreenFrame>
   );
 }
