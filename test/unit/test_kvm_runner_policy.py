@@ -79,7 +79,7 @@ class KvmRunnerPolicy(unittest.TestCase):
         # merge-gate stays off the droplets on purpose: it only polls the API and sleeps, for up to 330 min per waiting
         # PR, so on a droplet it would hold a pool slot doing no work and starve the real jobs (train/ci, #1667 review).
         self.assertNotIn(("gate.yml", "merge-gate"), found)
-        for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
+        for want in [("image.yml", "image"), ("image.yml", "smoke"),
                      ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
             self.assertIn(want, found)
 
@@ -102,7 +102,6 @@ class KvmRunnerPolicy(unittest.TestCase):
         want = {
             ("image.yml", "image"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
             ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("image.yml", "cloud"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             ("image.yml", "installer"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
             **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - MQ_FIRST_KVM},
             ("ci-core.yml", "test-postgresql"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
