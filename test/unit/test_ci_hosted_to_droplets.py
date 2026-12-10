@@ -1,13 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs run
-on our self-hosted droplets (label onemind-kvm, switch KVM_RUNNER) so the free plan's ~20 concurrent hosted jobs stop
-being the bottleneck, and a pull request from a fork still runs only on GitHub-hosted runners.
-
-Every moved job must (1) carry image.yml's guarded KVM expression exactly once, and (2) when the expression is really
-evaluated, send a fork PR (or any event off the allow-list) to GitHub-hosted whatever the repository variables say, send
-a same-repository PR to the droplets when KVM_RUNNER is on, and fall back to the old routing when it is off. The SDKs
-the hosted image has preinstalled (JDK 17, the Android SDK, rustup) come from a pinned script into RUNNER_TEMP.
-"""
+"""Runner selection on the jobs that previously moved off hosted CI, including matrix fallbacks."""
 import json
 import re
 import unittest
@@ -19,13 +11,14 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 TOOLS = ROOT / "scripts" / "ci-self-hosted-tools.sh"
 
-GUARD = ("(vars.KVM_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
+GUARD = ("(vars.R530_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
          "github.event_name) || (github.event_name == 'pull_request' && "
-         "github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('[\"self-hosted\",\"onemind-kvm\"]')")
+         "github.event.pull_request.head.repo.full_name == github.repository)) && "
+         "(github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('[\"self-hosted\",\"onemind-r530\"]')")
 # The x86 leg of a matrix job: the same guard with the matrix condition inside the parenthesis.
-GUARD_MATRIX = GUARD.replace("(vars.KVM_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.KVM_RUNNER", 1)
+GUARD_MATRIX = GUARD.replace("(vars.R530_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.R530_RUNNER", 1)
 # ui-quality browsers: only Chromium moves; WebKit (2 of 2) and Firefox (2 of 3) failed droplet timing tests.
-GUARD_BROWSER = GUARD.replace("(vars.KVM_RUNNER", "(matrix.browser == 'chromium' && vars.KVM_RUNNER", 1)
+GUARD_BROWSER = GUARD.replace("(vars.R530_RUNNER", "(matrix.browser == 'chromium' && vars.R530_RUNNER", 1)
 MOVED = {
     "ci.yml": {"lint", "unit", "changes", "dco"},
     "ci-core.yml": {"plan"},
@@ -36,26 +29,22 @@ MOVED = {
     "ci-mobile.yml": {"test"},
     "ci-desktop.yml": {"build"},
 }
-# Stay GitHub-hosted on purpose: macOS/Windows runners; golden-path boots an 8 GiB QEMU guest (droplets have 8 GB).
-# The SQLite core shards stay on their old routing: about 3x slower on a droplet, past their 30-minute hang net.
-# merge-gate only polls the API and sleeps, for up to 330 min per waiting PR: on a droplet it would hold a pool slot
-# doing no work and starve the real jobs, so it keeps main's routing (gate pool when LOCAL_GATE is on, else hosted).
-# The dashboard vitest suite stays on its old routing: its timing tests failed on droplets twice (train/ci run 47347202486).
-# The Android Gradle build stays hosted: it ran past its 1 h limit on two droplets (ci-mobile runs 47358762766, 47367413009).
-STAY_HOSTED = {("ci-mobile.yml", "android"), ("ci-dashboard.yml", "dashboard"), ("ci-mobile.yml", "ios"), ("e2e.yml", "golden-path"), ("ci-core.yml", "test"), ("gate.yml", "merge-gate")}
-GATE_RUNS_ON = ("${{ (vars.LOCAL_GATE == 'on' && (github.event_name != 'pull_request' || "
-                "github.event.pull_request.head.repo.full_name == github.repository)) && "
-                "fromJSON('[\"self-hosted\",\"onemind-gate\"]') || 'ubuntu-24.04' }}")
+# These jobs keep their platform-specific hosted runners. The merge gate's polling consumes no R530 slot.
+STAY_HOSTED = {("ci-mobile.yml", "android"), ("ci-mobile.yml", "ios"), ("gate.yml", "merge-gate")}
 HOSTED = "ubuntu-24.04"
-DROPLET = ["self-hosted", "onemind-kvm"]
-EVERY_VAR_ON = {"KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "LOCAL_GATE": "on", "DO_RUNNER": "on"}
+R530 = ["self-hosted", "onemind-r530"]
+TRAIN_SHA = "a" * 40
+EVERY_VAR_ON = {
+    "R530_RUNNER": "on", "R530_TRAIN_SHAS": json.dumps([TRAIN_SHA]),
+    "KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "LOCAL_GATE": "on", "DO_RUNNER": "on",
+}
 
 
 def job(wf, name):
     return yaml.safe_load((WF / wf).read_text())["jobs"][name]
 
 
-def evaluate(expr, event, fork=False, variables=None, matrix=None):
+def evaluate(expr, event, fork=False, variables=None, matrix=None, ref=None, sha=TRAIN_SHA, workflow="x", inputs=None):
     """Evaluate a GitHub Actions runs-on expression of the kind these workflows use (&&, ||, !, ==, !=, contains,
     fromJSON; JavaScript-style operand results, which Python's and/or share)."""
     m = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip(), re.S)
@@ -66,12 +55,16 @@ def evaluate(expr, event, fork=False, variables=None, matrix=None):
         "github.repository": "onemindos/ONEMINDOS",
         "github.event.pull_request.head.repo.full_name": ("someone/ONEMINDOS" if fork else "onemindos/ONEMINDOS")
         if event.startswith("pull_request") else None,
-        "github.workflow": "x",
+        "github.workflow": workflow,
+        "github.ref": ref or ("refs/pull/1/merge" if event.startswith("pull_request") else "refs/heads/main"),
+        "github.sha": sha,
     }
     for k, v in (variables or {}).items():
         ctx[f"vars.{k}"] = v
     for k, v in (matrix or {}).items():
         ctx[f"matrix.{k}"] = v
+    for k, v in (inputs or {}).items():
+        ctx[f"inputs.{k}"] = v
     src, out, i = m.group(1), [], 0
     tok = re.compile(r"\s+|'(?:[^']|'')*'|&&|\|\||==|!=|!|\(|\)|,|[A-Za-z_][\w.-]*")
     while i < len(src):
@@ -104,7 +97,7 @@ class MovedJobs(unittest.TestCase):
                 ro, where = job(wf, name)["runs-on"], f"{wf}:{name}"
                 guard = GUARD_MATRIX if "matrix.os" in ro else GUARD_BROWSER if "matrix.browser" in ro else GUARD
                 self.assertEqual(ro.count(guard), 1, where)
-                self.assertEqual(ro.count("onemind-kvm"), 1, where)
+                self.assertEqual(ro.count("onemind-r530"), 1, where)
                 self.assertTrue(ro.endswith(("|| 'ubuntu-24.04' }}", "|| matrix.os }}")), where)
 
     def test_a_fork_pr_always_runs_on_github_hosted(self):
@@ -115,25 +108,23 @@ class MovedJobs(unittest.TestCase):
                     got = evaluate(j["runs-on"], "pull_request", fork=True, variables=EVERY_VAR_ON, matrix=matrix)
                     self.assertEqual(got, matrix.get("os", HOSTED), f"{wf}:{name} {matrix}")
 
-    def test_untrusted_events_never_reach_a_droplet(self):
-        # The droplet branch itself refuses them. (The older Mac branches only check `!= 'pull_request'`; no workflow
-        # with such a trigger may pick a Mac pool, which test_local_runner_policy.py checks, and none is added here.)
+    def test_untrusted_events_never_reach_the_r530(self):
         for wf, names in MOVED.items():
             for name in names:
                 j = job(wf, name)
                 for event in ("pull_request_target", "workflow_run", "issue_comment"):
-                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED, "browser": "chromium"})
+                    got = evaluate(j["runs-on"], event, variables=EVERY_VAR_ON, matrix={"os": HOSTED, "browser": "chromium"})
                     self.assertEqual(got, HOSTED, f"{wf}:{name} {event}")
 
-    def test_trusted_events_use_the_droplets_when_the_switch_is_on(self):
+    def test_trusted_events_use_the_r530_when_the_switch_is_on(self):
         for wf, names in MOVED.items():
             for name in names:
                 j = job(wf, name)
                 for event in ("pull_request", "push", "workflow_dispatch", "schedule"):
-                    got = evaluate(j["runs-on"], event, variables={"KVM_RUNNER": "on"}, matrix={"os": HOSTED, "browser": "chromium"})
-                    self.assertEqual(got, DROPLET, f"{wf}:{name} {event}")
+                    got = evaluate(j["runs-on"], event, variables=EVERY_VAR_ON, matrix={"os": HOSTED, "browser": "chromium"})
+                    self.assertEqual(got, R530, f"{wf}:{name} {event}")
 
-    def test_switch_off_keeps_the_old_routing(self):
+    def test_switch_off_keeps_the_hosted_routing(self):
         for wf, names in MOVED.items():
             for name in names:
                 j = job(wf, name)
@@ -144,8 +135,8 @@ class MovedJobs(unittest.TestCase):
     def test_desktop_moves_only_its_linux_leg(self):
         j = job("ci-desktop.yml", "build")
         for leg in j["strategy"]["matrix"]["include"]:
-            got = evaluate(j["runs-on"], "pull_request", variables={"KVM_RUNNER": "on"}, matrix={"os": leg["os"]})
-            self.assertEqual(got, DROPLET if leg["os"] == HOSTED else leg["os"], leg["os"])
+            got = evaluate(j["runs-on"], "pull_request", variables=EVERY_VAR_ON, matrix={"os": leg["os"]})
+            self.assertEqual(got, R530 if leg["os"] == HOSTED else leg["os"], leg["os"])
 
     def test_no_moved_workflow_has_an_untrusted_trigger(self):
         for wf in MOVED:
@@ -157,8 +148,8 @@ class MovedJobs(unittest.TestCase):
     def test_only_chromium_moves(self):
         j = job("ui-quality.yml", "browsers")
         for browser in j["strategy"]["matrix"]["browser"]:
-            got = evaluate(j["runs-on"], "pull_request", variables={"KVM_RUNNER": "on"}, matrix={"browser": browser})
-            self.assertEqual(got, DROPLET if browser == "chromium" else HOSTED, browser)
+            got = evaluate(j["runs-on"], "pull_request", variables=EVERY_VAR_ON, matrix={"browser": browser})
+            self.assertEqual(got, R530 if browser == "chromium" else HOSTED, browser)
 
     def test_android_gets_swap_and_switches_it_off(self):
         text = TOOLS.read_text()
@@ -171,22 +162,23 @@ class MovedJobs(unittest.TestCase):
 
     def test_the_jobs_that_must_stay_hosted_do(self):
         for wf, name in STAY_HOSTED:
-            self.assertNotIn("onemind-kvm", str(job(wf, name)["runs-on"]), f"{wf}:{name}")
+            self.assertNotIn("onemind-r530", str(job(wf, name)["runs-on"]), f"{wf}:{name}")
 
-    def test_merge_gate_stays_hosted_whatever_the_droplet_switch_says(self):
-        # Exactly main's expression; with KVM_RUNNER on (and the gate pool off) every event lands on GitHub-hosted,
-        # a fork PR lands there even with every switch on.
+    def test_merge_gate_stays_hosted_whatever_the_switch_says(self):
         ro = job("gate.yml", "merge-gate")["runs-on"]
-        self.assertEqual(ro, GATE_RUNS_ON)
+        self.assertEqual(ro, HOSTED)
         for event in ("pull_request", "push", "merge_group", "workflow_dispatch", "schedule"):
-            self.assertEqual(evaluate(ro, event, variables={"KVM_RUNNER": "on"}), HOSTED, event)
+            self.assertEqual(evaluate(ro, event, variables=EVERY_VAR_ON), HOSTED, event)
         self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
 
     def test_the_evaluator_reads_the_reviewed_pattern(self):
         image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]["smoke"]["runs-on"]
-        self.assertEqual(evaluate(image, "pull_request", variables={"KVM_RUNNER": "on"}), DROPLET)
-        self.assertEqual(evaluate(image, "pull_request", fork=True, variables={"KVM_RUNNER": "on"}), HOSTED)
-        self.assertEqual(evaluate(image, "merge_group", variables={"KVM_RUNNER": "off"}), HOSTED)
+        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON), R530)
+        self.assertEqual(evaluate(image, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+        self.assertEqual(evaluate(image, "merge_group", variables={"R530_RUNNER": "off"}), HOSTED)
+        self.assertEqual(evaluate(image, "pull_request", variables={"R530_RUNNER": "on"}), HOSTED)
+        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
+        self.assertEqual(evaluate(image, "workflow_dispatch", variables=EVERY_VAR_ON, ref="refs/heads/train/ci"), R530)
 
     @staticmethod
     def matrices(j):
@@ -196,7 +188,7 @@ class MovedJobs(unittest.TestCase):
 
 
 class SelfHostedSetup(unittest.TestCase):
-    def test_android_and_desktop_get_the_preinstalled_sdks_on_droplets_only(self):
+    def test_android_and_desktop_get_the_sdks_on_self_hosted_runners(self):
         for wf, name, tools in (("ci-mobile.yml", "android", "jdk17 android"), ("ci-desktop.yml", "build", "rust")):
             steps = job(wf, name)["steps"]
             hits = [s for s in steps if "ci-self-hosted-tools.sh" in s.get("run", "")]
