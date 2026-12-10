@@ -185,7 +185,7 @@ class Enrol(unittest.TestCase):
 
 
 class InstallerStep(unittest.TestCase):
-    """onemind_installer.secureboot_step: one console line, never an exception, Secure Boot off on any problem."""
+    """The completion line reports existing Secure Boot or explains the result of enrolment."""
 
     def step(self, fw, wanted=True, certs=CERTS, signed=True):
         runs = []
@@ -199,7 +199,7 @@ class InstallerStep(unittest.TestCase):
             return ins.secureboot_step("/dev/x", wanted, ev=fw, certs=certs), runs
 
     def test_each_state_says_why_and_stays_off(self):
-        for fw, why in ((Fw(setup=False, secure=1), "already on"), (Fw(setup=False), "not in setup mode"),
+        for fw, why in ((Fw(setup=False), "not in setup mode"),
                         (sb.Efivars(os.path.join(ROOT, "no-such-dir")), "UEFI mode")):
             line, runs = self.step(fw)
             self.assertTrue(line.startswith("secure boot: not enrolled ("), line)
@@ -209,6 +209,15 @@ class InstallerStep(unittest.TestCase):
         self.assertIn("no Secure Boot keys", self.step(Fw(), certs={})[0])
         line, runs = self.step(Fw(), wanted=False)
         self.assertIn("you chose not to", line)
+        self.assertEqual(runs, [])
+
+    def test_already_on_reports_secure_boot_and_preserves_the_firmware(self):
+        fw = Fw(setup=False, secure=1)
+        before = fw.vars.copy()
+        line, runs = self.step(fw, wanted=None)
+        self.assertEqual(line, "secure boot: already on (existing firmware keys kept)")
+        self.assertEqual(fw.vars, before)
+        self.assertEqual(fw.log, [])
         self.assertEqual(runs, [])
 
     def test_enrols_only_a_boot_file_its_keys_signed(self):
