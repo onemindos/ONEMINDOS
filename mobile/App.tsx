@@ -11,11 +11,11 @@ import {
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Notifications } from './src/device/notifications';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
+import { LaunchHandoff } from './src/ui/LaunchHandoff';
 import { SyncProvider } from './src/sync/SyncProvider';
 import { SyncScreen } from './src/screens/SyncScreen';
 import type { Alert } from './src/lib/alerts';
@@ -191,6 +191,11 @@ function PushPings() {
   return null;
 }
 
+function SignedInLaunch({ children }: { children: ReactNode }) {
+  const { loading } = useHubData();
+  return <LaunchHandoff waiting={loading}>{children}</LaunchHandoff>;
+}
+
 function SignedIn() {
   const [navRef] = useState(() => createNavigationContainerRef<RootParams>());
   const pendingOpen = useRef<Record<string, unknown> | undefined>(undefined);
@@ -252,9 +257,10 @@ function SignedIn() {
   }, []);
 
   return (
+    <HubDataProvider onAlerts={onAlerts}>
+    <SignedInLaunch>
     <LockProvider>
     <DeepGateProvider>
-    <HubDataProvider onAlerts={onAlerts}>
       <NotificationActions open={open} />
       <PushPings />
       <IncomingFiles />
@@ -303,25 +309,20 @@ function SignedIn() {
       </PhotoBackupProvider>
       </PrefsProvider>
       </SyncProvider>
-    </HubDataProvider>
     </DeepGateProvider>
     </LockProvider>
+    </SignedInLaunch>
+    </HubDataProvider>
   );
 }
 
 function Root() {
-  const t = useTheme();
   const { ready, session, addingBox } = useSession();
   const update = useUpdateNeeded();
-  if (!ready)
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg }}>
-        <ActivityIndicator color={t.muted} />
-      </View>
-    );
-  if (update) return <UpdateNeededScreen state={update} />;
+  if (!ready) return <LaunchHandoff waiting />;
+  if (update) return <LaunchHandoff><UpdateNeededScreen state={update} /></LaunchHandoff>;
   // Keyed by the hub, so switching hubs starts with fresh state and no stale data (a renewed token keeps the screen).
-  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
+  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <LaunchHandoff><ConnectScreen /></LaunchHandoff>;
 }
 
 /** The whole app. It always talks HTTP to the owner's hub; tests hand in a fake gateway through `deps`. */
