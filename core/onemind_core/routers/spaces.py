@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read or replace the signed-in person's Spaces document."""
 import hashlib
+import json
 
 from fastapi import Depends, FastAPI, Request, Response
 from pydantic import ValidationError
@@ -9,7 +10,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
-from ..spaces import SpacesDocument, SpacesStore
+from ..spaces import MAX_SPACES, SpacesDocument, SpacesStore
 
 ORDER = 216
 PATH = "/v1/me/spaces"
@@ -21,14 +22,15 @@ register_route_scope("GET,HEAD,PUT", PATH, None)
 
 
 def etag(document: SpacesDocument, revision: int) -> str:
-    digest = hashlib.sha256(document.model_dump_json().encode()).hexdigest()
+    data = document.model_dump(mode="json", exclude={"max_spaces"})
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return f'"{revision}-{digest[:20]}"'
 
 
 def send(response: Response, document: SpacesDocument, revision: int) -> SpacesDocument:
     response.headers["ETag"] = etag(document, revision)
     response.headers["Cache-Control"] = "no-store"
-    return document
+    return document.model_copy(update={"max_spaces": MAX_SPACES})
 
 
 def stale() -> ApiError:
@@ -62,7 +64,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if match.strip() != etag(current, revision):
             raise stale()
         try:
-            document = body.preserve_saved_layouts(current)
+            document = body.preserve_space_metadata(current)
         except ValidationError as error:
             raise ApiError(422, "conflict", "active_layout_id must reference a saved layout in this Space",
                            reason="invalid_saved_layout") from error

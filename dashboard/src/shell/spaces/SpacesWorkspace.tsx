@@ -8,12 +8,13 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
+import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, panelScreen, removePanelTab, selectSpace, spaceCapacity, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
 import { LayoutPreview, SpaceLayoutPicker, SpaceWallpaperPicker } from './SpaceAppearance';
 import { displayLabel, displayOption, kioskHref, useDisplayTargets, type DisplayTargets } from './displayTargets';
+import { SpaceChoices } from './SpaceChoices';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
@@ -80,6 +81,7 @@ function Customize({ space, sites, displays, open, close, update, duplicate, rem
   update: (space: Space) => void; duplicate?: () => void; remove?: () => void;
 }) {
   const [name, setName] = useState(space.name);
+  const [group, setGroup] = useState(space.group ?? '');
   const [deleting, setDeleting] = useState(false);
   const [warning, setWarning] = useState('');
   const displayHelp = useId();
@@ -89,6 +91,18 @@ function Customize({ space, sites, displays, open, close, update, duplicate, rem
       <label>Name <input value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} onBlur={() => {
         if (name.trim()) update({ ...space, name: name.trim() });
         else setName(space.name);
+      }} /></label>
+      <label>Group <input value={group} maxLength={40} onChange={event => setGroup(event.currentTarget.value)} onBlur={() => {
+        // eslint-disable-next-line no-control-regex
+        if (/[\x00-\x1f\x7f]/.test(group)) {
+          setWarning('Enter a group name on one line.');
+          setGroup(space.group ?? '');
+          return;
+        }
+        const value = group.trim();
+        setGroup(value);
+        setWarning('');
+        if ((space.group ?? '') !== value) update({ ...space, group: value || null });
       }} /></label>
       <label>Place <select value={space.place_id ?? ''} onChange={event => update({ ...space, place_id: event.currentTarget.value || null })}>
         <option value="">All places</option>
@@ -162,14 +176,14 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       return;
     }
     const match = doc.spaces.find(s => s.place_id === target.id);
-    if (!match && doc.spaces.length >= MAX_SPACES) { setIssue('Delete a space before making one for this place.'); }
+    if (!match && doc.spaces.length >= spaceCapacity(doc)) { setIssue('Delete a space before making one for this place.'); }
     else {
       setIssue('');
       const next = match ?? newSpace(target.name, target.id);
       update(current => {
         const existing = current.spaces.find(item => item.place_id === target.id);
         if (existing) return selectSpace(current, existing.id);
-        if (current.spaces.length >= MAX_SPACES) return current;
+        if (current.spaces.length >= spaceCapacity(current)) return current;
         return { ...current, active_space_id: next.id, spaces: [...current.spaces, next] };
       });
     }
@@ -207,7 +221,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     setCreating(true);
   }
   function append(next: Space) {
-    update(current => current.spaces.length >= MAX_SPACES ? current
+    update(current => current.spaces.length >= spaceCapacity(current) ? current
       : { ...current, active_space_id: next.id, spaces: [...current.spaces, next] });
     setMenu(false);
   }
@@ -218,6 +232,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     change(next);
     return true;
   };
+  const canAdd = doc.spaces.length < spaceCapacity(doc);
   const overview = space.id === 'overview';
   const pinnedDisplays = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id);
   const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
@@ -251,14 +266,9 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
         : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
-      <div className="spaces-thumbnails">
-        {doc.spaces.map((item, index) => <button type="button" aria-pressed={item.id === space.id} key={item.id} onClick={() => switchTo(item.id)}>
-          <LayoutPreview layout={item.kind === 'desktop' ? 'one' : item.layout} />
-          <strong>{item.name}</strong><kbd>⌥{index}</kbd>
-        </button>)}
-      </div>
+      <SpaceChoices spaces={doc.spaces} active={space.id} choose={switchTo} />
       <div className="spaces-actions">
-        <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>
+        <Button disabled={!canAdd} onClick={openNewSpace}>New space</Button>
         <Link to="/settings/desktop" onClick={() => setMenu(false)}>Manage display pins</Link>
       </div>
     </Dialog>
@@ -269,6 +279,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     {layoutPicker && <SpaceLayoutPicker key={space.id} active={space.layout} select={changeLayout} close={() => setLayoutPicker(false)} />}
     {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} displays={displays} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
+    {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
+      duplicate={canAdd ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
       remove={() => {
         update(current => ({ ...current, active_space_id: current.spaces[0]!.id, spaces: current.spaces.filter(item => item.id !== space.id) }));
         setCustomize(false);

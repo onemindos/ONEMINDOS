@@ -7,8 +7,7 @@ import { OneMindError, type StarterKit } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
-
-const MAX_SPACES = 10; // the gateway's limit on one person's Spaces
+import { spaceCapacity } from '../../shell/spaces/model';
 
 export function StarterKitCard({ token, onRequestInstall, blocked }: {
   token: string;
@@ -30,7 +29,7 @@ export function StarterKitCard({ token, onRequestInstall, blocked }: {
       const have = new Set(doc.spaces.map((s) => s.id));
       const fresh = kit.data.spaces.filter((s) => !have.has(s.id));
       if (fresh.length === 0) setNote('These layouts are already in your Spaces.');
-      else if (doc.spaces.length + fresh.length > MAX_SPACES) setNote('You have too many Spaces to add these. Remove one first.');
+      else if (doc.spaces.length + fresh.length > spaceCapacity(doc)) setNote('You have too many Spaces to add these. Remove one first.');
       else {
         await sdk.me.spaces.save({ ...doc, spaces: [...doc.spaces, ...fresh] }, etag);
         setNote(`Added ${fresh.map((s) => s.name).join(' and ')} to your Spaces.`);

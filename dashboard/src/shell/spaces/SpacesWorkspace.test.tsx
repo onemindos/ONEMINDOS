@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
 import { reportedDisplays, sameModelDisplays } from '../../test/spacesHub';
@@ -34,10 +34,10 @@ it('treats repeated and unknown Space links as no-ops', () => {
 });
 
 function setupSpaces(initial: Space = space, {
-  sites = [], display_pins = {}, displays = reportedDisplays, other,
-}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays; other?: (path: string) => Response | undefined } = {}) {
+  sites = [], display_pins = {}, displays = reportedDisplays, other, extra = [], capacity,
+}: { sites?: { id: string; name: string }[]; display_pins?: SpacesDocument['display_pins']; displays?: typeof reportedDisplays; other?: (path: string) => Response | undefined; extra?: Space[]; capacity?: number } = {}) {
   let revision = 0;
-  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial] };
+  let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins, spaces: [overview, initial, ...extra], max_spaces: capacity };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -124,6 +124,40 @@ it('installs Spirit with the existing Clock and private Notes screens', async ()
   }));
   expect(fixture.doc.spaces.slice(0, 2)).toEqual([overview, space]);
   expect(JSON.stringify(fixture.doc)).not.toContain(localNote.title);
+});
+
+it('finds a Space past the first ten and preserves shortcuts while grouping duplicate names', async () => {
+  const extra = Array.from({ length: 9 }, (_, i) => ({ ...space, id: `other-${i}`, name: `Room ${i}`, group: 'Rooms' }));
+  extra.push({ ...space, id: 'evening-work', name: 'Work', group: 'Evening' });
+  const fixture = setupSpaces({ ...space, group: 'Daytime' }, { extra, capacity: 14 });
+  await fixture.mount();
+  const user = fixture.user;
+  const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  await user.click(desk.getByRole('button', { name: 'Spaces' }));
+  const chooser = within(await screen.findByRole('dialog', { name: 'Spaces' }));
+  expect(chooser.getByRole('region', { name: 'Ungrouped' })).toBeVisible();
+  expect(chooser.getByRole('button', { name: 'New space' })).toBeEnabled();
+  const search = chooser.getByRole('searchbox', { name: 'Find a Space' });
+  await user.type(search, 'work');
+  expect(chooser.getAllByRole('button', { name: 'Work' })).toHaveLength(2);
+  const daytime = within(chooser.getByRole('region', { name: 'Daytime' }));
+  expect(daytime.getByRole('button', { name: 'Work' })).toHaveTextContent('⌥1');
+  const evening = within(chooser.getByRole('region', { name: 'Evening' }));
+  const beyondTen = evening.getByRole('button', { name: 'Work' });
+  expect(beyondTen.querySelector('kbd')).toBeNull();
+  await user.click(beyondTen);
+  await waitFor(() => expect(fixture.doc.active_space_id).toBe('evening-work'));
+
+  await user.click(desk.getByRole('button', { name: 'Customize' }));
+  const group = within(screen.getByRole('dialog', { name: 'Customize space' })).getByRole('textbox', { name: 'Group' });
+  await user.clear(group);
+  await user.type(group, 'Personal');
+  await user.tab();
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(fixture.doc.spaces.at(-1)?.group).toBe('Personal'));
+
+  fireEvent.keyDown(document.body, { code: 'Digit9', altKey: true });
+  await waitFor(() => expect(fixture.doc.active_space_id).toBe('other-7'));
 });
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
