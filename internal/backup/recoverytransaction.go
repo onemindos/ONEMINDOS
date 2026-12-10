@@ -50,9 +50,9 @@ func prepareRecoveryTransaction(ctx context.Context, marker string, replacements
 			}
 		}
 	}
-	committed := false
+	published := false
 	defer func() {
-		if !committed {
+		if !published {
 			tx.cleanup()
 		}
 	}()
@@ -94,19 +94,24 @@ func prepareRecoveryTransaction(ctx context.Context, marker string, replacements
 			return tx, err
 		}
 	}
-	committed = true // preserve the files if a later marker write is interrupted
-	if err := tx.persist(ctx, marker); err != nil {
+	if err := tx.publish(marker); err != nil {
 		return tx, err
 	}
-	return tx, nil
+	// The journal now names these directories. Keep them even if the directory sync fails.
+	published = true
+	return tx, syncRecoveryFS(ctx, filepath.Dir(marker))
 }
 
-func (tx recoveryTransaction) persist(ctx context.Context, marker string) error {
+func (tx recoveryTransaction) publish(marker string) error {
 	body, err := json.Marshal(tx)
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(marker, body, 0o600); err != nil {
+	return writeFileAtomic(marker, body, 0o600)
+}
+
+func (tx recoveryTransaction) persist(ctx context.Context, marker string) error {
+	if err := tx.publish(marker); err != nil {
 		return err
 	}
 	// The marker must survive any crash from the next live rename onward.
