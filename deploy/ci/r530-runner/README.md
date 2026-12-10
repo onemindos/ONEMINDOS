@@ -25,24 +25,33 @@ The R530 change log records nested KVM and the four-vCPU, 8 GiB CI profile on De
 2. From the authorized Proxmox shell, set `new_vmid` and `new_name` to the approved unused values. Create a **full** clone on `tank-vm` in `ai-lab`, and keep automatic boot off. Confirm `cpu: host`, four vCPUs, 8 GiB RAM, guest agent enabled and the correct disk before asking the owner to start the clone.
 
    ```sh
-   qm clone 620 "$new_vmid" --name "$new_name" --full 1 --storage tank-vm --pool ai-lab
-   qm set "$new_vmid" --cpu host --cores 4 --memory 8192 --agent enabled=1 --onboot 0
-   qm config "$new_vmid"
+   (
+     set -eu
+     case "$new_vmid" in ''|*[!0-9]*|400|611|62[0-6]) exit 1 ;; esac
+     qm clone 620 "$new_vmid" --name "$new_name" --full 1 --storage tank-vm --pool ai-lab
+     qm set "$new_vmid" --cpu host --cores 4 --memory 8192 --agent enabled=1 --onboot 0
+     qm config "$new_vmid"
+   )
    ```
 
 3. Verify the `scsi0` backing volume in the clone's config. In `zfs list -t volume`, identify the matching `tank/vm/vm-<new_vmid>-disk-<n>` entry and set `dataset` to that exact name. Apply the sync override only to that disposable clone's boot zvol, and log the approved change in the R530 change log.
 
    ```sh
-   zfs get -H -o name,property,value,source sync "$dataset"
-   zfs set sync=disabled "$dataset"
-   zfs get -H -o name,property,value,source sync "$dataset"
+   (
+     set -eu
+     case "$new_vmid" in ''|*[!0-9]*|400|611|62[0-6]) exit 1 ;; esac
+     case "$dataset" in tank/vm/vm-"$new_vmid"-disk-[0-9]*) ;; *) exit 1 ;; esac
+     zfs get -H -o name,property,value,source sync "$dataset"
+     zfs set sync=disabled "$dataset"
+     zfs get -H -o name,property,value,source sync "$dataset"
+   )
    ```
 
    `sync=disabled` lets ZFS acknowledge synchronous guest writes before they are durable. A host crash or power loss can lose recent writes or damage the runner filesystem. The scope is a rebuildable CI boot disk. Remove this override on that same zvol with `zfs inherit sync "$dataset"` if the owner wants the parent policy back.
 
 ## Register the guest
 
-Have the org owner verify that the chosen runner group allows only the intended repository and approved workflows. The live group name is an inventory observation. Keep hosted routing until the group and fork exclusions are confirmed. The setup installs the existing job-started event guard and the scoped job-completed cleanup hook. [Runner group access](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) · [Job hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)
+Have the org owner verify that the chosen runner group allows only the intended repository and approved workflows. The live `onemind-local` group uses selected repository access and has workflow restrictions off. Keep hosted routing until the owner confirms an approved group for the replacement and the fork exclusions. The setup installs the existing job-started event guard and the scoped job-completed cleanup hook. [Runner group access](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) · [Job hooks](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/run-scripts)
 
 Use a trusted checkout inside the fresh clone. Pass its VM name and the approved runner group to `deploy/ci/r530-runner/setup.sh --plan` to inspect the setup. Then obtain a new organization registration token in the GitHub Actions runner setup page. Read it silently into the guest terminal and preserve only that variable through sudo. GitHub's runner reads the token from its environment during registration. [GitHub registration](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
 

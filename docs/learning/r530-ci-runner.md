@@ -7,6 +7,8 @@ The workflow variable is `KVM_RUNNER=on` and the runner label is `onemind-kvm`, 
 
 ## Bring up the VM
 
+For a standing R530 runner cloned from VM 620, use the [standing runner runbook](../../deploy/ci/r530-runner/README.md). The steps below cover the manual runner kit.
+
 1. Boot the dedicated x86 Linux VM and confirm it has nested virtualization and `/dev/kvm`. Run `sudo deploy/ci/setup-r530-runner.sh` from the repository to prepare the account, packages and cleanup hook.
 2. Create an organization runner group named `r530-main` for only the OneMind OS repository. Set selected workflow access to `onemindos/ONEMINDOS/.github/workflows/image.yml@refs/heads/main` and `onemindos/ONEMINDOS/.github/workflows/battery.yml@refs/heads/main`. The group checks where each job is defined, so it needs both the image and reusable battery workflows. Keep hosted routing if the organization cannot enforce that restriction.
 3. Follow GitHub's pinned release download and organization registration instructions. Register as `onemind-ci` in `/opt/onemind-actions-runner` with `--runnergroup r530-main`, label `onemind-kvm` and the default `_work` directory.
