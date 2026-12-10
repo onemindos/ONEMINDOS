@@ -445,7 +445,6 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	to := t.Meta.Version
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
 	st.LocalSnapshot, st.LocalSnapshotSkipped = "", ""
-	st.PreviousVersion, st.PreviousData = "", "" // the install is about to overwrite the other slot
 	st.LastResult = "downloading " + to
 	if err := st.Save(e.Cfg); err != nil {
 		return err
@@ -504,6 +503,12 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	}
 	for _, w := range st.Warnings {
 		e.Log.Warn(w)
+	}
+	// RAUC may overwrite the other slot as soon as Install starts, even if it fails.
+	// Keep the earlier rollback record through download and backup failures.
+	st.PreviousVersion, st.PreviousData = "", ""
+	if err := st.Save(e.Cfg); err != nil {
+		return err
 	}
 	e.Log.Info("installing", "bundle", bundle, "snapshot", st.Snapshot, "local_snapshot", st.LocalSnapshot)
 	if err := e.Installer.Install(ctx, bundle); err != nil {
