@@ -6,8 +6,12 @@
 #           ClamAV, scan gate; signed RAUC bundle (os/update/scan-rootfs.sh, build-release.sh). x86_64-efi (signed
 #           UKIs) in three jobs: build stages the tree and the UKIs unsigned, secureboot-sign signs the UKIs with the db
 #           key, bundle-x86_64-efi RAUC-signs the bundle that carries them (one environment per job; see below)
-#   battery QEMU battery via battery.yml: T0-T5 (+T4v/T5v; TC1 on vm-do) on x86_64-efi and vm-do,
-#           T0-T1 on arm64-efi; any FAIL blocks publishing
+#   battery QEMU battery via battery.yml: T0-T5 (+T4v/T5v) on x86_64-efi; any FAIL blocks publishing.
+#   TWO TIERS (founder, 2026-12-08: "remove the cloud image from being built, period ... focus on the foundation
+#           images"). Tier 1 = what every release builds, gates on and publishes: x86_64-efi and its installer stick.
+#           Tier 2 = every other board (arm64-efi, vm, vm-do, the cloud-* images, rpi5, jetson-orin, the GPU and
+#           realtime variants): never built, tested or published here, so it can never hold a release back; it is
+#           built once a week and on demand by boards-weekly.yml. The board folders stay in the repository.
 #   installer the USB installer stick (I1-I5): the x86_64-efi image with the release CA as its keyring when the
 #           bundles were release-signed, else the dev path (scripts/release/installer-payload.py; no secret read)
 #   tuf     TUF metadata for the channel, verified by a client before anything leaves (tuf-repo.py)
@@ -105,9 +109,6 @@ jobs:
       matrix:
         include:
           - {board: x86_64-efi, runner: ubuntu-24.04}
-          - {board: vm,         runner: ubuntu-24.04}
-          - {board: vm-do,      runner: ubuntu-24.04}
-          - {board: arm64-efi,  runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -286,9 +287,6 @@ jobs:
       matrix:
         include:
           - {board: x86_64-efi, runner: ubuntu-24.04}
-          - {board: vm,         runner: ubuntu-24.04}
-          - {board: vm-do,      runner: ubuntu-24.04}
-          - {board: arm64-efi,  runner: ubuntu-24.04-arm}
     runs-on: ${{ matrix.runner }}
     environment: rauc-signing   # rv8 F3: reads the RAUC signing secrets (only when publishing); never the db key
     permissions:
@@ -549,16 +547,6 @@ jobs:
     if: needs.decide.outputs.rebuild == 'true'
     uses: ./.github/workflows/battery.yml
     with: {board: x86_64-efi, upto: T5, runner: ubuntu-24.04, snapshot: '${{ needs.decide.outputs.snapshot }}'}
-  battery-vm-do:
-    needs: decide
-    if: needs.decide.outputs.rebuild == 'true'
-    uses: ./.github/workflows/battery.yml
-    with: {board: vm-do, upto: T5, runner: ubuntu-24.04, snapshot: '${{ needs.decide.outputs.snapshot }}'}
-  battery-arm64-efi:
-    needs: decide
-    if: needs.decide.outputs.rebuild == 'true'
-    uses: ./.github/workflows/battery.yml
-    with: {board: arm64-efi, upto: T1, runner: ubuntu-24.04-arm, snapshot: '${{ needs.decide.outputs.snapshot }}'}
 
   # The installer stick of this build (#234, D-010, D-031; os/boards/installer-x86_64/UPDATES.md): install once, update
   # forever. When the bundle was signed with the release keys, the stick carries the x86_64-efi image whose RAUC keyring is
@@ -574,8 +562,7 @@ jobs:
   # run the same release path (make release-image + those checks) is rehearsed with the dry run's public throwaway
   # keyring, so its first real execution is not the first publishing build.
   installer:
-    # Waits on the whole build matrix (needs cannot name one matrix leg): a failed vm, vm-do or arm64-efi build also
-    # skips this x86 stick. Accepted, because the stick is not a publishing gate; the build's own red is the signal.
+    # Waits on the build matrix (needs cannot name one matrix leg); since 2026-12-08 its only leg is x86_64-efi.
     needs: [decide, build, bundle-x86_64-efi]
     if: needs.decide.outputs.rebuild == 'true'
     runs-on: ubuntu-24.04
@@ -732,7 +719,7 @@ jobs:
         run: scripts/release/asset-size.sh out/installer-x86_64/onemind-installer-*.img.xz
 
   tuf:
-    needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi, battery-vm-do, battery-arm64-efi]
+    needs: [decide, build, bundle-x86_64-efi, battery-x86_64-efi]
     runs-on: ubuntu-24.04
     environment: tuf-signing
     timeout-minutes: 30
