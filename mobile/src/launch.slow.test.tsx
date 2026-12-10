@@ -16,7 +16,8 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('expo-sharing', () => ({ getSharedPayloads: () => [], getResolvedSharedPayloadsAsync: async () => [], clearSharedPayloads: jest.fn() }));
 
 it('allows navigation when the next poll begins before the first box refresh finishes', async () => {
-  jest.useFakeTimers({ doNotFake: ['performance'] });
+  // Advance the app timers while React can still drain queued renders.
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'clearImmediate', 'performance'] });
   try {
     let reply!: (value: Instance) => void;
     const first = new Promise<Instance>((resolve) => { reply = resolve; });

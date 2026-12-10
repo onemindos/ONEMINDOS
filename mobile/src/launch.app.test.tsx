@@ -14,7 +14,8 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 jest.mock('expo-sharing', () => ({ getSharedPayloads: () => [], getResolvedSharedPayloadsAsync: async () => [], clearSharedPayloads: jest.fn() }));
 
 it('dismisses the native splash when the paired box answers the first refresh', async () => {
-  jest.useFakeTimers();
+  // React's async act uses setImmediate to drain queued renders on Node 22.
+  jest.useFakeTimers({ doNotFake: ['setImmediate', 'clearImmediate', 'performance'] });
   try {
     let reply!: (value: Instance) => void;
     const pending = new Promise<Instance>((resolve) => { reply = resolve; });
