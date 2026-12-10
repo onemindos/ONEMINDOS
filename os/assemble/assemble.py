@@ -664,7 +664,8 @@ DATA_FORMAT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 def data_format():
     """The newest data disk format the image reads (#1117): ONEMIND_DATA_FORMAT in the image's data-format file."""
-    m = re.search(r"(?m)^ONEMIND_DATA_FORMAT=([0-9]+)$", open(DATA_FORMAT_FILE).read())
+    with open(DATA_FORMAT_FILE) as source:
+        m = re.search(r"(?m)^ONEMIND_DATA_FORMAT=([0-9]+)$", source.read())
     if not m:
         sys.exit(f"ERROR: {DATA_FORMAT_FILE} has no ONEMIND_DATA_FORMAT=<n> line")
     return int(m.group(1))
@@ -683,6 +684,22 @@ def bundle_manifest(board, version, fmt, efi=False):
     if efi:   # the slot's signed UKIs, written to the target's boot partition (system.conf: [slot.efi.N] parent=rootfs.N)
         m += "\n[image.efi]\nfilename=efi.vfat\n"
     return m + bundle_meta()
+
+
+def x86_slot_limit_mib(board, label, installed_mib):
+    """An installed machine keeps its original slots when updated (#2080)."""
+    layout = board["layout_data"]
+    slot_a = mib(part(layout, f"{label}-a")["size"])
+    slot_b = mib(part(layout, f"{label}-b")["size"])
+    return min(installed_mib, slot_a, slot_b)
+
+
+def check_bundle_image(path, filename, limit_mib):
+    size = os.path.getsize(path)  # logical length, including sparse blocks RAUC writes to the slot
+    limit = limit_mib << 20
+    if size > limit:
+        sys.exit(f"ERROR: {filename}: {size} bytes exceeds the x86 update slot limit of {limit} bytes")
+    log(f"{filename}: {size} bytes of {limit} bytes available in the x86 update slot")
 
 
 def cmd_bundle(a):
@@ -705,6 +722,11 @@ def cmd_bundle(a):
         if (tree_boot == "efi") != efi:
             sys.exit(f"ERROR: the tree in {work} is built for the {tree_boot} backend, but this bundle is a "
                      f"{'signed-UKI' if efi else 'GRUB'}-route bundle (give --sb-key/--sb-cert exactly for an efi tree)")
+    stock_x86 = board["name"] == "x86_64-efi"
+    if stock_x86:
+        # The stock installer shipped 10 GiB system slots. A larger layout for new disks cannot raise this ceiling.
+        root_limit = x86_slot_limit_mib(board, "onemind-system", 10 * 1024)
+        check_bundle_image(a.system, "rootfs.ext4", root_limit)
     d = tempfile.mkdtemp(prefix="bundle-", dir=os.path.dirname(os.path.abspath(a.out)))
     try:
         link_or_copy(a.system, os.path.join(d, "rootfs.ext4"))
@@ -714,11 +736,16 @@ def cmd_bundle(a):
             stage = os.path.join(d, "uki")
             os.makedirs(stage)
             files = presigned_ukis(uki_dir) if uki_dir else build_ukis(board, os.path.join(work, "tree"), stage, sb_key, sb_cert)
-            size = efi_vfat_mib(sum(os.path.getsize(f) for f in files.values()),
-                                mib(part(board["layout_data"], "onemind-boot-a")["size"]))
-            fat_image(os.path.join(d, "efi.vfat"), size, "ONEMIND-UKI", files=files)
+            boot_limit = (x86_slot_limit_mib(board, "onemind-boot", 512) if stock_x86
+                          else mib(part(board["layout_data"], "onemind-boot-a")["size"]))
+            size = efi_vfat_mib(sum(os.path.getsize(f) for f in files.values()), boot_limit)
+            boot_image = os.path.join(d, "efi.vfat")
+            fat_image(boot_image, size, "ONEMIND-UKI", files=files)
+            if stock_x86:
+                check_bundle_image(boot_image, "efi.vfat", boot_limit)
             shutil.rmtree(stage)
-        open(os.path.join(d, "manifest.raucm"), "w").write(bundle_manifest(board, a.version, a.format, efi))
+        with open(os.path.join(d, "manifest.raucm"), "w") as manifest:
+            manifest.write(bundle_manifest(board, a.version, a.format, efi))
         if os.path.exists(a.out):
             os.remove(a.out)
         run("rauc", "bundle", f"--cert={a.cert}", f"--key={a.key}", d, a.out, stdout=subprocess.DEVNULL)
