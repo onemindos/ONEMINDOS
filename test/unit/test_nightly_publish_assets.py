@@ -85,6 +85,21 @@ class PublishAssets(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(self.d, "meta"))),
                          ["1.root.json", "root.json", "snapshot.json", "targets.json", "timestamp.json"])
 
+    def test_external_release_publishes_receipts_and_requires_public_readback(self):
+        for b in BOARDS:
+            open(os.path.join(self.d, "rel", f"onemind-{b}-{V}.raucb.sha256"), "w").close()
+        run = self.sh(run_lines(self.jobs["tuf"], "mkdir -p meta"))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        run = self.sh("DISTRIBUTION=external\n" + run_lines(self.jobs["publish"], "cd rel"))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        with open(os.path.join(self.d, "assets.txt")) as f:
+            names = f.read().splitlines()
+        self.assertFalse(any(n.endswith(".raucb") for n in names))
+        self.assertEqual(len([n for n in names if n.endswith(".raucb.sha256")]), len(BOARDS))
+        self.assertIn("bundle-store", self.jobs["publish"]["needs"])
+        self.assertIn("needs.bundle-store.result == 'success'", self.jobs["publish"]["if"])
+        self.assertIn("refs/heads/main", self.jobs["bundle-store"]["if"])
+
     def test_the_build_release_names_every_asset_once(self):
         r = self.sh(run_lines(self.jobs["tuf"], "mkdir -p meta"))
         self.assertEqual(r.returncode, 0, r.stderr)

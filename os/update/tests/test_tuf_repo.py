@@ -206,6 +206,31 @@ class Channel(unittest.TestCase):
         with self.assertRaises(SystemExit):                       # anti-rollback: not older than listed
             self.build("r4", [release(self.rel, "vm", "0.1.2")], prev="r3")
 
+    def test_storage_bridge_required_and_retained(self):
+        from pathlib import Path
+
+        def record(ver, mode, floor=None):
+            path = Path(release(self.rel, "vm", ver))
+            data = json.loads(path.read_text())
+            location = {"base": "https://downloads.example.org", "mode": mode}
+            if floor:
+                location["bridge_version"] = floor
+            data.update(bundle_store=location, min_from_version=floor or "0.1.0")
+            path.write_text(json.dumps(data))
+            return str(path)
+
+        bridge = record("0.1.1", "dual")
+        future = record("0.1.2", "external", "0.1.1")
+        with self.assertRaisesRegex(SystemExit, "dual-hosted bridge"):
+            self.build("unbridged", [future])
+        self.build("bridge", [bridge])
+        result = self.build("next", [future], prev="bridge", keep=1)
+        self.assertEqual(len([p for p in result["files"] if p.startswith("vm/0.1.1/")]), 3)
+        repo = Path(self.d, "next")
+        self.assertEqual(tr.verify(str(repo), self.root, allow_absent=True, require_version="0.1.2")[1], [])
+        (repo / "onemind-vm-0.1.2.raucb").unlink()
+        self.assertTrue(tr.verify(str(repo), self.root, allow_absent=True, require_version="0.1.2")[1])
+
     def test_refresh_timestamp_then_snapshot(self):
         self.build("repo", [release(self.rel, "vm", "0.1.1")])
         repo = os.path.join(self.d, "repo")
