@@ -21,6 +21,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
 
 /**
@@ -109,7 +110,22 @@ object PinnedTrust {
 
   /** The new pairing code goes only to the probed origin, over a chain anchored to that box's CA. */
   fun claimPhone(url: String, der: ByteArray, code: String, protocol: Int, timeoutMs: Long): Int {
-    if (!url.startsWith("https://")) throw IOException("only https addresses can claim a phone ticket")
+    val body = JSONObject().put("join_code", code).toString()
+    return postToBox(url, "/v1/fabric/phone-pairings/claim", der, body, protocol, timeoutMs).use { it.code }
+  }
+
+  fun passwordLogin(url: String, der: ByteArray, body: String, protocol: Int, timeoutMs: Long): Map<String, Any> =
+    postToBox(url, "/v1/auth/login", der, body, protocol, timeoutMs).use { response ->
+      mapOf(
+        "status" to response.code,
+        "headers" to response.headers.names().associateWith { response.header(it).orEmpty() },
+        "body" to response.body?.string().orEmpty(),
+      )
+    }
+
+  /** Use only this box's CA, checking the host name and declining redirects and retries. */
+  private fun postToBox(url: String, path: String, der: ByteArray, body: String, protocol: Int, timeoutMs: Long): Response {
+    if (!url.startsWith("https://")) throw IOException("only https addresses can use pinned requests")
     val verifiedCA = onlyThis(certFrom(der))
     val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(verifiedCA), null) }
     val client = OkHttpClient.Builder()
@@ -119,13 +135,13 @@ object PinnedTrust {
       .followRedirects(false)
       .followSslRedirects(false)
       .build()
-    val body = JSONObject().put("join_code", code).toString().toRequestBody("application/json".toMediaType())
-    val request = Request.Builder().url("$url/v1/fabric/phone-pairings/claim")
+    val request = Request.Builder().url("$url$path")
+      .header("Accept", "application/json")
       .header("OneMind-API-Version", "1")
       .header("X-OneMind-Protocol", protocol.toString())
-      .post(body)
+      .post(body.toRequestBody("application/json".toMediaType()))
       .build()
-    return client.newCall(request).execute().use { it.code }
+    return client.newCall(request).execute()
   }
 
   /**
