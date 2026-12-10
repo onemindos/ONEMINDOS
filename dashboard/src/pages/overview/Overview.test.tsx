@@ -4,12 +4,18 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import { ToastProvider } from '@onemind/ui';
+import { NeedsYouProvider, NeedsYouTrigger } from '../../shell/NeedsYou';
+import { Alerts } from '../Alerts';
 import { Overview } from './Overview';
 
 const state = vi.hoisted(() => ({
   enabled: true,
   mock: false,
   unavailable: false,
+  alertsUnavailable: false,
+  noAttention: false,
+  staleApprovals: false,
   placeDataUnavailable: false,
   offlineMap: false,
   spacesRoute: false,
@@ -23,15 +29,28 @@ const state = vi.hoisted(() => ({
 vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette }) }));
 vi.mock('../../session', () => ({
-  useSignedIn: () => ({ token: 'fixture', mock: state.mock, api: {} }),
+  useSignedIn: () => ({
+    token: 'fixture', mock: state.mock, api: {
+      alerts: async () => {
+        const answer = await fetch('https://hub.example/v1/alerts?state=open');
+        if (!answer.ok) throw new Error('Alerts unavailable');
+        return answer.json();
+      },
+      monitoring: async () => ({ nodes: { online: 1, stale: 0, offline: 0 }, apps: {}, open_alerts: { critical: 0, warning: 1, info: 0 } }),
+    },
+  }),
   useSession: () => ({ signOut: state.signOut }),
 }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({
   now: Date.parse(NOW),
   instance: { data: { hub_node_id: 'hub' } },
   nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online', last_seen: NOW }] },
-  actions: { data: [] },
-  actionList: [{ state: 'awaiting_approval' }, { state: 'denied' }],
+  actions: { data: [], error: state.staleApprovals ? new Error('Approvals stopped answering') : undefined },
+  actionList: state.noAttention ? [] : [
+    { id: 'request-a', state: 'awaiting_approval', type: 'app.install', params: { app_id: 'notes' }, plan: { summary: 'Add Notes to the box' } },
+    { id: 'request-b', state: 'denied', type: 'app.remove', params: { app_id: 'notes' } },
+  ],
+  appName: () => 'Notes',
   nodeStatus: () => 'online',
 }) }));
 vi.mock('../../shell/wm/ScreenRoutes', () => ({ routeFor: (path: string) => path === '/spaces' && state.spacesRoute ? {} : undefined }));
@@ -48,6 +67,7 @@ const NOW = '2026-11-28T12:00:00Z';
 beforeEach(() => {
   Object.assign(state, {
     enabled: true, mock: false, unavailable: false, placeDataUnavailable: false, offlineMap: false, spacesRoute: false,
+    alertsUnavailable: false, noAttention: false, staleApprovals: false,
     briefing: false, briefOff: false, homePut: undefined, paths: [],
   });
   state.openPalette.mockClear();
@@ -82,9 +102,13 @@ beforeEach(() => {
       return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
     }
     if (url.pathname === '/v1/agents') return Response.json([{ id: 'planner', pending_approvals: 3, cancelled: false }]);
-    if (url.pathname === '/v1/alerts') return state.placeDataUnavailable
-      ? Response.json({ error: 'permission_denied' }, { status: 403 })
-      : Response.json([{ id: 'a1', title: 'Disk pressure', subject: { site_id: 'home' } }]);
+    if (url.pathname === '/v1/alerts') {
+      if (state.alertsUnavailable || state.placeDataUnavailable) return Response.json({ error: 'permission_denied' }, { status: 403 });
+      return Response.json(state.noAttention ? [] : [
+        { id: 'alert/a1', title: 'Disk pressure', state: 'open', severity: 'warning', subject: { site_id: 'home' } },
+        { id: 'mirror', title: 'Approval notification', state: 'open', type: 'approval.requested', severity: 'info', subject: {} },
+      ]);
+    }
     if (url.pathname === '/v1/audit/verify') return Response.json({ head: { seq: 17 } });
     if (url.pathname === '/v1/audit/events') return Response.json([
       { seq: 16, event: 'action.requested', ts: NOW },
@@ -97,13 +121,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 function show() {
   return render(<MemoryRouter initialEntries={['/overview']}>
-    <Routes>
+    {!state.enabled || state.mock ? <OverviewRoutes /> : <NeedsYouProvider>
+      <header aria-label="Desktop menu bar"><NeedsYouTrigger menuBar /></header>
+      <OverviewRoutes />
+    </NeedsYouProvider>}
+  </MemoryRouter>);
+}
+
+function OverviewRoutes() {
+  return <Routes>
       <Route path="/" element={<h1>Home desktop</h1>} />
       <Route path="/overview" element={<Overview />} />
       <Route path="/map" element={<h1>Map route</h1>} />
+      <Route path="/alerts" element={<ToastProvider><Alerts /></ToastProvider>} />
       <Route path="/spaces" element={<h1>Spaces route</h1>} />
-    </Routes>
-  </MemoryRouter>);
+  </Routes>;
 }
 
 it('shows live gateway alerts, approvals, places, nodes, agent queue and newest audit events', async () => {
@@ -119,6 +151,7 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
   expect(within(map).getByRole('region', { name: 'Plan of Workshop' })).toBeVisible();
   expect(within(map).getByRole('link', { name: 'Open full map' })).toHaveAttribute('href', '/map?site=shed');
   expect(state.paths.filter(path => path === '/v1/sites')).toHaveLength(1);
+  expect(state.paths.filter(path => path === '/v1/alerts?state=open')).toHaveLength(1);
   const places = screen.getByRole('region', { name: 'Places' });
   expect(within(places).getAllByRole('link')).toHaveLength(2);
   expect(await within(places).findByRole('link', { name: 'Home 1 open alert 1 mapped node' })).toBeVisible();
@@ -134,14 +167,51 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
 
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(state.openPalette).toHaveBeenCalledOnce();
-  await user.click(screen.getByRole('button', { name: 'Needs you · 2' }));
-  const drawer = screen.getByRole('dialog', { name: 'Needs you' });
-  expect(within(drawer).getByText('Disk pressure')).toBeVisible();
-  expect(within(drawer).getByText('1 approval waiting.')).toBeVisible();
-  await user.keyboard('{Escape}');
+  const menu = screen.getByRole('banner', { name: 'Desktop menu bar' });
+  for (const opener of [within(menu).getByRole('button', { name: 'Needs you · 2' }), screen.getAllByRole('button', { name: 'Needs you · 2' }).find(button => !menu.contains(button))!]) {
+    await user.click(opener);
+    const drawer = screen.getByRole('dialog', { name: 'Needs you' });
+    expect(within(drawer).getByRole('link', { name: 'Disk pressure' })).toHaveAttribute('href', '/alerts?highlight=alert%2Fa1');
+    expect(within(drawer).getByRole('link', { name: 'Install Notes' })).toHaveAttribute('href', '/approvals?highlight=request-a');
+    expect(within(drawer).getByText('Add Notes to the box')).toBeVisible();
+    expect(within(drawer).queryByText('Approval notification')).toBeNull();
+    expect(within(drawer).getByRole('button', { name: 'Close' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(opener).toHaveFocus();
+  }
 
   await user.click(within(places).getByRole('link', { name: /Workshop/ }));
   expect(screen.getByRole('heading', { name: 'Map route' })).toBeVisible();
+});
+
+it('distinguishes an empty queue from stale approvals and unavailable alerts', async () => {
+  const user = userEvent.setup();
+  state.noAttention = true;
+  const empty = show();
+  await user.click(await screen.findByRole('button', { name: 'Needs you · All fine' }));
+  expect(screen.getByText('Nothing needs you right now.')).toBeVisible();
+  empty.unmount();
+
+  state.noAttention = false;
+  state.staleApprovals = true;
+  state.alertsUnavailable = true;
+  show();
+  await user.click(await screen.findByRole('button', { name: 'Needs you · 1 · Last report' }));
+  const drawer = screen.getByRole('dialog', { name: 'Needs you' });
+  expect(within(drawer).getByText('Alerts are unavailable.')).toBeVisible();
+  expect(within(drawer).getByText('Could not refresh approvals. Showing the last report.')).toBeVisible();
+  expect(within(drawer).queryByText('Nothing needs you right now.')).toBeNull();
+});
+
+it('follows the drawer link and focuses the matching alert in Alerts', async () => {
+  const user = userEvent.setup();
+  show();
+  const menu = screen.getByRole('banner', { name: 'Desktop menu bar' });
+  await user.click(await within(menu).findByRole('button', { name: 'Needs you · 2' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Needs you' })).getByRole('link', { name: 'Disk pressure' }));
+  const card = await screen.findByRole('heading', { name: 'Disk pressure' });
+  expect(card.closest('li')).toHaveFocus();
+  expect(screen.queryByRole('dialog', { name: 'Needs you' })).toBeNull();
 });
 
 it('uses the same saved-place destination for a street pin and its card', async () => {
