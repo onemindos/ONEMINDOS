@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { BrowserSession } from '../../api/client';
+import { makeApps } from '../../api/fixtures';
+import { MockApi } from '../../api/mock';
 import { renderApp } from '../../test/helpers';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
@@ -9,7 +12,10 @@ import { encodeSpaceKit } from './kitFile';
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it('calculates the five layouts and keeps the tabs when a layout shrinks', () => {
   expect(Object.values(LAYOUTS).map(layout => layout.size)).toEqual([1, 2, 2, 3, 4]);
@@ -32,13 +38,18 @@ it('treats repeated and unknown Space links as no-ops', () => {
   expect(selectSpace(changed, 'work')).toBe(changed);
 });
 
-function setupSpaces(initial: Space = space) {
+function setupSpaces(initial: Space = space, options: {
+  token?: string;
+  openBrowser?: (appId: string) => Promise<BrowserSession>;
+} = {}) {
   let revision = 0;
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', spaces: [overview, initial] };
   const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
     if (path === '/v1/sites') return Response.json([]);
+    if (path === '/v1/builtin-apps') return Response.json([{ id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' }]);
+    if (path === '/v1/builtin-apps/notes/records') return Response.json([]);
     if (path !== '/v1/me/spaces') return Response.json({ error: 'not_found' }, { status: 404 });
     if (init?.method === 'PUT') {
       const match = new Headers(init.headers).get('if-match');
@@ -51,7 +62,8 @@ function setupSpaces(initial: Space = space) {
   }));
   const user = userEvent.setup();
   async function mount() {
-    const app = renderApp({ token: 'owner-demo', route: '/settings/desktop', mock: false });
+    const app = renderApp({ token: options.token ?? 'owner-demo', route: '/settings/desktop', mock: false });
+    if (options.openBrowser) Object.assign(app.getApi(), { openBrowser: options.openBrowser });
     const toggle = await screen.findByRole('checkbox', { name: 'Spaces desktop' });
     if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
     await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
@@ -59,6 +71,58 @@ function setupSpaces(initial: Space = space) {
   }
   return { requests, user, mount, get doc() { return doc; } };
 }
+
+it.each([
+  ['installed', 'owner-demo', true, true],
+  ['absent', 'owner-demo', false, false],
+  ['prohibited', 'teen-demo', true, false],
+] as const)('installs the Desk work preset when the browser is %s and keeps the original Work Space', async (_case, token, installed, hasBrowser) => {
+  const browser = {
+    ...makeApps()[0]!, id: 'firefox', name: 'Firefox', browser: true,
+    web_port: 8080, installed, status: installed ? 'installed' : 'not_installed',
+  };
+  vi.spyOn(MockApi.prototype, 'apps').mockResolvedValue([browser]);
+  const openBrowser = vi.fn<(id: string) => Promise<BrowserSession>>().mockResolvedValue({
+    app_id: 'firefox', person_key: '0000000000000000', state: 'starting',
+    url: 'https://browser.invalid/', profile: 'fixture', password: null,
+  });
+  const original: Space = { ...space, slots: [{ tabs: ['work', 'approvals'], active_tab: 1 }] };
+  const fixture = setupSpaces(original, { token, openBrowser });
+  const { mount, user } = fixture;
+  const app = await mount();
+  await user.click(screen.getByRole('button', { name: 'Spaces' }));
+  await user.click(screen.getByRole('button', { name: 'New space from kit' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'New space from kit' })).getByRole('button', { name: /^Desk work/ }));
+  const files = within(await screen.findByRole('region', { name: 'Panel 2' }));
+  const rightTabs = within(files.getByRole('group', { name: 'Tabs in panel 2' }));
+  expect(rightTabs.getByRole('button', { name: 'Files', pressed: true })).toBeVisible();
+  const left = within(screen.getByRole('region', { name: 'Panel 1' }));
+  expect(left.getByRole('button', { name: 'Notes', pressed: true })).toBeVisible();
+  expect(await left.findByRole('heading', { name: 'Notes' })).toBeVisible();
+  const tabs = hasBrowser ? ['files', 'browser-firefox'] : ['files'];
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({
+    name: 'Desk work', layout: 'two', slots: [{ tabs: ['notes', 'work'] }, { tabs }],
+  }));
+  expect(fixture.doc.spaces[1]).toEqual(original);
+  if (!hasBrowser) {
+    expect(rightTabs.queryByRole('button', { name: 'Firefox' })).not.toBeInTheDocument();
+    expect(openBrowser).not.toHaveBeenCalled();
+    return;
+  }
+
+  await user.click(within(left.getByRole('group', { name: 'Tabs in panel 1' })).getByRole('button', { name: 'Work' }));
+  expect(await left.findByRole('heading', { name: 'Work' })).toBeVisible();
+  await user.click(rightTabs.getByRole('button', { name: 'Firefox' }));
+  expect(openBrowser).not.toHaveBeenCalled();
+  await user.click(files.getByRole('button', { name: 'Open Firefox' }));
+  expect(await files.findByTitle('Firefox, your profile')).toHaveAttribute('src', 'https://browser.invalid/');
+  expect(openBrowser).toHaveBeenCalledExactlyOnceWith('firefox');
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[1]?.active_tab).toBe(1));
+  app.unmount();
+  await mount();
+  expect(await screen.findByRole('button', { name: 'Open Firefox' })).toBeVisible();
+  expect(openBrowser).toHaveBeenCalledTimes(1);
+});
 
 it('saves a Space and its named layouts on the hub and restores panels and floating windows', async () => {
   const fixture = setupSpaces();

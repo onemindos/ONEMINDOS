@@ -99,6 +99,7 @@ export interface CatalogApp {
   /** #173 metadata.licenceClass: L1 and L2 are green; blocked and unknown are not. Absent on an older gateway. */
   licence_class?: components['schemas']['CatalogApp']['licence_class'];
   source: string | null;
+  catalog_source?: components['schemas']['CatalogApp']['catalog_source'];
   custom_source?: components['schemas']['CatalogApp']['custom_source'];
   archs: string[];
   /** spec.requires exactly as written, in either spelling; read machine_needs for one shape. */

@@ -15,7 +15,9 @@ export function downloadSpaceKit(space: Space) {
   try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
 
-export function SpaceKitPicker({ install, close }: { install: (space: Space) => void; close: () => void }) {
+export function SpaceKitPicker({ install, close, browserId }: {
+  install: (space: Space) => void; close: () => void; browserId?: string;
+}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -40,7 +42,7 @@ export function SpaceKitPicker({ install, close }: { install: (space: Space) => 
 
   return <Dialog open title="New space from kit" onClose={close} size="lg">
     <div className="spaces-thumbnails spaces-kits">
-      {SPACE_KITS.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit))} disabled={loading}>
+      {SPACE_KITS.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit, browserId))} disabled={loading}>
         <strong>{kit.name}</strong><span>{kit.description}</span>
       </button>)}
     </div>
