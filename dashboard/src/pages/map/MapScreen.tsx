@@ -56,29 +56,42 @@ export function MapScreen() {
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
   const sites = usePoll(() => mock ? Promise.resolve([] as GeoSite[]) : viaSdk(sdk.maps.sites), 60_000);
+  const placement = useMapPlacement();
   const [params] = useSearchParams();
   const initialSite = params.get('site') ?? undefined;
-  return <OneMap key={initialSite} sites={sites} initialSite={initialSite} />;
+  return <OneMap key={initialSite} sites={sites} placement={placement} initialSite={initialSite} />;
+}
+
+export function useMapPlacement() {
+  const { token, api, mock } = useSignedIn();
+  const sdk = useGateway(token);
+  const stream = useAssetStream(sdk, !mock);
+  // Owner-placed positions and the box's own GNSS fix are separate from live asset reports.
+  const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
+  const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
+  return { ...stream, twin, position };
 }
 
 /** Shared interactive map for the full screen and the Overview card. */
-export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<GeoSite[]>; initialSite?: string; compact?: boolean }) {
+export function OneMap({ sites, placement, initialSite, compact = false, placeHref }: {
+  sites: Polled<GeoSite[]>;
+  placement: ReturnType<typeof useMapPlacement>;
+  initialSite?: string;
+  compact?: boolean;
+  placeHref?: (id: string) => string;
+}) {
   const { token, api, mock } = useSignedIn();
   const hub = useHub();
   const sdk = useGateway(token);
   const packs = usePoll(() => (mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Packs>({ method: 'GET', path: '/v1/map/packs' }))), 300_000);
   const machines = usePoll(async () => (api.machines ? api.machines() : ([] as MachineRecord[])), 15_000);
-  const { values, feed, assets } = useAssetStream(sdk, !mock);
+  const { values, feed, assets, twin, position } = placement;
   const joined = useIntegrationDevices();
   const find = useFindDevices();
   const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
   const { account, principal } = useSignedIn();
   const isOwner = (account?.role ?? principal?.role) === 'owner';
-  // The twin: what the owner placed, and the box's own GNSS fix (the receiver wins for the box). An account that may not
-  // read either simply gets none of it; the Map never fills the gap with a guess.
-  const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
-  const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
   const fix = boxFix(position.data);
 
   const [siteId, setSiteId] = useState(initialSite);
@@ -132,8 +145,9 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
       const a = place.anchors[0];
       return a && Math.abs(a.lat) <= 85.051129 ? [{
         id: `site:${place.id}`, coordinate: [a.lon, a.lat] as [number, number],
-        label: <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
-          onClick={() => selectPlace(place.id)}>{place.name}</button>,
+        label: placeHref ? <Link className="dash-map-marker" to={placeHref(place.id)}>{place.name}</Link>
+          : <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
+            onClick={() => selectPlace(place.id)}>{place.name}</button>,
       }] : [];
     }) : []),
     ...shown.flatMap((item) => item.coordinate && (!floor || item.place?.frame === floor) ? [{
