@@ -1,11 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 set -eu
-here=$(dirname "$0")
 
 # Debian's iperf3 package asks whether to start a listener. Keep it a CLI.
 printf '%s\n' 'iperf3 iperf3/start_daemon boolean false' | debconf-set-selections
-apt-get install -y $(sed 's/#.*//' "$here/debian-m1-1.txt")
+apt-get install -y "$@"
 
 # Stop default enablement links, including any legacy SysV boot links.
 systemctl --root=/ disable babeld.service earlyoom.service irqbalance.service \

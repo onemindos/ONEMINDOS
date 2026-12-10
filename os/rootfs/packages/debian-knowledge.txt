@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+kiwix-tools sane-utils sane-airscan qpdf hunspell hunspell-en-us manpages

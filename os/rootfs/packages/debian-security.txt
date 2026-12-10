@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+auditd usbguard apparmor-utils debsums debsecan debian-security-support libpam-u2f age

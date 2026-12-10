@@ -1,0 +1,2 @@
+# SPDX-License-Identifier: Apache-2.0
+gddrescue testdisk par2 hdparm btrfs-compsize exfatprogs ntfs-3g libarchive-tools
