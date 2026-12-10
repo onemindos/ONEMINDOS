@@ -2,21 +2,21 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
 /**
- * Atlas phone bottom bar (G1b, PHONE-AUDIT section 4): Spaces (the `Home` route; a box without Spaces shows Home), Map,
- * Ask (centre; long-press is the push-to-talk entry), Apps, Inbox (Needs you, Alerts and Activity).
- * The person and the box's system screens sit behind the avatar in the top bar (the `You` route).
- * The top bar's Needs you pill opens a sheet; the full review is the `Approvals` route, hidden from the bar.
+ * Atlas 13a bottom bar: Home, Map, Approvals, Apps and Me. The top bar opens the OneMind sheet and
+ * push-to-talk; Me opens Spaces and Inbox. Their routes also serve existing shortcuts and notification links.
  */
 export type InboxSegment = 'needs' | 'alerts' | 'activity';
 
 export type TabParams = {
+  Home: undefined;
   /** `space` opens that Space first (a pinned Space icon). */
-  Home: { space?: string } | undefined;
+  Spaces: { space?: string } | undefined;
   Map: undefined;
-  /** `talk` is set when the Ask tab was long-pressed: the push-to-talk entry. */
+  /** `talk` is set when the OneMind disc was long-pressed. */
   Ask: { talk?: number } | undefined;
   Approvals: { id?: string; reviewKey?: number } | undefined;
   Apps: undefined;
+  Me: undefined;
   Inbox: { segment?: InboxSegment; id?: string } | undefined;
 };
 
@@ -36,7 +36,7 @@ export type RootParams = {
   PhotoBackup: undefined;
   PhotoAlbums: undefined;
   PhotoLibrary: undefined;
-  /** The avatar screen: you, this phone and your box, in groups (replaces the Me tab). */
+  /** Direct route to the same screen as Me, used by the avatar and existing links. */
   You: undefined;
   Nodes: undefined;
   PhoneNode: undefined;

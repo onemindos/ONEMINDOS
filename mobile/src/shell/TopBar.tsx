@@ -4,14 +4,14 @@
 // while something waits. The chip and Stop appear only when the box serves them, never as a stub. Search (G1g) joins
 // the same row in its own change.
 import { useNavigation, type NavigationProp } from '@react-navigation/native';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BoxesSection } from '../boxes/BoxesSection';
 import { useHubData, useNow } from '../data';
 import { connectionPath, type PathKind } from '../lib/path';
 import { formatAgo, secondsSince } from '../lib/time';
-import type { RootParams, TabParams } from '../nav';
+import type { RootParams } from '../nav';
 import { NeedsYouPill } from '../needs/NeedsYou';
 import { useSession, useSignedIn } from '../session';
 import { ModeChip } from './ModeChip';
@@ -78,7 +78,7 @@ export function AvatarButton() {
       testID="avatar"
       accessibilityRole="button"
       accessibilityLabel={name ? `${name}: you and your box` : 'You and your box'}
-      onPress={() => nav.navigate('You')}
+      onPress={() => nav.navigate('Tabs', { screen: 'Me' })}
       style={{ width: touchTarget, minHeight: touchTarget, alignItems: 'center', justifyContent: 'center' }}
     >
       <View style={{ backgroundColor: t.raised, borderRadius: 18, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}>
@@ -88,20 +88,21 @@ export function AvatarButton() {
   );
 }
 
-export function TopBar() {
+export function TopBar({ children }: { children?: ReactNode }) {
   const t = useTheme();
-  const nav = useNavigation<NavigationProp<TabParams>>();
+  const nav = useNavigation<NavigationProp<RootParams>>();
   const insets = useSafeAreaInsets();
   return (
     <View testID="top-bar" style={{ backgroundColor: t.card, paddingTop: insets.top }}>
       <View style={{ minHeight: touchTarget, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: space.lg, paddingRight: space.sm, borderBottomWidth: 1, borderBottomColor: t.border }}>
+        {children}
         <BoxButton />
         <View style={{ flex: 1 }} />
         <ModeChip />
         <StopButton />
         <AvatarButton />
       </View>
-      <NeedsYouPill review={(id) => nav.navigate('Approvals', id ? { id, reviewKey: Date.now() } : undefined)} />
+      <NeedsYouPill review={(id) => nav.navigate('Tabs', { screen: 'Approvals', params: id ? { id, reviewKey: Date.now() } : undefined })} />
     </View>
   );
 }

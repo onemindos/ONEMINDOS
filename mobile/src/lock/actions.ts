@@ -5,6 +5,7 @@
 import type { OneMindApi } from '../api/client';
 import { approvalActionId } from '../lib/alerts';
 import { actionTitle, isPending } from '../lib/approvals';
+import { parseLegacySpaceLink } from '../lib/intents';
 
 export const APPROVAL_CATEGORY = 'approval';
 export const ACTION_REVIEW = 'review';
@@ -49,8 +50,9 @@ function approvalLinkQuery(url: string | null | undefined): URLSearchParams | un
   }
 }
 
-/** The notification listener owns Review URLs, including when navigation is still starting. */
+/** Explicit handlers own notification Review and legacy Space shortcuts, including during launch. */
 export function allowNavigationLink(url: string): boolean {
+  if (parseLegacySpaceLink(url)) return false;
   if (!url.startsWith('onemind://approvals?')) return true;
   const query = approvalLinkQuery(url);
   return !!query && !query.has('review') && !query.has('review_notification');
