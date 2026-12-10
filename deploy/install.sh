@@ -799,7 +799,9 @@ tailscale_install() {
   elif [ ! -d "$client" ]; then
     client="$CACHE/onemind-tailscale-$ARCH"
     if ! sh "$builder" "$ARCH" "$client" --verify-only >/dev/null 2>&1; then
-      TS_VERIFY=1 sh "$builder" "$ARCH" "$client"
+      # Debian 13 can mount /tmp on a small tmpfs. Put Go modules and compiler work on disk.
+      install -d -m0700 "$CACHE/mesh-build"
+      TMPDIR="$CACHE/mesh-build" TS_VERIFY=1 sh "$builder" "$ARCH" "$client"
     fi
   fi
   sh "$builder" "$ARCH" "$client" --verify-only || die "hardened mesh client missing or different from the image pin"

@@ -132,6 +132,7 @@ class DeployClient(unittest.TestCase):
         check = install.index('sh "$builder" "$ARCH" "$client" --verify-only || die')
         self.assertLess(check, install.index('install -m0755 "$client/tailscaled" /usr/sbin/tailscaled'))
         self.assertLess(check, install.index('install -m0755 "$client/tailscale" /usr/bin/tailscale'))
+        self.assertIn('TMPDIR="$CACHE/mesh-build" TS_VERIFY=1 sh "$builder" "$ARCH" "$client"', install)
         self.assertIn('systemctl try-restart tailscaled', install)
         self.assertNotIn('install -m0755 "$d/', install)
         self.assertIn('client="$BUNDLE/src/out/tailscale-$ARCH"', install)
