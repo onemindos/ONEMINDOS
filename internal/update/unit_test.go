@@ -221,6 +221,33 @@ func TestDownloadURL(t *testing.T) {
 	}
 }
 
+func TestStorageBridgeUpgradePath(t *testing.T) {
+	const metadata = "https://github.com/onemindos/ONEMINDOS/releases/download/os-channel-security"
+	const origin = "https://objects.example.org"
+	digest := strings.Repeat("a", 64)
+	target := func(v, minimum string) Target {
+		return Target{Path: "vm/" + v + "/onemind-vm-" + v + ".raucb", Hashes: map[string]string{"sha256": digest},
+			Meta: TargetMeta{Board: "vm", Compatible: "onemind-vm", Version: v, MinFromVersion: minimum, Security: true}}
+	}
+	idx := &Index{Targets: []Target{target("0.1.2", "0.1.0"), target("0.1.3", "0.1.2")}}
+	for _, step := range []struct{ booted, extra, version, url string }{
+		{"0.1.0", "", "0.1.2", metadata + "/onemind-vm-0.1.2.raucb"},
+		{"0.1.2", "targets_url=" + origin + "/objects/{sha256}/{name}\n", "0.1.3", origin + "/objects/" + digest + "/onemind-vm-0.1.3.raucb"},
+	} {
+		cfg, err := ParseConfig([]byte("channel=security\nurl=" + metadata + "\n" + step.extra))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, skipped := Select(cfg, idx, Box{Board: "vm", Compatible: "onemind-vm", Version: step.booted}, BadReleases{})
+		if got == nil || got.Meta.Version != step.version {
+			t.Fatalf("booted %s selected %+v, skipped %+v", step.booted, got, skipped)
+		}
+		if url := downloadURL(cfg, idx, got); url != step.url {
+			t.Errorf("booted %s requested %s, want %s", step.booted, url, step.url)
+		}
+	}
+}
+
 func TestParseResticSummary(t *testing.T) {
 	out := `{"message_type":"status","percent_done":0.5}
 {"message_type":"summary","files_new":3,"snapshot_id":"1a2b3c4d"}

@@ -245,6 +245,10 @@ class Channel(unittest.TestCase):
         latest = final_targets["vm/0.1.5/onemind-vm-0.1.5.raucb"]["custom"]
         self.assertEqual(latest["min_from_version"], "0.1.3")
         self.assertEqual(latest["github_recovery_version"], "0.1.3")
+        promoted = Path(release(self.rel, "vm", "0.1.5"))
+        promoted.write_text(json.dumps({**json.loads(promoted.read_text()), "github_recovery_version": "0.1.3"}))
+        with self.assertRaisesRegex(SystemExit, "promote the signed GitHub recovery"):
+            self.build("stable-no-recovery", [str(promoted)])
         (repo / "onemind-vm-0.1.2.raucb").unlink()
         self.assertTrue(tr.verify(str(repo), self.root, allow_absent=True, require_version="0.1.2")[1])
 

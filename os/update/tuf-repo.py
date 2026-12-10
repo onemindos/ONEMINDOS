@@ -727,6 +727,8 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                     raise SystemExit(f"{board}: recovery must reach boxes on the previous minimum version")
             elif prior.get("bridge_version") and storage.get("bridge_version") != prior["bridge_version"]:
                 raise SystemExit(f"{board}: keep the published bridge for offline boxes")
+        if rel.get("github_recovery_version") and rel["github_recovery_version"] != github_bridge and not allow_dry_run:
+            raise SystemExit(f"{board}: promote the signed GitHub recovery on this channel first")
         if storage and storage["mode"] == "external":
             bridge = storage["bridge_version"]
             if not (_vkey(bridge) < _vkey(ver) and bridge == minimum):

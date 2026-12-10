@@ -197,6 +197,8 @@ def same_bytes(d, assets, targets, version, out):
         rec = {"schema": "onemind.release/v1", "board": c["board"], "version": version, "compatible": c["compatible"],
                "min_from_version": c["min_from_version"], "security": bool(c.get("security", True)),
                "snapshot": c["built_from_snapshot"], "dry_run": False, "files": files}
+        if c.get("github_recovery_version"):
+            rec["github_recovery_version"] = c["github_recovery_version"]
         if c.get("bundle_store"):
             rec["bundle_store"] = c["bundle_store"]
         for n in files.values():
