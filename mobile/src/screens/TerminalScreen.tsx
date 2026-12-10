@@ -16,10 +16,12 @@ import { useSignedIn } from '../session';
 import { getSshEngine, type SshSession } from '../ssh/engine';
 import { createKey, keyMessage, loadRecord, saveRecord, SshKeyError, type SshKeyRecord } from '../ssh/keyStore';
 import { meshHost, openTerminal, plain, SSH_PORT, SSH_USER } from '../ssh/terminal';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Row, Screen, s } from '../ui/bits';
+import { Badge, Button, Card, H2, Notice, P, Row, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
+import { ScreenFrame } from './ScreenFrame';
 
 const MAX_OUTPUT = 20000;
+const frame = { testID: 'terminal', title: 'Terminal' };
 
 export function TerminalScreen() {
   const t = useTheme();
@@ -92,21 +94,19 @@ export function TerminalScreen() {
     }
   }
 
-  if (rec === undefined || box.loading || mesh.loading) return <Loading what="terminal" />;
+  if (rec === undefined || box.loading || mesh.loading) return <ScreenFrame {...frame} loading="terminal" />;
   if (!isOwner) {
     return (
-      <Screen testID="terminal">
-        <H1>Terminal</H1>
+      <ScreenFrame {...frame}>
         <Notice tone="warn" text="Only an owner may open a terminal on the box." />
-      </Screen>
+      </ScreenFrame>
     );
   }
   if (!served) {
     return (
-      <Screen testID="terminal">
-        <H1>Terminal</H1>
+      <ScreenFrame {...frame}>
         <Notice tone="warn" text="This box does not offer SSH management to the phone yet." />
-      </Screen>
+      </ScreenFrame>
     );
   }
 
@@ -118,8 +118,7 @@ export function TerminalScreen() {
 
   if (session) {
     return (
-      <Screen testID="terminal">
-        <H1>Terminal</H1>
+      <ScreenFrame {...frame}>
         <View style={s.wrap}>
           <Badge label={`${SSH_USER}@${host}`} tone="ok" />
           <Badge label="over the mesh" />
@@ -154,13 +153,12 @@ export function TerminalScreen() {
           <Button testID="terminal-close" variant="secondary" label="Disconnect" onPress={() => void session.close()} />
         </View>
         <P muted small>Line terminal: colours and full-screen programs are not drawn. This session is written to the audit log.</P>
-      </Screen>
+      </ScreenFrame>
     );
   }
 
   return (
-    <Screen testID="terminal">
-      <H1>Terminal</H1>
+    <ScreenFrame {...frame}>
       <P muted>A shell on your box as {SSH_USER}, only over your mesh. The key lives on this phone behind your fingerprint or face, and your box trusts it only after an owner approves.</P>
       <Card>
         <Row label="Box SSH" value={svc ? (svc.available ? svc.state.replace(/_/g, ' ') : 'not available') : 'unknown'} />
@@ -203,6 +201,6 @@ export function TerminalScreen() {
       )}
       {msg && <Notice tone={msg.tone} text={msg.text} />}
       <P muted small>Port {SSH_PORT}. The box allows no password login and limits new connections per address.</P>
-    </Screen>
+    </ScreenFrame>
   );
 }

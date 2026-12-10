@@ -8,10 +8,12 @@ import { SENSORS, reportNow } from '../lib/phoneNode';
 import { usePhoneNodeSettings } from '../lib/usePhoneNode';
 import { useLoad } from '../lib/useLoad';
 import { OP } from '../api/client';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Row, Screen, s } from '../ui/bits';
+import { Badge, Button, Card, H2, Notice, P, Row, s } from '../ui/bits';
 import { useTheme } from '../ui/theme';
+import { ScreenFrame } from './ScreenFrame';
 
 const gb = (b: number | null) => (b == null ? 'unknown' : `${(b / 1e9).toFixed(1)} GB`);
+const frame = { testID: 'phone-node', title: 'This phone as a node' };
 
 function Toggle({ id, label, detail, value, onChange }: { id: string; label: string; detail: string; value: boolean; onChange: (v: boolean) => void }) {
   const t = useTheme();
@@ -33,7 +35,7 @@ export function PhoneNodeScreen() {
   const served = features.has(OP.phoneNodeReport);
   const mine = useLoad(async () => (served ? api.phoneNodes().catch(() => []) : []), [api, served, note]);
   const waiting = useLoad(async () => (served ? api.phoneNodeRequests().catch(() => []) : []), [api, served, note]);
-  if (!settings) return <Loading what="this phone" />;
+  if (!settings) return <ScreenFrame {...frame} loading="phone node settings" />;
   const now = async () => {
     try {
       const label = (await loadThisPhone()).name;
@@ -46,8 +48,7 @@ export function PhoneNodeScreen() {
   const lend = (id: (typeof SENSORS)[number]['id'], on: boolean) =>
     save({ ...settings, lends: on ? [...settings.lends, id] : settings.lends.filter((x) => x !== id) });
   return (
-    <Screen testID="phone-node">
-      <H1>This phone as a node</H1>
+    <ScreenFrame {...frame}>
       <P muted>Your box can see this phone like a small machine. It only runs while OneMind is open, it runs nothing for the box, and you choose each part.</P>
       {!served && <Notice tone="warn" text="This box does not have phone nodes yet, so nothing is sent." />}
       <Card>
@@ -82,6 +83,6 @@ export function PhoneNodeScreen() {
         </Card>
       ))}
       {(waiting.data ?? []).length > 0 && <Notice tone="info" text={`${waiting.data!.length} request(s) waiting for you. They open as a prompt while OneMind is open.`} />}
-    </Screen>
+    </ScreenFrame>
   );
 }
