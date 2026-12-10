@@ -15,7 +15,7 @@ import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
 export type { BoxProbe };
 
 export interface BoxTrust {
-  /** `pinned`: the app's own TLS trusts the pinned box CA (Android). `system`: only the OS trust store (iPhone, for now). */
+  /** Trust for regular app HTTPS. Android uses the paired box CA as well as the system store. iPhone uses the system store. */
   readonly mode: 'pinned' | 'system';
   probe(url: string): Promise<BoxProbe>;
   claimPhone?(url: string, caDer: string, joinCode: string): Promise<number>;
@@ -32,7 +32,7 @@ const CLAIM_TIMEOUT_MS = 10_000;
 export function nativeTrust(n: NonNullable<typeof boxTrust>): BoxTrust {
   const claimPhone = n.claimPhone?.bind(n);
   return {
-    // iPhone's module verifies the CA for the pairing probe and claim but cannot pin the app's other HTTPS.
+    // iPhone uses the verified CA for pairing and password sign-in through the native module.
     mode: n.pinsAppTraffic === false ? 'system' : 'pinned',
     probe: (url) => n.probe(url, PROBE_TIMEOUT_MS),
     ...(claimPhone ? { claimPhone: (url, der, code) => claimPhone(url, der, code, PROTOCOL_VERSION, CLAIM_TIMEOUT_MS) } : {}),

@@ -9,7 +9,7 @@ import Security
 ///
 /// What it does: `probe` fetches /v1/tls/ca.crt WITHOUT trusting the address first (only that GET is sent), then checks
 /// that the TLS chain the address showed verifies to the CA it served (anchored to that CA only, host name checked).
-/// `claimPhone` sends the pairing ticket over a connection that trusts only the CA the probe verified.
+/// `claimPhone` and `passwordLogin` send their requests over a connection that trusts only the verified box CA.
 /// `pin` / `clear` / `pinned` keep the one CA in this app's private storage (public data, like on Android).
 ///
 /// NOT done here: iOS has no app-wide hook like Android's default SSLContext, so React Native's fetch does not use
@@ -64,8 +64,9 @@ public class OneMindBoxTrustModule: Module {
       let rec = TrustSession(mode: .record)
       var req = URLRequest(url: u, timeoutInterval: Double(timeoutMs) / 1000)
       req.setValue("application/x-x509-ca-cert", forHTTPHeaderField: "Accept")
-      rec.run(req) { data, status, error in
+      rec.run(req) { data, response, error in
         guard let data = data, error == nil else { promise.reject("ERR_FAILED", error?.localizedDescription ?? "no answer"); return }
+        let status = response?.statusCode ?? 0
         guard status == 200 else { promise.reject("ERR_FAILED", "HTTP \(status)"); return }
         guard data.count <= Self.maxBytes else { promise.reject("ERR_FAILED", "answer too large for a certificate"); return }
         guard let ca = SecCertificateCreateWithData(nil, data as CFData), let chain = rec.chain, let host = u.host else {
@@ -94,8 +95,34 @@ public class OneMindBoxTrustModule: Module {
       req.setValue("application/json", forHTTPHeaderField: "Content-Type")
       req.setValue("1", forHTTPHeaderField: "OneMind-API-Version")
       req.setValue(String(proto), forHTTPHeaderField: "X-OneMind-Protocol")
-      TrustSession(mode: .only(ca)).run(req) { _, status, error in
-        if let error = error { promise.reject("ERR_FAILED", error.localizedDescription) } else { promise.resolve(status) }
+      TrustSession(mode: .only(ca)).run(req) { _, response, error in
+        if let error = error { promise.reject("ERR_FAILED", error.localizedDescription) } else { promise.resolve(response?.statusCode ?? 0) }
+      }
+    }
+
+    AsyncFunction("passwordLogin") { (url: String, caDer: String, body: String, proto: Int, timeoutMs: Int, promise: Promise) in
+      guard url.hasPrefix("https://"), let u = URL(string: url + "/v1/auth/login"),
+            let der = try? self.fromB64url(caDer), let ca = SecCertificateCreateWithData(nil, der as CFData)
+      else {
+        promise.reject("ERR_FAILED", "sign-in requires an https address and a valid box CA")
+        return
+      }
+      var req = URLRequest(url: u, timeoutInterval: Double(timeoutMs) / 1000)
+      req.httpMethod = "POST"
+      req.httpBody = Data(body.utf8)
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      req.setValue("application/json", forHTTPHeaderField: "Accept")
+      req.setValue("1", forHTTPHeaderField: "OneMind-API-Version")
+      req.setValue(String(proto), forHTTPHeaderField: "X-OneMind-Protocol")
+      TrustSession(mode: .only(ca)).run(req) { data, response, error in
+        guard error == nil, let response = response else {
+          promise.reject("ERR_FAILED", error?.localizedDescription ?? "no answer")
+          return
+        }
+        let headers = response.allHeaderFields.reduce(into: [String: String]()) { headers, field in
+          if let name = field.key as? String, let value = field.value as? String { headers[name] = value }
+        }
+        promise.resolve(["status": response.statusCode, "headers": headers, "body": String(decoding: data ?? Data(), as: UTF8.self)])
       }
     }
   }
@@ -119,10 +146,10 @@ final class TrustSession: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     return SecTrustEvaluateWithError(t, nil)
   }
 
-  func run(_ req: URLRequest, _ done: @escaping (Data?, Int, Error?) -> Void) {
+  func run(_ req: URLRequest, _ done: @escaping (Data?, HTTPURLResponse?, Error?) -> Void) {
     let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
     session.dataTask(with: req) { data, resp, err in
-      done(data, (resp as? HTTPURLResponse)?.statusCode ?? 0, err)
+      done(data, resp as? HTTPURLResponse, err)
       session.finishTasksAndInvalidate()
     }.resume()
   }
