@@ -142,6 +142,11 @@ it('drops an asset removed while the phone was disconnected, once the new snapsh
   expect(screen.getByTestId('row-sensor.door')).toBeTruthy();
   await act(async () => {
     streams[0]!.onState?.('open');
+    streams[0]!.onEvent(val('door', 'locked', 3, true, 2));
+    streams[0]!.onState?.('retrying'); // interrupted before the snapshot control event
+  });
+  await act(async () => {
+    streams[0]!.onState?.('open');
     streams[0]!.onEvent(val('air', 'temperature', 3, 21, 1)); // smaller snapshot: the door is gone
     streams[0]!.onEvent(snap(1));
   });
@@ -159,6 +164,7 @@ it('warns when the snapshot count does not match the values received', async () 
   });
   expect(screen.getByText(/Some values may be missing/)).toBeTruthy();
   expect(screen.getByTestId('map-live')).toHaveTextContent('Partial device data');
+  expect(screen.getByTestId('row-sensor.air')).toBeTruthy();
   expect(screen.queryByText('Devices 1')).toBeNull();
 });
 

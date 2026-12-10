@@ -46,7 +46,7 @@ export function useAssets(): AssetFeed {
   const [saved, setSaved] = useState<Saved<AssetMap>>();
   const lastSave = useRef(0);
   // A successful empty snapshot supersedes anything older in storage, even on a later reconnect.
-  const showSaved = !feed.hasConfirmedSnapshot && Object.keys(feed.assets).length === 0;
+  const showSaved = !feed.hasConfirmedSnapshot && (feed.incomplete || Object.keys(feed.assets).length === 0);
   useEffect(() => {
     if (!syncReady || !showSaved) return;
     let alive = true;
@@ -91,6 +91,10 @@ export function useAssets(): AssetFeed {
           const store = typeof d.state === 'string' ? d.state : undefined;
           const confirmed = store === 'ready' && complete;
           if (confirmed) live = incoming ?? {};
+          else if (incoming && (store === 'ready' || store === undefined) && Object.keys(live).length === 0) {
+            // Valid values in a partial or older snapshot can fill an otherwise blank map.
+            live = incoming;
+          }
           incoming = undefined;
           received = 0;
           if (timer !== undefined) clearTimeout(timer);
