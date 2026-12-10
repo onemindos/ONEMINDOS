@@ -104,8 +104,11 @@ it('submits the issued kit and wizard settings through separate forms', async ()
   await user.type(screen.getByRole('textbox', { name: 'Group 4' }), 'EFGH{Enter}');
   expect(confirm).toHaveBeenCalledExactlyOnceWith({ 2: 'ABCD', 4: 'EFGH' });
   expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('radio', { name: /Decide later/ }));
   await user.click(screen.getByRole('button', { name: 'Finish setup' }));
-  expect(save).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    backup: { destination: 'later', destinationId: undefined, kitSaved: false },
+  }));
   expect(await screen.findByRole('heading', { name: 'Your place is ready' })).toBeVisible();
 });
 
