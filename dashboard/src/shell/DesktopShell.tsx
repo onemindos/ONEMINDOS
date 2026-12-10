@@ -74,7 +74,6 @@ export interface DesktopShellProps {
   previewMenuBar?: boolean;
   controlCentre?: ReactNode;
   knownAttention?: boolean;
-  canStop?: boolean;
   nav: NavItem[];
   /** Nav id of the current route ('home' = the desktop). */
   current: string;
@@ -317,7 +316,6 @@ function DesktopShellContent(props: DesktopShellProps) {
             account={account}
             demo={demo}
             attention={props.knownAttention}
-            canStop={props.canStop}
             onSearch={onSearch}
             front={front && frontTitle ? {
               title: frontTitle,
