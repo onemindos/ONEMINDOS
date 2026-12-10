@@ -7,6 +7,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { loadPin, loadPinDer, restorePin, type BoxPin } from '../pair/pair';
 import { defaultTrust, type BoxTrust } from '../pair/trust';
 import { deleteSecret, loadSecret, saveSecret, type LiveConnection } from '../storage';
+import type { LastSeenBox } from './lastSeen';
 
 export interface BoxSummary {
   id: string;
@@ -21,11 +22,20 @@ interface BoxRecord extends BoxSummary {
   connection: LiveConnection;
   pin?: BoxPin;
   caDer?: string;
+  lastSeen?: LastSeenBox;
 }
 
 const INDEX = 'onemind.boxes.v1';
 const recordKey = (id: string) => `onemind.box.v1.${id}`;
 const MAX_BOXES = 12;
+let boxWrites = Promise.resolve();
+
+/** Keep a record update from racing a sign-in change or a forget on the same store. */
+function writeBoxes<T>(write: () => Promise<T>): Promise<T> {
+  const result = boxWrites.then(write);
+  boxWrites = result.then(() => undefined, () => undefined);
+  return result;
+}
 
 const originOf = (url: string) => {
   try {
@@ -43,7 +53,11 @@ const hostOf = (url: string) => {
   }
 };
 
-const idFor = (c: LiveConnection) => bytesToHex(sha256(utf8ToBytes(`onemind-box:${c.localAccount ?? originOf(c.hubUrl)}`))).slice(0, 16);
+type BoxAddress = Pick<LiveConnection, 'hubUrl' | 'localAccount'>;
+const idFor = (c: BoxAddress) => bytesToHex(sha256(utf8ToBytes(`onemind-box:${c.localAccount ?? originOf(c.hubUrl)}`))).slice(0, 16);
+const sameOrigin = (a: string, b: string) => originOf(a) === originOf(b);
+const knownAddress = (box: BoxSummary, url: string) => Array.isArray(box.addresses) &&
+  box.addresses.some(address => typeof address === 'string' && sameOrigin(address, url));
 
 async function index(): Promise<BoxSummary[]> {
   try {
@@ -68,22 +82,37 @@ export async function loadBox(id: string): Promise<BoxRecord | undefined> {
 }
 
 /** Keep (or refresh) the sign-in for the box this phone is connected to. */
-export async function rememberBox(c: LiveConnection, label?: string, now = Date.now()): Promise<BoxSummary> {
+export function rememberBox(c: LiveConnection, label?: string, now = Date.now()): Promise<BoxSummary> {
+  return writeBoxes(() => storeBox(c, label, now));
+}
+
+async function storeBox(c: LiveConnection, label: string | undefined, now: number): Promise<BoxSummary> {
   const id = idFor(c);
   const all = await index();
-  const old = all.filter((b) => b.id === id || originOf(b.hubUrl) === originOf(c.hubUrl));
-  const before = old.length ? await loadBox(old[0]!.id) : undefined;
+  const old = all.filter(b => b.id === id || sameOrigin(b.hubUrl, c.hubUrl));
+  const primary = old.find(b => b.id === id) ?? old[0];
+  let before = primary ? await loadBox(primary.id) : undefined;
   // The pin on the phone belongs to this box only when it answered at one of the pinned addresses.
   const live = await loadPin();
   const ours = live && (live.addresses.some((a) => originOf(a) === originOf(c.hubUrl)) || originOf(live.hubUrl) === originOf(c.hubUrl));
   const der = ours ? await loadPinDer() : undefined;
+  // Older hubs lack a verified account key. In that case a saved alias must also have the same pinned box CA.
+  if (!primary && !c.localAccount && ours) {
+    const alias = all.find(b => knownAddress(b, c.hubUrl));
+    const saved = alias ? await loadBox(alias.id) : undefined;
+    if (saved && !saved.connection.localAccount && saved.pin?.ca === live.ca) {
+      before = saved;
+      old.push(saved);
+    }
+  }
   const rec: BoxRecord = {
     id,
     label: label ?? before?.label ?? hostOf(c.hubUrl),
     hubUrl: c.hubUrl,
-    addresses: [...new Set([c.hubUrl, ...(ours ? live.addresses : before?.addresses ?? [])])],
+    addresses: [...new Set([c.hubUrl, ...(ours ? live.addresses : []), ...(before?.addresses ?? [])])],
     savedAt: new Date(now).toISOString(),
     connection: c,
+    lastSeen: before?.lastSeen,
     ...(ours && der ? { pin: live, caDer: der } : before?.pin && before.caDer ? { pin: before.pin, caDer: before.caDer } : {}),
   };
   await saveSecret(recordKey(id), JSON.stringify(rec));
@@ -93,12 +122,38 @@ export async function rememberBox(c: LiveConnection, label?: string, now = Date.
   return summary(rec);
 }
 
-/** Forget one box: its sign-in and pinned CA leave this phone. */
-export async function forgetBox(hubUrl: string): Promise<void> {
+/** Forget one box: its sign-in, pinned CA and last-seen information leave this phone together. */
+export function forgetBox(hubUrl: string): Promise<void> {
+  return writeBoxes(async () => {
+    const all = await index();
+    const target = all.find(b => sameOrigin(b.hubUrl, hubUrl)) ?? all.find(b => knownAddress(b, hubUrl));
+    if (!target) return;
+    await deleteSecret(recordKey(target.id));
+    await saveSecret(INDEX, JSON.stringify(all.filter(b => b.id !== target.id)));
+  });
+}
+
+async function findBox(address: BoxAddress): Promise<BoxRecord | undefined> {
   const all = await index();
-  const gone = all.filter((b) => originOf(b.hubUrl) === originOf(hubUrl));
-  for (const b of gone) await deleteSecret(recordKey(b.id));
-  await saveSecret(INDEX, JSON.stringify(all.filter((b) => !gone.includes(b))));
+  const id = idFor(address);
+  const entry = all.find(b => b.id === id) ??
+    (!address.localAccount ? all.find(b => sameOrigin(b.hubUrl, address.hubUrl) || knownAddress(b, address.hubUrl)) : undefined);
+  return entry ? loadBox(entry.id) : undefined;
+}
+
+export async function readBoxLastSeen(address: BoxAddress): Promise<LastSeenBox | undefined> {
+  await boxWrites;
+  const seen = (await findBox(address))?.lastSeen;
+  return seen && typeof seen.name === 'string' && seen.name.trim() && Number.isFinite(seen.at) ? seen : undefined;
+}
+
+export function rememberBoxLastSeen(address: BoxAddress, seen: LastSeenBox): Promise<void> {
+  return writeBoxes(async () => {
+    const box = await findBox(address);
+    if (!box || (box.lastSeen && box.lastSeen.at > seen.at)) return;
+    // A refresh can update an existing box record only. It cannot restore a forgotten sign-in.
+    await saveSecret(recordKey(box.id), JSON.stringify({ ...box, lastSeen: seen }));
+  });
 }
 
 /** Pin this box's CA again (it is the one box CA the phone's own TLS trusts at a time). */
