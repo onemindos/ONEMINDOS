@@ -23,6 +23,7 @@ import './wm/wm.css';
 import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { loadDockPrefs } from './dockPrefs';
+import { MenuBarWeather } from '../apps/weather/MenuBarWeather';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
 import type { LauncherMachine } from './launcher';
@@ -104,8 +105,7 @@ export interface DesktopShellProps {
   /** Hub clock (ms) and time zone, for the menu-bar clock. */
   now: number;
   timeZone: string;
-  /** The menu-bar weather item; it reads its own data, so it must be mounted only here. */
-  weatherItem?: ReactNode;
+  weatherInstalled: boolean;
   person?: DesktopPerson;
   /** The greeted first name, when known: its initial fills the avatar while the account is still loading. */
   displayName?: string;
@@ -319,6 +319,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             controlCentre={props.controlCentre}
             notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
             account={account}
+            weatherInstalled={props.weatherInstalled}
             demo={demo}
             attention={props.knownAttention}
             canStop={props.canStop}
@@ -352,7 +353,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           )}
         </div>
         {waiting !== undefined && <NeedsYouChip waiting={waiting} />}
-        {props.weatherItem}
+        {props.weatherInstalled && <MenuBarWeather />}
         <Clock now={now} timeZone={timeZone} />
         <div className="dsk-actions">
           <div className="wm-spaces" role="group" aria-label="Workspaces">

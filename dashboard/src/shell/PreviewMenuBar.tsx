@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { BrandMark, Button, Dialog, Icon } from '@onemind/ui';
+import { BrandMark, Button, Dialog, Icon, WEATHER_STALE_S, formatAgo, secondsSince, type IconName } from '@onemind/ui';
+import { useMenuWeather } from '../apps/weather/MenuBarWeather';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -28,6 +29,7 @@ interface PreviewMenuBarProps {
   controlCentre: ReactNode;
   notifications: ReactNode;
   account: ReactNode;
+  weatherInstalled: boolean;
   demo?: boolean;
   attention?: boolean;
   canStop?: boolean;
@@ -41,7 +43,7 @@ type Sheet = 'spaces' | 'stop';
 const titles: Record<Sheet, string> = { spaces: 'Spaces', stop: 'Stop' };
 
 export function PreviewMenuBar({
-  workspace, onSwitchWorkspace, clock, controlCentre, notifications, account,
+  workspace, onSwitchWorkspace, clock, controlCentre, notifications, account, weatherInstalled,
   demo, attention, canStop, onAsk, onSearch, onVoice, front,
 }: PreviewMenuBarProps) {
   const [sheet, setSheet] = useState<Sheet>();
@@ -56,6 +58,11 @@ export function PreviewMenuBar({
   const overview = spaces ? '/spaces?show=overview' : routeFor('/overview') ? '/overview' : href.home;
   const modes = routeFor('/modes') ? '/modes' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
+  const { freshness, now } = useHub();
+  const facts = usePlaceFacts(weatherInstalled, now, demo);
+  const hub = demo ? 'Demo data' : {
+    live: 'Hub responding', stale: 'Hub updates delayed', offline: 'Hub updates unavailable', unknown: 'Connecting to hub',
+  }[freshness];
 
   // The active Space stays beside the window menu. Other shortcuts live in Control Centre.
   const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
@@ -66,7 +73,10 @@ export function PreviewMenuBar({
         ? <a className="dsk-quick-link" href={spaces}><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></a>
         : <button type="button" className="dsk-quick-link" onClick={showSpaces} aria-haspopup="dialog"><Icon name="apps" size={16} /><span>{`Spaces: ${spaceName}`}</span></button>}</li>
     </ul>
-    <MoreStatus demo={demo} />
+    {!demo && <ul className="dsk-quick-list dsk-quick-facts" aria-label="Box status">
+      {facts.map(({ icon, detail }) => <li key={icon} className="dsk-quick-fact"><Icon name={icon} size={16} /><span>{detail}</span></li>)}
+      <li className="dsk-quick-fact"><Icon name="network" size={16} /><span>{hub}</span></li>
+    </ul>}
   </section>;
 
   return <>
@@ -83,7 +93,14 @@ export function PreviewMenuBar({
       <ModeChip className="dsk-preview-control dsk-preview-chip dsk-preview-mode" />
       {front && <AppMenu key={front.title} {...front} />}
     </div>
-    <PlaceStatus demo={demo} />
+    <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your place">
+      {facts.map(({ icon, detail, summary }) => summary && <span key={icon} className="dsk-preview-fact dsk-preview-telemetry" aria-label={detail} role="img" title={detail}>
+        <Icon name={icon} size={14} /><span>{summary}</span>
+      </span>)}
+      <span className="dsk-preview-fact" title={hub} data-live={!demo && freshness === 'live' || undefined}>
+        <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{hub}</span>
+      </span>
+    </div>
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Alerts">
       {notifications}
       {clock}
@@ -121,30 +138,40 @@ export function PreviewMenuBar({
   </>;
 }
 
-/** The network: the one status that stays in the bar. */
-function PlaceStatus({ demo }: { demo?: boolean }) {
-  const { freshness } = useHub();
-  const online = demo ? 'Demo data' : { live: 'Online', stale: 'Stale', offline: 'Offline', unknown: 'Connecting' }[freshness];
-  return <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your place">
-    <span className="dsk-preview-fact" title={demo ? online : `Hub: ${online}`} data-live={!demo && freshness === 'live' || undefined}>
-      <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{online}</span>
-    </span>
-  </div>;
-}
-
-/** The mesh and power readings, moved out of the bar into the quick-settings panel. */
-function MoreStatus({ demo }: { demo?: boolean }) {
+/** The bar and Control Centre share a single set of reads. */
+function usePlaceFacts(weatherInstalled: boolean, now: number, demo?: boolean): { icon: IconName; detail: string; summary?: string }[] {
   const { api } = useSignedIn();
+  const weather = useMenuWeather(weatherInstalled && !demo);
   const mesh = usePoll(() => demo ? Promise.resolve(undefined) : api.meshView?.() ?? Promise.resolve(undefined), 30_000);
   const ups = usePoll(() => demo ? Promise.resolve(undefined) : api.ups?.() ?? Promise.resolve(undefined), 30_000);
-  const meshState = !mesh.error && mesh.data ? mesh.data.control.state : undefined;
-  const power = !ups.error && ups.data?.present ? ups.data : undefined;
-  const powerLabel = power && ({ online: 'On mains power', on_battery: 'On battery', low_battery: 'Battery low', unknown: 'UPS status unknown', none: 'No UPS' }[power.state]);
-  if (!meshState && !powerLabel) return null;
-  return <ul className="dsk-quick-list dsk-quick-facts" aria-label="Box status">
-    {meshState && <li className="dsk-quick-fact"><Icon name="hub" size={16} /><span>{meshState === 'up' ? 'Mesh up' : meshState === 'down' ? 'Mesh down' : 'Mesh off'}</span></li>}
-    {powerLabel && <li className="dsk-quick-fact"><Icon name="battery" size={16} /><span>{powerLabel}{power?.battery_percent != null ? `, ${power.battery_percent}%` : ''}</span></li>}
-  </ul>;
+  if (demo) return [];
+  const obs = weather?.sensor_configured ? weather.observation : undefined;
+  const weatherAge = obs ? secondsSince(obs.observed_at, now) : NaN;
+  const temperature = obs && Number.isFinite(weatherAge) ? `${Math.round(obs.temp_c)} °C` : undefined;
+  const freshWeather = weatherAge <= WEATHER_STALE_S;
+  const weatherDetail = temperature
+    ? `Outdoor sensor: ${temperature} · ${freshWeather ? '' : 'stale, '}${formatAgo(weatherAge)}`
+    : weather === undefined ? 'Loading weather…' : weather?.sensor_configured ? 'Outdoor sensor reading unavailable' : 'Outdoor weather unavailable';
+
+  const meshState = mesh.error ? undefined : mesh.data?.control.state;
+  const meshDetail = meshState ? { up: 'Mesh controller reachable', down: 'Mesh controller unreachable', off: 'Mesh off' }[meshState]
+    : mesh.loading ? 'Checking mesh…' : 'Mesh status unavailable';
+  const meshSummary = meshState && { up: 'Mesh control up', down: 'Mesh control down', off: 'Mesh off' }[meshState];
+
+  const power = ups.error ? undefined : ups.data;
+  const charge = power?.battery_percent == null ? '' : `, ${power.battery_percent}%`;
+  const powerState = power && (power.present ? power.state : 'none');
+  const powerLabel = powerState && {
+    online: 'On mains power', on_battery: 'On battery', low_battery: 'Battery low', none: undefined, unknown: undefined,
+  }[powerState];
+  const powerSummary = powerLabel && `${powerLabel}${charge}`;
+  const powerDetail = powerSummary ?? (powerState === 'none' ? 'No UPS' : ups.loading ? 'Checking UPS…' : 'UPS status unavailable');
+
+  return [
+    { icon: 'sun', detail: weatherDetail, summary: freshWeather ? temperature : undefined },
+    { icon: 'hub', detail: meshDetail, summary: meshSummary },
+    { icon: 'battery', detail: powerDetail, summary: powerSummary },
+  ];
 }
 
 function AppMenu({ title, maximised, onMinimise, onMaximise, onClose }: FrontWindow) {

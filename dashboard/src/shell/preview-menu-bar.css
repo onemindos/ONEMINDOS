@@ -99,6 +99,7 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .dsk-preview-place .dsk-preview-telemetry { display: none; }
 }
 
 @media (max-width: 540px) {
@@ -126,7 +127,11 @@
   .dsk-preview-tools .dsk-preview-control { min-width: 18px; padding-inline: 1px; }
 }
 
-/* The quick-settings panel's "Go to" links and box facts (moved out of the bar to declutter it). */
+@media (max-width: 340px) {
+  .dsk-preview-voice { display: none; }
+}
+
+/* The quick-settings panel's "Go to" links and source details. */
 .dsk-quick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .dsk-quick-link {
   all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: var(--om-space-2);
