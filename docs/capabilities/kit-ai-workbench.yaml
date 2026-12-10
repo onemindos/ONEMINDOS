@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-ai-workbench
+summary: "Train and tinker: CPU PyTorch, notebooks, data science."
+lives: kits/ai-workbench.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/ai-workbench.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include BSD-3-Clause, Apache-2.0, MIT, BSL-1.0, LGPL-3.0"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/ai-workbench.yaml
