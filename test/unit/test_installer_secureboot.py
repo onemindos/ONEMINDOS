@@ -2,7 +2,7 @@
 """USB installer Secure Boot enrolment (Lane S part S-F; CRITERIA-INSTALLER.md section 4): signature lists, the
 setup-mode writes in order, read-back checks, putting variables back when a write fails, and the menu question.
 A refused write cannot happen under OVMF, so this file is where that rule is held (criteria section 4)."""
-import base64, datetime, hashlib, os, struct, subprocess, sys, tempfile, unittest, uuid
+import base64, datetime, hashlib, os, shutil, struct, subprocess, sys, tempfile, unittest, uuid
 from pathlib import Path
 from unittest import mock
 
@@ -279,11 +279,11 @@ class Menu(unittest.TestCase):
 
 
 class Stick(unittest.TestCase):
-    def test_explicit_rehearsal_keys_mark_the_stick_as_throwaway(self):
+    def test_explicit_enrollment_checks_every_staged_certificate(self):
         builder = Path(INST, "build.sh").read_text()
-        start = builder.index('if [ -n "$SIGN_KEY" ]; then')
-        end = builder.index('elif [ -d "$IMGDIR/secureboot" ]; then', start)
-        explicit_signing_branch = builder[start:end] + "fi\n"
+        start = builder.index("SBD=$T/usr/share/onemind-installer/secureboot")
+        end = builder.index('mkdir -p "$W/esp/EFI/BOOT"', start)
+        stage_certificates = builder[start:end]
         trust = Path(ROOT, "os", "secureboot", "trust")
         with tempfile.TemporaryDirectory() as temp:
             rehearsal = Path(temp, "rehearsal")
@@ -292,16 +292,26 @@ class Stick(unittest.TestCase):
                  "throwaway", "--dir", rehearsal],
                 check=True, capture_output=True,
             )
-            for is_rehearsal, cert in ((True, rehearsal / "db.crt"), (False, trust / "db.crt")):
-                with self.subTest(is_rehearsal=is_rehearsal):
-                    destination = Path(temp, f"certificates-{is_rehearsal}")
+            for throwaway in (None, "PK.crt", "KEK.crt", "db.crt", "db-image.crt"):
+                with self.subTest(throwaway=throwaway):
+                    case = Path(temp, throwaway or "ceremony")
+                    enroll = case / "enroll"
+                    image = case / "image"
+                    enroll.mkdir(parents=True)
+                    image.mkdir()
+                    for name in ("PK.crt", "KEK.crt", "db.crt"):
+                        source = rehearsal / "db.crt" if throwaway == name else trust / name
+                        shutil.copyfile(source, enroll / name)
+                    if throwaway == "db-image.crt":
+                        shutil.copyfile(rehearsal / "db.crt", image / "db.crt")
                     subprocess.run(
-                        ["sh", "-eu", "-c", explicit_signing_branch],
-                        env=dict(os.environ, SRC=ROOT, SBD=str(destination), SB_ENROL=str(trust),
-                                 SIGN_CERT=str(cert), SIGN_KEY=str(rehearsal / "db.key")),
+                        ["sh", "-eu", "-c", stage_certificates],
+                        env=dict(os.environ, SRC=ROOT, T=str(case), IMGDIR=str(image), SB_ENROL=str(enroll),
+                                 SB_CERT=str(enroll / "db.crt"), SB_KEY=str(rehearsal / "db.key")),
                         check=True, capture_output=True,
                     )
-                    self.assertEqual(sb.load_certs(str(destination))["throwaway"], is_rehearsal)
+                    destination = case / "usr/share/onemind-installer/secureboot"
+                    self.assertEqual(sb.load_certs(str(destination))["throwaway"], throwaway is not None)
 
     def test_build_signs_the_stick_and_never_keeps_a_private_key(self):
         b = open(os.path.join(INST, "build.sh")).read()

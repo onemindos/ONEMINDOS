@@ -89,9 +89,6 @@ if [ -n "$SIGN_KEY" ]; then
   if grep -q "PRIVATE KEY" "$SIGN_CERT" "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt"; then
     echo "SB_CERT and SB_ENROL must hold public certificates only" >&2; exit 2; fi
   mkdir -p "$SBD"; cp "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db.crt"
-  if python3 -I "$SRC/os/assemble/sbrelease.py" check-cert --mode rehearsal --cert "$SIGN_CERT" >/dev/null 2>&1; then
-    echo "Throwaway rehearsal keys: never enrol them on a box you keep." > "$SBD/THROWAWAY"
-  fi
 elif [ -d "$IMGDIR/secureboot" ]; then
   # A release image (installer-payload.py filled <image-dir>/secureboot/, checked above) and no db key here: never
   # throwaway keys on such a stick. The installer offers the ceremony's PK and KEK with the release db certificate
@@ -112,6 +109,19 @@ elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then
 fi
 # The image's own db certificate, when it differs from the stick's (a dev image has its own throwaway db key).
 if [ -n "$SIGN_KEY" ] && [ -f "$IMGDIR/db.crt" ] && ! cmp -s "$IMGDIR/db.crt" "$SIGN_CERT"; then cp "$IMGDIR/db.crt" "$SBD/db-image.crt"; fi
+# The enrollment prompt applies to the entire set, including the image's db certificate.
+if [ -d "$SBD" ] && [ ! -f "$SBD/THROWAWAY" ]; then
+  python3 -I -c 'from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1]); import sbrelease
+enroll = Path(sys.argv[2])
+certs = [enroll / "PK.crt", enroll / "KEK.crt", *enroll.glob("db*.crt")]
+for cert in certs:
+    sbrelease.read_cert(cert)
+if any(sbrelease.is_throwaway(cert) for cert in certs):
+    (enroll / "THROWAWAY").write_text("Throwaway rehearsal keys: never enrol them on a box you keep.\n")' \
+    "$SRC/os/assemble" "$SBD"
+fi
 mkdir -p "$W/esp/EFI/BOOT"
 if [ -n "$SIGN_KEY" ]; then
   rm -rf "$OUT/secureboot"; cp -r "$SBD" "$OUT/secureboot"; mkdir -p "$W/esp/onemind-keys"
