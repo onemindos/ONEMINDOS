@@ -34,6 +34,9 @@
 .spaces-divider::-webkit-slider-thumb { appearance: none; width: 0; }
 .spaces-divider::-moz-range-thumb { width: 0; border: 0; }
 .spaces-empty { padding: var(--om-space-5); }
+.spaces-chooser input { display: block; width: 100%; min-width: 0; box-sizing: border-box; }
+.spaces-chooser h3 { margin-block: var(--om-space-3) var(--om-space-2); overflow-wrap: anywhere; }
+.spaces-chooser .spaces-thumbnails button { min-width: 0; grid-template-columns: minmax(0, 1fr) auto; overflow-wrap: anywhere; }
 .spaces-thumbnails { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: var(--om-space-2); margin-bottom: var(--om-space-3); }
 .spaces-thumbnails button { display: grid; grid-template-columns: 1fr auto; gap: var(--om-space-1); padding: var(--om-space-2); text-align: start; color: var(--om-color-text); background: var(--om-color-surface); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-sm); font: inherit; cursor: pointer; }
 .spaces-thumbnails button[aria-pressed='true'] { border-color: var(--om-color-focus); }
@@ -48,6 +51,7 @@
 .spaces-form label { display: grid; grid-template-columns: 6rem 1fr; align-items: center; }
 .spaces-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); margin-top: var(--om-space-3); }
 @media (max-width: 640px) {
+  .spaces-chooser .spaces-thumbnails { grid-template-columns: minmax(0, 1fr); }
   .spaces-panels.spaces-panels { display: flex; flex-direction: column; min-height: 0; height: auto; }
   .spaces-panel { min-height: 220px; max-height: 65dvh; }
   .spaces-divider { display: none; }

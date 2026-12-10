@@ -11,7 +11,8 @@ export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
 export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
-export const MAX_SPACES = 10;
+export const SPACE_SHORTCUTS = '0123456789';
+export const spaceCapacity = (doc: SpacesDocument) => doc.max_spaces ?? SPACE_SHORTCUTS.length;
 export const MAX_TABS = 12;
 export const MAX_SAVED_LAYOUTS = 9;
 export const LAYOUTS: Record<Layout, { label: string; size: number; areas: string }> = {
