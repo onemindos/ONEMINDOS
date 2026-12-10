@@ -12,7 +12,6 @@ import { radius, useTheme } from '../ui/theme';
 import { SpaceEditor } from '../spaces/SpaceEditor';
 import { panelLabel, replaceSpace, sizeAt, type Space } from '../spaces/model';
 import { PanelCard } from '../spaces/panels';
-import { HomeScreen } from './HomeScreen';
 import { savedLine } from '../sync/useSaved';
 import { useSyncOptional } from '../sync/SyncProvider';
 import { ArrivalCard } from '../places/ArrivalCard';
@@ -49,7 +48,7 @@ function VisiblePanel({ space, index, edit }: { space: SpacesDocument['spaces'][
 /** Space by Space: swipe (or use the buttons) between the person's Spaces; each Space shows its panels as live cards. */
 export function SpacesScreen() {
   const { api } = useSignedIn();
-  const wanted = useRoute<RouteProp<TabParams, 'Home'>>().params?.space;
+  const wanted = useRoute<RouteProp<TabParams, 'Spaces'>>().params?.space;
   const [state, setState] = useState<{ doc?: SpacesDocument; etag?: string; error?: string; savedAt?: number }>({});
   // G3b: each good read is kept on the phone; when the box cannot be reached the last one is shown, for reading only.
   const sync = useSyncOptional();
@@ -162,10 +161,4 @@ export function SpacesScreen() {
       </Screen>
     </View>
   </View>;
-}
-
-/** The first tab: the person's Spaces, or Home on a box that has no Spaces yet. */
-export function SpacesTab() {
-  const { api } = useSignedIn();
-  return api.spaces ? <SpacesScreen /> : <HomeScreen />;
 }

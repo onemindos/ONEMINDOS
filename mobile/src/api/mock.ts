@@ -159,7 +159,8 @@ export class MockApi implements OneMindApi {
 
   // Mobile additions: the §12 routes in DEMO_FEATURES.
   async features() {
-    return new Features(DEMO_FEATURES, 'demo');
+    const ops = 'spaces' in this && typeof this.spaces === 'function' ? [...DEMO_FEATURES, OP.spaces] : DEMO_FEATURES;
+    return new Features(ops, 'demo');
   }
   async me(): Promise<Me> {
     const p = this.auth();

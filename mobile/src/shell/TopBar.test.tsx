@@ -99,11 +99,11 @@ describe('top bar', () => {
 });
 
 describe('You screen', () => {
-  it('groups the person, the phone and the box, with one name per screen and no Inbox or Activity rows', async () => {
+  it('groups the person, the phone and the box, with Inbox and Activity in Me', async () => {
     await mount(<YouScreen />, 'https://192.168.1.20', { actions: async () => [] }, [OP.me, OP.osUpdates, OP.users, OP.killSwitch, OP.automationRules]);
     expect(await screen.findByText('Zeus')).toBeTruthy();
     for (const h of ['You', 'This phone', 'Your boxes', 'Your box', 'People and AI']) expect(screen.getByText(h)).toBeTruthy();
-    for (const id of ['Settings', 'Permissions', 'PhotoBackup', 'Sync', 'OsUpdates', 'Nodes', 'DeviceInfo', 'People', 'Agents', 'Automation']) {
+    for (const id of ['Settings', 'Inbox', 'Activity', 'Permissions', 'PhotoBackup', 'Sync', 'OsUpdates', 'Nodes', 'DeviceInfo', 'People', 'Agents', 'Automation']) {
       expect(screen.getByTestId(`you-${id}`)).toBeTruthy();
     }
     expect(screen.getByLabelText('Machines')).toBeTruthy();
@@ -111,8 +111,6 @@ describe('You screen', () => {
     expect(screen.getByLabelText('Updates')).toBeTruthy();
     expect(screen.queryByLabelText('Nodes')).toBeNull();
     expect(screen.queryByLabelText('People')).toBeNull();
-    expect(screen.queryByTestId('you-Inbox')).toBeNull();
-    expect(screen.queryByTestId('you-Activity')).toBeNull();
     expect(screen.queryByText('Owner tools')).toBeNull();
   });
 });

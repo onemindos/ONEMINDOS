@@ -83,7 +83,7 @@ export function OneMindSheet({ onStop, onMode, moments: momentItems, pickUps: pi
     close();
     fn();
   };
-  const goTab = (screen: 'Home' | 'Map' | 'Ask' | 'Apps' | 'Inbox' | 'Approvals', params?: object) => go(() => nav.navigate('Tabs', { screen, params } as never));
+  const goTab = (screen: 'Spaces' | 'Map' | 'Ask' | 'Apps' | 'Inbox' | 'Approvals', params?: object) => go(() => nav.navigate('Tabs', { screen, params } as never));
   const goRoot = (name: keyof RootParams, params?: object) => go(() => (nav.navigate as (n: string, p?: object) => void)(name, params));
 
   // ---- the Ask box: one list of things to open, plus the box's own search ----
@@ -127,7 +127,7 @@ export function OneMindSheet({ onStop, onMode, moments: momentItems, pickUps: pi
   );
   const [why, setWhy] = useState<Chip>();
   const act: Record<ChipId, () => void> = {
-    brief: goTab('Ask'), talk: goTab('Ask'), spaces: goTab('Home'), map: goTab('Map'), inbox: goTab('Inbox'), photos: goRoot('PhotoBackup'),
+    brief: goTab('Ask'), talk: goTab('Ask'), spaces: goTab('Spaces'), map: goTab('Map'), inbox: goTab('Inbox'), photos: goRoot('PhotoBackup'),
     files: goRoot('Files'), backups: goRoot('Backups'), night: go(() => onMode?.()), mode: go(() => onMode?.()), stop: go(() => onStop?.()),
   };
 
@@ -265,7 +265,7 @@ export function OneMindSheet({ onStop, onMode, moments: momentItems, pickUps: pi
               {(sites ?? []).length > 0 && (
                 <View testID="sheet-places" style={{ gap: space.xs }}>
                   {(sites ?? []).map((s) => (
-                    <Pressable key={s.id} testID={`sheet-place-${s.id}`} accessibilityRole="button" accessibilityLabel={`${s.name}. Open Spaces`} onPress={goTab('Home')} style={row}>
+                    <Pressable key={s.id} testID={`sheet-place-${s.id}`} accessibilityRole="button" accessibilityLabel={`${s.name}. Open Spaces`} onPress={goTab('Spaces')} style={row}>
                       <Text style={{ color: t.text, fontSize: font.md }}>{s.name}</Text>
                       {s.areas?.length ? <Text style={{ color: t.muted, fontSize: font.xs }}>{`${s.areas.length} area${s.areas.length === 1 ? '' : 's'}`}</Text> : null}
                     </Pressable>
