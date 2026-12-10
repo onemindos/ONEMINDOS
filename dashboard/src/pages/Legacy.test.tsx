@@ -10,7 +10,7 @@ import { Legacy } from './Legacy';
 const auth = vi.hoisted(() => ({ role: 'owner' }));
 vi.mock('../shell/Shell', () => ({ useShell: () => auth }));
 vi.mock('../session', () => ({
-  useSignedIn: () => ({ token: 'fixture', mock: false, signOut: vi.fn() }),
+  useSignedIn: () => ({ token: 'fixture', principal: { role: auth.role }, mock: false, signOut: vi.fn() }),
   useSession: () => ({ signOut: vi.fn() }),
 }));
 

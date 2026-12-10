@@ -228,7 +228,7 @@ class BrowserPolicy(unittest.TestCase):
 
     def test_the_layer_is_copied_into_the_image(self):
         with open(os.path.join(ROOT, "os", "rootfs", "Containerfile")) as f:
-            self.assertIn("COPY os/rootfs/layers/onemind/ /", f.read())
+            self.assertIn("COPY --from=image-context /image-context/layers/onemind/ /", f.read())
 
 
 class Environment(unittest.TestCase):

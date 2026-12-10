@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from contextlib import aclosing
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
@@ -272,5 +273,6 @@ class LegacyModel:
         model = self.current()
         if model is None:
             raise ModelError("Legacy is not set up. Add an AI key in Settings > AI.")
-        async for frame in model.stream(messages, tools):
-            yield frame
+        async with aclosing(model.stream(messages, tools)) as stream:
+            async for frame in stream:
+                yield frame

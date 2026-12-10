@@ -44,7 +44,7 @@ class MachinesLayerPins(unittest.TestCase):
     def test_image_build_fetches_and_places_the_layer(self):
         c = rd("os", "rootfs", "Containerfile")
         self.assertIn("fetch-machines /opt/machines", c)
-        self.assertIn("COPY os/rootfs/layers/machines/ /", c)
+        self.assertIn("COPY --from=image-context /image-context/layers/machines/ /", c)
         self.assertIn("COPY --from=machines-fetch /opt/machines/ /usr/lib/onemind/extensions/machines/", c)
 
     def test_no_pinned_file_or_layer_file_asks_for_software_emulation(self):

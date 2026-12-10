@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { Card, LegacyMark, PageHeader, StatusPill, Tabs } from '@onemind/ui';
 import { useGateway, viaSdk } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
-import { useShell } from '../shell/Shell';
 import { LegacyActivity } from './legacy/LegacyActivity';
 import { LegacyAgentRoster, LegacyAgents } from './legacy/LegacyAgents';
 import { LegacyChat } from './legacy/LegacyChat';
 import { LegacyTeams } from './legacy/LegacyTeams';
 import { LegacyRuns } from './legacy/LegacyRuns';
-import { LegacySaved } from './legacy/LegacySaved';
+import { LegacySaved, SavedLegacyChat } from './legacy/LegacySaved';
 import { useSignedIn } from '../session';
 
 function ChatContext({ onOpenAgents }: { onOpenAgents: () => void }) {
@@ -31,19 +30,32 @@ function ChatContext({ onOpenAgents }: { onOpenAgents: () => void }) {
 }
 
 export function Legacy() {
-  const { mock } = useSignedIn();
-  const { role } = useShell();
+  const { mock, principal } = useSignedIn();
   const location = useLocation();
-  const draft = location.state as { askDraft?: unknown; placeId?: unknown } | null;
+  const navigate = useNavigate();
+  const conversationId = new URLSearchParams(location.search).get('conversation');
+  const draft = location.state as { askDraft?: unknown; placeId?: unknown; conversationView?: string } | null;
   const initialPrompt = typeof draft?.askDraft === 'string' ? draft.askDraft : undefined;
   const initialPlaceId = typeof draft?.placeId === 'string' ? draft.placeId : undefined;
   const [ask, setAsk] = useState<{ key: string; prompt: string; placeId?: string }>();
-  const [tab, setTab] = useState('chat');
   const workspace = useRef<HTMLDivElement>(null);
   const focusAgents = useRef(false);
   if (initialPrompt && ask?.key !== location.key) {
     setAsk({ key: location.key, prompt: initialPrompt, placeId: initialPlaceId });
-    setTab('chat');
+  }
+  const conversationView = draft?.conversationView ?? location.key;
+  const tabsKey = conversationId ? `saved:${conversationView}` : ask?.key ?? 'legacy';
+  const [selection, setSelection] = useState({ view: tabsKey, tab: 'chat' });
+  if (selection.view !== tabsKey) setSelection({ view: tabsKey, tab: 'chat' });
+  const tab = selection.tab;
+  const setTab = (tab: string) => setSelection({ view: tabsKey, tab });
+
+  function updateConversationAddress(id: string) {
+    if (id === conversationId) return;
+    const search = new URLSearchParams(location.search);
+    search.set('conversation', id);
+    // Keep the live transcript mounted. A fresh load still opens the record named in the address.
+    void navigate({ search: `?${search}`, hash: location.hash }, { replace: true, state: { conversationView } });
   }
   useEffect(() => {
     if (tab === 'agents' && focusAgents.current) {
@@ -56,12 +68,13 @@ export function Legacy() {
   return <div ref={workspace} className="dash-stack om-legacy-workspace">
     <LegacyMark size={40} />
     <PageHeader title="Legacy" />
-    <Tabs key={ask?.key ?? 'legacy'} label="Legacy" selected={tab} onChange={setTab} tabs={[
+    <Tabs key={tabsKey} label="Legacy" selected={tab} onChange={setTab} tabs={[
       { id: 'chat', label: 'Chat', keepMounted: true, content: mock
         ? <Card title="Chat"><p>Connect to a hub to chat with Legacy.</p></Card>
         : <div className="om-legacy-chat-layout">
-          <LegacyChat initialPrompt={ask?.prompt} initialPlaceId={ask?.placeId} />
-          {role === 'owner' && tab === 'chat' && <ChatContext onOpenAgents={openAgents} />}
+          {conversationId ? <SavedLegacyChat id={conversationId} onSaved={updateConversationAddress} />
+            : <LegacyChat initialPrompt={ask?.prompt} initialPlaceId={ask?.placeId} />}
+          {principal?.role === 'owner' && tab === 'chat' && <ChatContext onOpenAgents={openAgents} />}
         </div> },
       { id: 'agents', label: 'Agents', content: <LegacyAgents /> },
       { id: 'teams', label: 'Teams', content: <LegacyTeams /> },
