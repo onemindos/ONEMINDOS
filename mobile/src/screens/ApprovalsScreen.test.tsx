@@ -18,7 +18,10 @@ import { makeActions } from '../api/fixtures';
 import type { ApprovalKeyNative } from '../../modules/onemind-approval-key';
 
 beforeEach(() => jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true));
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.mocked(Passkey.isSupported).mockReturnValue(false);
+});
 
 const owner = (passkeys: number) => ({
   principal: { id: 'owner', kind: 'person' as const, role: 'owner' as const },
@@ -163,6 +166,7 @@ describe('Approvals screen', () => {
   });
 
   it('explains how to enable approval when an owner has no signing credential', async () => {
+    jest.mocked(Passkey.isSupported).mockReturnValue(true);
     const approveOptions = jest.fn();
     const deny = jest.fn(v0Api().deny);
     const api = v0Api({
@@ -207,7 +211,7 @@ describe('Approvals screen: iPhone without an associated domain (A1)', () => {
       const deny = jest.fn(v0Api().deny);
       const api = v0Api({ features: async () => new Features([OP.me, OP.approveOptions], 'openapi'), me: async () => owner(2), approveOptions, deny });
       await renderApprovals(deps(mockConnection('owner-demo'), () => api));
-      expect(await screen.findByText(/This phone cannot approve yet: passkeys are not available/)).toBeTruthy();
+      expect(await screen.findByText(/This phone cannot approve this request yet. Review this request in the box dashboard/)).toBeTruthy();
       expect(screen.queryByText('Approve with passkey')).toBeNull();
       expect(screen.getByTestId('approve-act-0001')).toBeDisabled();
       await fireEvent.press(screen.getByTestId('approve-act-0001'));
@@ -217,6 +221,34 @@ describe('Approvals screen: iPhone without an associated domain (A1)', () => {
     } finally {
       passkeysLinked.mockReturnValue(true);
     }
+  });
+});
+
+describe('Approvals screen: owner on a local box without a passkey', () => {
+  it.each(['write', 'destructive'] as const)('shows the available next step for a %s request', async (risk) => {
+    jest.mocked(Passkey.isSupported).mockReturnValue(true);
+    const approveOptions = jest.fn();
+    const deny = jest.fn(v0Api().deny);
+    const api = v0Api({
+      features: async () => new Features([OP.me, OP.approveOptions, OP.approverKeys], 'openapi'),
+      me: async () => ({ ...owner(0), totp: true }),
+      actions: async () => [{ ...makeActions(Date.now())[0]!, risk }],
+      approveOptions,
+      deny,
+    });
+    const card = await renderApprovals(deps({ mode: 'live', hubUrl: 'https://box1.local', token: 'test' }, () => api), fakeKey().native);
+    const next = within(card);
+    if (risk === 'write') {
+      expect(await next.findByText(/Choose Set up approval key below/)).toBeTruthy();
+    } else {
+      expect(await next.findByText(/Review this request in the box dashboard/)).toBeTruthy();
+      expect(next.queryByText(/Choose Set up approval key below/)).toBeNull();
+    }
+    expect(next.queryByText(/Add a passkey to approve|Approve with passkey/)).toBeNull();
+    expect(next.getByTestId('approve-act-0001')).toBeDisabled();
+    expect(approveOptions).not.toHaveBeenCalled();
+    await fireEvent.press(next.getByTestId('deny-act-0001'));
+    expect(deny).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -250,6 +282,7 @@ describe('Approvals screen: approval key (#703)', () => {
   });
 
   it('only read, write and sensitive cards promise the key; destructive and actuate cards say the passkey', async () => {
+    jest.mocked(Passkey.isSupported).mockReturnValue(true);
     const k = fakeKey();
     const base = makeActions(Date.now())[0]!;
     const actions = jest.fn(async () => [
