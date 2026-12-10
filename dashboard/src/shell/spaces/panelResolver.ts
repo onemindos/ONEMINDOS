@@ -13,7 +13,7 @@ export interface PanelAccess {
 // These real screens are available as panels even though they have no launcher tile.
 const PANEL_ONLY = new Set(['apps', 'cameras', 'devices', 'fabric', 'feed', 'health', 'legacy', 'overview', 'tak', 'projects', 'family-calendar', 'family-photos', 'rooms', 'terminal', 'studio',
   'founder-notes', 'security-review', 'intelligence-map', 'storm-alerts', 'storm-power', 'legal-renewals', 'brand-content', 'morning-agenda',
-  'connected-accounts', 'connection-permissions', 'node-events', 'node-topology', 'ventures']);
+  'connected-accounts', 'connection-permissions', 'node-events', 'node-topology', 'property-sites', 'ventures']);
 
 const BUILTIN_TABS = new Map([['calendar', 'Calendar'], ['clock', 'Clock'], ['wellness', 'Wellness']]);
 const OWNER_ONLY = new Set(['troubleshoot', 'terminal', 'legal-renewals']);

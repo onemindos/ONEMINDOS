@@ -37,8 +37,8 @@ async function openPropertyKit(token: 'owner-demo' | 'adult-demo', denied = fals
   const user = userEvent.setup();
   const desktop = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
   await user.click(desktop.getByRole('button', { name: 'Spaces' }));
-  await user.click(screen.getByRole('button', { name: 'New space from kit' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'New space from kit' }))
+  await user.click(within(screen.getByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: 'New space' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'New space' }))
     .getByRole('button', { name: /^Real Estate & Investments/ }));
   return within(await desktop.findByRole('region', { name: 'Panel 1' }));
 }

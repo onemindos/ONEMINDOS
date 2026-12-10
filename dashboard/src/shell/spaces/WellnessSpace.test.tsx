@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { encodeWellnessBody, type SpacesDocument } from '@onemind/sdk';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -68,7 +68,7 @@ it('shows dated readings, sources and units from the Wellness kit, with the real
   expect(within(earlier).getByText('Wellness record')).toBeVisible();
   const notes = within(screen.getByRole('region', { name: 'Panel 2' }));
   expect(await notes.findByRole('heading', { name: 'Notes' })).toBeVisible();
-  expect(fixture.saved().spaces.at(-1)?.slots.map(slot => slot.tabs)).toEqual([['wellness'], ['notes']]);
+  await waitFor(() => expect(fixture.saved().spaces.at(-1)?.slots.map(slot => slot.tabs)).toEqual([['wellness'], ['notes']]));
   expect(JSON.stringify(fixture.saved())).not.toContain('Evening record');
 });
 
