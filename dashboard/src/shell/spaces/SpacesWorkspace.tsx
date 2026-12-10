@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
-import { useEffect, useState, type CSSProperties } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -12,11 +12,11 @@ import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
 import { LayoutPreview, SpaceLayoutPicker, SpaceWallpaperPicker } from './SpaceAppearance';
+import { displayLabel, displayOption, kioskHref, useDisplayTargets, type DisplayTargets } from './displayTargets';
 import './spaces.css';
 
 type Site = components['schemas']['GeoSite'];
 const paneAreas = ['a', 'b', 'c', 'd'];
-const displayId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const newSpace = (name: string, place_id: string | null = null): Space => ({
   id: uuid4(), name, place_id, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default',
   slots: place_id ? [{ tabs: ['map'], active_tab: 0 }] : [],
@@ -74,13 +74,15 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
   </div>;
 }
 
-function Customize({ space, sites, open, close, update, duplicate, remove }: {
-  space: Space; sites: Site[]; open: boolean; close: () => void; update: (space: Space) => void; duplicate?: () => void; remove?: () => void;
+function Customize({ space, sites, displays, open, close, update, duplicate, remove }: {
+  space: Space; sites: Site[]; displays: DisplayTargets; open: boolean; close: () => void;
+  update: (space: Space) => void; duplicate?: () => void; remove?: () => void;
 }) {
   const [name, setName] = useState(space.name);
-  const [display, setDisplay] = useState(space.display_id ?? '');
   const [deleting, setDeleting] = useState(false);
   const [warning, setWarning] = useState('');
+  const displayHelp = useId();
+  const available = displays.monitors.filter(monitor => monitor.enabled);
   return <Dialog open={open} title="Customize space" onClose={close}>
     <div className="spaces-form">
       <label>Name <input value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} onBlur={() => {
@@ -95,18 +97,16 @@ function Customize({ space, sites, open, close, update, duplicate, remove }: {
       <label>Kind <select value={space.kind} onChange={event => update({ ...space, kind: event.currentTarget.value as Space['kind'] })}>
         <option value="panels">Panels</option><option value="desktop">Full desktop</option>
       </select></label>
-      <label>Layout display ID <input value={display} maxLength={80} placeholder="Default display"
-        onChange={event => setDisplay(event.currentTarget.value)} onBlur={() => {
-          const value = display.trim();
-          if (value && !displayId.test(value)) {
-            setDisplay(space.display_id ?? '');
-            setWarning('Enter a display ID that starts with a letter or number and uses letters, numbers, periods, underscores, colons or dashes.');
-            return;
-          }
-          setDisplay(value);
-          setWarning('');
-          if ((space.display_id ?? '') !== value) update({ ...space, display_id: value || null });
-        }} /></label>
+      <label>Layout display <select value={space.display_id ?? ''} aria-describedby={displayHelp} onChange={event => {
+        const value = event.currentTarget.value;
+        if (!value || available.some(monitor => monitor.connector === value)) update({ ...space, display_id: value || null });
+      }}>
+        <option value="">Default display</option>
+        {space.display_id && !available.some(monitor => monitor.connector === space.display_id)
+          && <option value={space.display_id} disabled>{displayLabel(displays, space.display_id)}</option>}
+        {available.map(monitor => <option value={monitor.connector} key={monitor.connector}>{displayOption(monitor)}</option>)}
+      </select></label>
+      <p className="om-hint" id={displayHelp}>This hint is saved with the layout. <Link to="/settings/desktop" onClick={close}>Pin a Space in Desktop settings</Link> to show it in the display viewer.</p>
     </div>
     <SpaceWallpaperPicker wallpaper={space.wallpaper} select={wallpaper => update({ ...space, wallpaper })} />
     {warning && <p role="alert">{warning}</p>}
@@ -125,6 +125,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
+  const displays = useDisplayTargets();
   const sites = usePoll(() => mock ? Promise.resolve([]) : client.call<Site[]>({ method: 'GET', path: '/v1/sites' }), 60_000);
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
@@ -217,6 +218,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     return true;
   };
   const overview = space.id === 'overview';
+  const pinnedDisplays = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id);
   const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
     const screen = panelScreen(id);
     return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
@@ -231,6 +233,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       {overview && routeFor('/overview') ? <strong>{space.name}</strong> : <h1>{overview ? 'This is your OneMind' : space.name}</h1>}
       {!overview && <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} />}
       <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
+      {space.display_id && <span>Layout display · {displayLabel(displays, space.display_id)}</span>}
+      {pinnedDisplays.map(([id]) => <span key={id}>Pinned to <a href={kioskHref(id)} target="_blank" rel="noopener">{displayLabel(displays, id)}</a></span>)}
       <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
       {overview && <Button variant="secondary" size="sm" disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>}
       {!overview && space.kind === 'panels' && <>
@@ -254,6 +258,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       </div>
       <div className="spaces-actions">
         <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>
+        <Link to="/settings/desktop" onClick={() => setMenu(false)}>Manage display pins</Link>
       </div>
     </Dialog>
     {creating && <NewSpacePicker close={() => setCreating(false)} install={next => {
@@ -261,7 +266,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       setCreating(false);
     }} />}
     {layoutPicker && <SpaceLayoutPicker key={space.id} active={space.layout} select={changeLayout} close={() => setLayoutPicker(false)} />}
-    {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} open close={() => setCustomize(false)} update={change}
+    {customize && <Customize key={space.id} space={space} sites={sites.data ?? []} displays={displays} open close={() => setCustomize(false)} update={change}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
       remove={() => {
         update(current => ({ ...current, active_space_id: current.spaces[0]!.id, spaces: current.spaces.filter(item => item.id !== space.id) }));
