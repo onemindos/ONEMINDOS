@@ -76,7 +76,7 @@ class InstVM(battery.VM):
             cmd += ["-drive", f"if=none,id=stick,format=raw,snapshot=on,file={self.stick}",
                     "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
         if self.display:
-            cmd += ["-device", "virtio-vga", "-device", "usb-tablet,bus=xhci.0",
+            cmd += ["-device", "virtio-vga,xres=1600,yres=1200", "-device", "usb-tablet,bus=xhci.0",
                     "-qmp", f"unix:{self.display},server=on,wait=off"]
         else:
             cmd += battery.SECRETS_SERIAL    # I5: the serial-only harness reads the installed box's owner token

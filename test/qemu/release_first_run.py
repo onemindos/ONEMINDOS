@@ -101,11 +101,16 @@ class Screen:
         width, height = self.size
         if not (0 <= x < width and 0 <= y < height):
             raise ValueError("click is outside the framebuffer")
-        send = lambda events: qmp_command(self.socket, "input-send-event", {"events": events})
-        send([{"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / (width - 1))}},
-              {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / (height - 1))}}])
-        for down in (True, False):
-            send([{"type": "btn", "data": {"button": "left", "down": down}}])
+        events = [
+            {"type": "abs", "data": {"axis": axis, "value": round(pixel * 32767 / (size - 1))}}
+            for axis, pixel, size in (("x", x, width), ("y", y, height))
+        ]
+        events.append({"type": "btn", "data": {"button": "left", "down": True}})
+        qmp_command(self.socket, "input-send-event", {"events": events})
+        time.sleep(0.05)  # Let the guest's USB tablet observe the press before releasing it.
+        qmp_command(self.socket, "input-send-event", {
+            "events": [{"type": "btn", "data": {"button": "left", "down": False}}],
+        })
 
     def click(self, label, *, timeout=90):
         _, x, y, w, h = self.find(label, exact=True, timeout=timeout)
@@ -216,6 +221,8 @@ def main():
         expected = checksum(image, f"onemind-x86_64-efi-{args.version}.img")
         stick_name = stick / f"onemind-installer-amd64-{args.version}.img"
         checksum(stick, stick_name.name)
+        if not stick_name.is_file():
+            raise ValueError("expected release installer image is missing")
         with tempfile.TemporaryDirectory(prefix="om-rf-") as temp, open(os.devnull, "w") as serial:
             work = Path(temp)
             target = work / "disk.img"

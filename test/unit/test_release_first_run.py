@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -44,6 +45,20 @@ class ReleaseFirstRun(unittest.TestCase):
             self.assertEqual(first_run.checksum(directory, "release.img"), sha)
             with self.assertRaises(ValueError):
                 first_run.checksum(directory, "another.img")
+
+    def test_display_click_sends_absolute_position_and_a_held_button(self):
+        screen = first_run.Screen("qmp", "unused")
+        screen.size = (1600, 1200)
+        with patch.object(first_run, "qmp_command") as qmp, patch.object(first_run.time, "sleep") as sleep:
+            screen.click_at(1599, 0)
+        down, up = (call.args[2]["events"] for call in qmp.call_args_list)
+        self.assertEqual(down, [
+            {"type": "abs", "data": {"axis": "x", "value": 32767}},
+            {"type": "abs", "data": {"axis": "y", "value": 0}},
+            {"type": "btn", "data": {"button": "left", "down": True}},
+        ])
+        self.assertEqual(up, [{"type": "btn", "data": {"button": "left", "down": False}}])
+        sleep.assert_called_once_with(0.05)
 
     def test_dispatch_binds_one_lab_job_to_the_restricted_group(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/image.yml").read_text())
