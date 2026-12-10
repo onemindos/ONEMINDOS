@@ -36,7 +36,7 @@ import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
 import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
-import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
+import { spaceCapacity, type SpacesDocument } from '../shell/spaces/model';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
   const category = categorySlug(a.category);
@@ -91,7 +91,8 @@ export const FIRST_RUN_KITS = SPACE_KITS.map((kit) => ({ id: kitId(kit), name: k
 export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
   const source = SPACE_KITS.find((k) => kitId(k) === kit);
   if (!source) throw new Error('That starter Space is not offered on this box.');
-  if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
+  const capacity = spaceCapacity(doc);
+  if (doc.spaces.length >= capacity) throw new Error(`You already have ${capacity} Spaces, the most a person can keep.`);
   const space = { ...fromKit(source), place_id: placeId };
   return { doc: { ...doc, spaces: [...doc.spaces, space], active_space_id: space.id }, name: space.name };
 }

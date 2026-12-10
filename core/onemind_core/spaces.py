@@ -14,6 +14,9 @@ from .ledger import Base, iso
 from .store import FeatureSchema, SqlRepository
 
 SCHEMA = FeatureSchema("spaces")
+MAX_SPACES = 32
+LEGACY_SPACES = 10
+MAX_DISPLAY_PINS = 16
 
 SpaceID = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
 DisplayID = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")]
@@ -110,6 +113,16 @@ class Space(NamedLayout):
     saved_layouts: list[SavedSpaceLayout] = Field(default_factory=list, max_length=9)
     active_layout_id: SpaceID | None = None
     display_id: DisplayID | None = None
+    group: str | None = Field(default=None, max_length=40)
+
+    @field_validator("group")
+    @classmethod
+    def plain_group(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError("a group name must be on one line")
+        return value.strip() or None
 
     @model_validator(mode="after")
     def saved_layout_references(self) -> Self:
@@ -126,8 +139,9 @@ class SpacesDocument(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: Literal[1]
     active_space_id: SpaceID
-    spaces: list[Space] = Field(min_length=1, max_length=10)
-    display_pins: dict[DisplayID, SpaceID] = Field(default_factory=dict, max_length=16)
+    spaces: list[Space] = Field(min_length=1, max_length=MAX_SPACES)
+    max_spaces: int | None = Field(default=None, json_schema_extra={"readOnly": True})
+    display_pins: dict[DisplayID, SpaceID] = Field(default_factory=dict, max_length=MAX_DISPLAY_PINS)
     # The Spaces desktop is the default. A person who prefers the classic layout sets this on the box.
     classic_desktop: bool = False
     # Accept a GET document on PUT. Only the server sets the timestamp.
@@ -144,11 +158,11 @@ class SpacesDocument(JsonBody):
             raise ValueError("active_space_id must reference an existing space")
         return self
 
-    def preserve_saved_layouts(self, current: Self) -> Self:
-        """An older client replaces the base Space without knowing its saved layouts."""
-        extended = {"saved_layouts", "active_layout_id", "display_id"}
+    def preserve_space_metadata(self, current: Self) -> Self:
+        """Keep fields omitted by older editors, and use the server's advertised capacity."""
+        extended = {"saved_layouts", "active_layout_id", "display_id", "group"}
         by_id = {space.id: space for space in current.spaces}
-        document = self.model_dump()
+        document = self.model_dump(exclude={"max_spaces"})
         for incoming, slot in zip(self.spaces, document["spaces"], strict=True):
             previous = by_id.get(incoming.id)
             if previous is None:
@@ -199,26 +213,67 @@ class DesktopChoiceRow(Base):
     classic_desktop: Mapped[bool] = mapped_column(Boolean)
 
 
+class SpaceChooserRow(Base):
+    # A previous A/B slot can still read and update the original ten Spaces and their pins.
+    __tablename__ = "space_chooser"
+    person_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    doc: Mapped[dict] = mapped_column(JSON)
+
+
 class SpacesStore(SqlRepository):
     def get(self, person_id: str) -> tuple[SpacesDocument, int]:
         stmt = (
-            select(SpacesRow, DisplayPinsRow.pins, DesktopChoiceRow.classic_desktop)
+            select(SpacesRow, DisplayPinsRow.pins, DesktopChoiceRow.classic_desktop, SpaceChooserRow.doc)
             .outerjoin(DisplayPinsRow, DisplayPinsRow.person_id == SpacesRow.person_id)
             .outerjoin(DesktopChoiceRow, DesktopChoiceRow.person_id == SpacesRow.person_id)
+            .outerjoin(SpaceChooserRow, SpaceChooserRow.person_id == SpacesRow.person_id)
             .where(SpacesRow.person_id == person_id)
         )
         with self.db.session() as session:
             stored = session.execute(stmt).one_or_none()
             if stored is None:
                 return default_spaces(), 0
-            row, pins, classic = stored
-            layout = SpacesDocument.model_validate({**row.doc, "updated_at": iso(row.updated_at)})
-            saved_ids = {space.id for space in layout.spaces}
-            pins = {key: space_id for key, space_id in (pins or {}).items() if space_id in saved_ids}
-            return layout.model_copy(update={"display_pins": pins, "classic_desktop": bool(classic)}), row.revision
+            row, pins, classic, chooser = stored
+            chooser = chooser or {}
+            legacy = row.doc["spaces"]
+            legacy_ids = {space["id"] for space in legacy}
+            spaces = legacy + [space for space in chooser.get("overflow", []) if space["id"] not in legacy_ids]
+            groups = chooser.get("groups", {})
+            saved_ids = {space["id"] for space in spaces}
+            active = chooser.get("active_space_id") if chooser.get("revision") == row.revision else None
+            merged_pins = dict(pins or {})
+            for key, space_id in chooser.get("display_pins", {}).items():
+                merged_pins.setdefault(key, space_id)
+            valid_pins = [(key, space_id) for key, space_id in merged_pins.items() if space_id in saved_ids]
+            layout = SpacesDocument.model_validate({
+                **row.doc,
+                "spaces": [{**space, "group": groups.get(space["id"])} for space in spaces],
+                "active_space_id": active if active in saved_ids else row.doc["active_space_id"],
+                "display_pins": dict(valid_pins[:MAX_DISPLAY_PINS]),
+                "classic_desktop": bool(classic),
+                "updated_at": iso(row.updated_at),
+            })
+            return layout, row.revision
 
     def save(self, person_id: str, spaces: SpacesDocument, now: datetime, previous: int) -> SpacesDocument | None:
-        values = {"doc": spaces.model_dump(exclude={"updated_at", "display_pins", "classic_desktop"}), "revision": previous + 1, "updated_at": now}
+        base = spaces.model_dump(exclude={
+            "updated_at": True, "display_pins": True, "classic_desktop": True, "max_spaces": True,
+            "spaces": {"__all__": {"group"}},
+        })
+        legacy, overflow = base["spaces"][:LEGACY_SPACES], base["spaces"][LEGACY_SPACES:]
+        legacy_ids = {space["id"] for space in legacy}
+        legacy_pins = {key: space_id for key, space_id in spaces.display_pins.items() if space_id in legacy_ids}
+        chooser = {
+            "overflow": overflow,
+            "groups": {space.id: space.group for space in spaces.spaces if space.group},
+            "display_pins": {key: space_id for key, space_id in spaces.display_pins.items() if space_id not in legacy_ids},
+            "active_space_id": spaces.active_space_id,
+            "revision": previous + 1,
+        }
+        base["spaces"] = legacy
+        if spaces.active_space_id not in legacy_ids:
+            base["active_space_id"] = "overview"
+        values = {"doc": base, "revision": previous + 1, "updated_at": now}
         with self.db.session.begin() as session:
             if previous == 0:
                 stmt = self.db.insert()(SpacesRow).values(person_id=person_id, **values)
@@ -228,12 +283,16 @@ class SpacesStore(SqlRepository):
                 stmt = stmt.values(**values)
             if session.scalar(stmt.returning(SpacesRow.revision)) is None:
                 return None
-            pin_write = self.db.insert()(DisplayPinsRow).values(person_id=person_id, pins=spaces.display_pins)
+            pin_write = self.db.insert()(DisplayPinsRow).values(person_id=person_id, pins=legacy_pins)
             session.execute(pin_write.on_conflict_do_update(
                 index_elements=[DisplayPinsRow.person_id], set_={"pins": pin_write.excluded.pins},
             ))
             choice = self.db.insert()(DesktopChoiceRow).values(person_id=person_id, classic_desktop=spaces.classic_desktop)
             session.execute(choice.on_conflict_do_update(
                 index_elements=[DesktopChoiceRow.person_id], set_={"classic_desktop": choice.excluded.classic_desktop},
+            ))
+            chooser_write = self.db.insert()(SpaceChooserRow).values(person_id=person_id, doc=chooser)
+            session.execute(chooser_write.on_conflict_do_update(
+                index_elements=[SpaceChooserRow.person_id], set_={"doc": chooser_write.excluded.doc},
             ))
         return spaces.model_copy(update={"updated_at": iso(now)})
