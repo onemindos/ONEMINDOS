@@ -20,14 +20,16 @@ function read<T>(sdk: OneMind, path: string) {
 }
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const displayTime = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown';
+const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 function attributedItem(row: Latest) {
   const payload = object(row.datapoint);
   const attribution = object(payload.licence).attribution;
   const value = object(payload.value);
   const headline = typeof value.headline === 'string' ? value.headline : value.title;
+  const observedAt = validTime(payload.time) ? payload.time : undefined;
   return typeof attribution === 'string' && attribution.trim() && typeof headline === 'string' && headline.trim()
-    ? { headline, attribution, asOf: typeof payload.time === 'string' ? payload.time : row.received_at } : undefined;
+    ? { headline, attribution, observedAt, asOf: observedAt ?? row.received_at, quality: payload.quality } : undefined;
 }
 
 function SourceItems({ sdk, bridge }: { sdk: OneMind; bridge: Bridge }) {
@@ -39,23 +41,28 @@ function SourceItems({ sdk, bridge }: { sdk: OneMind; bridge: Bridge }) {
     return content ? [{ ...content, key: `${item.kind}/${item.name}/${item.id}/${item.field}` }] : [];
   });
   return <>
-    {feed.error && <p role="status">Source unreachable. Showing saved items with their observation times.</p>}
+    {feed.error && <p role="status">Could not refresh this source. Showing saved items.</p>}
     {entries.length ? <ul className={feed.error ? 'dash-world-stale' : undefined}>
       {entries.map((entry) => <li key={entry.key}>
-        <strong>{entry.headline}</strong> · {entry.attribution} · <span>As of {displayTime(entry.asOf)}</span>
+        <strong>{entry.headline}</strong> · {entry.attribution} · <span>As of{' '}
+          {validTime(entry.asOf) ? <time dateTime={entry.asOf}>{displayTime(entry.asOf)}</time> : 'unknown'}
+          {!entry.observedAt && ' (hub receipt)'}
+        </span>
+        {entry.quality === 'stale' && <> · Source marked stale</>}
+        {entry.quality === 'simulated' && <> · Source marked simulated</>}
       </li>)}
     </ul> : <p>No attributed items are available from this source.</p>}
   </>;
 }
 
-export function WorldSources() {
+export function WorldSources({ readOnly = false }: { readOnly?: boolean } = {}) {
   const { token, api } = useSignedIn();
   const sdk = useGateway(token);
   const sources = usePoll(() => read<Bridge[]>(sdk, '/v1/bridges'), 30_000);
   const [selected, setSelected] = useState<string>();
   const source = sources.data?.find((bridge) => bridge.id === selected);
   return <>
-    <PageHeader title="World" />
+    {!readOnly && <PageHeader title="World" />}
     <Card title="Sources">
       {denied(sources.error) ? <p>This account cannot view World sources.</p>
         : !sources.data ? <p role="status">{sources.error ? 'Could not load World sources.' : 'Checking sources…'}</p>
@@ -70,6 +77,9 @@ export function WorldSources() {
           </li>)}</ul>
         </>}
     </Card>
-    {source && !denied(sources.error) && <Card title={source.provider}><BridgeDetail key={`${source.id}-detail`} api={api} id={source.id} name={source.provider} /><SourceItems key={source.id} sdk={sdk} bridge={source} /></Card>}
+    {source && !denied(sources.error) && <Card title={source.provider}>
+      {!readOnly && <BridgeDetail key={`${source.id}-detail`} api={api} id={source.id} name={source.provider} />}
+      <SourceItems key={source.id} sdk={sdk} bridge={source} />
+    </Card>}
   </>;
 }
