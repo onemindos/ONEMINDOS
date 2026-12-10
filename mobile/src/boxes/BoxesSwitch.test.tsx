@@ -2,13 +2,16 @@
 // Mesh addresses are built from their numbers so the public-repo hygiene grep has nothing to flag.
 const MESH7 = [100, 64, 0, 7].join('.');
 // G5 end to end on the session: two boxes, switch between them, the unreachable case, and the path badge.
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
+import { NavigationContainer } from '@react-navigation/native';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react-native';
 import { Button } from 'react-native';
 import { HubDataProvider, useHubData } from '../data';
 import type { ReactNode } from 'react';
 import { mockApi as baseApi } from '../test/mockHub';
 import type { Connection } from '../storage';
 import { SessionProvider, useSession } from '../session';
+import { YouScreen } from '../screens/YouScreen';
+import { BoxButton } from '../shell/TopBar';
 import { BoxesSection } from './BoxesSection';
 import { forgetBox, listBoxes, loadBox } from './boxes';
 
@@ -58,9 +61,9 @@ function RefreshBox() {
   return <Button title="Refresh box" onPress={reload} />;
 }
 
-function SavedBoxes() {
+function SavedBoxes({ children }: { children?: ReactNode }) {
   const { session } = useSession();
-  return session ? <HubDataProvider intervalMs={0}><RefreshBox /><BoxesSection canAdd /></HubDataProvider> : null;
+  return session ? <HubDataProvider intervalMs={0}><RefreshBox />{children ?? <BoxesSection canAdd />}</HubDataProvider> : null;
 }
 
 async function twoBoxes() {
@@ -92,6 +95,37 @@ describe('several boxes', () => {
     const h = await twoBoxes();
     await act(async () => { await h.result.current.disconnect(); });
     await waitFor(() => expect(h.result.current.boxes.map((b) => b.hubUrl)).toEqual([HOME]));
+  });
+
+  it('reports the same reachability in the top bar, You and the chooser before and after the first refresh', async () => {
+    const h = await twoBoxes();
+    const connection = h.result.current.session!.connection;
+    let finishRefresh!: () => void;
+    const initialRefresh = new Promise<void>((resolve) => { finishRefresh = resolve; });
+    const makeApi = (c: Connection) => {
+      const api = mockApi(c);
+      const nodes = api.nodes.bind(api);
+      api.nodes = async () => { await initialRefresh; return nodes(); };
+      return api;
+    };
+    await render(
+      <SessionProvider deps={{ load: async () => connection, save: async () => undefined, clear: async () => undefined, makeApi }}>
+        <SavedBoxes>
+          <NavigationContainer><BoxButton /><YouScreen /></NavigationContainer>
+        </SavedBoxes>
+      </SessionProvider>,
+    );
+    const button = await screen.findByTestId('box-button');
+    await fireEvent.press(button);
+    expect(button).toHaveProp('accessibilityLabel', 'Cabin box, checking connection. Switch or add a box');
+    for (const surface of ['you', 'box-sheet']) {
+      expect(within(screen.getByTestId(surface)).getAllByLabelText('Checking connection. Saved address · Mesh').length).toBeGreaterThan(0);
+    }
+    await act(async () => { finishRefresh(); });
+    expect(button).toHaveProp('accessibilityLabel', 'Cabin box, Mesh. Switch or add a box');
+    for (const surface of ['you', 'box-sheet']) {
+      expect(within(screen.getByTestId(surface)).getAllByLabelText('Connected. Mesh').length).toBeGreaterThan(0);
+    }
   });
 
   it('shows each box with its path and a switch, and a way to add another', async () => {

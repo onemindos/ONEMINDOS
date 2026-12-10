@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useHubData } from '../data';
-import { connectionPath, type PathKind } from '../lib/path';
+import { connectionPath, hubReachability, type PathKind } from '../lib/path';
 import { useSession } from '../session';
 import { Badge, Button, Notice, P, s, type Tone } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
@@ -15,8 +15,9 @@ const PATH_TONE: Record<PathKind, Tone> = { lan: 'ok', mesh: 'info', outside: 'w
 export function PathBadge({ hubUrl }: { hubUrl: string }) {
   const { error, fetchedAt } = useHubData();
   const path = connectionPath(hubUrl);
-  const connected = !error && fetchedAt !== undefined;
-  const status = connected ? 'Connected' : error ? 'Offline' : 'Checking connection';
+  const reachability = hubReachability(error !== undefined, fetchedAt);
+  const connected = reachability === 'connected';
+  const status = connected ? 'Connected' : reachability === 'offline' ? 'Offline' : 'Checking connection';
   const label = connected ? path.label : `${fetchedAt === undefined ? 'Saved address' : 'Last path'} · ${path.label}`;
   return (
     <View testID="path-badge" accessible accessibilityLabel={`${status}. ${label}`} style={s.wrap}>
