@@ -20,6 +20,15 @@ function wizard(extra: Partial<OnboardingProps> = {}) {
     onSaveSettings={vi.fn()} onFinish={vi.fn()} {...extra} />);
 }
 
+it('reports the accent picked on the Look step to the host', async () => {
+  const onAccentChange = vi.fn();
+  wizard({ initialStep: 'appearance', onAccentChange });
+  const copper = screen.getByRole('radio', { name: 'Copper' });
+  await userEvent.setup().click(copper);
+  expect(copper).toBeChecked();
+  expect(onAccentChange).toHaveBeenCalledExactlyOnceWith('copper');
+});
+
 it('the place saved on the map becomes the first Space’s place, saved once, and shows on the map', async () => {
   const user = userEvent.setup();
   const saveSpace = vi.fn().mockResolvedValue({ name: 'Family', placed: true });

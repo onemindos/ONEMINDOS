@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OneMind } from '@onemind/sdk';
+import { APPEARANCE_STORAGE_SLOT, CustomizeProvider, DEFAULT_APPEARANCE, LocalPreferencesStore } from '@onemind/ui';
+import { personStorage } from '../data/prefs';
 import { FIRST_RUN_KITS, FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending, withFirstSpace } from './FirstRun';
 
 const h = vi.hoisted(() => ({
@@ -68,6 +70,33 @@ it('loads durable settings and actual destinations, then awaits save and verifie
   await act(async () => { release({ ...values, saved: true }); await pending; });
   expect(saved).toBe(true);
   expect(h.done).not.toHaveBeenCalled();
+});
+
+it('keeps the chosen look in the desktop preference store when the optional features step is skipped', async () => {
+  h.get.mockResolvedValue({ ...values, saved: true });
+  h.destinations.mockResolvedValue([]);
+  const storage = personStorage('setup-look-test', window.sessionStorage);
+  const store = new LocalPreferencesStore({ storage });
+  const original = { ...DEFAULT_APPEARANCE, density: 'compact' as const, wallpaperBlur: 12 };
+  await store.save(original);
+  try {
+    render(<CustomizeProvider store={store} saveDelay={0} apply={false}>
+      <FirstRun onDone={vi.fn()} />
+    </CustomizeProvider>);
+    await screen.findByText('Existing wizard');
+    act(() => {
+      (h.props.onThemeChange as (theme: string) => void)('dark');
+      (h.props.onAccentChange as ((accent: string) => void) | undefined)?.('copper');
+    });
+    expect((await store.load()).prefs).toEqual(original);
+    act(() => (h.props.onLeave as () => void)());
+    await waitFor(async () => expect((await store.load()).prefs).toEqual({
+      ...original, theme: 'dark', accentSource: 'preset', accentPreset: 'copper',
+    }));
+  } finally {
+    h.navigate.mockClear();
+    storage?.removeItem(APPEARANCE_STORAGE_SLOT);
+  }
 });
 
 it('shows load failure and retries without presenting an empty destination list as real data', async () => {
