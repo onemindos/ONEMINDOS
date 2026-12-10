@@ -149,6 +149,11 @@ export function HomeScreen() {
   const pending = sortByRecent((actions ?? []).filter(isPending));
   const first = pending[0];
   const expiry = first ? formatIn(first.expires_at, hubTime) : null;
+  const plan = first?.plan;
+  const rollbackAt = plan && 'rollback_at' in plan && typeof plan.rollback_at === 'string'
+    ? new Date(plan.rollback_at) : undefined;
+  const rollbackTime = rollbackAt && Number.isFinite(rollbackAt.getTime())
+    ? rollbackAt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : undefined;
   const installed = (apps ?? []).filter((a) => a.installed).slice(0, 4);
   const counts: Record<NodeStatus, number> = { online: 0, stale: 0, offline: 0 };
   for (const n of nodes ?? []) counts[effectiveStatus(n.status, n.last_seen, now, { fetchedAt, hubOffsetMs })]++;
@@ -158,40 +163,45 @@ export function HomeScreen() {
 
   if (loading && !instance) return <Loading what="your hub" />;
   return (
-    <View style={{ flex: 1 }}>
-      <Screen testID="home">
+    <Screen testID="home">
+      <View style={{ gap: space.xs }}>
         <Text accessibilityRole="header" style={{ color: t.text, fontSize: 26, fontWeight: font.bold }}>{greeting}{name ? `, ${name}` : ''}.</Text>
-        {actions && <P muted small>{pending.length === 1 ? '1 request needs a decision.' : `${pending.length} requests need a decision.`}</P>}
-        {first && (
-          <Card testID="pending-card">
-            <View style={s.row}>
-              <Text style={{ color: t.bad, fontWeight: font.bold, fontSize: font.sm }}>◆ Needs you</Text>
-              {pending.length > 1 && <P muted small>1 of {pending.length}</P>}
-            </View>
-            <P muted small>{principalLabel(first.requested_by)}{expiry === 'unknown' ? '' : expiry === 'expired' ? ' · expired' : ` · expires ${expiry}`}</P>
-            <Text style={{ color: t.text, fontSize: 20, fontWeight: font.bold }}>{first.plan?.summary || actionTitle(first)}</Text>
-            <Button testID="review-first" label="Review and decide" onPress={() => nav.navigate('Tabs', { screen: 'Approvals', params: { id: first.id } })} />
-            {requiresHold(first) &&
-              <P muted small>Hold to approve on the next screen, then sign.</P>}
-          </Card>
-        )}
-        {!!installed.length && <View style={s.row}>
-          {installed.map((a) => <InstalledTile key={a.id} id={a.id} name={a.name} now={hubTime} />)}
-        </View>}
-        {hub && features.has(OP.nodeMetrics) && <LiveTemperature key={hub.node_id} nodeId={hub.node_id} name={hub.hostname ?? hub.node_id} now={hubTime} />}
-        {nodes && <Pressable accessibilityRole="button" onPress={() => nav.navigate('Nodes')}>
-          <Card>
-            <View style={s.row}><P>Machines</P><P muted>›</P></View>
-            <View style={s.wrap}>
+        {actions && <P muted>{pending.length === 1 ? '1 request needs a decision.' : `${pending.length} requests need a decision.`}</P>}
+      </View>
+      {first && (
+        <View testID="pending-card" style={[s.card, { backgroundColor: t.card, borderColor: t.badBorder }]}>
+          <View style={[s.row, { flexWrap: 'wrap', alignItems: 'center' }]}>
+            <Text style={{ color: t.bad, fontWeight: font.bold, fontSize: font.sm }}>◆ Needs you</Text>
+            {pending.length > 1 && <P muted small>1 of {pending.length}</P>}
+          </View>
+          <P muted small>{principalLabel(first.requested_by)}{expiry === 'unknown' ? '' : expiry === 'expired' ? ' · expired' : ` · expires ${expiry}`}</P>
+          <Text accessibilityRole="header" style={{ color: t.text, fontSize: 22, fontWeight: font.bold }}>{plan?.summary || actionTitle(first)}</Text>
+          {rollbackTime && <P muted small>Goes back by {rollbackTime}</P>}
+          <Button testID="review-first" label="Review and decide" onPress={() => nav.navigate('Tabs', {
+            screen: 'Approvals', params: { id: first.id, reviewKey: Date.now() },
+          })} />
+          {requiresHold(first) && <P muted small>Hold to approve on the next screen, then sign.</P>}
+        </View>
+      )}
+      {!!installed.length && <View style={[s.row, { flexWrap: 'wrap' }]}>
+        {installed.map((a) => <InstalledTile key={a.id} id={a.id} name={a.name} now={hubTime} />)}
+      </View>}
+      {hub && features.has(OP.nodeMetrics) && <LiveTemperature key={hub.node_id} nodeId={hub.node_id} name={hub.hostname ?? hub.node_id} now={hubTime} />}
+      {nodes && <Pressable accessibilityRole="button" onPress={() => nav.navigate('Nodes')}>
+        <Card>
+          <View style={[s.row, { alignItems: 'center' }]}>
+            <View style={[s.wrap, { flexShrink: 1 }]}>
+              <Text style={{ color: t.text, fontSize: font.md, fontWeight: font.semibold }}>Machines</Text>
               {(['online', 'stale', 'offline'] as const).map((status) => {
                 const [shape, label, tone] = machineStatus[status];
-                return <Badge key={status} label={`${shape} ${counts[status]} ${label}`} tone={tone} />;
+                return <Text key={status} style={{ color: t[tone], fontSize: font.xs }}>{shape} {counts[status]} {label}</Text>;
               })}
             </View>
-            {fetchedAt && <P muted small>Checked {formatAgo(Math.max(0, Math.floor((now - fetchedAt) / 1000)))}</P>}
-          </Card>
-        </Pressable>}
-      </Screen>
-    </View>
+            <P muted>›</P>
+          </View>
+          {fetchedAt && <P muted small>Checked {formatAgo(Math.max(0, Math.floor((now - fetchedAt) / 1000)))}</P>}
+        </Card>
+      </Pressable>}
+    </Screen>
   );
 }
