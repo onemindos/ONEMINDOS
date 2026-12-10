@@ -17,6 +17,7 @@ ENTRY = "docs/capabilities/test-capability.yaml"
 OPENAPI = "sdk/openapi/onemind-v1.json"
 PACKAGES = "os/rootfs/packages/debian-common.txt"
 MANIFEST = "core/onemind_core/example/onemind.app.yaml"
+PLUGIN = "apps/example/onemind.app.yaml"
 
 
 class CapabilitiesTest(unittest.TestCase):
@@ -33,6 +34,7 @@ class CapabilitiesTest(unittest.TestCase):
         self.write(PACKAGES, "old-package # existing\n")
         self.write_api({"get": {"operationId": "old_read"}})
         self.write_manifest({"routes": {"calls": ["GET /v1/example"]}})
+        self.write_plugin(["status"])
         self.entry()
         self.assertEqual(self.cli("render").returncode, 0)
         self.git("add", ".")
@@ -52,6 +54,13 @@ class CapabilitiesTest(unittest.TestCase):
 
     def write_manifest(self, spec):
         self.write(MANIFEST, yaml.safe_dump({"apiVersion": "onemind.app/v1", "spec": spec}))
+
+    def write_plugin(self, names):
+        self.write(PLUGIN, yaml.safe_dump({
+            "apiVersion": "onemind.app/v1alpha1",
+            "kind": "App",
+            "spec": {"extensions": {"tools": [{"name": name, "effect": "read"} for name in names]}},
+        }))
 
     def entry(self, **covers):
         self.write(ENTRY, yaml.safe_dump({
@@ -110,6 +119,10 @@ class CapabilitiesTest(unittest.TestCase):
     def test_builtin_descriptor_call(self):
         self.write_manifest({"routes": {"calls": ["GET /v1/example", "GET /v1/new"]}})
         self.assert_requires("manifest", f"{MANIFEST}: GET /v1/new")
+
+    def test_market_plugin_tool_without_an_openapi_change(self):
+        self.write_plugin(["status", "summary"])
+        self.assert_requires("manifest", f"{PLUGIN}: tool summary")
 
     def test_comments_and_existing_operations_need_no_backfill(self):
         self.write(PACKAGES, "\n# rearranged\n  old-package  # changed comment\n")

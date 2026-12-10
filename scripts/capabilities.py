@@ -109,7 +109,9 @@ def manifest_operations(content):
     # Built-in descriptors declare HTTP calls. The new app contract declares operation IDs.
     calls = spec.get("routes", {}).get("calls", [])
     ids = [operation["id"] for operation in spec.get("operations", [])]
-    return set(calls + ids)
+    # Market plugin tools share a dispatch endpoint, so OpenAPI cannot enumerate them.
+    tools = spec.get("extensions", {}).get("tools", [])
+    return set(calls + ids) | {f"tool {tool['name']}" for tool in tools}
 
 
 def inventory(path, content):

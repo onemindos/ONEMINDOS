@@ -17,7 +17,7 @@ Add one `docs/capabilities/<id>.yaml` file for each new capability. Use a stable
 | `packages` | `"os/rootfs/packages/debian-common.txt: package-name"`. The scope includes shared, firmware, and board package lists. Put each new package token in the entry, even when several share one line in the package list. |
 | `kits` | Path of a new file under `kits/`. |
 | `openapi` | HTTP method and path template, such as `"GET /v1/files/roots"`. |
-| `manifest` | Manifest path followed by the operation id from `spec.operations` or the HTTP call from `spec.routes.calls`. See [backups.yaml](backups.yaml) for the current descriptor format. |
+| `manifest` | Manifest path followed by the operation id from `spec.operations`, the HTTP call from `spec.routes.calls`, or `tool <name>` for `spec.extensions.tools`. For example, `"apps/my-plugin/onemind.app.yaml: tool status"` covers a Market tool named `status`. |
 
 From the repository root, using the [developer environment](../learning/mac-dev-loop.md#native-tests-no-docker-or-vm-needed), run both commands and commit the regenerated page.
 
@@ -26,6 +26,6 @@ python3 -I scripts/capabilities.py render
 python3 -I scripts/capabilities.py check
 ```
 
-`check` compares the working tree with the merge base of `origin/main` and `HEAD`. Pass `--base <commit>` to choose the exact base. CI compares the test merge commit with its target branch parent on a PR. When merging `main` into a branch with catalogue changes, resolve any entry conflicts first, rerun `render`, and stage the resulting page.
+`check` compares the working tree with the merge base of `origin/main` and `HEAD`. Pass `--base <commit>` to choose the exact base. CI compares the test merge commit with its target branch parent on a PR. When merging `main` into a branch or combining several branches in a train, merge the YAML entries first and rerun `render` on the combined tree. Stage the regenerated page and run `check --base <target-commit>` before testing the train.
 
 This is W0-2 from the [Codex lanes plan](../../research-output/debian-deep/09-CODEX-LANES.md). Package licence and source details are maintained through the [release licence workflow](../learning/licence-compliance-workflow.md).
