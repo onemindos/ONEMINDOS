@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: x86-board-firmware
+summary: Load Intel audio and additional wireless firmware when the Debian PC image boots on supported hardware.
+lives: os/boards/x86_64-efi/packages-firmware-debian.txt and os/rootfs/firmware/licences.txt
+reach:
+  cli: "`sh os/rootfs/firmware/resolve.sh debian amd64 yes os/boards/x86_64-efi/packages-firmware-debian.txt` lists the selected packages"
+licence: Vendor redistribution terms for Intel SOF, Intel DSP and MediaTek firmware (Debian non-free-firmware). BSD, GPL, MPL and CC0 terms by file for free firmware (Debian main).
+added_by_pr: pending
+covers:
+  packages:
+  - 'os/boards/x86_64-efi/packages-firmware-debian.txt: firmware-sof-signed'
+  - 'os/boards/x86_64-efi/packages-firmware-debian.txt: firmware-intel-sound'
+  - 'os/boards/x86_64-efi/packages-firmware-debian.txt: firmware-mediatek'
+  - 'os/boards/x86_64-efi/packages-firmware-debian.txt: firmware-linux-free'
+  - 'os/boards/x86_64-efi/packages-firmware-debian.txt: firmware-ath9k-htc'

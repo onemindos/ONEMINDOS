@@ -52,6 +52,18 @@ class Switch(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(pkgs.count("firmware-realtek"), 1)
 
+    def test_pc_board_additions_follow_its_firmware_layer(self):
+        additions = {"firmware-intel-sound", "firmware-sof-signed", "firmware-mediatek",
+                     "firmware-linux-free", "firmware-ath9k-htc"}
+        selector = os.path.join(ROOT, "os/rootfs/packages/debian-layer-selection.sh")
+        layers = subprocess.check_output(["sh", selector, "select", os.path.dirname(BOARD)], text=True).split()
+        self.assertIn("firmware", layers)
+        rc, enabled, err = resolve("yes")
+        self.assertEqual(rc, 0, err)
+        self.assertLessEqual(additions, set(enabled))
+        self.assertEqual(resolve("no")[:2], (0, []))
+        self.assertTrue(additions.isdisjoint(resolve("yes", board="")[1]))
+
     def test_package_without_licence_row_is_refused(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
             f.write("firmware-unrecorded\n")

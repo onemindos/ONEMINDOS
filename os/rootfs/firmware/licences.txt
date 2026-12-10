@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Licence record for every closed-source package the firmware layer may install.
 # Columns: package | kind | licence | source of the licence statement
-# Only firmware and CPU microcode may be listed here; nothing else closed-source ships in the image.
-# The licence names are those in each package's debian/copyright (Debian archive, non-free-firmware).
+# Only firmware and CPU microcode belong here. The licence names come from each package's debian/copyright.
+# Debian archive area is non-free-firmware except where a row names main.
 # The full texts ship inside the image under /usr/share/doc/<package>/copyright and are listed in the
 # image's package list (usr/lib/onemind/packages.txt) and its SBOM.
 intel-microcode|microcode|Intel Redistributable Software licence (LICENSE-intel-microcode)|debian/copyright of intel-microcode
@@ -14,3 +14,8 @@ firmware-realtek|firmware|Realtek firmware licence (LICENCE.rtlwifi_firmware.txt
 firmware-intel-graphics|firmware|Intel firmware licence (LICENSE.i915, LICENSE.xe)|debian/copyright of firmware-nonfree
 firmware-amd-graphics|firmware|AMD firmware licence (LICENSE.amdgpu, LICENSE.radeon)|debian/copyright of firmware-nonfree
 firmware-misc-nonfree|firmware|Mixed vendor redistribution licences, one file per vendor in the package copyright|debian/copyright of firmware-nonfree
+firmware-sof-signed|firmware|Intel-SOF-Firmware-Release-Licence or NXP-SOF-Firmware-Release-Licence by file, GPL-2.0-only for tools|debian/copyright of firmware-sof
+firmware-intel-sound|firmware|Intel binary redistribution licences (binary-redist-Intel-2 and -3) and Apache-2.0 AVS topology|debian/copyright of firmware-nonfree
+firmware-mediatek|firmware|MediaTek and Ralink binary redistribution terms by file (binary-redist-MediaTek and binary-redist-Ralink)|debian/copyright of firmware-nonfree
+firmware-linux-free|firmware|GPL, BSD, MPL-1.1, CC0-1.0 and verbatim-FSF terms by file (Debian main)|debian/copyright of firmware-free
+firmware-ath9k-htc|firmware|GPL-2, BSD-3-Clause, BSD-4-Clause, Expat and FSFAP-with-endorsements-clause terms by file (Debian main)|debian/copyright of open-ath9k-htc-firmware
