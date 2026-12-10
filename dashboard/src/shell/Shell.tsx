@@ -33,7 +33,8 @@ import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
 import { useRecordVisit } from '../data/homeRecent';
-import { homeLayoutStore, personList } from '../data/prefs';
+import { personList } from '../data/prefs';
+import { HomePreferencesProvider, useHomePreferences } from '../data/homePreferences';
 import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
 import { fleetCounts } from './StatusStrip';
@@ -78,7 +79,9 @@ const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.s
 
 export function Shell({ children }: { children: ReactNode }) {
   const { person } = useSignedIn();
-  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
+  return <SpacesDesktopProvider key={person} person={person}>
+    <HomePreferencesProvider><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></HomePreferencesProvider>
+  </SpacesDesktopProvider>;
 }
 
 function ShellContent({ children }: { children: ReactNode }) {
@@ -92,6 +95,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const { enabled: spacesEnabled } = useSpacesDesktop();
+  const { layout: homeLayout } = useHomePreferences();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
     ...tip, id: `tip:${tip.id}`, group: 'Tips', icon: 'info',
@@ -301,7 +305,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   </ShellCtx.Provider>;
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
-  const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
+  const pinnedIds = layout === 'desktop' ? (homeLayout?.pinned ?? []) : [];
   const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: a.installed ? href.manage(a.id) : href.app(a.id) });
   const pinned: DockApp[] = pinnedIds.flatMap((id) => {
     const a = apps.find((x) => x.id === id);

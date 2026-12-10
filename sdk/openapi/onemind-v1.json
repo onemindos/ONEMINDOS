@@ -10597,6 +10597,117 @@
         "title": "CutoverBody",
         "type": "object"
       },
+      "DashboardLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "pinned": {
+            "items": {
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Pinned",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "widgets": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardTile"
+            },
+            "maxItems": 12,
+            "title": "Widgets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "widgets",
+          "pinned"
+        ],
+        "title": "DashboardLayout",
+        "type": "object"
+      },
+      "DashboardTile": {
+        "additionalProperties": false,
+        "properties": {
+          "appId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Appid"
+          },
+          "id": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/*-]{0,80}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "approvals",
+              "system",
+              "activity",
+              "backups",
+              "updates",
+              "mesh",
+              "trust",
+              "storage",
+              "app"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "nodeId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nodeid"
+          },
+          "size": {
+            "enum": [
+              "S",
+              "M",
+              "L"
+            ],
+            "title": "Size",
+            "type": "string"
+          },
+          "widgetId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/*-]{0,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Widgetid"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "size"
+        ],
+        "title": "DashboardTile",
+        "type": "object"
+      },
       "DataRollback": {
         "properties": {
           "available": {
@@ -15982,6 +16093,16 @@
           "appearance": {
             "$ref": "#/components/schemas/Appearance"
           },
+          "dashboard_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardLayout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_apps": {
             "additionalProperties": false,
             "description": "App to open for each catalogue category or the browser purpose.",
@@ -16002,6 +16123,17 @@
             "maxItems": 8,
             "title": "Dock",
             "type": "array"
+          },
+          "dock_customized": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dock Customized"
           },
           "grid": {
             "$ref": "#/components/schemas/Grid"
@@ -16069,6 +16201,16 @@
           "appearance": {
             "$ref": "#/components/schemas/Appearance"
           },
+          "dashboard_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardLayout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_apps": {
             "additionalProperties": false,
             "description": "App to open for each catalogue category or the browser purpose.",
@@ -16089,6 +16231,17 @@
             "maxItems": 8,
             "title": "Dock",
             "type": "array"
+          },
+          "dock_customized": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dock Customized"
           },
           "grid": {
             "$ref": "#/components/schemas/Grid"

@@ -81,6 +81,42 @@ def test_owner_dock_always_starts_with_approvals(client):
     assert adult["dock"] == []  # only owners get Approvals forced
 
 
+def test_dashboard_layout_and_dock_round_trip_without_changing_the_legacy_widgets(client):
+    initial = client.get(PATH, headers=OWNER)
+    doc = initial.json()
+    doc["widgets"] = [{"id": "sys:activity", "size": "regular"}]
+    doc["dashboard_layout"] = {"version": 1, "widgets": [{"id": "w-backups", "kind": "backups", "size": "S"}], "pinned": []}
+    doc["dock"] = ["sys:files"]
+    doc["dock_customized"] = True
+    saved = put(client, OWNER, doc, initial.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["dock"] == ["sys:approvals", "sys:files"]
+    assert saved.json()["dashboard_layout"]["widgets"][0]["size"] == "S"
+    assert put(client, OWNER, doc, initial.headers["etag"]).status_code == 412
+
+    older_client = saved.json()
+    del older_client["dashboard_layout"], older_client["dock_customized"]
+    older_client["appearance"]["theme"] = "dark"
+    updated = put(client, OWNER, older_client, saved.headers["etag"])
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["dashboard_layout"] == saved.json()["dashboard_layout"]
+    assert updated.json()["dock_customized"] is True
+    assert updated.json()["widgets"] == doc["widgets"]
+    assert client.get(PATH, headers=ADULT).json()["dashboard_layout"] is None
+
+
+def test_dashboard_layout_rejects_invalid_tiles_and_hidden_app_targets(client):
+    initial = client.get(PATH, headers=ADULT)
+    doc = initial.json()
+    doc["dashboard_layout"] = {
+        "widgets": [{"id": "example", "kind": "app", "size": "L", "appId": "no-such-app", "widgetId": "example"}],
+        "pinned": [],
+    }
+    assert put(client, ADULT, doc, initial.headers["etag"]).json()["reason"] == "unknown_item"
+    doc["dashboard_layout"]["widgets"][0]["size"] = "wide"
+    assert put(client, ADULT, doc, initial.headers["etag"]).status_code == 422
+
+
 def test_unknown_app_is_refused_and_limits_hold(client):
     got = client.get(PATH, headers=ADULT)
     etag = got.headers["etag"]

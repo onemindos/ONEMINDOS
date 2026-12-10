@@ -2,14 +2,13 @@
 // Settings > Appearance: the Dock and Home tiles lists. Dock order and labels are appearance
 // preferences (the dock reads them); Home tiles use the person's Home layout, the same one the
 // Home editor writes. Moving is by button, so it works by keyboard and screen reader.
-import { useMemo, useState } from 'react';
-import { Button, removeWidget as removeHomeWidget, moveWidget as moveHomeWidget, useCustomize, widgetName, type HomeData, type HomeLayout } from '@onemind/ui';
+import { useMemo } from 'react';
+import { Button, removeWidget as removeHomeWidget, moveWidget as moveHomeWidget, useCustomize, widgetName, type HomeData } from '@onemind/ui';
 import { SCREENS } from '../screens/registry';
 import { dockOrder } from '../shell/dock';
 import { orderDock } from '../shell/dockOrder';
-import { homeLayoutStore } from '../data/prefs';
+import { HomePreferencesNote, useHomePreferences } from '../data/homePreferences';
 import { dashboardHomeLayout } from './Home';
-import { useSignedIn } from '../session';
 import { showsNav } from '../shell/roles';
 import { useShell } from '../shell/Shell';
 
@@ -65,18 +64,14 @@ export function DockOrderSection() {
 }
 
 export function HomeTilesSection() {
-  const { person } = useSignedIn();
   const shell = useShell();
-  const store = useMemo(() => homeLayoutStore(), []);
   const pro = showsNav('nodes', shell.view);
-  const [layout, setLayout] = useState<HomeLayout>(() => store.load(person) ?? dashboardHomeLayout(pro));
-  const save = (next: HomeLayout) => {
-    setLayout(next);
-    store.save(person, next);
-  };
+  const preferences = useHomePreferences();
+  const layout = preferences.layout ?? dashboardHomeLayout(pro);
   return (
     <section className="om-cz-section" aria-labelledby="om-tiles-h">
       <h2 id="om-tiles-h" className="om-cz-section-title">Home tiles</h2>
+      <HomePreferencesNote />
       <ol className="om-cz-list" aria-label="Home tiles">
         {layout.widgets.map((w, i) => (
           <Row
@@ -85,8 +80,8 @@ export function HomeTilesSection() {
             index={i}
             last={layout.widgets.length - 1}
             locked={i === 0 && w.kind === 'approvals'}
-            onMove={(to) => save(moveHomeWidget(layout, w.id, to))}
-            onRemove={() => save(removeHomeWidget(layout, w.id))}
+            onMove={(to) => preferences.setLayout(moveHomeWidget(layout, w.id, to))}
+            onRemove={() => preferences.setLayout(removeHomeWidget(layout, w.id))}
           />
         ))}
       </ol>

@@ -66,6 +66,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         doc = svc.stored(p.id) or HomeBody().model_dump()
         doc = normalise(doc, owner=p.is_owner)
         doc.setdefault("links", [])
+        doc.setdefault("dock_customized", None)
         visible = visible_fn(request, p, frozenset(link_ids(doc)))
         doc["default_apps"] = available_defaults(doc.get("default_apps", {}), visible)
         return drop_invisible(doc, visible)
@@ -98,6 +99,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if "recent" not in body.model_fields_set:
             # Older clients replace the document without knowing its history field.
             doc["recent"] = [item for item in current["recent"] if visible(item)]
+        for field in ("dashboard_layout", "dock_customized"):
+            if field not in body.model_fields_set:
+                doc[field] = current[field]
         # A stored id must never reveal an app this person may not see: refuse it, as if it did not exist.
         bad = [i for i in item_ids(doc) if not visible(i)]
         if bad:
