@@ -30,11 +30,13 @@ spec:
   events: [quake.strong]
   screens: [{id: quakes, kind: schema, places: [map]}]
   engines:
-    - {id: quake-store, adapter: "library:quake-store"}
+    - id: quake-store
+      adapter: container:quake-store
+      image: ghcr.io/example/plugin@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   archs: [amd64, arm64]
   provenance:
     - {image: ghcr.io/example/plugin, kind: cosign, identity: "https://github.com/example/plugin/.github/workflows/release.yml@refs/tags/", issuer: "https://token.actions.githubusercontent.com"}
-  requires: {gpu: false, minMemoryMb: 128, kits: [map-tools]}
+  requires: {gpu: false, minMemoryMb: 128}
   recommends: {memoryMb: 256, storageFreeGb: 2}
   supports: {radios: [lora]}
   manifests: manifests/

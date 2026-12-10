@@ -1,16 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 apiVersion: onemind.app/v1
 kind: App
-metadata: {id: files, name: Files}
+metadata: {id: files, name: Files, icon: Folder, version: 1.0.0, licence: Apache-2.0, publisher: onemindos}
 extends: {id: files, version: ">=1.0 <2.0"}
+compat: {onemind: ">=1.0 <2.0", contract: v1}
 spec:
   profile: builtin
   operations:
     - {id: files.list, http: GET /v1/files/list, capability: files.read, effect: read, mcp: read}
     - {id: files.grants.request, http: POST /v1/files/grants, capability: files.share, effect: sensitive, action: files.grant, mcp: request}
-  events: [files.uploaded]
-  screens: [{id: files, kind: code, places: [launcher, spaces]}]
+    - {id: files.ops, http: POST /v1/files/ops, capability: files.write, effect: write, mcp: request}
+    - {id: files.quotas.set, http: "PUT /v1/files/quotas/{person_id}", capability: files.admin, effect: write}
+    - {id: files.trash.empty, http: POST /v1/files/trash/empty, capability: files.write, effect: destructive, action: files.trash.empty}
+  events: [files.uploaded, files.trashed, files.grant.changed]
+  screens:
+    - {id: files, kind: code, places: [launcher, spaces]}
+    - {id: files-base, kind: records, places: [launcher]}
+    - {id: files-quotas, kind: schema, places: [settings]}
   engines:
     - {id: files-store, adapter: "library:files"}
     - {id: samba, adapter: "host:smb", debian: samba, min: "4", unit: smbd.service, licence: GPL-3.0-or-later}
   requires: {kits: [file-tools]}
+  search: {provider: files, types: [file, folder]}
+  share: {accepts: [file], verbs: [open, add]}
+  backup: {units: [{kind: dir, name: ONEMIND_FILES_ROOT}, {kind: table, name: files_grants}, {kind: table, name: files_quotas}]}
+  data: {owns: [private], reads: []}
+  export: {formats: [original-files], manifest: true}
+  roles: [owner, adult]
+  tests: [conformance/export-roundtrip, conformance/parity, conformance/drift]

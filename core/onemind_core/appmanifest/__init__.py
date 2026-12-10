@@ -39,10 +39,12 @@ def _market_profile(spec: dict) -> str:
         return "builtin"
     if "plugin" in spec:
         return "plugin"
-    if spec.get("runtime") == "none" or ("extensions" in spec and "manifests" not in spec):
+    # Legacy Market validation permits runtime:none alongside a workload.
+    # Preserve the runtime field and classify by what the app actually declares.
+    if "manifests" in spec or "agent" in spec or spec.get("runtime") == "container":
+        return "plugin" if "extensions" in spec else "container"
+    if spec.get("runtime") == "none" or "extensions" in spec:
         return "declarative"
-    if "extensions" in spec:
-        return "plugin"
     # spec.desktop describes a streamed container, not a native desktop package.
     return "container"
 

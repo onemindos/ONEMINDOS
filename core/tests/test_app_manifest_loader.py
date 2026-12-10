@@ -10,6 +10,7 @@ from jsonschema import ValidationError
 
 from onemind_core import builtin_apps, builtins, systemlist
 from onemind_core.appmanifest import load
+from onemind_core.catalog import Catalog
 from onemind_core.manifest_convert import CURRENT
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,7 +79,7 @@ def test_empty_signed_list_admits_no_descriptor():
     assert all("routes" not in doc["spec"] for doc in result.native.values())
 
 
-def test_native_v1_reads_every_new_field(tmp_path):
+def test_native_v1_reads_the_planned_files_manifest(tmp_path):
     doc = yaml.safe_load(FIXTURE.read_text())
     write(tmp_path / "files/onemind.app.yaml", doc)
     assert snapshot(tmp_path, tmp_path / "apps").native == {"files": doc}
@@ -103,6 +104,8 @@ def test_invalid_operation_is_refused(tmp_path, field, value):
     {"engines": [{"id": "tool", "pinned": "1.0", "adapter": "host:tool"}]},
     {"events": [""]},
     {"requires": {"kits": ["../outside"]}},
+    {"export": {"formats": []}},
+    {"tests": ["../outside"]},
 ])
 def test_invalid_native_declarations_are_refused(tmp_path, update):
     doc = yaml.safe_load(FIXTURE.read_text())
@@ -136,10 +139,26 @@ def test_market_manifest_cannot_claim_builtin_profile(tmp_path):
         snapshot(tmp_path, tmp_path / "apps")
 
 
+@pytest.mark.parametrize("extensions,profile", [(False, "container"), (True, "plugin")])
+def test_legacy_none_runtime_with_workload_keeps_workload(tmp_path, extensions, profile):
+    doc = yaml.safe_load((MARKET / "ntfy/onemind.app.yaml").read_text())
+    spec = doc["spec"]
+    spec["runtime"] = "none"
+    if extensions:
+        spec["extensions"] = {"settings": {"schema": "settings.schema.json"}}
+        spec["compat"] = {"onemind": ">=1.0"}
+    path = tmp_path / "apps/ntfy/onemind.app.yaml"
+    write(path, doc)
+    assert not Catalog(path.parents[1], SCHEMAS / "onemind.app.schema.json").check_manifest(doc)
+    result = snapshot(tmp_path, path.parents[1]).market["ntfy"]
+    assert result["spec"] == spec | {"profile": profile}
+
+
 def test_migrating_a_signed_app_preserves_launcher_events(tmp_path):
     doc = yaml.safe_load(FIXTURE.read_text())
     thin = yaml.safe_load((PACKAGE / "builtin_apps/files/manifest.yaml").read_text())
     thin["nats_subjects"] = ["onemind.event.files.changed"]
+    doc["spec"]["roles"] = thin["roles"]
     write(tmp_path / "builtin_apps/files/manifest.yaml", thin)
     write(tmp_path / "files/onemind.app.yaml", doc)
     result = snapshot(tmp_path, tmp_path / "apps")
@@ -153,9 +172,10 @@ def test_market_v1_fields_do_not_replace_existing_market_checks(tmp_path):
     doc = yaml.safe_load((MARKET / "ntfy/onemind.app.yaml").read_text())
     native = yaml.safe_load(FIXTURE.read_text())
     doc.update(apiVersion=CURRENT, extends=native["extends"])
-    for field in ("operations", "events", "screens", "engines"):
+    for field in ("operations", "events", "screens"):
         doc["spec"][field] = native["spec"][field]
-    doc["spec"]["requires"].update(native["spec"]["requires"])
+    shared_fixture = SCHEMAS.parent / "testdata/manifest-v1/base.yaml"
+    doc["spec"]["engines"] = yaml.safe_load(shared_fixture.read_text())["spec"]["engines"]
     doc["spec"]["profile"] = "container"
     path = tmp_path / "apps/ntfy/onemind.app.yaml"
     write(path, doc)
