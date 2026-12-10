@@ -60,5 +60,7 @@ export function SpacesDesktopProvider({ person, children }: { person: string; ch
 }
 
 export function useSpacesDesktop() {
-  return useContext(DesktopContext);
+  const desktop = useContext(DesktopContext);
+  const store = useContext(SpacesStoreContext);
+  return { ...desktop, store };
 }

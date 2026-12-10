@@ -10,15 +10,16 @@ import { panelScreen } from '../shell/spaces/model';
 const h = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), state: vi.fn(), issue: vi.fn(), confirm: vi.fn(), plan: vi.fn(), request: vi.fn(), destinations: vi.fn(), done: vi.fn(), navigate: vi.fn(),
   setupStatus: vi.fn(), instanceName: vi.fn(), toast: vi.fn(),
-  props: {} as Record<string, unknown>,
+  props: {} as Record<string, unknown>, signOut: vi.fn(),
 }));
 vi.mock('../session', () => {
   const api = { onboardingSettings: h.get, saveOnboardingSettings: h.save, backupDestinations: h.destinations, onboardingState: h.state,
     issueKit: h.issue, confirmKit: h.confirm, appPlan: h.plan };
   const anon = { setupStatus: h.setupStatus, instanceName: h.instanceName };
-  return { useSignedIn: () => ({ api, anon, token: 'owner-token', mock: false }) };
+  return { useSignedIn: () => ({ api, anon, token: 'owner-token', mock: false, principal: { kind: 'person', role: 'owner' } }), useSession: () => ({ signOut: h.signOut }) };
 });
 // The real gateway client: the place is saved through it (POST /v1/sites below); the recovery screen that also uses it is mocked.
+vi.mock('../apps/registry', () => ({ useBuiltinApps: () => ({ data: [] }) }));
 vi.mock('./SignInKeys', () => ({ RecoverRemoteApprovals: () => <div>Remote approval recovery</div> }));
 vi.mock('../data/hub', () => ({ useHub: () => ({ apps: { data: [] }, request: h.request }) }));
 vi.mock('react-router', () => ({ useNavigate: () => h.navigate }));
@@ -320,6 +321,25 @@ it('only offers starter Spaces whose tabs can open on the desktop', () => {
   expect(() => withFirstSpace(spacesDoc, 'desk-work', null)).toThrow(/not offered/);
 });
 
+it('offers Home panels and Full desktop as different first-run choices', () => {
+  expect(FIRST_RUN_KITS).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'home-panels', name: 'Home panels' }),
+    expect.objectContaining({ id: 'full-desktop', name: 'Full desktop' }),
+  ]));
+  const home = withFirstSpace(spacesDoc, 'home-panels', 'home-site').doc;
+  const desktop = withFirstSpace(spacesDoc, 'full-desktop', 'home-site').doc;
+  expect(home.spaces[1]).toMatchObject({
+    id: home.active_space_id,
+    kind: 'panels',
+    place_id: 'home-site',
+    layout: 'main-two',
+    slots: [{ tabs: ['devices'] }, { tabs: ['approvals'] }, { tabs: ['overview', 'legacy'] }],
+  });
+  expect(desktop.spaces[1]).toMatchObject({
+    id: desktop.active_space_id, kind: 'desktop', place_id: 'home-site', slots: [],
+  });
+});
+
 it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
   expect(FIRST_RUN_KITS.find((k) => k.id === 'health')).toMatchObject({ name: 'Health' });
   const { doc, name } = withFirstSpace(spacesDoc, 'health', 'rivera-home');
@@ -336,6 +356,12 @@ it('adds the picked kit as a new active Space whose place is the saved site, wit
   expect(doc.active_space_id).toBe(doc.spaces[1]!.id);
   expect(doc.spaces[1]!.id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
   expect(withFirstSpace(spacesDoc, 'blank', null).doc.spaces[1]!.place_id).toBeNull();
+  expect(withFirstSpace(spacesDoc, 'desk-work', null, { view: 'pro', role: 'owner', mock: false, browserId: 'firefox', builtinIds: ['notes'] }).doc.spaces[1]?.slots).toEqual([
+    { tabs: ['notes', 'work'], active_tab: 0 }, { tabs: ['files', 'browser-firefox'], active_tab: 0 },
+  ]);
+  expect(withFirstSpace(spacesDoc, 'forge', null, { mock: false, role: 'owner', view: 'pro' }).doc.spaces[1]?.slots).toEqual([
+    { tabs: ['work'], active_tab: 0 }, { tabs: ['terminal', 'studio'], active_tab: 0 },
+  ]);
   expect(() => withFirstSpace(spacesDoc, 'no-such-kit', null)).toThrow(/not offered/);
   const full = { ...spacesDoc, spaces: Array.from({ length: 10 }, (_, i) => ({ ...spacesDoc.spaces[0]!, id: i ? `s${i}` : 'overview' })) };
   expect(() => withFirstSpace(full, 'health', null)).toThrow(/10 Spaces/);

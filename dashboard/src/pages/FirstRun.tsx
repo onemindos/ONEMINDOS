@@ -35,8 +35,11 @@ import { RecoverRemoteApprovals } from './SignInKeys';
 import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
-import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
-import { MAX_SPACES, standalonePanelScreen, type SpacesDocument } from '../shell/spaces/model';
+import { availableSpaceKits, fromKit, kitId, type KitAccess } from '../shell/spaces/kits';
+import { spaceCapacity, type SpacesDocument } from '../shell/spaces/model';
+import { useBuiltinApps } from '../apps/registry';
+import { useWorkBrowsers } from '../shell/spaces/workBrowsers';
+import { viewFor } from '../shell/roles';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
   const category = categorySlug(a.category);
@@ -84,15 +87,16 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
   return { status, id: site.id, name: site.name, address: site.address ?? null, ...(origin ? { location: { lat: origin.lat, lon: origin.lon } } : {}) };
 }
 
-const starterKits = SPACE_KITS.filter((kit) => kit.panels?.every((tabs) => tabs.every(standalonePanelScreen)) ?? true);
+const starterKits = availableSpaceKits({ view: 'pro', role: 'owner' });
 export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
-export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
-  const source = starterKits.find((k) => kitId(k) === kit);
+export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null, access?: KitAccess): { doc: SpacesDocument; name: string } {
+  const source = (access ? availableSpaceKits(access) : starterKits).find((k) => kitId(k) === kit);
   if (!source) throw new Error('That starter Space is not offered on this box.');
-  if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
-  const space = { ...fromKit(source), place_id: placeId };
+  const capacity = spaceCapacity(doc);
+  if (doc.spaces.length >= capacity) throw new Error(`You already have ${capacity} Spaces, the most a person can keep.`);
+  const space = { ...fromKit(source, access), place_id: placeId };
   return { doc: { ...doc, spaces: [...doc.spaces, space], active_space_id: space.id }, name: space.name };
 }
 
@@ -103,7 +107,15 @@ export function landingAfterSetup(requests: number, screens: ReadonlyArray<{ pat
 }
 
 export function FirstRun({ onDone }: { onDone: () => void }) {
-  const { api, account, anon, token, mock } = useSignedIn();
+  const { api, account, anon, token, mock, principal } = useSignedIn();
+  const browsers = useWorkBrowsers();
+  const builtins = useBuiltinApps();
+  const role = (account ?? principal)?.role;
+  const kitAccess: KitAccess = {
+    role, view: viewFor(role), mock, browserId: browsers[0]?.id,
+    builtinIds: builtins.error ? [] : builtins.data?.filter(app => app.state !== 'unavailable').map(app => app.id),
+  };
+  const offeredKits = availableSpaceKits(kitAccess).map(kit => ({ id: kitId(kit), name: kit.name, description: kit.description }));
   const sdk = useGateway(token);
   const hub = useHub();
   const toast = useToast();
@@ -169,7 +181,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   };
   const onSaveSpace = mock ? undefined : async (kit: string, place?: SavedPlace) => {
     const { spaces, etag } = await viaSdk(() => sdk.me.spaces.get());
-    const next = withFirstSpace(spaces, kit, place?.id ?? null);
+    const next = withFirstSpace(spaces, kit, place?.id ?? null, kitAccess);
     await viaSdk(() => sdk.me.spaces.save(next.doc, etag));
     return { name: next.name, placed: !!place?.id };
   };
@@ -183,7 +195,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
       apps={apps}
       ownerConfigured
       onSaveLocation={onSaveLocation}
-      spaceKits={FIRST_RUN_KITS}
+      spaceKits={offeredKits}
       onSaveSpace={onSaveSpace}
       onPairPhone={mock ? undefined : api.createPhoneJoinTicket?.bind(api)}
       onCheckPhone={mock ? undefined : api.phonePaired?.bind(api)}

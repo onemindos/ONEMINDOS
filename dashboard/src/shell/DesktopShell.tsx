@@ -14,7 +14,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
-import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
+import { WORKSPACES, onWorkspace, position, toggleMax, type DesktopWindow } from './wm/store';
 import { LAYOUT_LABELS, nextLayout } from './wm/tiling';
 import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
@@ -22,6 +22,8 @@ import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
 import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
+import { loadDockPrefs } from './dockPrefs';
+import { MenuBarWeather } from '../apps/weather/MenuBarWeather';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
 import type { LauncherMachine } from './launcher';
@@ -46,10 +48,11 @@ import './space-panel-style.css';
 import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
+import { resolvePanel, type PanelAccess } from './spaces/panelResolver';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar } from './PreviewMenuBar';
-import { AskBar } from './ask/AskBar';
+import { AskBar, type AskMode } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
 
 const SpacesWorkspace = lazy(() => import('./spaces/SpacesWorkspace').then(module => ({ default: module.SpacesWorkspace })));
@@ -75,8 +78,8 @@ export interface DesktopShellProps {
   previewMenuBar?: boolean;
   controlCentre?: ReactNode;
   knownAttention?: boolean;
-  canStop?: boolean;
   nav: NavItem[];
+  panelAccess: PanelAccess;
   /** Nav id of the current route ('home' = the desktop). */
   current: string;
   /** Apps pinned on Home, in the dock after the screens. */
@@ -103,15 +106,15 @@ export interface DesktopShellProps {
   /** Hub clock (ms) and time zone, for the menu-bar clock. */
   now: number;
   timeZone: string;
-  /** The menu-bar weather item; it reads its own data, so it must be mounted only here. */
-  weatherItem?: ReactNode;
+  weatherInstalled: boolean;
   person?: DesktopPerson;
   /** The greeted first name, when known: its initial fills the avatar while the account is still loading. */
   displayName?: string;
   demo?: boolean;
   onSearch: () => void;
-  askOpen?: boolean;
-  onAskClose?: () => void;
+  askMode?: AskMode;
+  onAskOpen: (mode: AskMode) => void;
+  onAskClose: () => void;
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
@@ -239,6 +242,17 @@ function DesktopShellContent(props: DesktopShellProps) {
       document.startViewTransition(() => flushSync(() => wm.dismiss(id)));
     } else wm.dismiss(id);
   }
+  function dockPanel(item: DesktopWindow) {
+    if (activeSpace?.kind !== 'panels' || activeSpace.id === 'overview') return undefined;
+    const panel = resolvePanel(item.id, props.panelAccess, item.path);
+    const next = panel && addPanel(activeSpace, panel.id);
+    if (!next) return undefined;
+    return () => {
+      updateSpaces(doc => editSpace(doc, next));
+      wm.dismiss(item.id);
+      navigate('/');
+    };
+  }
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [launchpad, setLaunchpad] = useState(false);
@@ -285,8 +299,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   useKeymap({
     launchpad: () => setLaunchpad((o) => !o),
     apps: () => {
-      if (!spacesOn || !routeFor('/spaces-apps') || busy()) return false;
-      void navigate('/spaces-apps');
+      if (!spacesOn || busy()) return false;
+      setLaunchpad(true);
     },
     'run-bar': () => (runBarOn && runRef.current ? runRef.current.focus() : false),
     close: () => (wm.active && !busy() ? closeWindow(wm.active) : false),
@@ -317,10 +331,12 @@ function DesktopShellContent(props: DesktopShellProps) {
             controlCentre={props.controlCentre}
             notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
             account={account}
+            weatherInstalled={props.weatherInstalled}
             demo={demo}
             attention={props.knownAttention}
-            canStop={props.canStop}
+            onAsk={() => props.onAskOpen('ask')}
             onSearch={onSearch}
+            onVoice={() => props.onAskOpen('voice')}
             front={front && frontTitle ? {
               title: frontTitle,
               maximised: front.maximised,
@@ -348,7 +364,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           )}
         </div>
         {waiting !== undefined && <NeedsYouChip waiting={waiting} />}
-        {props.weatherItem}
+        {props.weatherInstalled && <MenuBarWeather />}
         <Clock now={now} timeZone={timeZone} />
         <div className="dsk-actions">
           <div className="wm-spaces" role="group" aria-label="Workspaces">
@@ -386,20 +402,14 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace access={props.panelAccess} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
-          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
-            const next = addPanel(activeSpace, item.id);
-            if (!next) return;
-            updateSpaces(doc => editSpace(doc, next));
-            wm.dismiss(item.id);
-            navigate('/');
-          } : undefined}
+          onMakePanel={dockPanel(item)}
           onSend={n => wm.sendWindow(item.id, n)}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
@@ -424,6 +434,8 @@ function DesktopShellContent(props: DesktopShellProps) {
         })}
         apps={apps}
         personId={person?.id}
+        launcherOpen={launchpad}
+        onOpenLauncher={() => setLaunchpad(true)}
       /> : <nav className="dsk-dock" aria-label="Main">
         <button type="button" className="dsk-dock-item dsk-dock-launcher" aria-haspopup="dialog" aria-expanded={launchpad} onClick={() => setLaunchpad(true)} title="OneMind launcher: every screen, app and command (Ctrl /)">
           <span className="dsk-tile dsk-tile-mark" aria-hidden="true">
@@ -459,10 +471,15 @@ function DesktopShellContent(props: DesktopShellProps) {
         )}
       </nav>}
 
-      {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
+      {launchpad && <Launchpad nav={spacesOn && routeFor('/spaces-apps')
+        ? [...nav, { id: 'apps', label: 'Apps Space', href: '/spaces-apps', icon: 'apps' }]
+        : nav}
+        recentIds={spacesOn ? loadDockPrefs(person?.id).recent : undefined}
+        apps={apps} machines={machines} commands={commands} onRun={onRunCommand}
+        onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
-      {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}
+      {props.askMode && <AskBar mode={props.askMode} onClose={props.onAskClose} />}
       <Ambient />
     </div>
     </DiscProvider>

@@ -29,9 +29,80 @@ async function ask() {
   return { dialog, field };
 }
 
+const mediaDevices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  if (mediaDevices) Object.defineProperty(navigator, 'mediaDevices', mediaDevices);
+  else Reflect.deleteProperty(navigator, 'mediaDevices');
+});
+
+it('opens Ask, Search and Voice from the menu bar and returns keyboard focus', async () => {
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  await openDesktop(user);
+  const bar = within(screen.getByRole('banner'));
+  for (const [name, title] of [['Ask', 'Ask'], ['Search', 'Command palette'], ['Voice', 'Voice']] as const) {
+    const trigger = bar.getByRole('button', { name });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    const dialog = screen.getByRole('dialog', { name: title });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    if (name === 'Voice') expect(dialog).toHaveTextContent('Voice is unavailable');
+    await user.keyboard('{Escape}');
+    expect(dialog).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  }
+});
+
+it('opens Voice without recording and waits for explicit submission of the transcript', async () => {
+  const user = userEvent.setup();
+  const stopTrack = vi.fn();
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] }));
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  vi.stubGlobal('MediaRecorder', class {
+    state = 'inactive';
+    mimeType = 'audio/webm';
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      this.ondataavailable?.({ data: new Blob(['sample']) });
+      this.onstop?.();
+    }
+  });
+  const voiceCommand = vi.fn(async () => 'Open Market');
+  const { getApi } = renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  Object.assign(getApi(), { voiceCommand });
+  await openDesktop(user);
+  const voice = within(screen.getByRole('banner')).getByRole('button', { name: 'Voice' });
+  await user.click(voice);
+  const dialog = within(screen.getByRole('dialog', { name: 'Voice' }));
+  expect(dialog.getByRole('button', { name: /hold to talk/i })).toHaveFocus();
+  expect(getUserMedia).not.toHaveBeenCalled();
+  expect(voiceCommand).not.toHaveBeenCalled();
+
+  await user.keyboard('[Space>]');
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+  expect(voiceCommand).not.toHaveBeenCalled();
+  await user.keyboard('[/Space]');
+  expect(voiceCommand).toHaveBeenCalledTimes(1);
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(dialog.getByRole('searchbox')).toHaveValue('Open Market');
+  expect(screen.queryByRole('region', { name: 'Market' })).not.toBeInTheDocument();
+  await user.click(dialog.getByRole('button', { name: 'Search' }));
+  expect(await screen.findByRole('region', { name: 'Market' })).toBeVisible();
+
+  await user.click(voice);
+  getUserMedia.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+  await user.keyboard('[Space]');
+  expect(await screen.findByText(/microphone is blocked/)).toBeVisible();
+  await user.keyboard('[Space>]');
+  await user.keyboard('{Escape}[/Space]');
+  expect(voiceCommand).toHaveBeenCalledTimes(1);
+  expect(stopTrack).toHaveBeenCalledTimes(2);
+  expect(voice).toHaveFocus();
 });
 
 it('keeps the Spaces-only routes and the Ask shortcut off in the demo browser until Spaces is turned on', async () => {

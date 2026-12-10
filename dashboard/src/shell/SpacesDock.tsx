@@ -69,8 +69,10 @@ function DockMenu({ menu, label, pinned, first, last, onClose, onPin, onMove }: 
   </div>;
 }
 
-export function SpacesDock({ dock, running, current, canUseTrash, more = [], apps = [], personId }: {
+export function SpacesDock({ dock, running, current, canUseTrash, more = [], apps = [], personId, launcherOpen, onOpenLauncher }: {
   dock: DockLink[]; running: DockLink[]; current: string; waiting?: number; canUseTrash: boolean;
+  launcherOpen: boolean;
+  onOpenLauncher: () => void;
   /** Screens that are not in the shipped dock: they can be pinned too. */
   more?: DockLink[];
   /** Installed apps: they can be pinned too. */
@@ -92,8 +94,6 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   const overview = spacesLink('overview', 'OneMind', 'home');
   if (spacesAvailable) overview.href = '/spaces?show=overview';
   const legacy = { ...spacesLink('legacy', 'Legacy', 'agent'), open: running.some(item => item.id === 'legacy') };
-  // The Apps tile (Alt A) sits right after Legacy: browse every app, the other door beside the OneMind bar.
-  const appsTile = { ...spacesLink('apps', 'Apps', 'apps'), href: routeFor('/spaces-apps') ? '/spaces-apps' : '', open: running.some(item => item.id === 'apps') };
 
   // Everything that can sit in the dock, by dock id.
   const candidates = useMemo(() => {
@@ -106,11 +106,12 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
       if (!out.has(dockId(next))) out.set(dockId(next), next);
     };
     for (const id of SPACES_DOCK_ORDER) {
+      if (id === 'notes') continue;
       if (id === 'fabric') add(dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub'));
       else { const item = dock.find(entry => entry.id === id); if (item) add(item); }
     }
-    dock.forEach(add);
-    more.forEach(add);
+    dock.filter(item => item.id !== 'notes').forEach(add);
+    more.filter(item => item.id !== 'notes').forEach(add);
     if (notes) {
       const window = running.find(item => isNotesPath(item.href));
       add({ id: notes.id, label: notes.name, icon: 'apps', href: window?.href ?? notes.route, open: !!window });
@@ -172,7 +173,11 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
       <DockItem item={legacy} current={current} onUnavailable={setUnavailable}>
         <span className="dsk-tile dsk-tile-mark" aria-hidden="true"><LegacyMark size={42} /></span>
       </DockItem>
-      <DockItem item={appsTile} current={current} onUnavailable={setUnavailable} />
+      <button type="button" className="dsk-dock-item" aria-haspopup="dialog" aria-expanded={launcherOpen}
+        aria-keyshortcuts="Alt+A" onClick={onOpenLauncher}>
+        <ScreenTile id="apps" icon="apps" />
+        <span className="dsk-dock-label">Apps</span>
+      </button>
       <span className="dsk-dock-sep" aria-hidden="true" />
       <ul className="dsk-dock-group" aria-label="Pinned screens">
         {view.pinned.map(id => entry(id, false))}

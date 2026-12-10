@@ -3,7 +3,6 @@
 // dock; the default, D-016) or the Console (@onemind/ui AppShell: sidebar, phone tab bar), the hub
 // connection pill, the ⌘K palette, the notification bell and the jobs tray. In-app links from ui
 // components are routed here, so the page never reloads (mock state and polls survive).
-import { MenuBarWeather } from '../apps/weather/MenuBarWeather';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
@@ -28,6 +27,7 @@ import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
+import type { AskMode } from './ask/AskBar';
 import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
@@ -90,7 +90,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [askOpen, setAskOpen] = useState(false);
+  const [askMode, setAskMode] = useState<AskMode>();
   const { enabled: spacesEnabled } = useSpacesDesktop();
   const [tipQuery, setTipQuery] = useState('');
   const tipResults: PaletteCommand[] = useTipSearch(paletteOpen ? tipQuery : '').map(tip => ({
@@ -117,7 +117,7 @@ function ShellContent({ children }: { children: ReactNode }) {
     palette: openPalette,
     ask: () => {
       if (!spacesOn || overlayOpen()) return false;
-      setAskOpen(true);
+      setAskMode('ask');
     },
   });
 
@@ -147,7 +147,7 @@ function ShellContent({ children }: { children: ReactNode }) {
     const to = toRoute(link);
     if (!to) return false;
     if (to === '/ask' && spacesOn) {
-      setAskOpen(true);
+      setAskMode('ask');
       return true;
     }
     recordVisit(to);
@@ -321,13 +321,13 @@ function ShellContent({ children }: { children: ReactNode }) {
           <DesktopShell
             boxName={boxName}
             nav={nav}
+            panelAccess={{ view, role }}
             current={navId(location.pathname)}
             status={status}
             bell={bell}
             previewMenuBar={previewMenu}
             controlCentre={controlCentre}
             knownAttention={attention}
-            canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
             fleet={fleet}
@@ -340,14 +340,15 @@ function ShellContent({ children }: { children: ReactNode }) {
             runBar={runBar}
             waitingRequests={waitingRequests}
             now={hub.now}
-            weatherItem={apps.some((a) => a.id === 'weather' && a.installed) ? <MenuBarWeather /> : undefined}
+            weatherInstalled={apps.some((a) => a.id === 'weather' && a.installed)}
             timeZone={Intl.DateTimeFormat().resolvedOptions().timeZone}
             person={principal ? { id: principal.id, role: principal.kind === 'agent' ? 'agent' : principal.role } : undefined}
             displayName={displayName}
             demo={mock}
             onSearch={() => setPaletteOpen(true)}
-            askOpen={spacesOn && askOpen}
-            onAskClose={() => setAskOpen(false)}
+            askMode={spacesOn ? askMode : undefined}
+            onAskOpen={setAskMode}
+            onAskClose={() => setAskMode(undefined)}
             onConsoleView={() => setLayout('console')}
             onSignOut={signOut}
             onLock={canLock ? lockNow : undefined}

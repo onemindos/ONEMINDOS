@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { nextCursor, type components, type OneMind } from '@onemind/sdk';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Button, Card } from '@onemind/ui';
 import { ApiError } from '../../api/types';
-import { viaSdk } from '../../lib/gateway';
+import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
+import { SpacePlaceContext } from '../../shell/spaces/spacePlace';
 import { DeleteProject, ProjectPeople, ProjectSections, TaskDetails, usePeopleNames } from '../../pages/work/ProjectExtras';
 
 type Project = components['schemas']['Project'];
@@ -53,17 +54,37 @@ function useSave() {
   return { saving, problem, headers, save };
 }
 
-export function Projects({ client, personId }: { client: OneMind; personId?: string }) {
+export function ProjectsScreen() {
+  const { token, person, principal, mock } = useSignedIn();
+  const client = useGateway(token);
+  const spacePlace = useContext(SpacePlaceContext);
+  const [params] = useSearchParams();
+  const siteId = spacePlace === undefined ? params.get('site') || null : spacePlace;
+  return <div key={person} className="dash-stack">
+    {mock ? <Card title="Projects"><p>Connect to a hub to open Projects.</p></Card>
+      : <Projects key={siteId ?? ''} client={client} personId={principal?.id} siteId={siteId} />}
+  </div>;
+}
+
+export function Projects({ client, personId, siteId }: { client: OneMind; personId?: string; siteId?: string | null }) {
   const { account, principal } = useSignedIn();
   const actor = account ?? principal;
   const [selected, setSelected] = useState('');
   const [creating, setCreating] = useState(false);
   const projects = usePoll(() => viaSdk(() => client.call<Project[]>({ method: 'GET', path: '/v1/work/projects' })), 10_000);
-  const sites = usePoll(() => viaSdk(() => client.call<Site[]>({ method: 'GET', path: '/v1/sites' })), 0);
+  const sites = usePoll(() => viaSdk(() => client.call<Site[]>({ method: 'GET', path: '/v1/sites' })), siteId ? 60_000 : 0);
   const create = useSave();
-  const rows = Array.isArray(projects.data) ? projects.data : [];
+  const site = siteId && !sites.error ? sites.data?.find(place => place.id === siteId) : undefined;
+  const allProjects = Array.isArray(projects.data) ? projects.data : [];
+  const rows = site ? allProjects.filter(project => project.place_id === site.id) : allProjects;
   const project = rows.find((row) => row.id === selected) ?? rows[0];
-  if (projects.error?.status === 403) return null;
+  if (projects.error?.status === 403) return siteId === undefined ? null : <Card title="Projects">
+    <p role="status">Projects are unavailable for this account.</p>
+  </Card>;
+  if (siteId && !site) return <Card title="Projects">
+    <p role="status">{sites.loading ? 'Checking the Space place…' : 'This Space place is unavailable.'}</p>
+  </Card>;
+  const unassigned = siteId !== undefined ? allProjects.filter(row => !row.place_id).length : 0;
   function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -77,10 +98,13 @@ export function Projects({ client, personId }: { client: OneMind; personId?: str
     });
   }
   return (
-    <Card title="Projects">
+    <Card title={site ? `Projects at ${site.name}` : 'Projects'}>
+      {siteId === null && <p className="om-hint">All places</p>}
+      {unassigned > 0 && <p className="om-hint">{unassigned === 1 ? '1 project has' : `${unassigned} projects have`} no assigned place.</p>}
       {actor?.kind === 'person' && actor.role === 'owner' && <Link to="/connect/todoist">Import from Todoist</Link>}
       {projects.loading && <p role="status">Loading projects…</p>}
       {projects.error && <p role="status">The gateway could not load projects.</p>}
+      {site && projects.data && !projects.error && !rows.length && <p>No projects are assigned to this place.</p>}
       <div className="dash-actions">
         {rows.length > 0 && <label>Project <select value={project?.id} onChange={(event) => setSelected(event.target.value)}>
           {rows.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
@@ -89,11 +113,11 @@ export function Projects({ client, personId }: { client: OneMind; personId?: str
       </div>
       {creating && <form className="dash-form" onSubmit={createProject}>
         <label>Project name <input name="name" maxLength={160} required /></label>
-        <PlaceField sites={sites.data} />
+        <PlaceField sites={sites.data} place={site?.id} />
         <Button type="submit" disabled={create.saving}>Create project</Button>
         {create.problem && <p role="alert">{create.problem}</p>}
       </form>}
-      {project && <ProjectDetails key={project.id} client={client} project={project} sites={sites.data} personId={personId} reload={projects.reload}
+      {project && <ProjectDetails key={project.id} client={client} project={project} sites={sites.data} personId={personId} siteId={site?.id} reload={projects.reload}
         afterDelete={async () => { setSelected(''); await projects.reload(); }} />}
     </Card>
   );
@@ -108,8 +132,8 @@ function PlaceField({ sites, place }: { sites?: Site[]; place?: string | null })
   </select></label>;
 }
 
-function ProjectDetails({ client, project: listed, sites, personId, reload, afterDelete }: {
-  client: OneMind; project: Project; sites?: Site[]; personId?: string; reload: () => Promise<void>; afterDelete: () => Promise<void>;
+function ProjectDetails({ client, project: listed, sites, personId, siteId, reload, afterDelete }: {
+  client: OneMind; project: Project; sites?: Site[]; personId?: string; siteId?: string; reload: () => Promise<void>; afterDelete: () => Promise<void>;
 }) {
   // The project read on its own, so the name, place and AI access shown here are the box's latest, not the list's.
   const latest = usePoll(() => viaSdk(() => client.call<Project>({ method: 'GET', path: `/v1/work/projects/${encodeURIComponent(listed.id)}` })), 10_000);
@@ -136,6 +160,7 @@ function ProjectDetails({ client, project: listed, sites, personId, reload, afte
   const people = members.data ?? [];
   const selectedTask = page?.rows.find((row) => row.id === editTask);
   const place = sites?.find((site) => site.id === project.place_id)?.name ?? project.place_id;
+  if (siteId && project.place_id !== siteId) return <p role="status">This project moved to another place.</p>;
   function updateProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);

@@ -48,47 +48,75 @@ async function openStop(user: ReturnType<typeof userEvent.setup>, token = 'owner
   return within(await screen.findByRole('region', { name: 'Stop' }));
 }
 
+async function openStopSheet(user: ReturnType<typeof userEvent.setup>, token = 'owner-demo') {
+  renderApp({ token, mock: false, knownRole: false, route: '/settings/desktop' });
+  const header = within(await screen.findByRole('banner'));
+  const trigger = await header.findByRole('button', { name: 'STOP' });
+  await user.click(trigger);
+  return { trigger, dialog: await screen.findByRole('dialog', { name: 'Stop' }) };
+}
+
 async function confirm(user: ReturnType<typeof userEvent.setup>, accessibleName: string) {
   const dialog = await screen.findByRole('alertdialog');
   await user.click(within(dialog).getByRole('button', { name: accessibleName }));
 }
 
-it('uses the existing kill switch, checks the hub, then keeps a review and resume bar', async () => {
+it('reviews and resumes in place and returns focus through nested confirmations', async () => {
   const user = userEvent.setup();
   const sent = hub();
-  const panel = await openStop(user);
-  const all = await panel.findByRole('button', { name: 'STOP EVERYTHING' });
+  const { trigger, dialog } = await openStopSheet(user);
+  const settings = await screen.findByRole('button', { name: 'Close Settings' });
+  const panel = within(dialog);
+  expect(dialog).toHaveAccessibleDescription(/certified hardware emergency stops/);
+  const close = panel.getByRole('button', { name: 'Close' });
+  expect(close).toHaveFocus();
+  const all = await panel.findByRole('button', { name: 'Stop AI agent requests' });
   await waitFor(() => expect(all).toBeEnabled());
-  const duration = panel.getByRole('combobox', { name: 'Duration' });
-  await user.selectOptions(duration, '15 minutes');
-  expect(all).toBeDisabled();
-  expect(panel.getByText(/Timed stops are not available yet/)).toBeVisible();
-  await user.selectOptions(duration, 'Until resume');
+  expect(panel.queryByRole('combobox', { name: 'Duration' })).not.toBeInTheDocument();
+  expect(panel.queryByRole('combobox', { name: 'Hold for' })).not.toBeInTheDocument();
+  expect(panel.getByText('Hub state unconfirmed for scoped Stops.')).toBeVisible();
+  await user.click(all);
+  const confirmation = within(await screen.findByRole('alertdialog', { name: 'Stop AI agent requests?' }));
+  expect(dialog).toHaveAttribute('inert');
+  await user.keyboard('{Shift>}{Tab}{/Shift}');
+  expect(confirmation.getByRole('button', { name: 'Stop AI agent requests' })).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(dialog).not.toHaveAttribute('inert');
+  expect(all).toHaveFocus();
   await user.click(all);
   expect(sent).not.toContain('PUT /v1/agents/kill-switch');
   await confirm(user, 'Stop AI agent requests');
   expect(await panel.findByText('AI agent requests blocked · confirmed')).toBeVisible();
-  await user.click(panel.getByRole('button', { name: 'Close Stop' }));
+  await user.keyboard('{Escape}');
+  expect(trigger).toHaveFocus();
+  expect(settings).toBeInTheDocument();
   const notice = within(await screen.findByRole('complementary', { name: 'Stop status' }));
-  expect(notice.getByRole('link', { name: 'Review' })).toHaveAttribute('href', '/stop');
   expect(notice.getByRole('status')).toHaveTextContent('Confirmed: AI agent requests blocked');
-  await user.click(notice.getByRole('button', { name: 'Resume AI agents' }));
+  expect(notice.getByRole('button', { name: 'Resume AI agents' })).toBeEnabled();
+  await user.click(notice.getByRole('button', { name: 'Review' }));
+  const review = within(await screen.findByRole('dialog', { name: 'Stop' }));
+  await user.click(await review.findByRole('button', { name: 'Resume AI agents' }));
   await confirm(user, 'Resume AI agents');
+  expect(await review.findByText('AI agent requests available · confirmed')).toBeVisible();
   await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Stop status' })).not.toBeInTheDocument());
+  await user.keyboard('{Escape}');
+  expect(trigger).toHaveFocus();
+  expect(settings).toBeInTheDocument();
   expect(sent.filter(call => call === 'PUT /v1/agents/kill-switch')).toHaveLength(2);
 });
 
 it('does not show a stopped state when hub readback contradicts the write', async () => {
   const user = userEvent.setup();
   hub({ accept: false });
-  const panel = await openStop(user);
-  const all = await panel.findByRole('button', { name: 'STOP EVERYTHING' });
+  const { dialog } = await openStopSheet(user);
+  const panel = within(dialog);
+  const all = await panel.findByRole('button', { name: 'Stop AI agent requests' });
   await waitFor(() => expect(all).toBeEnabled());
   await user.click(all);
   await confirm(user, 'Stop AI agent requests');
   expect(await panel.findByRole('alert')).toHaveTextContent('Stop change unconfirmed');
   expect(panel.queryByText('AI agent requests blocked · confirmed')).not.toBeInTheDocument();
-  await user.click(panel.getByRole('button', { name: 'Close Stop' }));
+  await user.keyboard('{Escape}');
   const notice = await screen.findByRole('complementary', { name: 'Stop status' });
   expect(notice).toHaveTextContent('A Stop state is unconfirmed');
   expect(notice).not.toHaveAttribute('data-confirmed');
@@ -129,9 +157,10 @@ it('filters verified items and confirms supported per-item controls', async () =
 it('shows readback but offers no stop or resume commands to a non-owner', async () => {
   const user = userEvent.setup();
   const sent = hub();
-  const panel = await openStop(user, 'adult-demo');
+  const { dialog } = await openStopSheet(user, 'adult-demo');
+  const panel = within(dialog);
   expect(await panel.findByText('AI agent requests available · confirmed')).toBeVisible();
-  expect(panel.queryByRole('button', { name: 'STOP EVERYTHING' })).not.toBeInTheDocument();
+  expect(panel.queryByRole('button', { name: 'Stop AI agent requests' })).not.toBeInTheDocument();
   // The Overview on the Spaces desktop reads agents for its own count; the Stop panel must not list
   // them, nor read the automation rules, for someone who is not the owner.
   expect(panel.queryByText('agent:fixture')).not.toBeInTheDocument();

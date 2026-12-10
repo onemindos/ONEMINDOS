@@ -2,7 +2,10 @@
 import type { components } from '@onemind/sdk';
 import { SCREENS } from '../../screens/registry';
 
-export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
+// Earlier C2 kits stored app names where the workspace expected registered screen IDs.
+const LEGACY_TAK_PANELS = new Map([['cloudtak', 'map'], ['tak-server', 'tak']]);
+
+export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === (LEGACY_TAK_PANELS.get(id) ?? id));
 
 /** A Space tab stores only a screen ID, so it cannot open a route that needs parameters. */
 export function standalonePanelScreen(id: string) {
@@ -17,7 +20,8 @@ export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
 export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
-export const MAX_SPACES = 10;
+export const SPACE_SHORTCUTS = '0123456789';
+export const spaceCapacity = (doc: SpacesDocument) => doc.max_spaces ?? SPACE_SHORTCUTS.length;
 export const MAX_TABS = 12;
 export const MAX_SAVED_LAYOUTS = 9;
 export const LAYOUTS: Record<Layout, { label: string; size: number; areas: string }> = {

@@ -9,6 +9,7 @@ import { formatDate } from '../../i18n';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
 import { Load } from '../parts';
+import { readAgentRuns } from './agentRuns';
 
 type Schemas = components['schemas'];
 type Run = Schemas['AgentRun'];
@@ -42,8 +43,7 @@ function OwnerRuns({ token }: { token: string }) {
 
 function AgentHistory({ agent, token }: { agent: string; token: string }) {
   const client = useGateway(token);
-  const history = usePoll(() => viaSdk(() => client.call<Schemas['AgentRunHistory']>({
-    method: 'GET', path: `/v1/agents/${encodeURIComponent(agent)}/runs` })), 15_000);
+  const history = usePoll(() => readAgentRuns(client, agent), 15_000);
   return <Card title={`Runs of ${agent}`} aside={<Button size="sm" variant="secondary" onClick={() => void history.reload()}>Refresh</Button>}>
     <Load res={history} what="Reading run history">{({ state, runs }) => <div className="dash-stack">
       {state === 'off' && <p role="status">The hub has no message bus, so there is no run history.</p>}

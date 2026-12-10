@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, EmptyState } from '@onemind/ui';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
-import { listRecords, useBuiltinClient, type BuiltinApp, type BuiltinRecord } from '../registry';
+import { listAllRecords, useBuiltinClient, type BuiltinApp, type BuiltinRecord } from '../registry';
 import { usePoll } from '../../lib/hooks';
 import { Load } from '../../pages/parts';
 import './calendar.css';
@@ -19,7 +19,7 @@ type EventDetails = {
 type Mode = 'day' | 'week' | 'month';
 const MODES: Mode[] = ['day', 'week', 'month'];
 
-function event(record?: BuiltinRecord): EventDetails | undefined {
+export function calendarEvent(record?: BuiltinRecord): EventDetails | undefined {
   if (!record?.body) return;
   try {
     const value = JSON.parse(record.body) as Partial<EventDetails> | null;
@@ -37,7 +37,7 @@ function localInput(iso?: string) {
 }
 
 function CalendarFields({ id, record }: { id: string; record?: BuiltinRecord }) {
-  const details = event(record);
+  const details = calendarEvent(record);
   return <>
     <label htmlFor={`${id}-start`}>Starts</label>
     <input className="om-input" id={`${id}-start`} name="starts_at" type="datetime-local"
@@ -68,7 +68,7 @@ function encodeEvent(fields: FormData): string {
 }
 
 function CalendarDetails({ record }: { record: BuiltinRecord }) {
-  const details = event(record);
+  const details = calendarEvent(record);
   return details ? <>
     <p>{new Date(details.starts_at).toLocaleString()} – {new Date(details.ends_at).toLocaleString()}</p>
     {details.reminder_minutes != null && <p>Inbox reminder {details.reminder_minutes === 0
@@ -122,21 +122,7 @@ function CalendarList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
 
 function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
   const client = useBuiltinClient();
-  return usePoll(async () => {
-    const results: BuiltinRecord[] = [];
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    do {
-      const page = await listRecords(client, app.id, q, cursor);
-      results.push(...page.records);
-      cursor = page.next;
-      if (cursor) {
-        if (cursors.has(cursor)) throw new Error('Calendar returned a repeated page.');
-        cursors.add(cursor);
-      }
-    } while (cursor);
-    return results;
-  }, interval);
+  return usePoll(() => listAllRecords(client, app.id, q), interval);
 }
 
 export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
@@ -151,7 +137,7 @@ export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
     {pages.error && pages.data && <p role="status">Calendar could not refresh. Showing the last schedule.</p>}
     <Load res={pages} what="Calendar events">{(records) => {
       const scheduled = records.flatMap((record) => {
-        const details = event(record);
+        const details = calendarEvent(record);
         if (!details) return [];
         const begin = new Date(details.starts_at);
         const finish = new Date(details.ends_at);
@@ -187,7 +173,7 @@ function CalendarDays({ app, days, month, q, onNew }: { app: BuiltinApp; days: D
           action={onNew && <Button variant="primary" onClick={onNew}>Add your first event</Button>}>
           Events keep a start and end time, notes and an optional reminder that arrives in your inbox.
         </EmptyState>;
-      const entries = records.map((record) => ({ record, detail: event(record) }));
+      const entries = records.map((record) => ({ record, detail: calendarEvent(record) }));
       const scheduled = entries.flatMap(({ record, detail }) => detail
         ? [{ record, begin: new Date(detail.starts_at), end: new Date(detail.ends_at) }] : [])
         .sort((a, b) => +a.begin - +b.begin);

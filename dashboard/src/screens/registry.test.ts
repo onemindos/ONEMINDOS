@@ -31,7 +31,7 @@ describe('screen registry', () => {
     expect(navIdFor('/apps/uptime-kuma')).toBe('app');
   });
 
-  it('keeps the nav order, groups, Pro set and dock the shell had before the registry', () => {
+  it('keeps the registered nav order, groups, Pro set and dock', () => {
     const expected = [
       ['home', '/', 'primary'],
       ['market', '/market', 'primary'],
@@ -58,6 +58,7 @@ describe('screen registry', () => {
       ['network', '/network', 'Your box'],
       ['desktop-apps', '/desktop-apps', 'Your box'],
       ['library', '/library', 'Your box'],
+      ['notes', '/notes', 'Your box'],
       ['automation', '/automation', 'Your box'],
       ['updates', '/updates', 'Your box'],
       ['settings', '/settings', 'Your box'],
@@ -66,10 +67,16 @@ describe('screen registry', () => {
       ['agents', '/agents', 'System'],
       ['plugins', '/plugins', 'System'],
     ];
-    expected.splice(expected.findIndex(([id]) => id === 'storage'), 0, ['work', '/work', 'Your box']);
+    expected.splice(expected.findIndex(([id]) => id === 'usage'), 0,
+      ['security-workspace', '/security-workspace', 'Your box'],
+      ['intelligence-workspace', '/intelligence-workspace', 'Your box'],
+      ['storm-night', '/storm-night', 'Your box']);
+    expected.splice(expected.findIndex(([id]) => id === 'storage'), 0,
+      ['work', '/work', 'Your box'],
+      ['morning-briefing', '/morning-briefing', 'Your box']);
     expect(navItems(2).map((n) => [n.id, n.href, n.group ?? 'primary'])).toEqual(expected);
     expect(navItems(2).find((n) => n.id === 'approvals')).toMatchObject({ badge: 2, badgeLabel: '2 waiting' });
-    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'onefleet', 'onemcp', 'oneradio', 'plugins', 'storage', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
+    expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connected-accounts', 'connection-permissions', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'intelligence-map', 'intelligence-workspace', 'library', 'machines', 'migrate', 'network', 'node-events', 'node-topology', 'nodes', 'onefleet', 'onemcp', 'oneradio', 'plugins', 'security-review', 'security-workspace', 'storage', 'storm-alerts', 'storm-night', 'storm-power', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
     // connectors (Todoist import), feed (audited events), studio (custom app planner), tak (engine status) and terminal (a box shell, from the Apps launcher) are hidden, Pro-only screens: windowed and routed, never in the sidebar.
     // The Atlas default dock (final design 01); Map takes slot 2 when its screen is registered.
     expect(DOCK_ORDER.filter((id) => id !== 'map')).toEqual(['home', 'approvals', 'files', 'market', 'backups', 'machines']);

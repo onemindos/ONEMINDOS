@@ -13,6 +13,8 @@ import { Badge, ScreenTile } from './tiles';
 export interface LaunchpadProps {
   nav: NavItem[];
   apps: DockApp[];
+  /** The Spaces dock's most recently opened IDs, in order. */
+  recentIds?: readonly string[];
   /** Machines from GET /v1/nodes, aged on the hub clock. Empty when this person cannot see Nodes. */
   machines?: LauncherMachine[];
   /** The palette's commands (built from the hub's apps, nodes and requests). */
@@ -23,7 +25,7 @@ export interface LaunchpadProps {
   onShortcuts: () => void;
 }
 
-export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onClose, onShortcuts }: LaunchpadProps) {
+export function Launchpad({ nav, apps, recentIds = [], machines = [], commands = [], onRun, onClose, onShortcuts }: LaunchpadProps) {
   const [q, setQ] = useState('');
   const [scope, setScope] = useState<LauncherScope>('all');
   const [copied, setCopied] = useState<string | null>(null);
@@ -61,14 +63,18 @@ export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onCl
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      // Back to whatever opened it (the dock's logo tile), if it is still on the page.
+      // Restore focus to the dock tile or the window control that opened the launcher.
       if (opener?.isConnected) opener.focus();
     };
   }, []);
   const items = useMemo(() => launcherItems({ nav, apps, machines, commands: onRun ? commands : [] }), [nav, apps, machines, commands, onRun]);
   const { best, groups, counts } = searchLauncher(items, q, scope);
-  const inBest = new Set(best.map((i) => i.key));
-  const rest = (k: keyof typeof groups) => groups[k].filter((i) => !inBest.has(i.key));
+  const recent = !q.trim() && scope === 'all' ? recentIds.flatMap((id) => {
+    const item = items.find((i) => i.nav?.id === id || (i.app && i.key === id));
+    return item ? [item] : [];
+  }) : [];
+  const featured = new Set([...best, ...recent].map((i) => i.key));
+  const rest = (k: keyof typeof groups) => groups[k].filter((i) => !featured.has(i.key));
   const run = (c: PaletteCommand) => {
     if (c.disabledReason && !c.href) return; // the reason is shown on the row; nothing is filed
     onClose();
@@ -170,6 +176,7 @@ export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onCl
             {best.some((i) => i.command) && <ul className="dsk-cmds">{best.filter((i) => i.command).map((i) => commandRow(i, best.indexOf(i)))}</ul>}
           </section>
         )}
+        {section('Recent', recent)}
         {section('Your apps', rest('apps'), true)}
         {section('System', rest('system'))}
         {section('Machines', rest('machines'))}
