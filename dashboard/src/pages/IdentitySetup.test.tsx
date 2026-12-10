@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -73,7 +73,20 @@ it('uses the screen during first run and waits for a file download and explicit 
   await user.type(screen.getByLabelText('Your name'), 'Bea Example');
   await user.click(screen.getByLabelText(/^Password/));
   await user.paste('a long passphrase');
-  await user.click(screen.getByRole('button', { name: 'Create the owner' }));
+  const confirmPassword = screen.getByLabelText('Confirm password');
+  const createOwner = screen.getByRole('button', { name: 'Create the owner' });
+  expect(createOwner).toBeDisabled();
+  await user.type(confirmPassword, 'a different passphrase');
+  expect(screen.getByText('Passwords do not match.')).toBeVisible();
+  expect(createOwner).toBeDisabled();
+  await user.click(createOwner);
+  fireEvent.submit(createOwner.closest('form')!);
+  expect(call.mock.calls.some(([, path]) => path === '/v1/auth/setup')).toBe(false);
+  await user.clear(confirmPassword);
+  await user.type(confirmPassword, 'a long passphrase');
+  expect(screen.queryByText('Passwords do not match.')).toBeNull();
+  expect(createOwner).toBeEnabled();
+  await user.click(createOwner);
   expect(await screen.findByRole('heading', { name: 'Finish setting up your account' })).toBeVisible();
   expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup')?.[2]).toEqual({
     challenge_id: 'screen-challenge', box_code: '012345', username: 'bea-example', display_name: 'Bea Example', password: 'a long passphrase', client: 'app',

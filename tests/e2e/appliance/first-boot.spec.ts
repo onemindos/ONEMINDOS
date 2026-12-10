@@ -14,7 +14,7 @@ test('first boot displays a box code that can claim the appliance', async ({ pag
   expect(await check.json()).toEqual({ state: 'unclaimed', screen: true });
   await page.goto('/signin');
   await page.getByRole('button', { name: 'Show a setup code on the box' }).click();
-  await expect(page.getByRole('status')).toHaveText('Enter the six-digit code on the box.');
+  await expect(page.getByRole('status').filter({ hasText: 'Enter the six-digit code on the box.' })).toBeVisible();
   let code: string;
   try {
     code = execFileSync(reader!, [], { encoding: 'utf8', timeout: 30_000, maxBuffer: 256,
@@ -27,12 +27,20 @@ test('first boot displays a box code that can claim the appliance', async ({ pag
     (element as HTMLInputElement).value = value;
   }, code);
   await page.locator('#su').fill('appliance-test-owner');
-  await page.locator('#sp').evaluate((element, value) => {
-    (element as HTMLInputElement).value = value;
-  }, randomBytes(24).toString('hex'));
+  const password = randomBytes(24).toString('hex');
+  const confirmation = page.getByLabel('Confirm password');
+  const createOwner = page.getByRole('button', { name: 'Create the owner account' });
+  await page.locator('#sp').fill(password);
+  await expect(createOwner).toBeDisabled();
+  await confirmation.fill('different test password');
+  await expect(page.getByText('Passwords do not match.')).toBeVisible();
+  await expect(createOwner).toBeDisabled();
+  await confirmation.fill(password);
+  await expect(page.getByText('Passwords do not match.')).toHaveCount(0);
+  await expect(createOwner).toBeEnabled();
   const claim = page.waitForResponse((response) => response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/v1/auth/setup');
-  await page.getByRole('button', { name: 'Create the owner account' }).click();
+  await createOwner.click();
   expect((await claim).status()).toBe(201);
   await expect(page.getByRole('heading', { name: 'Signed in', exact: true })).toBeVisible();
   const claimed = await request.get('/v1/auth/setup/status');
