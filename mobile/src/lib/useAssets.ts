@@ -26,12 +26,18 @@ export interface AssetFeed {
   savedAt?: number;
 }
 
+export function hasLiveAssetSnapshot(feed: AssetFeed): boolean {
+  return feed.state === 'open' && feed.ready && feed.store === 'ready' && !feed.incomplete;
+}
+
 /** Keep a copy of the map at most this often. */
 export const MAP_SAVE_EVERY_MS = 15_000;
 
 export function useAssets(): AssetFeed {
   const { api, features } = useSignedIn();
-  const [feed, setFeed] = useState<AssetFeed>({ assets: {}, state: 'off', ready: false, incomplete: false });
+  const [feed, setFeed] = useState<AssetFeed & { hasConfirmedSnapshot: boolean }>({
+    assets: {}, state: 'off', ready: false, incomplete: false, hasConfirmedSnapshot: false,
+  });
   // G3b: the last map the box showed is kept on the phone, so the Map opens with it (ages counting) when the box is out of reach.
   const sync = useSyncOptional();
   const syncReady = !!sync?.ready;
@@ -39,15 +45,17 @@ export function useAssets(): AssetFeed {
   syncRef.current = sync;
   const [saved, setSaved] = useState<Saved<AssetMap>>();
   const lastSave = useRef(0);
-  const empty = !feed.ready && Object.keys(feed.assets).length === 0;
+  // A successful empty snapshot supersedes anything older in storage, even on a later reconnect.
+  const showSaved = !feed.hasConfirmedSnapshot && Object.keys(feed.assets).length === 0;
   useEffect(() => {
-    if (!syncReady || !empty) return;
+    if (!syncReady || !showSaved) return;
     let alive = true;
     void syncRef.current?.snapshot<AssetMap>('map').then((c) => { if (alive) setSaved(c); });
     return () => { alive = false; };
-  }, [syncReady, empty]);
+  }, [syncReady, showSaved]);
+  const snapshotLive = hasLiveAssetSnapshot(feed);
   useEffect(() => {
-    if (!feed.ready || feed.state !== 'open' || feed.incomplete) return;
+    if (!snapshotLive) return;
     // The newest values are always saved: a change inside the quiet period is written when it ends.
     const wait = Math.max(0, lastSave.current + MAP_SAVE_EVERY_MS - Date.now());
     const timer = setTimeout(() => {
@@ -55,7 +63,7 @@ export function useAssets(): AssetFeed {
       void syncRef.current?.saveSnapshot('map', feed.assets);
     }, wait);
     return () => clearTimeout(timer);
-  }, [feed.assets, feed.ready, feed.state, feed.incomplete]);
+  }, [feed.assets, snapshotLive]);
 
   useEffect(() => {
     const ep = features.has(OP.events) ? api.eventsEndpoint() : undefined;
@@ -80,12 +88,18 @@ export function useAssets(): AssetFeed {
         if (e.type === 'stream.snapshot') {
           const d = (e.data ?? {}) as { count?: unknown; state?: unknown };
           const complete = typeof d.count !== 'number' || d.count === received;
-          live = incoming ?? {};
+          const store = typeof d.state === 'string' ? d.state : undefined;
+          const confirmed = store === 'ready' && complete;
+          if (confirmed) live = incoming ?? {};
           incoming = undefined;
           received = 0;
           if (timer !== undefined) clearTimeout(timer);
           timer = undefined;
-          setFeed((f) => ({ ...f, assets: live, ready: true, store: typeof d.state === 'string' ? d.state : undefined, incomplete: !complete }));
+          const assets = live;
+          setFeed((f) => ({
+            ...f, assets, ready: true, store, incomplete: !complete,
+            hasConfirmedSnapshot: f.hasConfirmedSnapshot || confirmed,
+          }));
           return;
         }
         if (e.type === 'asset.value' && e.data?.snapshot === true) {
@@ -103,8 +117,11 @@ export function useAssets(): AssetFeed {
         if (timer === undefined) timer = setTimeout(flush, 250); // a burst of values is one render
       },
       onState: (st) => {
-        if (st !== 'open') incoming = undefined; // a half-received snapshot is dropped
-        setFeed((f) => ({ ...f, state: st }));
+        if (st !== 'open') {
+          incoming = undefined; // a half-received snapshot is dropped
+          received = 0;
+        }
+        setFeed((f) => ({ ...f, state: st, ready: st === 'open' && f.ready }));
       },
     });
     if (AppState.currentState !== 'background') stream.start();
@@ -116,5 +133,5 @@ export function useAssets(): AssetFeed {
     };
   }, [api, features]);
 
-  return empty && saved ? { ...feed, assets: saved.value, savedAt: saved.savedAt } : feed;
+  return showSaved && saved ? { ...feed, assets: saved.value, savedAt: saved.savedAt } : feed;
 }

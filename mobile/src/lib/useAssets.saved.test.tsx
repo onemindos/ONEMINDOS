@@ -40,6 +40,28 @@ it('an empty live snapshot clears the saved map: nothing the box does not have i
   await render(<Probe />);
   await act(async () => { streams[0]!.onState?.('open'); streams[0]!.onEvent(snapshot); });
   expect(text()).toBe('|live|open');
+  await act(async () => {
+    streams[0]!.onState?.('retrying');
+    streams[0]!.onState?.('open');
+    streams[0]!.onEvent({ ...snapshot, data: { count: 0, state: 'error' } });
+  });
+  expect(text()).toBe('|live|open');
+});
+
+it('keeps the saved map and does not overwrite it with an unavailable snapshot', async () => {
+  jest.useFakeTimers();
+  try {
+    await render(<Probe />);
+    await act(async () => {
+      streams[0]!.onState?.('open');
+      streams[0]!.onEvent({ ...snapshot, data: { count: 0, state: 'error' } });
+    });
+    await act(async () => { jest.advanceTimersByTime(1); });
+    expect(text()).toBe('sensor.air|1234|open');
+    expect(mockSave).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 it('shows nothing when no copy was saved', async () => {
