@@ -347,9 +347,15 @@ export function Onboarding({
     onReachState().then((r) => { if (live) setReachNow(r); }, () => undefined);
     return () => { live = false; };
   }, [onFeatures, onReachState]);
-  // The connected settings flow cannot issue a kit; it never fabricates kitSaved.
+  const destinationKind = { usb: 'usb', peer: 'box', s3: 's3', later: undefined }[d.backup.destination];
+  const matchingDestinations = backupDestinations.filter((destination) => destination.kind === destinationKind);
+  const selectedDestination = matchingDestinations.find((destination) => destination.id === d.backup.destinationId);
+  const missingDestination = d.backup.destination !== 'later' && !selectedDestination;
   const issues = onSaveSettings && s.id === 'backups'
-    ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : [])
+    ? [
+      ...(missingDestination ? ['Choose an existing backup destination or select Decide later.'] : []),
+      ...(kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : []),
+    ]
     : stepIssues(s.id, d);
   const reach = onSaveSettings ? Math.min(step, steps.length - 2) : furthestReachable(d, steps);
   const at = (id: StepId) => steps.findIndex((x) => x.id === id);
@@ -798,10 +804,14 @@ export function Onboarding({
             </fieldset>
             {onSaveSettings && <>
               <p className="om-hint">Saving a choice does not enable backups. Destinations and recovery keys are managed by the secure backup flow; existing protection and schedules stay unchanged.</p>
-              {d.backup.destination !== 'later' && <Field id={`${ids.kit}-destination`} label="Existing backup destination">
-                <select disabled={saving} id={`${ids.kit}-destination`} className="oms-input" value={d.backup.destinationId ?? ''} onChange={(e) => set({ backup: { ...d.backup, destinationId: e.target.value || undefined } })}>
-                  <option value="">Intention only — configure later</option>
-                  {backupDestinations.filter((x) => x.kind === ({ usb: 'usb', peer: 'box', s3: 's3', later: '' }[d.backup.destination])).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+              {d.backup.destination !== 'later' && <Field id={`${ids.kit}-destination`} label="Existing backup destination"
+                hint={matchingDestinations.length === 0 ? 'Choose Decide later to finish setup and configure a destination from Backups.' : undefined}>
+                <select disabled={saving || matchingDestinations.length === 0} id={`${ids.kit}-destination`} className="oms-input"
+                  aria-describedby={matchingDestinations.length === 0 ? `${ids.kit}-destination-msg` : undefined}
+                  aria-invalid={tried && missingDestination || undefined} value={selectedDestination?.id ?? ''}
+                  onChange={(e) => set({ backup: { ...d.backup, destinationId: e.target.value || undefined } })}>
+                  <option value="" disabled>Choose a destination</option>
+                  {matchingDestinations.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                 </select>
               </Field>}
             </>}
@@ -914,7 +924,7 @@ export function Onboarding({
               <div>
                 <dt>Backups</dt>
                 <dd>
-                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Intention saved'}; ${kitConfirmed ? 'emergency kit confirmed.' : kitSkipped ? 'emergency kit skipped for now; create it from Backups.' : 'this does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · emergency kit saved</>}
+                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Destination choice left for later'}. ${kitConfirmed ? 'Emergency kit confirmed.' : kitSkipped ? 'Emergency kit skipped for now. Create it from Backups.' : 'This does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · emergency kit saved</>}
                 </dd>
               </div>
               <div>
@@ -947,7 +957,7 @@ export function Onboarding({
     features: 'All optional, and each one lives in Network or Settings later.',
     appearance: 'Pick a theme and an accent. Everyone who signs in can choose their own later.',
     apps: 'Each app you tick becomes an install request and joins your dock, waiting. Nothing installs until you approve it.',
-    backups: onSaveSettings ? 'Choose an intention or select an existing secure destination. This does not switch protection on.' : 'A box without a backup is a box you can lose. Choose a destination and save your keys.',
+    backups: onSaveSettings ? 'Select an existing backup destination or decide later.' : 'A box without a backup is a box you can lose. Choose a destination and save your keys.',
     done: `${d.boxName || 'Your box'} is ready. Here is what you set up; next you land on your map.`,
   };
 
