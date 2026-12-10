@@ -121,11 +121,20 @@ class Collect(unittest.TestCase):
         self.assertEqual(collect(self.dl, self.out).returncode, 2)
 
     def test_missing_class_refuses(self):
-        for cls_drop in ("installer", "raucb", "cloud"):
+        for cls_drop in ("installer", "raucb"):
             with self.subTest(cls_drop):
                 shutil.rmtree(self.dl, ignore_errors=True)
                 self.fill([n for n in ONE_OF_EACH if cls_drop not in n])
                 self.assertEqual(collect(self.dl, self.out).returncode, 2)
+
+    def test_a_release_without_cloud_images_is_complete(self):
+        # Founder, 2026-12-08: no cloud image is built, so a release has none. The other classes are still required
+        # (test_missing_class_refuses), and a cloud image that is present is still collected (the first test here).
+        names = [n for n in ONE_OF_EACH if "cloud" not in n]
+        self.fill(names)
+        r = collect(self.dl, self.out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(names))
 
     def test_collision_refuses(self):
         self.fill()
