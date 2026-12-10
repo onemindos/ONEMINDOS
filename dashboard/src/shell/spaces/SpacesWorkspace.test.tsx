@@ -7,8 +7,9 @@ import { makeApps } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { renderApp } from '../../test/helpers';
 import { reportedDisplays, sameModelDisplays } from '../../test/spacesHub';
-import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
+import { addPanel, clampSplit, LAYOUTS, layoutSpace, panelScreen, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
+import { fromKit, SPACE_KITS } from './kits';
 
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
 const overview = { ...space, id: 'overview', name: 'Overview' };
@@ -37,6 +38,16 @@ it('treats repeated and unknown Space links as no-ops', () => {
   const changed = selectSpace(doc, 'work');
   expect(changed.active_space_id).toBe('work');
   expect(selectSpace(changed, 'work')).toBe(changed);
+});
+
+it('opens registered C2 panels and resolves earlier TAK tabs to Map and TAK', () => {
+  const kit = SPACE_KITS.find((item) => item.name === 'C2 operations')!;
+  const field = fromKit(kit);
+  expect(field.slots.map((slot) => slot.tabs.map((tab) => panelScreen(tab)?.path))).toEqual([
+    ['/map'], ['/tak', '/machines'], ['/cameras', '/approvals', '/agents'],
+  ]);
+  expect(panelScreen('cloudtak')?.path).toBe('/map');
+  expect(panelScreen('tak-server')?.path).toBe('/tak');
 });
 
 function setupSpaces(initial: Space = space, {
@@ -359,12 +370,12 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   expect(await kits.findByText('This kit requires an unavailable panel: missing-project-panel.')).toBeVisible();
   expect(fixture.doc.spaces).toHaveLength(2);
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
-    ...fixture.doc.spaces[1]!, name: 'Shared workshop', slots: [{ tabs: ['cloudtak'], active_tab: 0 }],
+    ...fixture.doc.spaces[1]!, name: 'Shared workshop', slots: [{ tabs: ['app'], active_tab: 0 }],
   })));
   expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
   await waitFor(() => expect(fixture.doc.spaces[2]?.saved_layouts?.map(layout => layout.name)).toEqual(['Monitor', 'Incident']));
   expect(fixture.doc.spaces[2]?.id).not.toBe(fixture.doc.spaces[1]?.id);
-  expect(fixture.doc.spaces[2]?.slots).toEqual([{ tabs: ['cloudtak'], active_tab: 0 }]);
+  expect(fixture.doc.spaces[2]?.slots).toEqual([{ tabs: ['app'], active_tab: 0 }]);
   const legacy = within(screen.getByRole('region', { name: 'Panel 1' }));
   expect(legacy.getByText(/This tab is unavailable.*Add tab/)).toBeVisible();
   expect(legacy.queryByRole('button', { name: /Pop out/ })).toBeNull();
@@ -372,7 +383,7 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   const picker = within(screen.getByRole('dialog', { name: 'Choose a panel' }));
   expect(picker.queryByRole('button', { name: 'Browser' })).toBeNull();
   await user.click(picker.getByRole('button', { name: 'Cameras' }));
-  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[0]).toEqual({ tabs: ['cloudtak', 'cameras'], active_tab: 1 }));
+  await waitFor(() => expect(fixture.doc.spaces[2]?.slots[0]).toEqual({ tabs: ['app', 'cameras'], active_tab: 1 }));
   expect(legacy.getByRole('button', { name: 'Pop out Cameras' })).toBeVisible();
 
   const presets = await openKits();

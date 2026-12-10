@@ -29,9 +29,8 @@ const newSpace = (name: string, place_id: string | null = null): Space => ({
   slots: place_id ? [{ tabs: ['map'], active_tab: 0 }] : [],
 });
 
+
 function panelTitle(id: string, browsers: CatalogApp[]) {
-  if (id === 'cloudtak') return 'CloudTAK';
-  if (id === 'tak-server') return 'TAK Server';
   if (id.startsWith('browser-')) return browsers.find(app => browserTab(app.id) === id)?.name || 'Browser';
   return panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
