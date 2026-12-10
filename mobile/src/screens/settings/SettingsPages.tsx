@@ -146,18 +146,26 @@ export function RecoverySettingsScreen() {
         }} />
       </Card>
       <H2>Restart, shut down and reset</H2>
-      <P muted small>Factory reset needs an owner passkey and stays on the dashboard. Restart and shut down are requests an owner approves.</P>
+      <P muted small>Factory reset is managed on the dashboard. An owner approves restart and shut down requests.</P>
       <ReadGate read={controls} what="system controls" owner>
-        {(d) => (
-          <>
-            {arr(obj(d).controls).map(obj).map((c) => (
-              <Card key={str(c.type) ?? str(c.label)}>
-                <Text style={{ color: t.text, fontSize: font.md }}>{str(c.label) ?? str(c.type)}</Text>
-                <P muted small>{c.available === false ? (str(c.unavailable_reason) ?? 'Unavailable') : 'Available to request'}</P>
-              </Card>
-            ))}
-          </>
-        )}
+        {(d) => {
+          const entries = arr(obj(d).controls).map(obj);
+          const powerUnavailable = entries.some((c) => c.available === false && (c.type === 'system.restart' || c.type === 'system.shutdown'));
+          return (
+            <>
+              {powerUnavailable && <Notice tone="warn" text="Use the controls on the box itself to restart or shut down while these requests are unavailable." />}
+              {entries.map((c) => (
+                <Card key={str(c.type) ?? str(c.label)}>
+                  <Text style={{ color: t.text, fontSize: font.md }}>{str(c.label) ?? str(c.type)}</Text>
+                  <P muted small>{c.available === true ? 'Available to request'
+                    : c.available === false ? 'This box cannot receive this request right now.'
+                    : 'The box did not report availability.'}</P>
+                  {c.needs_passkey === true && <P muted small>Needs a passkey</P>}
+                </Card>
+              ))}
+            </>
+          );
+        }}
       </ReadGate>
     </Screen>
   );
