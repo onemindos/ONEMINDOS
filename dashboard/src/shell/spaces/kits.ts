@@ -13,6 +13,7 @@ export type Kit = {
   wallpaper?: string;
   panels?: string[][];
   kind?: Space['kind'];
+  ownerOnly?: boolean;
 };
 
 export const SPACE_KITS: Kit[] = [
@@ -30,12 +31,14 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Desk work', description: 'Notes, Work and Files', layout: 'two', panels: [['notes', 'work'], ['files']] },
   { name: 'Spirit', description: 'Clock and private Notes for reflection', layout: 'two', panels: [['clock'], ['notes']] },
   { name: 'Forge', description: 'Work and available development tools. CI runs require a connected read-only source.', panels: [['work']] },
+  { name: 'Mind & Learning', description: 'Offline library and notes', layout: 'main-side', panels: [['library'], ['notes']], ownerOnly: true },
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },
 ];
 
 export function availableSpaceKits(access: PanelAccess) {
-  return SPACE_KITS.filter(kit => kit.panels?.every(tabs => tabs.every(tab => resolvePanel(tab, access))) ?? true);
+  return SPACE_KITS.filter(kit => (!kit.ownerOnly || access.role === 'owner')
+    && (kit.panels?.every(tabs => tabs.every(tab => resolvePanel(tab, access))) ?? true));
 }
 
 /** A stable ID for a kit (first-run Spaces step): its name in lowercase words. */

@@ -19,7 +19,7 @@ import { OfferFounderDesk } from './spaces/FounderDesk';
 
 // The Projects panel has its own route. The Projects app still uses Work from its registry entry.
 const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS
-  .filter((s) => !s.path.includes(':') && s.id !== 'projects').map((s) => [s.id, s.path]));
+  .filter((s) => !s.path.includes(':') && s.id !== 'projects' && s.id !== 'notes').map((s) => [s.id, s.path]));
 
 const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
   eager: true,

@@ -31,7 +31,7 @@ describe('screen registry', () => {
     expect(navIdFor('/apps/uptime-kuma')).toBe('app');
   });
 
-  it('keeps the nav order, groups, Pro set and dock the shell had before the registry', () => {
+  it('keeps the registered nav order, groups, Pro set and dock', () => {
     const expected = [
       ['home', '/', 'primary'],
       ['market', '/market', 'primary'],
@@ -58,6 +58,7 @@ describe('screen registry', () => {
       ['network', '/network', 'Your box'],
       ['desktop-apps', '/desktop-apps', 'Your box'],
       ['library', '/library', 'Your box'],
+      ['notes', '/notes', 'Your box'],
       ['automation', '/automation', 'Your box'],
       ['updates', '/updates', 'Your box'],
       ['settings', '/settings', 'Your box'],
