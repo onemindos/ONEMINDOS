@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,6 +124,32 @@ class Commands(unittest.TestCase):
 
 
 class Judge(unittest.TestCase):
+    def test_f2_checks_guest_identities_before_any_join(self):
+        fleet = load("fleet")
+        vms = core.plan()
+        samples = [(0, f"{i + 1:032x}\nbox-{i}") for i in range(len(vms))]
+        for last, expected in ((samples[-1], "PASS"),
+                               ((0, "1".zfill(32) + "\nbox-3"), "FAIL"),
+                               ((0, "4".zfill(32) + "\nBOX-0"), "FAIL"),
+                               ((0, "0" * 32 + "\nbox-3"), "FAIL"),
+                               ((1, "ssh failed"), "FAIL")):
+            with self.subTest(last=last):
+                lab = fleet.Fleet.__new__(fleet.Fleet)
+                lab.vms, lab.hub_up, lab.broken = vms, True, []
+                lab.reachable = {v[0]: True for v in vms[1:]}
+                lab.join_state = {}
+                lab.guest = Mock(side_effect=[*samples[:-1], last])
+                def join(*_):
+                    self.assertEqual([c.args[0] for c in lab.guest.call_args_list], [v[0] for v in vms])
+                    return True, "joined"
+                lab.join = join
+                lab.set = Mock()
+                lab.joins(True)
+                check, result, evidence = lab.set.call_args.args
+                self.assertEqual((check, result), ("F2", expected))
+                self.assertNotIn("1".zfill(32), evidence)
+                self.assertNotIn("box-0", evidence.lower())
+
     def test_green_only_when_every_check_passes(self):
         all_pass = run({c: "PASS" for c in core.CHECK_IDS})
         self.assertEqual(core.verdict(all_pass), "GREEN")
