@@ -78,12 +78,15 @@ The default GitHub channel and offline mirrors serve these files side by side un
 | `public_base` | Stable HTTPS origin serving public object downloads |
 | `endpoint`, `bucket`, `region` | Regional HTTPS S3 API endpoint, destination bucket and signing region |
 | `bridge_version` | Empty string for dual publication, then the exact version of the signed bridge |
+| `recover_to_github` | Optional boolean. Set true to build a recovery image that uses the GitHub channel for future downloads |
 
 First publish a GitHub-sized bridge on security and promote it to stable. Its read-only update configuration sets `targets_url=<public_base>/objects/{sha256}/{name}`. During dual publication, each bundle and its reports are available from both hosts. Set the bridge version only after lab boxes complete that update. Later bundles carry a signed minimum source version so an older box selects the GitHub-hosted bridge first. Each channel retains the bridge and its reports through normal pruning.
 
 The protected nightly upload job checks local bytes against the signed targets, then reads each public object and checks its exact length and SHA-256 before GitHub publishes the new timestamp. Stable verifies the same objects before promotion. Storage-only version tags on GitHub include a `.raucb.sha256` receipt. The RAUC signature, metadata URL, trusted root and owner approval policy stay in effect throughout the move.
 
 If verification fails, leave the current timestamp in place. If an advertised object becomes unavailable, pause the rollout and restore the exact object at the same URL. Keep a flat offline mirror with fresh signed metadata for recovery during an origin outage.
+
+To return to GitHub, keep the old origin reachable and set `recover_to_github` to true. Publish a GitHub-sized recovery and promote it to each channel. Its own bundle is served on both hosts. Its image uses the existing GitHub metadata URL for subsequent downloads. Once lab boxes reach it from both origins, set `bundle_store` to null. Each channel requires its matching signed recovery, pins that target and its reports, and signs the recovery version as the minimum for subsequent GitHub-only releases. Keep the old origin serving the recovery object for offline and rolled-back boxes until the owner accepts another recovery path.
 
 ## 4. Box configuration: `/etc/onemind/update.conf`
 
@@ -131,7 +134,7 @@ Custom metadata of a **bundle** target (all fields always present):
 }
 ```
 
-A bundle can also carry `rollout` (§5.1) and `bundle_store`. The latter records the public `base`, mode (`dual` or `external`), and the required bridge version for an external bundle. Boxes resolve the download through their configured `targets_url`.
+A bundle can also carry `rollout` (§5.1) and `bundle_store`. The latter records the public `base`, mode (`dual`, `external` or `recovery`), and the required bridge version for an external bundle. Boxes resolve the download through their configured `targets_url`.
 
 **Fields:**
 - `compatible` is the RAUC compatible string from `os/boards/<board>/board.yaml`. It equals `[system] compatible` in the box's `/etc/rauc/system.conf`, and RAUC itself refuses a mismatch.

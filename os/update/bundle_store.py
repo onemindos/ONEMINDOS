@@ -43,6 +43,8 @@ def settings():
         raise ValueError("invalid storage bucket")
     if not re.fullmatch(r"[a-z0-9-]+", store["region"]):
         raise ValueError("invalid storage region")
+    if type(store.get("recover_to_github", False)) is not bool:
+        raise ValueError("recover_to_github must be a boolean")
     if store["bridge_version"]:
         version(store["bridge_version"])
     return store
@@ -51,6 +53,8 @@ def settings():
 def distribution(store, ver):
     if store is None:
         return "github"
+    if store.get("recover_to_github"):
+        return "recovery"
     if store["bridge_version"] and version(ver) > version(store["bridge_version"]):
         return "external"
     return "dual"
@@ -61,7 +65,7 @@ def image_url(store):
 
 
 def configure(store, image):
-    if store:
+    if store and not store.get("recover_to_github"):
         text = image.read_text()
         if any(line.split("=", 1)[0].strip() == "targets_url" for line in text.splitlines()):
             raise ValueError("image already sets targets_url")
@@ -72,9 +76,14 @@ def stamp(store, record, system):
     if store is None:
         return
     text = subprocess.check_output(["debugfs", "-R", "cat /etc/onemind/update.conf", str(system)], text=True)
-    urls = [value.strip() for line in text.splitlines() for key, sep, value in [line.partition("=")]
-            if sep and key.strip() == "targets_url"]
-    if urls != [image_url(store)]:
+    fields = [line.split("=", 1) for line in text.splitlines() if "=" in line and not line.lstrip().startswith("#")]
+    urls = [value.strip() for key, value in fields if key.strip() == "targets_url"]
+    recovering = store.get("recover_to_github", False)
+    if recovering:
+        metadata_urls = [value.strip() for key, value in fields if key.strip() == "url"]
+        if metadata_urls != [json.loads(CONFIG.read_text())["channels"]["security"]["url"]]:
+            raise ValueError("recovery image lacks the GitHub metadata URL")
+    if urls != ([] if recovering else [image_url(store)]):
         raise ValueError("the bundled root filesystem does not contain the configured target origin")
     release = json.loads(record.read_text())
     mode = distribution(store, release["version"])
@@ -82,7 +91,9 @@ def stamp(store, record, system):
     if mode == "external":
         floor = store["bridge_version"]
         location["bridge_version"] = floor
-        release["min_from_version"] = max(release["min_from_version"], floor, key=version)
+        if version(release["min_from_version"]) > version(floor):
+            raise ValueError("the bridge itself cannot install this release")
+        release["min_from_version"] = floor
     release["bundle_store"] = location
     record.write_text(json.dumps(release, indent=2) + "\n")
 

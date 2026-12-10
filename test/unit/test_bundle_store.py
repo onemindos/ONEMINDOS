@@ -60,6 +60,19 @@ class Storage(unittest.TestCase):
             store.stamp(CONFIG, record, "system.ext4")
         self.assertEqual(json.loads(record.read_text())["min_from_version"], "0.1.10")
 
+    def test_recovery_image_uses_github_and_publishes_to_old_origin(self):
+        recovery = {**CONFIG, "recover_to_github": True}
+        config = self.directory / "image.conf"
+        github = json.loads(store.CONFIG.read_text())["channels"]["security"]["url"]
+        config.write_text(f"url={github}\n")
+        store.configure(recovery, config)
+        self.assertNotIn("targets_url", config.read_text())
+        record = self.directory / "record.json"
+        record.write_text(json.dumps(dict(version=self.version, min_from_version="0.1.0")))
+        with patch.object(store.subprocess, "check_output", return_value=config.read_text()):
+            store.stamp(recovery, record, "system.ext4")
+        self.assertEqual(json.loads(record.read_text())["bundle_store"], {"base": CONFIG["public_base"], "mode": "recovery"})
+
     def test_writes_require_main_release_and_both_secrets(self):
         for key in ENV:
             with self.subTest(key=key), patch.dict(os.environ, {**ENV, key: ""}, clear=True), \

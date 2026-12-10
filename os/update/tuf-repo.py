@@ -704,21 +704,32 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if newer:
             raise SystemExit(f"{board} {ver}: the channel already lists {newer}; versions must increase (anti-rollback)")
         storage = rel.get("bundle_store")
-        if storage is not None and (storage.get("mode") not in ("dual", "external")
+        if storage is not None and (storage.get("mode") not in ("dual", "external", "recovery")
                                     or not bundle_store.https_base(storage.get("base", ""))):
             raise SystemExit(f"{board}: invalid signed bundle storage settings")
         predecessors = [tf.custom for path, tf in t.targets.items()
                         if path.endswith(".raucb") and tf.custom.get("board") == board]
-        for previous in predecessors:
-            prior = previous.get("bundle_store")
-            if prior and (not storage or storage["base"] != prior["base"]):
+        same_route = [c for c in predecessors if c["compatible"] == rel["compatible"]]
+        stored = [c for c in same_route if c.get("bundle_store")]
+        github_bridge = None
+        minimum = rel.get("min_from_version", CONF["min_from_version"])
+        if stored:
+            latest = max(stored, key=lambda c: _vkey(c["version"]))
+            prior = latest["bundle_store"]
+            if storage is None:
+                if prior["mode"] != "recovery" or _vkey(minimum) > _vkey(latest["version"]):
+                    raise SystemExit(f"{board}: publish a reachable dual-hosted GitHub recovery first")
+                github_bridge = minimum = latest["version"]
+            elif storage["base"] != prior["base"]:
                 raise SystemExit(f"{board}: existing boxes still require their configured target origin")
-            if prior and prior.get("bridge_version") and storage["mode"] == "external":
-                if storage.get("bridge_version") != prior["bridge_version"]:
-                    raise SystemExit(f"{board}: keep the published bridge for offline boxes")
+            elif storage["mode"] == "recovery":
+                if any(_vkey(minimum) > _vkey(c["min_from_version"]) for c in same_route):
+                    raise SystemExit(f"{board}: recovery must reach boxes on the previous minimum version")
+            elif prior.get("bridge_version") and storage.get("bridge_version") != prior["bridge_version"]:
+                raise SystemExit(f"{board}: keep the published bridge for offline boxes")
         if storage and storage["mode"] == "external":
             bridge = storage["bridge_version"]
-            if not (_vkey(bridge) < _vkey(ver) and _vkey(bridge) <= _vkey(rel["min_from_version"])):
+            if not (_vkey(bridge) < _vkey(ver) and bridge == minimum):
                 raise SystemExit(f"{board}: invalid bridge version floor")
             if not allow_dry_run and not any(
                     c["version"] == bridge and c["compatible"] == rel["compatible"]
@@ -736,9 +747,11 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
             if kind == "bundle":
                 tf.unrecognized_fields["custom"] = {
                     "board": board, "version": ver, "compatible": rel["compatible"],
-                    "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
+                    "min_from_version": minimum,
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
                     **reports, "rollout": dict(rollout)}
+                if github_bridge:
+                    tf.unrecognized_fields["custom"]["github_recovery_version"] = github_bridge
                 if storage:
                     tf.unrecognized_fields["custom"]["bundle_store"] = storage
             else:
@@ -752,7 +765,9 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
             by_board.setdefault(tf.custom.get("board"), []).append(tf.custom.get("version", ""))
     keep_dirs = {f"{b}/{v}/" for b, vs in by_board.items() for v in sorted(vs, key=_vkey)[-keep:]}
     for path, tf in t.targets.items():
-        bridge = (tf.custom.get("bundle_store") or {}).get("bridge_version") if path.endswith(".raucb") else None
+        if not path.endswith(".raucb"):
+            continue
+        bridge = (tf.custom.get("bundle_store") or {}).get("bridge_version") or tf.custom.get("github_recovery_version")
         if bridge:
             keep_dirs.add(f"{tf.custom['board']}/{bridge}/")
     t.targets = {p: tf for p, tf in sorted(t.targets.items()) if p[:p.rfind("/") + 1] in keep_dirs}
