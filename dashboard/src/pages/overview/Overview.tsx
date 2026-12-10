@@ -6,7 +6,6 @@ import { BrandMark, Button, Card, Dialog, Icon, PageHeader, StatusPill } from '@
 import type { AlertInfo } from '../../api/wiring';
 import { briefOn, saveHomePrefs } from '../../data/brief';
 import { useHub } from '../../data/hub';
-import { formatDate } from '../../i18n';
 import { viaSdk, useGateway } from '../../lib/gateway';
 import { usePoll, type Polled } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -16,6 +15,7 @@ import { useDisc } from '../../shell/disc/DiscProvider';
 import { OneMindDisc } from '../../shell/disc/OneMindDisc';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
 import { OneMap } from '../map/MapScreen';
+import { AgentWork, AuditFeedEntry, BriefingDetails, HubDataStatus } from './OverviewSources';
 import './overview.css';
 
 const FEED_LIMIT = 6;
@@ -27,9 +27,10 @@ function placeHref(id: string) {
 }
 
 function OverviewData<T>({ source, name, children }: { source: Polled<T>; name: string; children: (data: T) => ReactNode }) {
+  if (source.error?.status === 403) return <p className="om-hint" role="status">Unavailable for this account.</p>;
   if (source.data === undefined) {
     if (source.loading) return <p className="om-hint" role="status">Loading {name}…</p>;
-    return <p className="om-hint" role="status">{source.error?.status === 403 ? 'Unavailable for this account.' : 'Not connected yet.'}</p>;
+    return <p className="om-hint" role="status">Not connected yet.</p>;
   }
   return <>
     {source.error && <p className="om-hint" role="status">Could not refresh {name}. Showing the last report.</p>}
@@ -59,6 +60,7 @@ function LiveOverview() {
   const home = usePoll(() => viaSdk(() => sdk.me.home.get()), 300_000);
   const showBrief = briefOn(home.data?.home);
   const briefing = usePoll(() => showBrief ? viaSdk(() => sdk.legacy.briefing(Intl.DateTimeFormat().resolvedOptions().timeZone)) : Promise.resolve(undefined), 60_000);
+  const report = showBrief && briefing.error?.status !== 403 ? briefing.data : undefined;
   const sites = usePoll(() => viaSdk(sdk.maps.sites), 60_000);
   const alerts = usePoll(() => viaSdk(() => sdk.call<AlertInfo[]>({ method: 'GET', path: '/v1/alerts?state=open' })), 15_000);
   const agents = usePoll(() => viaSdk(() => sdk.call<components['schemas']['AgentView'][]>({ method: 'GET', path: '/v1/agents' })), 30_000);
@@ -85,11 +87,13 @@ function LiveOverview() {
       {disc ? <OneMindDisc state={disc} size={72} showWord><BrandMark size={38} /></OneMindDisc> : <BrandMark size={36} />}
       <div>
         <h2>Briefing</h2>
-        <p>{(showBrief && briefing.data?.text) || (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
+        <p>{report?.summary || report?.text || (loading ? 'Checking alerts and approvals…' : `${attention.join(' · ')}${stale ? ' · Last report' : ''}`)}</p>
+        {showBrief && <BriefingDetails report={report} refreshFailed={!!briefing.error} />}
         {!showBrief && <p className="om-hint">The brief is off. <button type="button" className="om-btn om-btn-ghost om-btn-sm"
           onClick={() => void viaSdk(() => saveHomePrefs(sdk.me.home, { brief: true })).then(home.reload, () => undefined)}>Turn the brief on</button></p>}
       </div>
       <div className="om-overview-actions">
+        <HubDataStatus freshness={hub.freshness} />
         <Button onClick={() => setNeedsOpen(true)}>Needs you{needs ? ` · ${needs}` : ''}</Button>
         {routeFor('/ask') ? <a className="om-btn om-btn-ghost" href="/ask">Ask</a> : <Button variant="ghost" onClick={openPalette}>Ask</Button>}
       </div>
@@ -100,19 +104,16 @@ function LiveOverview() {
       </Card>
       <Card title="AI is working on">
         <OverviewData source={agents} name="agents">{rows => rows.length ? <ul className="om-overview-rows">
-          {/* TODO(spaces): Show task names and progress when the agents API includes running work. */}
           {rows.map(agent => <li key={agent.id}>
             <strong>{agent.id}</strong>
             <span>{agent.cancelled ? 'Cancelled' : agent.pending_approvals ? `${count(agent.pending_approvals, 'approval')} waiting` : 'No pending approvals'}</span>
           </li>)}
         </ul> : <p className="om-hint">No agents have registered.</p>}</OverviewData>
+        <AgentWork agents={agents.error ? [] : agents.data ?? []} />
       </Card>
       <Card title="Feed" aside={<Link to="/activity">Activity</Link>}>
         <OverviewData source={feed} name="the feed">{rows => rows.length ? <ul className="om-overview-rows om-overview-feed">
-          {rows.map(entry => <li key={entry.seq}>
-            <time dateTime={entry.ts}>{formatDate(entry.ts, { hour: 'numeric', minute: '2-digit' })}</time>
-            <span>{entry.event}</span>
-          </li>)}
+          {rows.map(entry => <AuditFeedEntry key={entry.seq} entry={entry} sites={sites.error ? [] : sites.data ?? []} />)}
         </ul> : <p className="om-hint">No recent audit events.</p>}</OverviewData>
       </Card>
     </div>
