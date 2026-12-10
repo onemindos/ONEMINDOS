@@ -23,6 +23,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Greenhouse', description: 'Cameras, machines, agents and projects', layout: 'grid', wallpaper: 'harvest', panels: [['cameras'], ['machines'], ['agents', 'notes'], ['projects']] },
   { name: 'Warehouse', description: 'Cameras, machines and projects', layout: 'main-two', wallpaper: 'lattice', panels: [['cameras'], ['machines'], ['projects', 'agents']] },
   { name: 'Property management', description: 'Projects, calendar, files and notes', layout: 'two', wallpaper: 'lattice', panels: [['projects', 'calendar'], ['files', 'notes']] },
+  { name: 'Real Estate & Investments', description: 'Sites linked to Work projects', panels: [['property-sites']] },
   { name: 'Family', description: 'Shared calendar, photos and rooms', layout: 'main-side', wallpaper: 'dawn', panels: [['family-calendar'], ['family-photos', 'rooms']] },
   { name: 'Family evening', description: 'Shared photos alongside room status and the calendar', layout: 'main-two', wallpaper: 'dusk', panels: [['family-photos'], ['rooms'], ['family-calendar']] },
   { name: 'Wellness', description: 'Daily wellness readings and notes', layout: 'two', wallpaper: 'harvest', panels: [['wellness'], ['notes']] },
