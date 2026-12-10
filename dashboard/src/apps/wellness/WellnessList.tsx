@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useId, useState, type FormEvent } from 'react';
-import { encodeWellnessBody, parseWellnessDay } from '@onemind/sdk';
+import { decodeWellnessBody, encodeWellnessBody, parseWellnessDay } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useBusy, useRun } from '../../pages/parts';
 import { useSignedIn } from '../../session';
@@ -8,7 +8,12 @@ import { BuiltinRecordList, type BuiltinRecordPresentation } from '../BuiltinApp
 import { dayLine, EMPTY } from './summary';
 import { createRecord, useBuiltinClient, type BuiltinApp } from '../registry';
 
-const listPresentation: BuiltinRecordPresentation = { subtitle: dayLine, empty: EMPTY };
+const listPresentation: BuiltinRecordPresentation = {
+  subtitle: dayLine,
+  empty: EMPTY,
+  recordDate: record => decodeWellnessBody(record.body).entry?.date,
+  badge: () => 'Wellness record',
+};
 const MAX_BYTES = 256 * 1024;
 const MAX_DAYS = 100;
 
