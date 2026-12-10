@@ -25,14 +25,19 @@ def version(value):
     return tuple(map(int, parts))
 
 
+def https_base(value):
+    url = urlsplit(value)
+    return (url.scheme == "https" and url.hostname and url.username is None and url.password is None
+            and not url.query and not url.fragment and re.fullmatch(r"[a-zA-Z0-9._/-]*", url.path)
+            and ".." not in url.path.split("/"))
+
+
 def settings():
     store = json.loads(CONFIG.read_text()).get("bundle_store")
     if store is None:
         return None
     for name in ("public_base", "endpoint"):
-        u = urlsplit(store[name])
-        if (u.scheme != "https" or not u.hostname or u.username is not None or u.password is not None
-                or u.query or u.fragment or not re.fullmatch(r"[a-zA-Z0-9._/-]*", u.path)):
+        if not https_base(store[name]):
             raise ValueError(f"invalid public storage setting {name}")
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", store["bucket"]):
         raise ValueError("invalid storage bucket")
@@ -92,18 +97,22 @@ def object_key(name, target):
 
 
 def check_stream(stream, target, output=None):
-    digest = hashlib.sha256()
+    hashes = target["hashes"]
+    if not hashes or target["length"] < 0:
+        raise ValueError("missing hashes or invalid signed length")
+    digests = {algorithm: hashlib.new(algorithm) for algorithm in hashes}
     remaining = target["length"]
     while remaining:
         data = stream.read(min(remaining, 1024 * 1024))
         if not data:
             raise ValueError("object shorter than signed length")
-        digest.update(data)
+        for digest in digests.values():
+            digest.update(data)
         remaining -= len(data)
         if output is not None:
             output.write(data)
-    if stream.read(1) or digest.hexdigest() != target["hashes"]["sha256"]:
-        raise ValueError("object differs from signed length or SHA-256")
+    if stream.read(1) or any(digest.hexdigest() != hashes[algorithm] for algorithm, digest in digests.items()):
+        raise ValueError("object differs from signed length or hashes")
 
 
 def read_object(store, name, target, output=None):

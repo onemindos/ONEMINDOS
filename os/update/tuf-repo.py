@@ -74,6 +74,9 @@ from tuf.api.metadata import (Metadata, MetaFile, Root, Snapshot, TargetFile, Ta
 from tuf.api.serialization.json import JSONSerializer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import bundle_store  # noqa: E402
+
 CONF = json.load(open(os.path.join(HERE, "channel.json")))
 EXPIRY = CONF["expiry_days"]
 REFRESH = CONF["refresh_within_days"]
@@ -701,12 +704,18 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if newer:
             raise SystemExit(f"{board} {ver}: the channel already lists {newer}; versions must increase (anti-rollback)")
         storage = rel.get("bundle_store")
+        if storage is not None and (storage.get("mode") not in ("dual", "external")
+                                    or not bundle_store.https_base(storage.get("base", ""))):
+            raise SystemExit(f"{board}: invalid signed bundle storage settings")
         predecessors = [tf.custom for path, tf in t.targets.items()
                         if path.endswith(".raucb") and tf.custom.get("board") == board]
         for previous in predecessors:
             prior = previous.get("bundle_store")
             if prior and (not storage or storage["base"] != prior["base"]):
                 raise SystemExit(f"{board}: existing boxes still require their configured target origin")
+            if prior and prior.get("bridge_version") and storage["mode"] == "external":
+                if storage.get("bridge_version") != prior["bridge_version"]:
+                    raise SystemExit(f"{board}: keep the published bridge for offline boxes")
         if storage and storage["mode"] == "external":
             bridge = storage["bridge_version"]
             if not (_vkey(bridge) < _vkey(ver) and _vkey(bridge) <= _vkey(rel["min_from_version"])):
@@ -928,7 +937,7 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
             if not metadata_only:
                 try:
                     with urllib.request.urlopen(base + os.path.basename(path)) as r:   # flat layout
-                        info.verify_length_and_hashes(r.read())
+                        bundle_store.check_stream(r, {"length": info.length, "hashes": info.hashes})
                 except Exception as e:
                     problems.append(f"{path}: {e}")
                     continue
