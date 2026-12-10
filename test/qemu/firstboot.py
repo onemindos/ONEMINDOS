@@ -2935,12 +2935,20 @@ from datetime import datetime, timedelta, timezone
 MAGIC, PORT, CONF, SECRET = 0x2112A442, 3479, "/run/onemind-turn/turnserver.conf", "/data/onemind/etc/turn.secret"
 def fact(k, v):
     print(f"F72 {k}={json.dumps(v)}", flush=True)
-def sh(*cmd):
+def sh(*cmd, timeout=60, env=None):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return p.returncode, p.stdout
     except Exception as e:
         return -1, str(e)
+def leak_search(secret):
+    # Every file under /etc and /usr/lib/onemind is read (the starter images, sysext images and maps too), so on a slow
+    # disk this takes minutes: it hit a 60 s limit on the R530 runner (#2306). 300 s, the C locale (a plain byte
+    # search), and a search that did not finish is a leak entry of its own: never read as "no file holds the secret".
+    if not secret:
+        return ["no-secret"]
+    rc, out = sh("grep", "-rlsF", "--", secret, "/etc", "/usr/lib/onemind", timeout=300, env=dict(os.environ, LC_ALL="C"))
+    return out.split() if rc != -1 else ["search-did-not-finish: " + out]
 for _ in range(120):
     if sh("systemctl", "is-active", "onemind-turn.service")[1].strip() == "active":
         break
@@ -2968,7 +2976,7 @@ try:
            "owner": __import__("pwd").getpwuid(st.st_uid).pw_name}
 except OSError as e:
     secret, sec = "", {"error": str(e)}
-leak = sh("grep", "-rlsF", "--", secret, "/etc", "/usr/lib/onemind")[1].split() if secret else ["no-secret"]
+leak = leak_search(secret)
 env = {}
 try:
     for line in open("/data/onemind/etc/gateway.env", encoding="utf-8"):
@@ -3155,7 +3163,7 @@ def f72(vm):
     path = "/run/f72-probe.py"
     try:
         send_file(vm, path, F72_PROBE.strip() + "\n")
-        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 300)
+        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 600)  # the leak search alone may take 300 s (#2306)
         facts = {}
         for k, v in re.findall(r"^F72 (\w)=(.*?)\s*$", out, re.M):
             try:
