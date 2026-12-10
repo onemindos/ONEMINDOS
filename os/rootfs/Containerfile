@@ -301,6 +301,7 @@ RUN set -eu; \
     apt-get -y upgrade; \
     apt-get install -y $(cat /tmp/onemind/pkgs); \
     sh /tmp/onemind/strip-build-ssl-cert.sh /; \
+    if [ "$LEG" = debian ]; then sh /tmp/onemind/packages/debian-additions.sh; fi; \
     rm -rf /var/lib/apt/lists/*
 
 # Firmware layer (os/rootfs/firmware/README.md): CPU microcode and closed firmware, its own step so it
