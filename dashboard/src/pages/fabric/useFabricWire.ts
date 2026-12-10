@@ -5,7 +5,7 @@ import { wireEvent, type WireEvent } from './model';
 
 export const WIRE_LIMIT = 48;
 const FLUSH_MS = 250;
-type StreamState = 'waiting' | 'received' | 'denied' | 'unavailable' | 'off';
+type StreamState = 'waiting' | 'received' | 'reconnecting' | 'denied' | 'unavailable' | 'off';
 
 interface FabricWire {
   stream: StreamState;
@@ -43,12 +43,14 @@ export function useFabricWire(sdk: OneMind, enabled: boolean): FabricWire {
 
     // A server-side wildcard includes permitted asset events. The initial asset snapshot describes
     // existing values and is excluded from the traffic count. The SDK handles replay and reconnects.
-    void sdk.events.subscribe({ types: ['*'], signal: controller.signal }, event => {
+    void sdk.events.subscribe({
+      types: ['*'], signal: controller.signal,
+      onConnectionState: state => {
+        setWire(current => ({ ...current, stream: state === 'connected' ? 'received' : 'reconnecting' }));
+      },
+    }, event => {
       if (controller.signal.aborted) return;
-      if (event.type === 'stream.snapshot') {
-        setWire(current => ({ ...current, stream: 'received' }));
-        return;
-      }
+      if (event.type === 'stream.snapshot') return;
       if (event.type === 'stream.reset') {
         setWire(current => ({ ...current, gap: true }));
         return;
@@ -62,7 +64,8 @@ export function useFabricWire(sdk: OneMind, enabled: boolean): FabricWire {
     }).catch((error: unknown) => {
       if (controller.signal.aborted) return;
       const denied = error instanceof OneMindError && (error.status === 401 || error.status === 403);
-      setWire(current => ({ ...current, stream: denied ? 'denied' : 'unavailable' }));
+      if (denied && timer !== undefined) window.clearTimeout(timer);
+      setWire(current => denied ? { ...empty(enabled), stream: 'denied' } : { ...current, stream: 'unavailable' });
     });
 
     return () => {

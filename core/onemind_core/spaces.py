@@ -162,16 +162,22 @@ class SpacesDocument(JsonBody):
         return type(self).model_validate(document)
 
 
-def default_spaces() -> SpacesDocument:
-    def space(id: str, name: str, wallpaper: str = "default", tabs: tuple[str, ...] = ()) -> Space:
+def default_spaces(role: str | None = None) -> SpacesDocument:
+    def space(id: str, name: str, wallpaper: str, *panels: tuple[str, ...]) -> Space:
         return Space(id=id, name=name, place_id=None, kind="desktop" if id == "home" else "panels",
-                     layout="one", split=0.6, wallpaper=wallpaper,
-                     slots=[SpaceSlot(tabs=list(tabs), active_tab=0)] if tabs else [])
+                     layout="main-two" if len(panels) == 3 else "one", split=0.6, wallpaper=wallpaper,
+                     slots=[SpaceSlot(tabs=list(tabs), active_tab=0) for tabs in panels])
+
+    # These routes are offered in the dashboard's Pro view. A simpler session can still use System
+    # for its own settings and activity. Existing saved documents keep the person's choices.
+    system = (("control-hub", "settings"), ("updates", "backups", "activity"), ("machines",)) if role in {
+        "owner", "adult",
+    } else (("activity", "settings"),)
 
     return SpacesDocument(version=1, active_space_id="overview", spaces=[
         space("overview", "Overview", "dusk"), space("home", "Home", "contour"),
         space("work", "Work", "signal", ("work", "approvals")),
-        space("system", "System", "nebula", ("activity", "updates", "backups")),
+        space("system", "System", "nebula", *system),
         space("health", "Health", "ripple", ("health",)),
         space("apps", "Apps", "tide", ("apps",)),
     ])
@@ -200,7 +206,7 @@ class DesktopChoiceRow(Base):
 
 
 class SpacesStore(SqlRepository):
-    def get(self, person_id: str) -> tuple[SpacesDocument, int]:
+    def get(self, person_id: str, *, role: str | None = None) -> tuple[SpacesDocument, int]:
         stmt = (
             select(SpacesRow, DisplayPinsRow.pins, DesktopChoiceRow.classic_desktop)
             .outerjoin(DisplayPinsRow, DisplayPinsRow.person_id == SpacesRow.person_id)
@@ -210,7 +216,7 @@ class SpacesStore(SqlRepository):
         with self.db.session() as session:
             stored = session.execute(stmt).one_or_none()
             if stored is None:
-                return default_spaces(), 0
+                return default_spaces(role), 0
             row, pins, classic = stored
             layout = SpacesDocument.model_validate({**row.doc, "updated_at": iso(row.updated_at)})
             saved_ids = {space.id for space in layout.spaces}

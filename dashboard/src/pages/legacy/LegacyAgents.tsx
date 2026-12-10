@@ -33,6 +33,26 @@ const keyPath = (id: string) => `/v1/agents/${encodeURIComponent(id)}/nats-key`;
 const subjectText = ({ harness, owner, instance }: NonNullable<Agent['binding']>) =>
   `Bus subjects agents.*.${harness}.${owner}.${instance}${instance === '*' ? ' (every session)' : ''}`;
 
+export function useLegacyDiscovery(client: OneMind) {
+  return usePoll(() => viaSdk(() => client.call<Schemas['AgentDiscoveryView']>({ method: 'GET', path: '/v1/agents/discovered' })));
+}
+
+export function LegacyAgentRoster({ client, onOpen }: { client: OneMind; onOpen: () => void }) {
+  const discovery = useLegacyDiscovery(client);
+  const report = discovery.error ? undefined : discovery.data;
+  const joined = report?.agents.filter(agent => agent.state === 'joined') ?? [];
+  return <Card title="Agents" aside={<Button size="sm" variant="ghost" onClick={onOpen}>Open Agents tab</Button>}>
+    {discovery.error ? <p role="status">Agent discovery is unavailable.</p>
+      : !report ? <p role="status">Reading agent discovery…</p>
+      : report.connection !== 'live' ? <p role="status">{report.connection === 'off' ? 'Agent discovery is off on this hub.' : 'The hub is disconnected from the agent bus.'}</p>
+      : !joined.length ? <p>No joined agents were seen recently.</p>
+      : <><ul className="om-legacy-roster">{joined.slice(0, 4).map(agent => <li key={agent.id}>
+        <span>{labelFor(agent.id)}</span><TrustBadge trust={agent.trust ?? 'claimed'} />
+      </li>)}</ul>
+        {joined.length > 4 && <p className="om-hint">{joined.length} joined agents seen recently.</p>}</>}
+  </Card>;
+}
+
 export function LegacyAgents() {
   const { role } = useShell();
   const { token, mock } = useSignedIn();
@@ -42,7 +62,7 @@ export function LegacyAgents() {
 
 function OwnerAgents({ token }: { token: string }) {
   const client = useGateway(token);
-  const discovery = usePoll(() => viaSdk(() => client.call<Schemas['AgentDiscoveryView']>({ method: 'GET', path: '/v1/agents/discovered' })));
+  const discovery = useLegacyDiscovery(client);
   const stops = usePoll(() => viaSdk(() => client.call<Stop[]>({ method: 'GET', path: '/v1/stop' })));
   const approvals = usePoll(() => viaSdk(() => client.actions.listAll({ state: 'awaiting_approval' })));
   const run = useRun();

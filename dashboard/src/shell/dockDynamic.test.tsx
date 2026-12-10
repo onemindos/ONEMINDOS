@@ -2,7 +2,7 @@
 // The dynamic dock (pin, unpin, reorder, running and recent, remembered per person) and the decluttered menu bar.
 import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 
 function memory(): Storage {
@@ -14,16 +14,74 @@ let store: Storage;
 const original = Object.getOwnPropertyDescriptor(window, 'localStorage');
 // Node 25 shadows jsdom's localStorage (see test/setup.ts), so the test brings its own.
 beforeEach(() => { store = memory(); Object.defineProperty(window, 'localStorage', { value: store, configurable: true }); });
-afterEach(() => { if (original) Object.defineProperty(window, 'localStorage', original); else delete (window as { localStorage?: Storage }).localStorage; });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  if (original) Object.defineProperty(window, 'localStorage', original);
+  else delete (window as { localStorage?: Storage }).localStorage;
+});
 
-async function spacesDesktop(user: ReturnType<typeof userEvent.setup>) {
-  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
-  await user.click(await screen.findByRole('checkbox', { name: 'Spaces desktop' }));
+async function spacesDesktop(user: ReturnType<typeof userEvent.setup>, options = { token: 'owner-demo', mock: true }) {
+  renderApp({ ...options, route: '/settings/desktop' });
+  const toggle = await screen.findByRole<HTMLInputElement>('checkbox', { name: 'Spaces desktop' });
+  if (!toggle.checked) await user.click(toggle);
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
   return screen.findByRole('navigation', { name: 'Main' });
 }
 const pinned = (nav: HTMLElement) => Array.from(within(nav).getByRole('list', { name: 'Pinned screens' }).querySelectorAll('.dsk-dock-label'), (l) => l.textContent);
 const dynamic = (nav: HTMLElement) => Array.from(within(nav).queryByRole('list', { name: 'Running and recent' })?.querySelectorAll('.dsk-dock-label') ?? [], (l) => l.textContent);
+
+function notesGateway() {
+  const note = { id: '00000000-0000-4000-8000-000000000001', kind: 'note', title: 'Garden plan', body: 'Plant beans',
+    deleted: false, author: 'owner', version: 1, tags: [], shared_roles: [], shared_agents: [],
+    created_at: '2026-12-01T16:00:00Z', updated_at: '2026-12-01T16:00:00Z' };
+  const records = '/v1/builtin-apps/notes/records';
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const path = new URL(input).pathname;
+    if (path === '/v1/me/spaces') return Response.json({
+      version: 1, classic_desktop: false, active_space_id: 'overview',
+      spaces: [{ id: 'overview', name: 'Overview', kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }],
+    }, { headers: { etag: '"s1"' } });
+    if (path === '/v1/builtin-apps') return Response.json([
+      { id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' },
+    ]);
+    if (path === records) return Response.json([note]);
+    if (path === `${records}/${note.id}`) return Response.json(note);
+    return Response.json({ error: 'not_found' }, { status: 404 });
+  }));
+  return note;
+}
+
+it('opens real Notes, restores the same note from the pin, and opens the owner Terminal screen', async () => {
+  const user = userEvent.setup();
+  const note = notesGateway();
+  const nav = within(await spacesDesktop(user, { token: 'owner-demo', mock: false }));
+  const notes = await nav.findByRole('link', { name: 'Notes' });
+  expect(notes).toHaveAttribute('href', '/apps/notes');
+  await user.click(notes);
+  await user.click(await screen.findByRole('link', { name: note.title }));
+  expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();
+  expect(notes).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('button', { name: 'Minimise App' }));
+  expect(notes).toHaveAttribute('href', `/apps/notes/records/${note.id}`);
+  await user.click(notes);
+  expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();
+  expect(nav.queryByRole('link', { name: 'App' })).not.toBeInTheDocument();
+
+  const terminal = nav.getByRole('link', { name: 'Terminal' });
+  expect(terminal).toHaveAttribute('href', '/terminal');
+  await user.click(terminal);
+  expect(await screen.findByRole('link', { name: 'Open the terminal' })).toBeVisible();
+});
+
+it('keeps an adult’s custom order and filters the Terminal pin', async () => {
+  const user = userEvent.setup();
+  notesGateway();
+  store.setItem('onemind.person.alex:dock.v1', JSON.stringify({ pinned: ['files', 'notes', 'terminal', 'home'], recent: [] }));
+  const nav = await spacesDesktop(user, { token: 'adult-demo', mock: false });
+  expect(await within(nav).findByRole('link', { name: 'Notes' })).toBeVisible();
+  expect(pinned(nav)).toEqual(['Files', 'Notes', 'Home']);
+  expect(within(nav).queryByRole('link', { name: 'Terminal' })).not.toBeInTheDocument();
+});
 
 it('opens dock options on a right click and unpins a place, which leaves the launcher but not the person', async () => {
   const user = userEvent.setup();
