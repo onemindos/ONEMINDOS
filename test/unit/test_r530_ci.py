@@ -7,7 +7,7 @@ import unittest
 
 import yaml
 
-from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, evaluate
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, R530, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -15,6 +15,25 @@ CI = ROOT / "deploy" / "ci"
 
 
 class R530Runner(unittest.TestCase):
+    def test_lint_and_unit_extend_timeout_only_on_the_r530_route(self):
+        ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
+        cases = [
+            ("push", {"variables": EVERY_VAR_ON}, R530),
+            ("merge_group", {"variables": EVERY_VAR_ON, "ref": "refs/heads/gh-readonly-queue/main/train"}, R530),
+            ("pull_request", {"variables": EVERY_VAR_ON}, R530),
+            ("pull_request", {"variables": EVERY_VAR_ON, "docs_only": "false"}, R530),
+            ("pull_request", {"variables": EVERY_VAR_ON, "docs_only": "true"}, HOSTED),
+            ("pull_request", {"variables": EVERY_VAR_ON, "fork": True}, HOSTED),
+            ("pull_request", {"variables": EVERY_VAR_ON, "sha": "b" * 40}, HOSTED),
+            ("push", {"variables": {**EVERY_VAR_ON, "R530_RUNNER": "off"}}, HOSTED),
+        ]
+        for name in ("lint", "unit"):
+            job = ci[name]
+            for event, context, runner in cases:
+                with self.subTest(job=name, event=event, context=context):
+                    self.assertEqual(evaluate(job["runs-on"], event, **context), runner)
+                    self.assertEqual(evaluate(job["timeout-minutes"], event, **context), 30 if runner == R530 else 15)
+
     def test_full_ci_provisioning_checks_guest_sudo_before_starting_the_runner_service(self):
         setup = (CI / "setup-r530-runner.sh").read_text()
         self.assertIn("--full-ci) full_ci=true", setup)

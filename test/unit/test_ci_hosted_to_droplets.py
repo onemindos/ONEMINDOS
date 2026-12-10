@@ -44,13 +44,15 @@ def job(wf, name):
     return yaml.safe_load((WF / wf).read_text())["jobs"][name]
 
 
-def evaluate(expr, event, fork=False, variables=None, matrix=None, ref=None, sha=TRAIN_SHA, workflow="x", inputs=None):
+def evaluate(expr, event, fork=False, variables=None, matrix=None, ref=None, sha=TRAIN_SHA, workflow="x", inputs=None,
+             docs_only=""):
     """Evaluate a GitHub Actions runs-on expression of the kind these workflows use (&&, ||, !, ==, !=, contains,
     fromJSON; JavaScript-style operand results, which Python's and/or share)."""
     m = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip(), re.S)
     if not m:
         return expr
     ctx = {
+        "needs.docs-classify.outputs.docs_only": docs_only,
         "github.event_name": event,
         "github.repository": "onemindos/ONEMINDOS",
         "github.event.pull_request.head.repo.full_name": ("someone/ONEMINDOS" if fork else "onemindos/ONEMINDOS")
@@ -66,7 +68,7 @@ def evaluate(expr, event, fork=False, variables=None, matrix=None, ref=None, sha
     for k, v in (inputs or {}).items():
         ctx[f"inputs.{k}"] = v
     src, out, i = m.group(1), [], 0
-    tok = re.compile(r"\s+|'(?:[^']|'')*'|&&|\|\||==|!=|!|\(|\)|,|[A-Za-z_][\w.-]*")
+    tok = re.compile(r"\s+|'(?:[^']|'')*'|&&|\|\||==|!=|!|\(|\)|,|[0-9]+|[A-Za-z_][\w.-]*")
     while i < len(src):
         t = tok.match(src, i)
         if not t:
@@ -76,6 +78,8 @@ def evaluate(expr, event, fork=False, variables=None, matrix=None, ref=None, sha
             continue
         if s.startswith("'"):
             out.append(repr(s[1:-1].replace("''", "'")))
+        elif s.isdecimal():
+            out.append(s)
         elif s in ("&&", "||"):
             out.append({"&&": " and ", "||": " or "}[s])
         elif s == "!":
