@@ -108,10 +108,12 @@ it('keeps the last Find positions and says the refresh failed', async () => {
     await render(<MapScreen />);
     await open(snapshot(0));
     await screen.findByTestId('find-p1');
+    expect(screen.getByText('Find 1')).toBeTruthy();
     mockCall.mockRejectedValue(new Error('down'));
     await act(async () => { jest.advanceTimersByTime(31_000); });
     expect(await screen.findByText(/Find could not be refreshed/)).toBeTruthy();
     expect(screen.getByTestId('find-p1')).toBeTruthy();
+    expect(screen.queryByText('Find 1')).toBeNull();
   } finally {
     jest.useRealTimers();
   }

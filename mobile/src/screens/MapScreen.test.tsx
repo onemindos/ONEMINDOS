@@ -87,19 +87,30 @@ it('says nothing exists only after a ready, empty snapshot on an open stream', a
     streams[0]!.onState?.('open'); // open, no snapshot yet: still loading
   });
   expect(screen.queryByTestId('map-empty')).toBeNull();
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Checking device data');
+  expect(screen.queryByText('Devices 0')).toBeNull();
   await act(async () => {
     streams[0]!.onEvent(snap(0, 'pending')); // the box's asset store is not ready
   });
   expect(screen.queryByTestId('map-empty')).toBeNull();
   expect(screen.getByText(/asset store is still starting/)).toBeTruthy();
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Checking device data');
+  expect(screen.queryByText('TAK 0')).toBeNull();
   await act(async () => {
     streams[0]!.onEvent(snap(0, 'error'));
   });
   expect(screen.queryByTestId('map-empty')).toBeNull();
   expect(screen.getByText(/asset store isn't available/)).toBeTruthy();
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Device data unavailable');
+  expect(screen.getByText('Devices')).toBeTruthy();
+  expect(screen.getByText('TAK')).toBeTruthy();
+  expect(screen.queryByText(/TAK is not sending positions/)).toBeNull();
   await act(async () => {
     streams[0]!.onEvent(snap(0, 'ready'));
   });
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Live');
+  expect(screen.getByText('Devices 0')).toBeTruthy();
+  expect(screen.getByText('TAK 0')).toBeTruthy();
   expect(screen.getByTestId('map-empty')).toBeTruthy();
   expect(screen.queryByTestId('map-plan')).toBeNull();
 });
@@ -131,6 +142,11 @@ it('drops an asset removed while the phone was disconnected, once the new snapsh
   expect(screen.getByTestId('row-sensor.door')).toBeTruthy();
   await act(async () => {
     streams[0]!.onState?.('open');
+    streams[0]!.onEvent(val('door', 'locked', 3, true, 2));
+    streams[0]!.onState?.('retrying'); // interrupted before the snapshot control event
+  });
+  await act(async () => {
+    streams[0]!.onState?.('open');
     streams[0]!.onEvent(val('air', 'temperature', 3, 21, 1)); // smaller snapshot: the door is gone
     streams[0]!.onEvent(snap(1));
   });
@@ -147,6 +163,9 @@ it('warns when the snapshot count does not match the values received', async () 
     streams[0]!.onEvent(snap(2));
   });
   expect(screen.getByText(/Some values may be missing/)).toBeTruthy();
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Partial device data');
+  expect(screen.getByTestId('row-sensor.air')).toBeTruthy();
+  expect(screen.queryByText('Devices 1')).toBeNull();
 });
 
 it('shows each asset with its value and age, counts by state, and opens its card', async () => {
@@ -188,5 +207,12 @@ it('keeps the last map when the connection drops and says so', async () => {
   expect(screen.getByTestId('plan-sensor.air')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('view-list'));
   expect(screen.getByText('20°C · 3 s')).toBeTruthy();
+  await act(async () => { streams[0]!.onState?.('open'); });
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Checking device data');
+  expect(screen.getByText('20°C · 3 s')).toBeTruthy();
+  await act(async () => { streams[0]!.onEvent(snap(0, 'error')); });
+  expect(screen.getByTestId('map-live')).toHaveTextContent('Device data unavailable');
+  expect(screen.getByText('20°C · 3 s')).toBeTruthy();
+  expect(screen.queryByText('Devices 0')).toBeNull();
   jest.useRealTimers();
 });

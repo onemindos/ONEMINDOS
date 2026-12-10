@@ -9,7 +9,6 @@ import { OP } from '../api/client';
 import { currentPosition, requestLocationPermission } from '../device/location';
 import type { GeoSite } from '../api/types';
 import { useHubData, useNow } from '../data';
-import { liveIndicator, LIVE_WORD } from '../lib/health';
 import {
   ageSeconds,
   boundsOf,
@@ -28,7 +27,7 @@ import {
 } from '../lib/map';
 import { localPacks } from '../lib/mapPacks';
 import { emptyLayerNote, findHidden, isTak, findPins, LAYER_WORD, splitAssets, takPlaced, type FindPin, type LayerId } from '../lib/mapLayers';
-import { useAssets, type AssetFeed } from '../lib/useAssets';
+import { hasLiveAssetSnapshot, useAssets, type AssetFeed } from '../lib/useAssets';
 import { useFind } from '../lib/useFind';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
@@ -260,9 +259,19 @@ type Gate = 'loading' | 'empty' | 'blocked';
 function gate(f: AssetFeed): Gate {
   if (f.state === 'open') {
     if (!f.ready) return 'loading';
-    return f.store === 'ready' && !f.incomplete ? 'empty' : 'blocked';
+    return hasLiveAssetSnapshot(f) ? 'empty' : 'blocked';
   }
   return f.state === 'connecting' || f.state === 'retrying' ? 'loading' : 'blocked';
+}
+
+function mapStatus(feed: AssetFeed, snapshotLive: boolean): string {
+  if (snapshotLive) return 'Live';
+  if (feed.state === 'connecting' || feed.state === 'retrying') return 'Reconnecting';
+  if (feed.state === 'open') {
+    if (!feed.ready || feed.store === 'pending') return 'Checking device data';
+    if (feed.store === 'ready' && feed.incomplete) return 'Partial device data';
+  }
+  return 'Device data unavailable';
 }
 
 /** One notice for the one thing that is going on; never two contradictory cards. */
@@ -272,10 +281,13 @@ function notice(f: AssetFeed, count: number) {
   if (f.state === 'forbidden') return <Notice tone="warn" text="You are not allowed to see device values on this box. Ask the owner." />;
   if (f.state === 'unauthenticated' || f.state === 'stopped') return <Notice tone="warn" text="The phone is not connected to the box. Sign in again or check the connection." />;
   if ((f.state === 'retrying' || f.state === 'connecting') && count > 0) return <Notice tone="warn" text="Reconnecting. This is the last map the phone saw; every age keeps counting." />;
-  if (f.state === 'open' && f.ready && f.store !== 'ready') {
-    return <Notice tone="warn" text={f.store === 'pending' ? "The box's asset store is still starting. Values will appear when it is ready." : "The box's asset store isn't available, so the map cannot show values."} />;
+  if (f.state === 'open' && !hasLiveAssetSnapshot(f)) {
+    const lastValues = f.savedAt !== undefined ? ` ${savedLine(f.savedAt)}` : count > 0 ? ' Showing the last values the phone received.' : '';
+    if (!f.ready) return lastValues ? <Notice tone="warn" text={`Checking for current device values.${lastValues}`} /> : null;
+    if (f.store === 'pending') return <Notice tone="warn" text={`The box's asset store is still starting.${lastValues}`} />;
+    if (f.store !== 'ready') return <Notice tone="warn" text={`The box's asset store isn't available.${lastValues}`} />;
+    return <Notice tone="warn" text={`Some values may be missing from this map.${lastValues}`} />;
   }
-  if (f.state === 'open' && f.ready && f.incomplete) return <Notice tone="warn" text="Some values may be missing from this map." />;
   return null;
 }
 
@@ -286,6 +298,7 @@ export function MapScreen() {
   const now = now0 + (hubOffsetMs ?? 0);
   const { api, features } = useSignedIn();
   const feed = useAssets();
+  const snapshotLive = hasLiveAssetSnapshot(feed);
   const find = useFind();
   const [layers, setLayers] = useState<ReadonlySet<LayerId>>(new Set<LayerId>(['devices', 'find', 'tak']));
   const toggle = (l: LayerId) => setLayers((cur) => { const n = new Set(cur); if (n.has(l)) n.delete(l); else n.add(l); return n; });
@@ -334,12 +347,15 @@ export function MapScreen() {
   const hiddenFind = useMemo(() => findHidden(find.view), [find.view]);
   const split = useMemo(() => splitAssets(all), [all]);
   const shown = splitAssets(visible);
-  const layerCount: Record<LayerId, number> = { devices: split.devices.length, find: pins.length, tak: split.tak.length };
+  const layerCount: Record<LayerId, number | undefined> = {
+    devices: snapshotLive ? split.devices.length : undefined,
+    find: find.view && !find.failed ? pins.length : undefined,
+    tak: snapshotLive ? split.tak.length : undefined,
+  };
   const showLayers = feed.state !== 'off' || find.supported;
   const findOn = layers.has('find') && find.supported;
   const chosen = selected ? feed.assets[selected] : undefined;
   const chosenFind = selected?.startsWith('find.') ? pins.find((p) => `find.${p.id}` === selected) : undefined;
-  const ind = liveIndicator(feed.state);
   const unplaced = visible.filter((a) => !positionOf(a)).length;
   const showMap = !!pack && view === 'map';
   const nativeMap = pack ? <MapLibreMap packId={pack} assets={shown.devices} tak={shown.tak} find={findOn ? pins : []} now={now} onSelect={setSelected} me={me} /> : null;
@@ -349,8 +365,8 @@ export function MapScreen() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <H1>Map</H1>
         {feed.state !== 'off' && (
-          <Text testID="map-live" style={{ color: ind === 'live' ? t.ok : t.warn, fontSize: font.sm }}>
-            {LIVE_WORD[ind]}
+          <Text testID="map-live" style={{ color: snapshotLive ? t.ok : t.warn, fontSize: font.sm, flexShrink: 1, textAlign: 'right', marginStart: space.sm }}>
+            {mapStatus(feed, snapshotLive)}
           </Text>
         )}
       </View>
@@ -359,11 +375,11 @@ export function MapScreen() {
       {showLayers && (
         <View testID="map-layers" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {(['devices', ...(find.supported ? ['find'] : []), 'tak'] as LayerId[]).map((l) => (
-            <Chip key={l} testID={`layer-${l}`} text={`${LAYER_WORD[l]} ${layerCount[l]}`} on={layers.has(l)} onPress={() => toggle(l)} />
+            <Chip key={l} testID={`layer-${l}`} text={layerCount[l] === undefined ? LAYER_WORD[l] : `${LAYER_WORD[l]} ${layerCount[l]}`} on={layers.has(l)} onPress={() => toggle(l)} />
           ))}
         </View>
       )}
-      {showLayers && layers.has('tak') && split.tak.length === 0 && feed.state === 'open' && feed.ready && (
+      {showLayers && layers.has('tak') && split.tak.length === 0 && snapshotLive && (
         <Notice tone="info" text={emptyLayerNote('tak', { feedOpen: feed.state === 'open', findSupported: find.supported, findFailed: find.failed })} />
       )}
       {showLayers && layers.has('tak') && split.tak.length > 0 && takPlaced(split.tak) < split.tak.length && (
@@ -403,7 +419,7 @@ export function MapScreen() {
           </View>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
             {(['fresh', 'stale', 'offline'] as const).map((f) => (
-              <Chip key={f} icon={f} text={`${counts[f]} ${FRESH_WORD[f]}`} on={state === f} onPress={() => setState(state === f ? undefined : f)} testID={`state-${f}`} />
+              <Chip key={f} icon={f} text={snapshotLive ? `${counts[f]} ${FRESH_WORD[f]}` : FRESH_WORD[f]} on={state === f} onPress={() => setState(state === f ? undefined : f)} testID={`state-${f}`} />
             ))}
             {classes.map((c) => (
               <Chip key={c} text={c} on={cls === c} onPress={() => setCls(cls === c ? undefined : c)} testID={`class-${c}`} />
