@@ -77,6 +77,7 @@ export interface OnboardingProps {
   ownerConfigured?: boolean;
   onDownloadKit?: () => void;
   onThemeChange?: (t: ThemeChoice) => void;
+  onAccentChange?: (accent: OnboardingDraft['accent']) => void;
   onRestore?: () => void;
   /** Software preferences only, not backup enablement or kit issuance. Awaited before summary. */
   onSaveSettings?: (draft: OnboardingDraft) => Promise<void>;
@@ -240,6 +241,7 @@ export function Onboarding({
   ownerConfigured,
   onDownloadKit,
   onThemeChange = applyTheme,
+  onAccentChange,
   onRestore,
   onSaveSettings,
   backupDestinations = [],
@@ -645,7 +647,10 @@ export function Onboarding({
               <div className="oms-swatches">
                 {ACCENT_IDS.map((a) => (
                   <label key={a} className={cx('oms-swatch', d.accent === a && 'oms-on')} style={accentVars(a)}>
-                    <input type="radio" name="oms-accent" value={a} checked={d.accent === a} onChange={() => set({ accent: a })} />
+                    <input type="radio" name="oms-accent" value={a} checked={d.accent === a} onChange={() => {
+                      set({ accent: a });
+                      onAccentChange?.(a);
+                    }} />
                     <span className="oms-swatch-dot" aria-hidden="true">
                       {d.accent === a && <ShellIcon name="check" size={16} />}
                     </span>

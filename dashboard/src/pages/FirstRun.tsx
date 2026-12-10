@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
 import type { OneMind, components } from '@onemind/sdk';
+import { useOptionalCustomize, type AppearancePreferences } from '@onemind/ui';
 import { ApiError, type CatalogApp } from '../api/types';
 import type { BackupDestinationRecord, FirstRunSettings, FirstRunSettingsBody, FirstRunState } from '../api/client';
 import { categorySlug, deployClass } from '../data/adapters';
@@ -103,6 +104,8 @@ export function landingAfterSetup(requests: number, screens: ReadonlyArray<{ pat
 }
 
 export function FirstRun({ onDone }: { onDone: () => void }) {
+  const appearance = useOptionalCustomize();
+  const look = useRef<Partial<Pick<AppearancePreferences, 'theme' | 'accentPreset' | 'accentSource'>> | undefined>(undefined);
   const { api, account, anon, token, mock } = useSignedIn();
   const sdk = useGateway(token);
   const hub = useHub();
@@ -217,7 +220,13 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
           if (action) toast.show({ tone: 'info', title: `Time zone ${draft.timeZone} waits in Approvals`, body: 'Approve it so automatic updates and backups run at night where your box is.' });
         }, () => () => toast.show({ tone: 'warn', title: 'The box clock still uses its old time zone', body: 'Set it in Settings, Date and time.' }));
       }}
-      onThemeChange={(t) => applyTheme(t)}
+      onThemeChange={(theme) => {
+        applyTheme(theme);
+        look.current = { ...look.current, theme };
+      }}
+      onAccentChange={(accentPreset) => {
+        look.current = { ...look.current, accentSource: 'preset', accentPreset };
+      }}
       onFinish={async (_draft, requests) => {
           let sent = 0;
           for (const r of requests) {
@@ -239,6 +248,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
           landingRef.current = landingAfterSetup(requests.length);
       }}
       onLeave={() => {
+        if (look.current) appearance?.update(look.current);
         void zoneNotice.current?.then((show) => show());
         onDone();
         navigate(landingRef.current);
