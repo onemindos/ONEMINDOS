@@ -80,9 +80,10 @@ function clockGateway(create: (row: ClockRecord) => Response | Promise<Response>
 }
 
 async function enterClockItem(action: string, title: string, value: string) {
-  await screen.findByRole('button', { name: action });
+  const timer = action === 'Start timer';
+  await fireEvent.press(await screen.findByRole('radio', { name: timer ? 'Timer' : 'Alarm' }));
   await fireEvent.changeText(screen.getByLabelText('Name'), title);
-  await fireEvent.changeText(screen.getByLabelText('Time zone, minutes, or local date and time'), value);
+  await fireEvent.changeText(screen.getByLabelText(timer ? 'Minutes' : 'Local date and time'), value);
   await fireEvent.press(screen.getByRole('button', { name: action }));
 }
 
