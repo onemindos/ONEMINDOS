@@ -218,6 +218,23 @@ AGENT_HASH=$(sha256 < "$SECRETS/agent.token")
 vm_sh "sudo grep -q 'sha256:$AGENT_HASH' /etc/onemind/tokens.yaml || printf '  \"sha256:%s\": {id: $AGENT_ID, kind: agent, role: agent}\n' $AGENT_HASH | sudo tee -a /etc/onemind/tokens.yaml >/dev/null"
 vm_sh "sudo bash -c 'umask 077; cat > /root/e2e/agent.token'" < "$SECRETS/agent.token"
 
+# One owner token per golden spec file (same owner principal, its own sha256). The gateway's pace guard keys
+# its token bucket on the bearer token (core guard.py: reads 20/s, burst 180), so with one shared token every
+# spec's cold desktop load and polling drained one bucket and a UI write late in the run got 429 (run
+# 48498073745, attempts 1 and 2). Each spec now spends its own budget; the guard and its limits are
+# unchanged. 04-landing-streams keeps the install owner token: it claims the hub with it (/v1/auth/setup).
+OWNER_SPEC_TOKENS="$SECRETS/owner-spec-tokens"
+(umask 077; mkdir -p "$OWNER_SPEC_TOKENS")
+for spec in "$E2E"/specs/*.spec.ts; do
+  n=$(basename "$spec" .spec.ts)
+  [ "$n" != 04-landing-streams ] || continue
+  f="$OWNER_SPEC_TOKENS/$n.token"
+  [ -s "$f" ] || (umask 077; openssl rand -hex 32 | tr -d '\n' > "$f")
+  mask "$(cat "$f")"
+  h=$(sha256 < "$f")
+  vm_sh "sudo grep -q 'sha256:$h' /etc/onemind/tokens.yaml || printf '  \"sha256:%s\": {id: owner, kind: person, role: owner}\n' $h | sudo tee -a /etc/onemind/tokens.yaml >/dev/null"
+done
+
 # The packaged OS mounts /data. This disposable developer-install guest instead keeps Files
 # under the gateway's real writable StateDirectory, which survives the service restart.
 vm_sh 'sudo install -d -o onemind -g onemind -m0750 /var/lib/onemind/files'
@@ -290,6 +307,7 @@ if [ "$PLAYWRIGHT" = 1 ]; then
     NODE_OPTIONS="${NODE_OPTIONS:-} --require=\"$E2E/harness/loopback.cjs\"" \
     E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$CA_SPKI\",\"--host-resolver-rules=MAP onemind.local 127.0.0.1\"]" \
     E2E_HUB_URL="$HUB" E2E_HUB_EXPECTED=1 E2E_DISPOSABLE_HUB=1 E2E_OWNER_TOKEN_FILE="$SECRETS/owner.token" \
+    E2E_OWNER_SPEC_TOKENS_DIR="$OWNER_SPEC_TOKENS" \
     E2E_AGENT_TOKEN_FILE="$SECRETS/agent.token" E2E_AGENT_ID="$AGENT_ID" E2E_APP="$APP" E2E_UNSCANNED_APP="$UNSCANNED_APP" \
     E2E_AUDIT_FETCH="$WORK/fetch-audit.sh" E2E_OUT="$OUT" npx playwright test "${PW_PROJECTS[@]}")
   PW_RC=$?
