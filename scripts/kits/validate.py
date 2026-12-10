@@ -20,10 +20,6 @@ REMOVED = {"gnome-weather", "xinput-calibrator"}
 INTERNET = {
     "metar", "python3-forecast-solar", "geoclue-2.0", "python3-openai", "debgpt", "python3-aiosolaredge",
 }
-IN_IMAGE = {
-    "libtesseract5", "libmodbus5", "libcodec2-1.2", "ghostscript", "gnupg", "libwacom-common", "libraw23t64",
-}
-
 licence_spec = importlib.util.spec_from_file_location("licence_gate", ROOT / "os/update/licence-gate.py")
 licence_gate = importlib.util.module_from_spec(licence_spec)
 licence_spec.loader.exec_module(licence_gate)
@@ -50,7 +46,7 @@ def licence_review(licences):
     ]
 
 
-def validate(kit):
+def validate(kit, image_packages=None):
     validator = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
     error = next(validator.iter_errors(kit), None)
     if error:
@@ -62,37 +58,43 @@ def validate(kit):
         raise ValueError(f"{kit_id} must declare status: parked")
     if kit_id in kit.get("requires", []):
         raise ValueError(f"{kit_id} cannot require itself")
-    seen = set(kit.get("already_in_image", []))
+    already_in_image = set(kit.get("already_in_image", []))
+    seen = set()
     for package in kit["packages"]:
         name = package["name"]
+        if name in already_in_image:
+            raise ValueError(f"{name} is already in the image and must be removed from packages")
         if name in seen:
             raise ValueError(f"{name} is listed more than once")
         if name in REMOVED:
             raise ValueError(f"{name} was dropped from the kit catalogue")
-        if name in IN_IMAGE:
-            raise ValueError(f"{name} belongs in already_in_image")
         if name in INTERNET and not package.get("needs_internet"):
             raise ValueError(f"{name} must declare needs_internet: true")
         seen.add(name)
+    if image_packages is not None:
+        if missing := already_in_image - image_packages:
+            raise ValueError(f"missing from a target image inventory: {', '.join(sorted(missing))}")
+        if included := seen & image_packages:
+            raise ValueError(f"move packages present in every target image to already_in_image: {', '.join(sorted(included))}")
     for licence in kit["licences"]:
         if licence_gate.verdict_of(licence_gate.expression(licence)) == "denied":
             raise ValueError(f"denied licence: {licence}")
     return kit
 
 
-def load(path):
+def load(path, image_packages=None):
     with path.open("rb") as manifest:
         data = manifest.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError(f"manifest exceeds {MAX_BYTES} bytes")
     try:
-        return validate(yaml.load(data, Loader=ManifestLoader))
+        return validate(yaml.load(data, Loader=ManifestLoader), image_packages)
     except (yaml.YAMLError, RecursionError) as exc:
         raise ValueError(f"invalid YAML: {exc}") from exc
 
 
-def load_named_kit(path):
-    kit = load(path)
+def load_named_kit(path, image_packages=None):
+    kit = load(path, image_packages)
     if path.stem != kit["id"]:
         raise ValueError(f"expected filename {kit['id']}.yaml")
     return kit
@@ -100,10 +102,23 @@ def load_named_kit(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--image-packages", action="append", default=[], type=Path,
+                        help="packages.txt from an assembled or released board image (repeat per target board)")
     parser.add_argument("manifests", type=Path, nargs="+")
-    for path in parser.parse_args().manifests:
+    args = parser.parse_args()
+    inventories = []
+    for path in args.image_packages:
         try:
-            kit = load_named_kit(path)
+            names = set(licence_gate.cs.parse_packages_txt(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            sys.exit(f"{path}: {exc}")
+        if not names:
+            sys.exit(f"{path}: empty image package inventory")
+        inventories.append(names)
+    image_packages = set.intersection(*inventories) if inventories else None
+    for path in args.manifests:
+        try:
+            kit = load_named_kit(path, image_packages)
         except (OSError, ValueError) as exc:
             sys.exit(f"{path}: {exc}")
         review = licence_review(kit["licences"])

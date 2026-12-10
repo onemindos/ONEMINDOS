@@ -26,12 +26,16 @@ snapshot. A board that explicitly allows a component can pass
 
 The resolver uses APT to verify the Debian index at the timestamp in
 `os/versions.lock.yaml` and reports exact versions and direct sizes for each
-declared architecture. Licence notices come from Debian copyright evidence.
+declared architecture. PR checks run the validator and fixture tests. The live
+snapshot step runs after a relevant change reaches `main` and on manual dispatch.
+Licence notices come from Debian copyright evidence.
 AGPL and unfamiliar licences are flagged for review. Dependency closure,
 copyright verification of built contents, pack installation and health-check
 execution belong to later steps.
 
 Apply the [catalogue corrections](../research-output/debian-deep/native/CRITIC.md#b-kitsjson-spot-check-30-packages-deep-all-622-automatically)
 when turning research entries into manifests. The three robotics entries
-declare `status: parked`. Preserve the `needs_internet` flags and list
-base-image dependencies under `already_in_image`.
+declare `status: parked`. Preserve the `needs_internet` flags. List a dependency
+under `already_in_image` when it appears in every target board's actual image.
+Pass each board's `packages.txt` to `validate.py` using `--image-packages` to
+check that claim. Use the package list from an assembled image or its release.
