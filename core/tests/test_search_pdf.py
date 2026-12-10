@@ -76,10 +76,10 @@ def test_a_malformed_pdf_does_not_break_indexing_and_a_body_only_word_finds_the_
     mkdir(fc, OWNER, "home:owner", "/Docs")
     ok(upload(fc, OWNER, "home:owner", "/Docs", "plan.pdf", make_pdf("the zebracrossing budget")), 204)
     ok(upload(fc, OWNER, "home:owner", "/Docs", "broken.pdf", b"%PDF-1.4\n garbage \x00\xff"), 204)
-    ok(upload(fc, OWNER, "home:owner", "/Docs", "notes.txt", b"zebracrossing"), 204)
+    ok(upload(fc, OWNER, "home:owner", "/Docs", "notes.txt", b"an unrelated note"), 204)
     files = fc.app.state.search.providers()[0]
     files.extract_pdf = partial(pdftext.extract, prefix=[])
-    assert titles(fc, OWNER, "zebracrossing", types="file") == {"plan.pdf"}  # the txt body is not read, the PDF's is
+    assert titles(fc, OWNER, "zebracrossing", types="file") == {"plan.pdf"}
     assert titles(fc, OWNER, "broken", types="file") == {"broken.pdf"}         # still found by name
     # Without a type filter the Actions provider (I8) may add a tool whose text says "broken" (K4 run_selftest).
     assert "broken.pdf" in titles(fc, OWNER, "broken")
@@ -91,7 +91,7 @@ def test_a_malformed_pdf_does_not_break_indexing_and_a_body_only_word_finds_the_
 @needs_pdftotext
 def test_pdfs_beyond_the_budget_are_read_on_later_refreshes(fc, monkeypatch):
     from onemind_core.search import providers
-    monkeypatch.setattr(providers, "PDF_PER_REFRESH", 1)
+    monkeypatch.setattr(providers, "TEXT_PER_REFRESH", 1)
     mkdir(fc, OWNER, "home:owner", "/Docs")
     for i, word in enumerate(["alphaword", "betaword", "gammaword"]):
         ok(upload(fc, OWNER, "home:owner", "/Docs", f"f{i}.pdf", make_pdf(word)), 204)

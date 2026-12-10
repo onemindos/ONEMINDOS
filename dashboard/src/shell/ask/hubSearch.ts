@@ -33,13 +33,15 @@ export function searchHitPath(link: string): string | undefined {
   return path && routeFor(path) ? path : undefined;
 }
 
-export async function searchHits(sdk: OneMind, query: string, signal?: AbortSignal): Promise<SearchHit[]> {
+export async function searchHits(sdk: OneMind, query: string, signal?: AbortSignal, types?: string): Promise<SearchHit[]> {
   signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return [];
   if ([...text].length > 200) throw new Error('Search accepts up to 200 characters.');
   // The SDK owns the network timeout. A canceled Ask discards an answer that is still in flight.
-  const hits = await getJson<SearchHit[]>(sdk, `/v1/search?q=${encodeURIComponent(text)}&limit=50`);
+  const params = new URLSearchParams({ q: text, limit: '50' });
+  if (types) params.set('types', types);
+  const hits = await getJson<SearchHit[]>(sdk, `/v1/search?${params}`);
   signal?.throwIfAborted();
   if (!Array.isArray(hits)) throw new Error('The hub returned an invalid search result list.');
   return hits.filter(hit => hit && typeof hit.id === 'string' && typeof hit.provider === 'string'

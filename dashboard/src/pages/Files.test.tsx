@@ -96,6 +96,25 @@ it('uploads over tus: create, then PATCH from the returned offset', async () => 
   expect(patch.headers.get('Content-Type')).toBe('application/offset+octet-stream');
 });
 
+it('searches document text through the hub and opens the matching Files location', async () => {
+  const calls = mount((c) => {
+    if (c.path === '/v1/search') return json([{
+      id: 'f-1', provider: 'files', type: 'file', title: 'notes.txt', subtitle: 'Home /',
+      link: 'onemind://app/files/open?root=home%3Aowner&path=%2Fnotes.txt',
+    }]);
+    if (c.path === '/v1/files/stat') return json({ ...entries[1], root: roots[0]!.root });
+  });
+  const u = userEvent.setup();
+  await u.type(await screen.findByRole('searchbox', { name: 'Search files by name or document text' }), 'garden path');
+  await u.click(screen.getByRole('button', { name: 'Search', exact: true }));
+  await u.click(await screen.findByRole('link', { name: 'notes.txt' }));
+  expect(await screen.findByText('hello notes')).toBeInTheDocument();
+  const search = calls.find(c => c.path === '/v1/search');
+  expect(search?.search.get('types')).toBe('file,folder');
+  expect(search?.search.get('q')).toBe('garden path');
+  expect(search?.headers.get('authorization')).toBe('Bearer owner-demo');
+});
+
 it('moves to the trash only after a confirmation, with the exact path', async () => {
   const calls = mount((c) => c.path === '/v1/files/ops' ? json({}) : undefined);
   const u = userEvent.setup();

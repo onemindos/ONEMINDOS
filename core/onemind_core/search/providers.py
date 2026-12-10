@@ -29,13 +29,13 @@ from ..files.errors import FilesError
 from ..files.index import IndexRootRow, IndexRow
 from ..identity import scopes as sc
 from ..tips import TipsService
-from . import pdftext
+from . import documenttext, pdftext
 from .index import Item, Writer
 from .service import Asker, Provider, register_provider
 
 FILE_TYPES = {"file": "file", "dir": "folder"}  # files_index type -> search type; symlinks are not searched
 FILES_READ = "GET /v1/files/list"
-PDF_PER_REFRESH = 20  # PDFs read per refresh; the rest wait in a cursor so one query never reads a whole library
+TEXT_PER_REFRESH = 20  # the rest wait in a cursor so one query never reads a whole library
 log = logging.getLogger("onemind.search")
 
 
@@ -52,42 +52,61 @@ class FilesProvider(Provider):
         super().__init__(descriptor)
         self.files = files  # files.service.FilesService
         self.extract_pdf = pdftext.default_extractor()  # None where the sandbox is missing: names only
+        self.extract_docx = documenttext.docx_extractor()
 
-    def _pdf_text(self, row: IndexRow) -> str:
-        """Body text of a PDF row, read by the gateway and parsed in the sandbox; "" if unavailable."""
+    def _extractor(self, row: IndexRow) -> tuple[pdftext.Extractor, int] | None:
+        if row.type != "file":
+            return None
+        name = row.name.lower()
+        if name.endswith(".txt"):
+            return documenttext.plain, documenttext.PLAIN_MAX_BYTES
+        if name.endswith(".pdf") and self.extract_pdf is not None:
+            return self.extract_pdf, pdftext.PDF_MAX_BYTES
+        if name.endswith(".docx") and self.extract_docx is not None:
+            return self.extract_docx, documenttext.DOCX_MAX_BYTES
+        return None
+
+    def _read_text(self, row: IndexRow, extract: pdftext.Extractor, max_bytes: int) -> str:
+        """Open the indexed file through the same confined tree that Files reads."""
         try:
             with self.files._space(parse_root(row.root)) as space:
                 parts = paths.split_path(row.path)
                 with paths.dir_at(space, parts[:-1]) as d:
                     fd, st = paths.open_file_at(d, parts[-1])
             try:
-                if st.st_size > pdftext.PDF_MAX_BYTES:
+                if st.st_size > max_bytes:
                     return ""
                 with os.fdopen(fd, "rb", closefd=False) as f:
-                    data = f.read(pdftext.PDF_MAX_BYTES + 1)
+                    data = f.read(max_bytes + 1)
             finally:
                 os.close(fd)
         except (FilesError, OSError):
             return ""
-        return self.extract_pdf(data) or ""
+        return (extract(data) or "") if len(data) <= max_bytes else ""
 
-    def _item(self, row: IndexRow, pdf: str = "") -> Item:
+    def _item(self, row: IndexRow, text: str = "") -> Item:
         parent = row.path.rsplit("/", 1)[0] or "/"
         where = "Shared" if row.root == "shared" else "Home"
         return Item(id=row.file_id, type=FILE_TYPES[row.type], app_id=self.app_id, scope=row.root, key=row.path,
-                    title=row.name, subtitle=f"{where} {parent}", body=(row.path.replace("/", " ") + " " + pdf).strip(),
+                    title=row.name, subtitle=f"{where} {parent}", body=(row.path.replace("/", " ") + " " + text).strip(),
                     link=files_link(row.root, row.path))
 
     def refresh(self, w: Writer) -> None:
+        # Older indices have names and PDFs but no document text. Rebuild only this provider's cache.
+        version = f"2:{self.extract_pdf is not None}:{self.extract_docx is not None}"
+        if w.cursor("text-version") != version:
+            w.clear()
+            w.set_cursor("text-version", version)
         db = self.files.index.db
         with db.session() as s:
             roots = {r.root: (r.revision, r.floor) for r in s.scalars(select(IndexRootRow))}
-        budget = [PDF_PER_REFRESH]
-        for root in sorted(roots):  # PDFs left over from an earlier refresh get their text first
-            self._catch_up_pdfs(w, root, budget)
+        budget = [TEXT_PER_REFRESH]
+        for root in sorted(roots):  # Documents left over from an earlier refresh get their text first.
+            self._catch_up_text(w, root, budget)
         for gone in w.scopes() - set(roots):
             w.delete_scope(gone)
             w.set_cursor(gone, None)
+            w.set_cursor(f"text-todo:{gone}", None)
         for root, (revision, floor) in sorted(roots.items()):
             cur = w.cursor(root)
             after = int(cur) if cur is not None else None
@@ -99,50 +118,50 @@ class FilesProvider(Provider):
             if full:
                 w.delete_scope(root)
                 q = q.where(IndexRow.deleted.is_(False))
+                todo: dict[str, None] = {}
             else:
                 q = q.where(IndexRow.revision > after)
+                todo = dict.fromkeys(self._todo(w, root))
             with db.session() as s:
                 for row in s.scalars(q.execution_options(yield_per=1000)):
                     if row.deleted or row.type not in FILE_TYPES:
                         w.delete(row.file_id)
+                        todo.pop(row.file_id, None)
                     else:
-                        w.put(self._item(row, self._pdf_for(w, row, budget)))
+                        w.put(self._item(row, self._text_for(row, budget, todo)))
+            w.set_cursor(f"text-todo:{root}", json.dumps(list(todo)) if todo else None)
             w.set_cursor(root, str(revision))
 
-    def _is_pdf(self, row: IndexRow) -> bool:
-        return self.extract_pdf is not None and row.type == "file" and row.name.lower().endswith(".pdf")
-
-    def _pdf_for(self, w: Writer, row: IndexRow, budget: list[int]) -> str:
-        if not self._is_pdf(row):
+    def _text_for(self, row: IndexRow, budget: list[int], todo: dict[str, None]) -> str:
+        reader = self._extractor(row)
+        if reader is None:
+            todo.pop(row.file_id, None)
             return ""
         if budget[0] <= 0:
-            self._defer(w, row)
+            todo[row.file_id] = None
             return ""
         budget[0] -= 1
-        return self._pdf_text(row)
+        todo.pop(row.file_id, None)
+        return self._read_text(row, *reader)
 
     @staticmethod
     def _todo(w: Writer, root: str) -> list[str]:
-        raw = w.cursor(f"pdf-todo:{root}")
+        raw = w.cursor(f"text-todo:{root}")
         return json.loads(raw) if raw else []
 
-    def _defer(self, w: Writer, row: IndexRow) -> None:
-        todo = self._todo(w, row.root)
-        if row.file_id not in todo:
-            w.set_cursor(f"pdf-todo:{row.root}", json.dumps([*todo, row.file_id]))
-
-    def _catch_up_pdfs(self, w: Writer, root: str, budget: list[int]) -> None:
+    def _catch_up_text(self, w: Writer, root: str, budget: list[int]) -> None:
         todo = self._todo(w, root)
-        if not todo or self.extract_pdf is None:
+        if not todo or budget[0] <= 0:
             return
         take, rest = todo[:budget[0]], todo[budget[0]:]
         budget[0] -= len(take)
         with self.files.index.db.session() as s:
             rows = list(s.scalars(select(IndexRow).where(IndexRow.file_id.in_(take), IndexRow.root == root)))
         for row in rows:
-            if not row.deleted and self._is_pdf(row):
-                w.put(self._item(row, self._pdf_text(row)))
-        w.set_cursor(f"pdf-todo:{root}", json.dumps(rest) if rest else None)
+            reader = self._extractor(row)
+            if not row.deleted and reader is not None:
+                w.put(self._item(row, self._read_text(row, *reader)))
+        w.set_cursor(f"text-todo:{root}", json.dumps(rest) if rest else None)
 
     def visible(self, asker: Asker) -> Callable[[Item], bool]:
         p = asker.principal
