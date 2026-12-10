@@ -1794,14 +1794,17 @@ def zone_probe(vm):
 def f18(vm):
     """The host applies a time zone now: the symlink on /data is swapped, the offset changes, an unknown zone is refused (section 13)."""
     before = zone_probe(vm)
+    # The host answers in milliseconds on a quiet box, but the R530 runner's guest stalls for many seconds at a time
+    # (#2307: the zone was applied while curl's 10 s limit and a 30 s poll had already given up). 60 s for the POST,
+    # then polls for up to 120 s (a deadline, so slow polls cannot outrun vm.run's limit); the checks are unchanged.
     _, out = vm.run(
-        f"{HOSTSOCK} -o /dev/null -w 'POST=%{{http_code}}\\n' -X POST http://host/v1/operations "
+        f"{HOSTSOCK.replace('--max-time 10', '--max-time 60')} -o /dev/null -w 'POST=%{{http_code}}\\n' -X POST http://host/v1/operations "
         "-d '{\"action_id\":\"f14-tz\",\"kind\":\"set-timezone\",\"zone\":\"Pacific/Auckland\"}'; "
-        "for i in $(seq 1 30); do "
+        "end=$(($(date +%s) + 120)); while [ \"$(date +%s)\" -lt \"$end\" ]; do "
         f"S=$({HOSTSOCK} http://host/v1/operations/f14-tz | sed -n 's/.*\"state\":\"\\([a-z_]*\\)\".*/\\1/p'); "
         "[ \"$S\" = succeeded ] || [ \"$S\" = failed ] && break; sleep 1; done; echo STATE=$S; "
         f"{HOSTSOCK} -w '\\nBAD=%{{http_code}}\\n' -X POST http://host/v1/operations "
-        "-d '{\"action_id\":\"f14-bad\",\"kind\":\"set-timezone\",\"zone\":\"Mars/Olympus\"}'", 90)
+        "-d '{\"action_id\":\"f14-bad\",\"kind\":\"set-timezone\",\"zone\":\"Mars/Olympus\"}'", 420)
     get = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
     after = zone_probe(vm)
     c = {"started_utc": before[0].startswith("/usr/share/zoneinfo/") and before[2] == "UTC",
@@ -1809,7 +1812,8 @@ def f18(vm):
          "link_auckland": after[0].endswith("zoneinfo/Pacific/Auckland"), "offset_plus_1300": after[1] == "+1300",
          "host_reports_zone": after[2] == "Pacific/Auckland",
          "unknown_refused": get("BAD") == "409" and "unknown_zone" in out}
-    record("F18", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" before={before} after={after}")
+    record("F18", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + f" before={before} after={after} post={get('POST')!r} state={get('STATE')!r}")
 
 
 def f19(vm):
