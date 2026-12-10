@@ -40,11 +40,11 @@ function FabricPanel() {
   const status = wire.stream === 'off' ? 'Fabric needs a real hub.'
     : wire.stream === 'denied' ? 'This account cannot read the live event stream.'
     : wire.stream === 'unavailable' ? 'The hub event stream is unavailable. Showing any events already received.'
-    : wire.stream === 'reconnecting' ? 'Reconnecting to the hub’s event stream. Showing any events already received.'
+    : wire.stream === 'reconnecting' ? 'Event stream disconnected. Reconnecting while showing events already received.'
     : hub.freshness === 'offline' ? 'The hub stopped responding.'
     : hub.freshness === 'stale' ? 'Hub responses are stale. Showing events already received.'
-    : wire.stream === 'waiting' && !recent ? 'Waiting for the hub’s event stream.'
-    : 'Showing events the hub allows your account to read.';
+    : wire.stream === 'waiting' ? 'Waiting for the hub’s event stream.'
+    : 'Event stream is live. Showing events the hub allows your account to read.';
 
   return <section className="fabric-panel" aria-labelledby={title}>
     <div className="fabric-heading">
@@ -60,7 +60,7 @@ function FabricPanel() {
     <div className="fabric-body">
       <Radial origins={origins} recent={wire.rows[recentOrigin]?.origin} sequence={wire.count - recentOrigin} />
       <section className="fabric-wire" aria-labelledby={wireTitle}>
-        <h2 id={wireTitle}>Live wire</h2>
+        <h2 id={wireTitle}>Event wire</h2>
         {wire.gap && <p role="status">The stream restarted. Some events may be missing.</p>}
         {recent ? <ol tabIndex={0} aria-label={`Latest ${WIRE_LIMIT} events`}>
           {wire.rows.map((row, index) => <WireRow key={wire.count - index} row={row} />)}

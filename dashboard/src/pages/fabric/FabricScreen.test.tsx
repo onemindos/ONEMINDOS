@@ -19,12 +19,13 @@ function ChangeMode() {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function eventStream() {
+function eventStream(type = 'node.status', id = '1') {
   let sink!: ReadableStreamDefaultController<Uint8Array>;
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       sink = controller;
-      controller.enqueue(new TextEncoder().encode('event: node.status\ndata: {"type":"node.status","id":"1","subject":{"node_id":"fixture-node"}}\n\n'));
+      const event = { type, id, subject: { node_id: 'fixture-node' } };
+      controller.enqueue(new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify(event)}\n\n`));
     },
   });
   return { body, sink };
@@ -53,21 +54,37 @@ it('updates the displayed hub mode and labels the scope of received events', asy
   sink.close();
 });
 
-it('shows a dropped event stream separately from healthy hub reads', async () => {
+it('reports a dropped event stream during healthy hub reads and goes live after reconnect', async () => {
   const { body, sink } = eventStream();
+  const recovered = eventStream('node.updated', '2');
   let requests = 0;
+  let resume!: () => void;
+  const resumeConnection = new Promise<void>(resolve => { resume = resolve; });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = new URL(url).pathname;
-    if (path === '/v1/events') return requests++ === 0 ? new Response(body) : Response.json({}, { status: 503 });
+    if (path === '/v1/events') {
+      if (requests++ === 0) return new Response(body);
+      await resumeConnection;
+      return new Response(recovered.body);
+    }
     if (path === '/v1/instance/mode') return Response.json({ mode: 'calm', expires_at: null });
     return Response.json({}, { status: 404 });
   }));
 
-  render(<HubModeProvider><FabricScreen /></HubModeProvider>);
+  const { unmount } = render(<HubModeProvider><FabricScreen /></HubModeProvider>);
   const panel = within(screen.getByRole('region', { name: 'NATS Fabric' }));
   expect(await panel.findByText('node.status')).toBeVisible();
+  expect(panel.getByRole('status')).toHaveTextContent('Event stream is live');
   act(() => sink.error(new Error('connection dropped')));
-  expect(await panel.findByText(/Reconnecting to the hub’s event stream/)).toBeVisible();
+  expect(await panel.findByText(/Event stream disconnected/)).toBeVisible();
+  expect(panel.queryByText(/Event stream is live/)).toBeNull();
   expect(panel.getByText('node.status')).toBeVisible();
   expect(panel.getByText('Calm')).toBeVisible();
+
+  resume();
+  expect(await panel.findByText('node.updated')).toBeVisible();
+  expect(panel.getByRole('status')).toHaveTextContent('Event stream is live');
+  expect(panel.queryByText(/Event stream disconnected/)).toBeNull();
+  unmount();
+  recovered.sink.close();
 });
