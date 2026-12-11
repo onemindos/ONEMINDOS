@@ -22,6 +22,9 @@ vi.mock('@react-three/fiber', () => {
   };
 });
 
+// The operations room (issue #817) reads the hub; it has its own tests in opsroom/opsroom.test.tsx.
+vi.mock('./opsroom/OpsRoom', () => ({ default: () => null }));
+
 beforeEach(() => {
   vi.resetModules();
   engine.loaded = false;

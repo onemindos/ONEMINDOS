@@ -2,7 +2,8 @@
 /**
  * /spatial (issue #814). This page is its own lazy chunk and imports no three.js: the engine chunk
  * (Engine.tsx with three.js, React Three Fiber and @react-three/xr) is requested only after the #772
- * probe() finds an immersive mode, so a browser without one never downloads it.
+ * probe() finds an immersive mode, so a browser without one never downloads it. The operations room
+ * (issue #817, opsroom/) is a second lazy chunk with no three.js, shown with or without a headset.
  */
 import { lazy, Suspense } from 'react';
 import { Link } from 'react-router';
@@ -10,6 +11,7 @@ import { Card, PageHeader } from '@onemind/ui';
 import { useReadiness } from './readiness';
 
 const Engine = lazy(() => import('./Engine'));
+const OpsRoom = lazy(() => import('./opsroom/OpsRoom'));
 
 export default function Spatial() {
   const readiness = useReadiness();
@@ -27,6 +29,7 @@ export default function Spatial() {
   return <>
     <PageHeader title="Spatial" lede="Your hub in a headset. A session starts only when you choose Enter VR or Enter AR." />
     {body}
+    <Suspense fallback={<p role="status">Loading the operations room…</p>}><OpsRoom /></Suspense>
     <p><Link to="/spatial/diagnostics">Spatial diagnostics</Link></p>
   </>;
 }
