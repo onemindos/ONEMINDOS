@@ -1,0 +1,9 @@
+os.onemind.unifiedpush.onemind-unifiedpush-pngs-0 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/generated/res/pngs/release
+os.onemind.unifiedpush.onemind-unifiedpush-updated_navigation_xml-1 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/generated/updated_navigation_xml/release
+os.onemind.unifiedpush.onemind-unifiedpush-mergeReleaseResources-2 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+os.onemind.unifiedpush.onemind-unifiedpush-mergeReleaseResources-3 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+os.onemind.unifiedpush.onemind-unifiedpush-release-4 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/intermediates/merged_res/release/mergeReleaseResources
+os.onemind.unifiedpush.onemind-unifiedpush-release-5 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/build/intermediates/packaged_res/release/packageReleaseResources
+os.onemind.unifiedpush.onemind-unifiedpush-main-6 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/src/main/res
+os.onemind.unifiedpush.onemind-unifiedpush-release-7 /Users/zeus/ONEMINDOS/.wt-phone-live/mobile/modules/onemind-unifiedpush/android/src/release/res
+gradleHome-0 /Users/zeus/.gradle
