@@ -7,8 +7,8 @@ Open Source Continuous File Synchronization
 
 | | |
 |---|---|
-| Version | 2.1.7+om.1 (upstream release `v2.1.7`, published 2026-10-21) |
-| Licence | `MPL-2.0`, Market class **L1** (licence gate, scan of 2026-12-03) |
+| Version | 2.2.0+om.1 (upstream release `v2.2.0`, published 2026-12-08) |
+| Licence | `MPL-2.0`, Market class **L1** (licence gate, scan of 2026-12-11) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | files |
@@ -34,7 +34,7 @@ Storage: PVC `syncthing-data` 20Gi.
 
 Images:
 
-- `ghcr.io/onemindos/apps/syncthing:2.1.7-om1@sha256:5dd38f5c044b6dffa330471932f51e006359fdb2ebb2b1fe4e8c7e69b93867a5`
+- `ghcr.io/onemindos/apps/syncthing:2.2.0-om1@sha256:36f7c9d194fa63f047c88480380fabba53e47439b62abdf315e37c7f46aeba6a`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -96,7 +96,7 @@ To unblock: move the pins to upstream releases that fix these findings (tags tha
 
 ## Latest security scan
 
-Scanned 2026-12-03T04:30:28Z by `sdk/tools/app-gate`: **fail**. Licence `MPL-2.0` class L1; smoke test fail.
+Scanned 2026-12-11T21:33:05Z by `sdk/tools/app-gate`: **fail**. Licence `MPL-2.0` class L1; smoke test fail.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
