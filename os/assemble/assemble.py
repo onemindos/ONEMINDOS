@@ -271,20 +271,48 @@ def find_kernel(tree):
     return k[0], i[0]
 
 
+def tree_version(tree):
+    """ONEMIND_VERSION of a built tree (finalize writes it into usr/lib/os-release)."""
+    for l in open(os.path.join(tree, "usr/lib/os-release")).read().splitlines():
+        if l.startswith("ONEMIND_VERSION="):
+            return l.split("=", 1)[1].strip().strip('"')
+    sys.exit(f"ERROR: {tree}/usr/lib/os-release has no ONEMIND_VERSION (build the tree with assemble.py tree)")
+
+
 def build_ukis(board, tree, stage, key, cert):
     """One signed UKI per slot (own root partition and rauc.slot= in its signed command line), as the files of one
     boot-partition image {path in the vfat: file}. The same image goes to whichever slot an update targets (RAUC
-    writes it to the target's boot partition), so it holds both; each slot's firmware entry loads its own file."""
+    writes it to the target's boot partition), so it holds both; each slot's firmware entry loads its own file.
+    Each UKI names the tree's release (onemind.version=, checked by the gate) and carries the SBAT generation."""
     lay = board["layout_data"]
     kernel, initrd = find_kernel(tree)
+    version = tree_version(tree)
     files = {}
     for slot in ("A", "B"):
         root = part(lay, f"onemind-system-{slot.lower()}")
         out = os.path.join(stage, uki.uki_name(slot))
-        uki.build_uki(kernel, initrd, uki.cmdline(board["console"], root["partuuid"], slot),
-                      os.path.join(tree, "usr/lib/os-release"), out, key, cert)
+        uki.build_uki(kernel, initrd, uki.cmdline(board["console"], root["partuuid"], slot, version),
+                      os.path.join(tree, "usr/lib/os-release"), out, key, cert, sbat_text=uki.sbat(version))
         files[f"{uki.UKI_DIR}/{uki.uki_name(slot)}"] = out
     return files
+
+
+def build_recovery_uki(board, tree, stage, key, cert):
+    """The ESP's fallback file: a signed recovery-only UKI (slot A's root, onemind.recovery=1, no rauc.slot=). The
+    firmware starts it only when it has no slot entries; it never commits a slot (os/gate/onemind-health-gate)."""
+    kernel, initrd = find_kernel(tree)
+    version = tree_version(tree)
+    out = os.path.join(stage, "onemind-recovery.efi")
+    root = part(board["layout_data"], "onemind-system-a")
+    uki.build_uki(kernel, initrd, uki.recovery_cmdline(board["console"], root["partuuid"], version),
+                  os.path.join(tree, "usr/lib/os-release"), out, key, cert, sbat_text=uki.sbat(version))
+    return out
+
+
+def secure_esp_files(board, recovery):
+    """ESP files of a Secure Boot disk: only the fallback boot file, and that is the recovery UKI, never a slot's
+    UKI (lab finding E1: a slot-pinned fallback let an old, validly signed kernel commit against a newer root)."""
+    return {f"EFI/BOOT/{board['efi_binary']}": recovery}
 
 
 def boot_partition_files(efi_files):
@@ -415,8 +443,9 @@ def cmd_disk(a):
         # not found", and with that check off, "verification requested but nobody cares"; both seen under OVMF).
         # The firmware's boot entries pick the slot (RAUC efi backend); the box creates them on its first boot
         # (os/rauc/onemind-efi-entries). Until then, and after a firmware reset, the firmware starts the fallback file:
-        # the signed slot-A UKI. No grubenv: the slot state lives in firmware variables.
-        files = {f"EFI/BOOT/{board['efi_binary']}": efi[f"{uki.UKI_DIR}/{uki.uki_name('A')}"]}
+        # a signed recovery-only UKI that never commits a slot and restarts into the entries once they exist (#148
+        # slice 2). No grubenv: the slot state lives in firmware variables.
+        files = secure_esp_files(board, build_recovery_uki(board, tree, stage, sb_key, sb_cert))
     else:
         files = grub_binaries(board, tree, stage)
         open(os.path.join(stage, "grub.cfg"), "w").write(render_grub_cfg(board))

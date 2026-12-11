@@ -178,7 +178,8 @@ class TrybootBackend(unittest.TestCase):
         out = subprocess.run(["bash", "-c", f'. "{env}"; AB="{self.ab}"; echo $(envget A_OK) $(envget B_OK) $(envget A_TRY)'],
                              capture_output=True, text=True).stdout.split()
         self.assertEqual(out, ["1", "0", "n/a"])
-        self.assertIn(". /usr/lib/onemind/gate-slot-env", read("os/gate/onemind-health-gate"))
+        # the gate sources the board's env (under its unit-test root, empty on a box)
+        self.assertIn('. "$R/usr/lib/onemind/gate-slot-env"', read("os/gate/onemind-health-gate"))
 
 
 class Pins(unittest.TestCase):

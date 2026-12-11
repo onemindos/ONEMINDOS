@@ -24,4 +24,7 @@ envget() {
 envdump() {
   echo "BootCurrent=$(efivar BootCurrent) BootNext=$(efivar BootNext) BootOrder=$(efivar BootOrder) A=$(efinum A) B=$(efinum B)"
 }
+# Anti-downgrade (#148 slice 2): every signed UKI names its release (onemind.version=, os/assemble/uki.py); a boot
+# whose kernel names none, or another release than the root, never commits (kernel_match in the gate).
+KERNEL_VERSION_REQUIRED=1
 GATE_FELLBACK_WHY="install interrupted, gate rejected it, or its one trial boot (BootNext) ended without a decision (crash, hang, watchdog, power cut, or the firmware refused its UKI)"

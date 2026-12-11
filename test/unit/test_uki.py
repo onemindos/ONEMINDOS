@@ -15,7 +15,7 @@ class Cmdline(unittest.TestCase):
         self.assertEqual(m.group(1), uki.CMDLINE_TAIL)
 
     def test_names_root_and_slot_and_is_read_only(self):
-        c = uki.cmdline("console=ttyS0", "1234", "B")
+        c = uki.cmdline("console=ttyS0", "1234", "B", "1")
         self.assertIn("root=PARTUUID=1234", c)
         self.assertIn("rauc.slot=B", c)
         self.assertRegex(c, r"\bro\b")
@@ -23,7 +23,7 @@ class Cmdline(unittest.TestCase):
 
     def test_bad_slot_refused(self):
         with self.assertRaises(ValueError):
-            uki.cmdline("console=ttyS0", "1", "C")
+            uki.cmdline("console=ttyS0", "1", "C", "1")
 
 
 class Commands(unittest.TestCase):
@@ -64,6 +64,7 @@ class Layout(unittest.TestCase):
             os.makedirs(os.path.join(d, "boot")); os.makedirs(os.path.join(d, "usr/lib"))
             for n in ("vmlinuz-1", "initrd.img-1"):
                 open(os.path.join(d, "boot", n), "w").close()
+            wr(os.path.join(d, "usr/lib/os-release"), 'ID=debian\nONEMIND_VERSION="1"\n')
             orig = uki.build_uki
             uki.build_uki = lambda k, i, c, o, out, key, cert, **kw: calls.append((c, out)) or out
             try:
