@@ -35,7 +35,8 @@ REASONS: dict[str, str] = {
     BYTES: "File bytes, uploads, event streams, consoles, Prometheus text or the restic repository protocol, "
            "not a JSON tool result.",
     DOOR: "A door of its own (the MCP endpoint, installed-app tool calls, sign-in page, health probe, OpenAPI "
-          "document, surface registry, sync feed, dashboard files); a tool over it adds nothing.",
+          "document, surface registry, sync feed, dashboard files, the data commons whose answer is the "
+          "caller's own data grant capped by its own token); a tool over it adds nothing.",
     WRITE: "Changes the box directly. An agent never writes: it files a request (request_action or a "
            "request_<type> tool) that a person approves.",
 }
@@ -96,6 +97,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/files/requests/{request_id}/approve": OVERSIGHT,
     "POST /v1/files/requests/{request_id}/deny": OVERSIGHT,
     "PUT /v1/physical/lockout": OVERSIGHT,
+    # #615: the data grants an owner approved (the Privacy screen) and revoking one are the owner's controls.
+    "GET /v1/data/grants": OVERSIGHT,
+    "DELETE /v1/data/grants/{grant_id}": OVERSIGHT,
     "POST /v1/radios/{radio_id}/confirm": OVERSIGHT,
     # ---- credential: sign-in, tokens, keys, secrets, pairing
     "GET /v1/apps/{app_id}/credentials": CREDENTIAL,
@@ -161,6 +165,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/windows/{window_id}": PERSON,
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
+    "GET /v1/data/classes/{data_class}/stream": BYTES,
     "GET /v1/events": BYTES,
     "GET /v1/files/download": BYTES,
     "GET /v1/files/preview": BYTES,
@@ -192,6 +197,12 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/plugins/{plugin_id}/tools/{tool_name}": DOOR,
     "GET /v1/protocol": DOOR,
     "GET /v1/surfaces": DOOR,
+    # #615 data commons: each caller (agent and plugin included) uses its own token, and its own approved
+    # grant capped by that token decides the answer; a shared tool would stand in for neither.
+    "GET /v1/data/classes": DOOR,
+    "GET /v1/data/classes/{data_class}": DOOR,
+    "GET /v1/data/classes/{data_class}/records": DOOR,
+    "POST /v1/data/classes/{data_class}/records": DOOR,
     "GET /v1/sync/changes": DOOR,
     "GET /{full_path:path}": DOOR,
     # ---- write: direct changes; agents file requests instead
