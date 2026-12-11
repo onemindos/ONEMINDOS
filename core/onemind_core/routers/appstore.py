@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract §12.22 app store depth: settings, dependencies, host ports, exposure, Compose
 conversion and community sources (app logs are §12.15, routers/monitoring.py). The writes are action types (appstore/service.py); these routes
-only read, except POST /v1/deploy/compose, which converts and writes nothing."""
+only read, except POST /v1/deploy/compose, which converts and writes nothing, and POST /v1/apps/{id}/scan,
+which starts a read-only box scan (Market 2.0) and installs nothing."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..apimodels import AppPlacement
+from ..models import ScanSummary
 from ..appstore.compose import MAX_COMPOSE_BYTES
 from ..appstore.service import AppStore
 from ..auth import Principal
@@ -146,6 +148,32 @@ _BEARER = HTTPBearer(scheme_name="bearer", auto_error=False, description="A gate
 CUSTOM_READ = [Security(_BEARER, scopes=["actions:approve"])]
 CUSTOM_WRITE = [Security(_BEARER, scopes=["actions:approve"])]
 
+class BoxScanLast(BaseModel):
+    result: Literal["pass", "fail"]
+    scanned_at: str
+    detail: str = Field(description="What the scanner counted (fixable CRITICAL vulnerabilities, secrets), never a guess")
+    images: list[str] = Field(description="The digest-pinned images this scan covered")
+    scanner: str
+
+
+class BoxScanView(BaseModel):
+    """Market 2.0: what this box knows about an app's security scan and what it is doing about it."""
+
+    app_id: str
+    state: Literal["idle", "running"]
+    scanner: str = Field(description="The on-box scanner (none when the box has no scanner)")
+    refusal: str | None = Field(
+        description="Why a box scan cannot count for this app (no gate pass for these digests, tier blocked, no "
+        "scanner); null when it can")
+    last: BoxScanLast | None = Field(description="The newest finished box scan of the app's current images")
+    last_error: str | None = Field(description="Why the last box scan could not finish; null after a finished scan")
+    scan: ScanSummary | None = Field(description="The record the install check reads: the newest evidence, failing closed")
+    scanned_by: Literal["gate", "box"] | None
+    problem: str | None = Field(description="Why an install would be refused now; null when the scan allows it")
+
+
+register_route_scope("POST", r"/v1/apps/[^/]+/scan", ("actions:approve",))
+
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 130
 
@@ -160,6 +188,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
     store.install()
     app.state.appstore = store
     principal = gw.principal
+
+    def owner_only(p: Principal, what: str) -> None:
+        if not p.is_owner:
+            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
+            raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not {what}")
 
     @app.get("/v1/apps/{app_id}/settings", operation_id="apps.settings", tags=["apps"], responses=error_responses(401, 404, 409))
     def app_settings(app_id: str, request: Request, p: Principal = Depends(principal)):
@@ -189,6 +222,28 @@ def register(app: FastAPI, gw: Gateway) -> None:
         app_visible(gw, app_id, request, p)
         return store.exposure_view(app_id)
 
+    @app.get("/v1/apps/{app_id}/scan", operation_id="apps.scan", tags=["apps"], response_model=BoxScanView,
+             responses=error_responses(401, 404))
+    def app_scan(app_id: str, request: Request, p: Principal = Depends(principal)):
+        """The app's scan as the install check reads it, and any scan this box ran or is running."""
+        app_visible(gw, app_id, request, p)
+        return store.box_scans.view(gw.catalog.get(app_id))
+
+    @app.post("/v1/apps/{app_id}/scan", operation_id="apps.scan_start", tags=["apps"], response_model=BoxScanView,
+              status_code=202, responses=error_responses(401, 403, 404, 409))
+    def app_scan_start(app_id: str, request: Request, p: Principal = Depends(principal)):
+        """Scan the app's exact images on this box now (read-only). Installs and approves nothing: the
+        install is still an app.install the owner approves, and a failed scan blocks it."""
+        owner_only(p, "start a box scan")
+        app_visible(gw, app_id, request, p)
+        entry = gw.catalog.get(app_id)
+        refusal = store.box_scans.refusal(entry)
+        if refusal:
+            raise ApiError(409, "stale_precondition", refusal, reason="box_scan_refused")
+        if store.box_scans.start(entry, "owner request"):
+            gw.audit.append("app.scan.box_requested", p.as_dict(), None, {"app_id": app_id})
+        return store.box_scans.view(entry)
+
     @app.post("/v1/deploy/compose", operation_id="deploy.compose", tags=["deploy"], responses=error_responses(401, 403, 409, 422))
     def deploy_compose(body: ComposeBody, p: Principal = Depends(principal)):
         return store.convert_compose(p, body.app_id, body.name, body.compose)
@@ -200,11 +255,6 @@ def register(app: FastAPI, gw: Gateway) -> None:
         licence and update channel. A switched-off app is only listed here, not in GET /v1/apps."""
         # §12.6 sharing, as in GET /v1/apps: a child or agent sees only the apps shared with them.
         return [r for r in store.system.view() if all(f(request, p, r["id"]) for f in gw.app_filters)]
-
-    def owner_only(p: Principal, what: str) -> None:
-        if not p.is_owner:
-            gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
-            raise ApiError(403, "permission_denied", f"{p.kind}/{p.role} may not {what}")
 
     @app.get("/v1/custom-apps", operation_id="customapps.list", tags=["custom-apps"], dependencies=CUSTOM_READ,
              response_model=list[CustomAppRow],

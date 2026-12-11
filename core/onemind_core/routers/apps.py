@@ -23,7 +23,9 @@ def app_rows(gw: Gateway) -> list[dict]:
     states = gw.repo.list_app_states()
     rows = []
     off = gw.disabled_apps()
-    for app_id, entry in gw.catalog.load().items():
+    apps = gw.catalog.load()
+    box = gw.scan_overlay(apps) if gw.scan_overlay is not None else {}
+    for app_id, entry in apps.items():
         if app_id in off:
             continue
         st = states.get(app_id)
@@ -32,7 +34,10 @@ def app_rows(gw: Gateway) -> list[dict]:
         data_kept = status == "removed"
         if data_kept:
             status = "not_installed"
-        rows.append({**entry.summary(), "installed": status == "installed", "status": status, "data_kept": data_kept})
+        row = entry.summary()
+        if app_id in box:  # the gate reads this record too (appstore/boxscan.py), so the Market shows it
+            row["scan"] = box[app_id].summary()
+        rows.append({**row, "installed": status == "installed", "status": status, "data_kept": data_kept})
     return rows
 
 

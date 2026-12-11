@@ -542,6 +542,9 @@ class ActionService:
         # Extra preconditions for lifecycle types: fn(type, params, app, phase) raises ApiError;
         # phase is "request" or "approve" (§12.22 dependencies, host ports, settings values).
         self.app_checks: list[Callable[[str, dict, AppEntry, str], None]] = []
+        # §10.3 "nothing unscanned runs": fn(app, now) -> why the app's scan refuses it, or None. The app
+        # store sets the Market 2.0 version (appstore/boxscan.py), which also reads scans this box ran.
+        self.scan_problem_for: Callable[[AppEntry, datetime], str | None] = lambda app, now: scan_problem(app.id, app.scan, now)
         # Checks on the app id alone, before the catalog is asked: fn(type, app_id) raises ApiError.
         # A native built-in has no catalog entry, and removing it must still be 409, not 404 (#603).
         self.id_checks: list[Callable[[str, str], None]] = []
@@ -1162,7 +1165,7 @@ class ActionService:
                 raise ApiError(
                     409, "stale_precondition", f"app {app_id!r} is tier blocked; a human has to review it first"
                 )
-            problem = scan_problem(app_id, app.scan, now)
+            problem = self.scan_problem_for(app, now)
             if problem and extra.override is None:  # §10.3: nothing unscanned runs; stays awaiting_approval
                 raise ApiError(409, "stale_precondition", problem)
             if problem:  # F-7: refuses (and audits) unless the box allows it and every check passes

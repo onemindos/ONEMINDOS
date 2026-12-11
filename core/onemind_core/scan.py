@@ -54,6 +54,11 @@ class ScanRecord:
     # {"tier": "none|bronze|silver|gold", "evidence": {level: {check: bool}}}; None on a scan from
     # before quality tiers (the Market shows "not rated yet", never a guessed tier).
     quality: dict | None = None
+    # The digest-pinned image references the record covers (images[].ref); None when it lists none.
+    # Market 2.0 (appstore/boxscan.py): a box scan may refresh a gate pass only for these same bytes.
+    images: tuple[str, ...] | None = None
+    # "gate" for apps/<id>/scan.json (CI, with ClamAV, licence and smoke), "box" for a scan this box ran.
+    scanned_by: str = "gate"
 
     def summary(self) -> dict:
         """The §11.4 catalog scan summary, including the licence evidence the gate recorded."""
@@ -119,7 +124,16 @@ def _read_scan_file(app_dir: Path, path: Path) -> ScanRecord | None:
     else:
         licence = None
     return ScanRecord(licence=licence, quality=_quality(doc.get("quality"), result), scanned_at=ts, result=result, malware=_malware(doc.get("images")),
-                      reason=_reason(doc) if result == "fail" else None)
+                      reason=_reason(doc) if result == "fail" else None, images=_images(doc.get("images")))
+
+
+def _images(raw: object) -> tuple[str, ...] | None:
+    if not isinstance(raw, list):
+        return None
+    refs = [i.get("ref") for i in raw if isinstance(i, dict)]
+    if len(refs) != len(raw) or not all(isinstance(r, str) and r for r in refs):
+        return None  # an entry without a reference: the record does not say which bytes it covers
+    return tuple(sorted(set(refs)))
 
 
 def _quality(raw: object, result: str) -> dict | None:

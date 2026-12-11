@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tables of the appstore feature (docs/leap/core/PLUMBING.md §3): settings values, exposure
-tiers, community sources and their on-box scan records."""
+tiers, community sources and their on-box scan records, and box scans of catalogue apps (Market 2.0)."""
 
 from __future__ import annotations
 
@@ -61,6 +61,21 @@ class SourceScanRow(Base):
     app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
     result: Mapped[str] = mapped_column(String(8))
     checks: Mapped[dict] = mapped_column(JSON)
+    scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BoxScanRow(Base):
+    """Market 2.0 task 1: the newest scan this box ran for one catalogue app's exact image set.
+    images_sha is the sha256 of the sorted digest-pinned references, so a new digest is a new row.
+    Only pass and fail are stored: a scan that could not finish is never kept as evidence."""
+    __tablename__ = "appstore_box_scans"
+    app_id: Mapped[str] = mapped_column(String(59), primary_key=True)
+    images_sha: Mapped[str] = mapped_column(String(64), primary_key=True)
+    result: Mapped[str] = mapped_column(String(8))
+    images: Mapped[list] = mapped_column(JSON)
+    entries: Mapped[list] = mapped_column(JSON)
+    detail: Mapped[str] = mapped_column(String(300))
+    scanner: Mapped[str] = mapped_column(String(40))
     scanned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -143,6 +158,23 @@ class SourceScan:
     result: str
     checks: dict
     scanned_at: datetime
+
+
+@dataclass(frozen=True)
+class BoxScan:
+    app_id: str
+    images_sha: str
+    result: str
+    images: list[str]
+    entries: list[dict]
+    detail: str
+    scanner: str
+    scanned_at: datetime
+
+
+def _box(r: BoxScanRow) -> BoxScan:
+    return BoxScan(r.app_id, r.images_sha, r.result, list(r.images), list(r.entries), r.detail, r.scanner,
+                   utc(r.scanned_at))
 
 
 def _source(r: SourceRow) -> Source:
@@ -268,6 +300,23 @@ class AppStoreRepository(SqlRepository):
                 r.app_id: SourceScan(r.source_id, r.commit, r.app_id, r.result, dict(r.checks), utc(r.scanned_at))
                 for r in rows
             }
+
+    # ---- box scans of catalogue apps (Market 2.0) --------------------------------------------------
+    def put_box_scan(self, scan: BoxScan) -> None:
+        row = {"result": scan.result, "images": scan.images, "entries": scan.entries, "detail": scan.detail[:300],
+               "scanner": scan.scanner[:40], "scanned_at": scan.scanned_at}
+        with self.db.session.begin() as s:
+            s.execute(
+                self.db.insert()(BoxScanRow).values(app_id=scan.app_id, images_sha=scan.images_sha, **row)
+                .on_conflict_do_update(index_elements=[BoxScanRow.app_id, BoxScanRow.images_sha], set_=row)
+            )
+
+    def box_scans(self, app_ids: set[str] | None = None) -> dict[tuple[str, str], BoxScan]:
+        with self.db.session() as s:
+            q = select(BoxScanRow)
+            if app_ids is not None:
+                q = q.where(BoxScanRow.app_id.in_(sorted(app_ids)))
+            return {(r.app_id, r.images_sha): _box(r) for r in s.scalars(q)}
 
     # ---- custom apps (PLG-GIT-01) -----------------------------------------------------------------
     def list_custom(self) -> list[CustomApp]:

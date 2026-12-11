@@ -11,6 +11,7 @@
    checks its values against `spec.settings` and keeps the typed values for the settings view.
 3. **Preconditions** on `app.install`, `app.remove` and `app.configure`: dependencies, host ports,
    the on-box scan of community apps, "remove these first", and setting values.
+4. **Box scans** of catalogue apps whose gate scan went stale (Market 2.0, boxscan.py).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from ..netconf import FabricSettings
 from ..sections import config_section
 from .. import systemlist
 from . import appsettings, compose, deps, exposure, hostports
+from .boxscan import BoxScans
 from .custom import CustomApps
 from .system import SystemApps
 from .sources import (
@@ -122,6 +124,7 @@ class AppStore:
         self.image_scanner: ImageScanner = image_scanner or getattr(gw, "image_scanner", None) or NoImageScanner()
         self.sources = SourceCatalog(self.repo, self.fetcher, gw.catalog.validate)
         self.custom = CustomApps(self)  # PLG-GIT-01: apps linked from a Git repository
+        self.box_scans = BoxScans(self)  # Market 2.0: catalogue apps scanned on this box when their gate scan is stale
         self.reserved = hostports.load_reserved()
         # Built-in apps: the signed list is the only authority (systemlist.py).
         self.system = SystemApps(self, systemlist.load(cfg.system_apps_file))
@@ -328,6 +331,8 @@ class AppStore:
                 raise _refuse(409, "stale_precondition", f"remove these first: {', '.join(blocking)}",
                               reason="has_dependents",
                               details=[{"field": "app_id", "problem": f"{d} depends on {app.id}"} for d in blocking])
+        if action_type in ("app.install", "app.update") and phase == "request":
+            self.box_scans.on_request(app)  # starts in the background; the approval check reads the result
 
     # ---- exposure (PD-17) --------------------------------------------------------------------------
     def tier(self, app_id: str) -> str:
@@ -571,6 +576,8 @@ class AppStore:
         self.gw.catalog.system_ids = self.system.list.ids
         self.gw.disabled_apps = self.system.disabled_ids
         actions.app_checks.append(self.check_app)
+        actions.scan_problem_for = self.box_scans.problem
+        self.gw.scan_overlay = self.box_scans.overlay
         actions.after_dispatch.append(self.after_dispatch)
         actions.settings_transform = self.settings_transform
         actions.dependency_paths = self.dependency_paths
