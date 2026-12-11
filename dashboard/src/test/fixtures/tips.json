@@ -1,0 +1,212 @@
+{
+ "list": {
+  "pack": {
+   "version": "2026.11.1",
+   "source": "image"
+  },
+  "tips": [
+   {
+    "id": "agent-access",
+    "title": "Review agent access",
+    "collection": "requests",
+    "body": "Open Agents to review the agents on your box. Their requests appear in Approvals for a person to decide.",
+    "opens": {
+     "dashboard": "/agents",
+     "phone": "onemind://agents"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "change-appearance",
+    "title": "Choose your desktop appearance",
+    "collection": "getting-started",
+    "body": "Open Appearance from Settings and choose a theme. Return to Home to see how the desktop looks.",
+    "opens": {
+     "dashboard": "/settings/appearance",
+     "phone": "onemind://settings"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "find-an-app",
+    "title": "Find an app in the Market",
+    "collection": "apps",
+    "body": "Open the Market and search for an app by name. Open its details to read the permissions before requesting an install.",
+    "opens": {
+     "dashboard": "/market",
+     "phone": "onemind://apps"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "follow-result",
+    "title": "Follow a decision in Activity",
+    "collection": "requests",
+    "body": "Open Activity after a decision. Read the newest entries to see who made the request and what happened next.",
+    "opens": {
+     "dashboard": "/activity",
+     "phone": "onemind://activity"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "inspect-backup",
+    "title": "Check the verified restore date",
+    "collection": "box-health",
+    "body": "Open Backups and read the most recent verified restore. Check the last successful backup separately to see when data was last copied.",
+    "opens": {
+     "dashboard": "/backups",
+     "phone": "onemind://backups"
+    },
+    "skip_if_done": [
+     "backup.verified"
+    ],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "inspect-request",
+    "title": "Read a request before deciding",
+    "collection": "requests",
+    "body": "Open Approvals and choose a waiting request. Read the plan and check who requested it before you decide.",
+    "opens": {
+     "dashboard": "/approvals",
+     "phone": "onemind://approvals"
+    },
+    "skip_if_done": [
+     "action.approved"
+    ],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "installed-apps",
+    "title": "Return to an installed app",
+    "collection": "apps",
+    "body": "Open Installed apps and choose an app that is running. Use Open to reach the app on your box.",
+    "opens": {
+     "dashboard": "/installed",
+     "phone": "onemind://apps"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "read-an-alert",
+    "title": "Read an alert before acting",
+    "collection": "requests",
+    "body": "Open Alerts and read the severity and affected service. An alert that needs a fix can lead you to a request for review.",
+    "opens": {
+     "dashboard": "/alerts",
+     "phone": "onemind://inbox"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "read-heartbeat",
+    "title": "Check when a node last reported",
+    "collection": "box-health",
+    "body": "Open Nodes and check the freshness of each machine. A stale reading tells you when it last reported.",
+    "opens": {
+     "dashboard": "/nodes",
+     "phone": "onemind://nodes"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "read-update",
+    "title": "See the running OS version",
+    "collection": "apps",
+    "body": "Open OS updates to find the running version and booted slot for each node. Review the offered version before requesting an install.",
+    "opens": {
+     "dashboard": "/updates",
+     "phone": "onemind://os-updates"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "review-access",
+    "title": "Check who has access",
+    "collection": "getting-started",
+    "body": "Open People in Settings to see the accounts on your box. Check each person\u2019s role before changing access.",
+    "opens": {
+     "dashboard": "/settings/users",
+     "phone": "onemind://people"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   },
+   {
+    "id": "start-on-home",
+    "title": "Find requests on Home",
+    "collection": "getting-started",
+    "body": "On Home, look for \u201cNeeds you\u201d. Open a waiting request to see who asked for it and what they want to change.",
+    "opens": {
+     "dashboard": "/",
+     "phone": "onemind://home"
+    },
+    "skip_if_done": [],
+    "clip": null,
+    "state": "new",
+    "state_updated_at": null
+   }
+  ]
+ },
+ "collections": {
+  "collections": [
+   {
+    "id": "getting-started",
+    "title": "Getting started",
+    "count": 3
+   },
+   {
+    "id": "requests",
+    "title": "Requests and activity",
+    "count": 4
+   },
+   {
+    "id": "box-health",
+    "title": "Box health",
+    "count": 2
+   },
+   {
+    "id": "apps",
+    "title": "Apps and updates",
+    "count": 3
+   }
+  ],
+  "checklist": [
+   "start-on-home",
+   "inspect-request",
+   "read-heartbeat",
+   "inspect-backup"
+  ]
+ }
+}
