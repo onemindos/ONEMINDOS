@@ -94,8 +94,12 @@ IDENTITY_COOKIE_PREFIXES = ("onemind_", "__host-onemind_")
 def is_identity_cookie(name: str) -> bool:
     return name.strip().lower().startswith(IDENTITY_COOKIE_PREFIXES)
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-ACCESS_LEVELS = ("owner", "adults", "signed_in")
+ACCESS_LEVELS = ("owner", "adults", "signed_in", "app")
 DEFAULT_ACCESS = "adults"
+# "app": the app signs its own clients in (ntfy: a phone's ntfy app and the gateway's own publish carry
+# ntfy's token, never a OneMind session). The proxy does not ask for a OneMind sign-in on that host; the
+# app must deny anonymous access itself. The network tier still applies, and the app learns of no person.
+APP_OWN_AUTH = "app"
 PATH_PREFIX = "/apps/"
 
 # RFC 9110 §7.6.1 hop-by-hop headers, plus framing headers the proxy sets itself.
@@ -476,7 +480,10 @@ class AppProxy:
         principal = self._resolve_session(bare, cookies, path) if cookies else None
         if principal is not None:
             return Session(principal, bare, None if self.onemind_credential(given) else given)
-        return Session(self._resolve_session(headers, cookies, path), headers)
+        principal = self._resolve_session(headers, cookies, path)
+        if principal is None and not self.onemind_credential(given):
+            return Session(None, headers, given)  # only an app that signs its own clients in ever uses it
+        return Session(principal, headers)
 
     def onemind_credential(self, authorization: str) -> bool:
         """True for an Authorization value that carries a OneMind token, valid or not: never forwarded."""
@@ -506,7 +513,7 @@ class AppProxy:
                 path: NetPath) -> tuple[int, AppRoute | None]:
         principal, headers = session.principal, session.headers
         if principal is None:
-            return Decision.UNAUTHENTICATED, None
+            return self._anonymous(host_header, app_id, path)
         split = split_host_label(app_id)
         key = None
         if split is not None and self.browser_of(split[0]) is not None:
@@ -527,6 +534,16 @@ class AppProxy:
         if host is None:
             return Decision.NOT_FOUND, None
         return Decision.ALLOW, replace(route, host=host, port=spec.port)
+
+    def _anonymous(self, host_header: str, app_id: str, path: NetPath) -> tuple[int, AppRoute | None]:
+        """No OneMind sign-in: 401, except for an installed app whose manifest says it signs its own
+        clients in (`spec.web.access: app`) and whose tier admits this path. Anything else, including a
+        per-person browser host, stays 401, so a caller cannot tell other installed apps apart."""
+        route = self.route_for(app_id) if APP_ID_RE.match(app_id) else None
+        if route is None or route.access != APP_OWN_AUTH or self.browser_of(app_id) is not None \
+                or not self._exposed(host_header, app_id, path):
+            return Decision.UNAUTHENTICATED, None
+        return Decision.ALLOW, route
 
     def browser_of(self, app_id: str) -> BrowserSpec | None:
         """`spec.browser` of a catalog app (browsers.py), or None."""
@@ -563,7 +580,7 @@ class AppProxy:
                        {"app_id": app_id, "method": scope.get("method", "WS"), "path": scope.get("path", "")})
 
     # ---- upstream headers ------------------------------------------------------------------------
-    def upstream_headers(self, scope: Scope, principal: Principal, route: AppRoute, prefix: str,
+    def upstream_headers(self, scope: Scope, principal: Principal | None, route: AppRoute, prefix: str,
                          *, websocket: bool, app_authorization: str | None = None) -> list[tuple[str, str]]:
         """Headers for the app's upstream. app_authorization: Session.app_authorization, the only way an
         Authorization header reaches an app (the client's own copy is in STRIP_UP)."""
@@ -586,9 +603,9 @@ class AppProxy:
             ("x-forwarded-for", str(client[0])),
             ("x-forwarded-host", _host(scope)),
             ("x-forwarded-proto", "https" if scope.get("scheme") in ("https", "wss") else "http"),
-            ("x-onemind-principal", f"person:{principal.id}"),
-            ("x-onemind-role", principal.role),
         ]
+        if principal is not None:  # an app that signs its own clients in learns of no person
+            out += [("x-onemind-principal", f"person:{principal.id}"), ("x-onemind-role", principal.role)]
         if prefix:
             out.append(("x-forwarded-prefix", prefix))
         if app_authorization:
@@ -729,11 +746,11 @@ class AppProxyMiddleware:
             qs = scope.get("query_string") or b""
             loc = (prefix + "/").encode() + (b"?" + qs if qs else b"")
             return await _plain(send, 308, "Moved", [(b"location", loc)])
-        assert principal is not None and route is not None
+        assert route is not None and (principal is not None or route.access == APP_OWN_AUTH)
         await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization)
 
     # ---- HTTP --------------------------------------------------------------------------------------
-    async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal,
+    async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,
                     route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None) -> None:
         p, t = self.proxy, self.proxy.timeouts
         name = route.name or route.app_id
@@ -816,7 +833,7 @@ class AppProxyMiddleware:
         if status != Decision.ALLOW:
             self.proxy._audit_denied(principal, app_id, status, scope)
             return await send({"type": "websocket.close", "code": 1008})
-        assert principal is not None and route is not None
+        assert route is not None and (principal is not None or route.access == APP_OWN_AUTH)
         p, t = self.proxy, self.proxy.timeouts
         uri = f"ws://{route.host}:{route.port}{_upstream_target(scope, prefix).decode('latin-1')}"
         up_headers = p.upstream_headers(scope, principal, route, prefix, websocket=True,

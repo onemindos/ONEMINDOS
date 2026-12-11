@@ -138,11 +138,11 @@ def env(tmp_path: Path, upstream_port):
     apps = tmp_path / "apps"
     down = closed_port()
     for app_id, port, access in [("kuma", upstream_port, None), ("private", upstream_port, "owner"),
-                                 ("open", upstream_port, "signed_in"), ("noweb", None, None),
+                                 ("open", upstream_port, "signed_in"), ("ntfy", upstream_port, "app"), ("noweb", None, None),
                                  ("notinst", upstream_port, None), ("down", down, None)]:
         (apps / app_id).mkdir(parents=True)
         (apps / app_id / "onemind.app.yaml").write_text(yaml.safe_dump(manifest(app_id, port, access)))
-    status = {"kuma": "installed", "private": "installed", "open": "installed", "noweb": "installed",
+    status = {"kuma": "installed", "private": "installed", "open": "installed", "ntfy": "installed", "noweb": "installed",
               "down": "installed", "notinst": "removed"}
     resolved: list[tuple[str, int]] = []
 
@@ -604,3 +604,54 @@ def test_kubectl_resolver_picks_clusterip_with_port():
         return subprocess.CompletedProcess(argv, 1, b"", b"forbidden")
 
     assert KubectlServiceResolver(runner=failing)("app-x", 80) is None
+
+
+# ---- an app that signs its own clients in (spec.web.access: app; the bundled ntfy) ---------------------
+NTFY_TOKEN = "Bearer tk_phone_own_token_1"
+
+
+def test_own_auth_app_needs_no_onemind_session_and_learns_of_no_person(env):
+    c = client(env, "ntfy.onemind.local")
+    r = c.post("/upabc123", content=b"hello", headers={"Authorization": NTFY_TOKEN, "X-OneMind-Principal": "person:evil",
+                                                      "X-OneMind-Role": "owner", "Cookie": "onemind_session=x; theme=dark"})
+    assert r.status_code == 200, r.text
+    h = r.json()["headers"]
+    assert h["authorization"] == NTFY_TOKEN and h["cookie"] == "theme=dark"
+    assert "x-onemind-principal" not in h and "x-onemind-role" not in h
+    assert env["resolved"][-1][0] == "app-ntfy"
+    r = c.get("/upabc123/json")  # an anonymous UnifiedPush topic: ntfy's own rules decide
+    assert r.status_code == 200 and "authorization" not in r.json()["headers"]
+
+
+def test_own_auth_app_never_forwards_a_onemind_credential(env):
+    c = client(env, "ntfy.onemind.local")
+    h = c.get("/x", headers=bearer(env, "owner")).json()["headers"]  # a valid OneMind bearer signs in, and stays ours
+    assert "authorization" not in h and h["x-onemind-principal"] == "person:owner"
+    h = c.get("/x", headers={"Authorization": "Bearer om_ses_unknown-or-revoked"}).json()["headers"]
+    assert "authorization" not in h and "x-onemind-principal" not in h
+    r = signed_in(env, host="ntfy.onemind.local").get("/x", headers={"Authorization": NTFY_TOKEN})
+    h = r.json()["headers"]  # a signed-in person is still named, and the app's token still goes through
+    assert h["x-onemind-principal"] == "person:owner" and h["authorization"] == NTFY_TOKEN
+
+
+def test_only_an_own_auth_app_skips_the_onemind_sign_in(env):
+    for host in ("kuma.onemind.local", "open.onemind.local", "private.onemind.local", "nosuch.onemind.local",
+                 "notinst.onemind.local", "down.onemind.local"):
+        assert client(env, host).get("/", headers={"Authorization": NTFY_TOKEN}).status_code == 401, host
+    env["status"]["ntfy"] = "removed"
+    assert client(env, "ntfy.onemind.local").get("/").status_code == 401
+    proxy = env["app"].user_middleware[0].kwargs["proxy"]
+    env["status"]["ntfy"] = "installed"
+    assert proxy.decide({"host": "ntfy.onemind.local"}, "ntfy")[0] == 204
+    assert proxy.decide({"host": "kuma.onemind.local"}, "kuma")[0] == 401
+
+
+def test_own_auth_app_still_refuses_a_cross_site_browser_write(env):
+    r = client(env, "ntfy.onemind.local").post("/upabc123", content=b"x", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403
+
+
+def test_own_auth_app_websocket_without_a_session(env):
+    headers = ws_headers(Origin="http://ntfy.onemind.local", Authorization=NTFY_TOKEN)
+    with client(env, "ntfy.onemind.local").websocket_connect("/ws", headers=headers) as ws:
+        assert ws.receive_json() == {"principal": None, "authorization": NTFY_TOKEN, "path": "/ws"}

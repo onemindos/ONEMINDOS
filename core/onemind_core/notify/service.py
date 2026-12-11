@@ -796,6 +796,45 @@ class NotifyService:
             out["receipt"] = receipt.as_json()
         return out
 
+    def test_all(self, person_id: str) -> dict:
+        """One test notification to every place this person can be reached (POST /v1/notifications/test).
+
+        Legs: the inbox (so the dashboard and the desktop banner see it, through the same
+        `notification.created` event as any real one), then each of the person's channels and push
+        devices, sent now. Routing preferences, quiet hours and mute are not applied: a test must
+        show whether the path works, not whether the rules would have sent it. Push devices get the
+        ids-only ping for the same inbox item, so the phone fetches the text from the box (D-005).
+        """
+        now = self.clock()
+        title, body, link = "Test from OneMind", "If you can read this, this path works.", "/settings/notifications"
+        ids = self._fanout([person_id], severity="info", topic="security", title=title, body=body, link=link,
+                           source="notify.test", action_id=None, alert_id=None, inapp_only=True)
+        nid = ids[0] if ids else new_id("ntf")
+        legs = [{"leg": "inbox", "id": nid, "label": "Dashboard and desktop inbox", "delivered": bool(ids),
+                 **({} if ids else {"error": "the inbox did not take the item"})}]
+        msg = Message(id=nid, severity="info", topic="security", title=title, body=body,
+                      link=self.base_url + link, created_at=iso(now) or "", box_id=self.box_id)
+        targets = ([("channel", c.id, c.kind, c.label) for c in self.repo.list_channels(person_id)]
+                   + [("push", d.id, d.platform, d.label) for d in self.repo.list_devices(person_id)])
+        for leg, tid, kind, label in targets:
+            start = time.monotonic()
+            entry = {"leg": leg, "id": tid, "kind": kind, "label": label}
+            try:
+                self._send_to(tid, msg, kind="test")
+            except (DeliveryError, LookupError) as exc:
+                entry.update(delivered=False, error=str(exc)[:300])
+            else:
+                entry.update(delivered=True)
+                ch = self.repo.get_channel(tid) if leg == "channel" else None
+                if ch is not None:
+                    ch.verified, ch.updated_at = True, now
+                    self.repo.save_channel(ch)
+                self._target_ok(tid)
+            entry["latency_ms"] = int((time.monotonic() - start) * 1000)
+            legs.append(entry)
+        failed = sum(1 for x in legs if not x["delivered"])
+        return {"notification_id": nid, "delivered": len(legs) - failed, "failed": failed, "legs": legs}
+
     # ---- POST /v1/notifications/send and built-in app posts (topics.py) ---------------------
     def post(self, principal: Principal, *, topic: str, severity: str, title: str, body: str = "",
              link: str | None = None, asset_id: str | None = None, group_key: str | None = None,

@@ -70,6 +70,8 @@ Source: [docs: Access control](https://docs.ntfy.sh/config/#access-control), [Us
    ```
 5. On the phone, install the ntfy app, add this server and the user, and subscribe to the topic.
 
+**Why the address `ntfy.<box>.local` has no OneMind sign-in:** the manifest says `spec.web.access: app`. A phone's ntfy app and the gateway's own push publish carry ntfy's token (or none, for a UnifiedPush topic), never a OneMind session, so a OneMind sign-in page in front of them blocked every push. ntfy itself still refuses anonymous access (`deny-all`), and it is told of no OneMind person. For UnifiedPush, let anyone publish to the `up*` topics the phone's ntfy app creates, and nothing else: `ntfy access '*' 'up*' write-only` (the phone reads them with its own user). The network tier still applies, so this stays on your home network unless you expose it.
+
 Phones outside the home network need the server reachable over HTTPS, and then `NTFY_BASE_URL` set to that URL. Attachments, Web Push and iOS instant notifications also need `base-url` ([docs: Configuration](https://docs.ntfy.sh/config/)). They are off in this v0 package.
 
 ## Not done yet

@@ -483,6 +483,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         status, who, _route = proxy.decide(headers, matched[0], classify.from_edge(headers))
         if status == 204 and who is not None:
             return Response(status_code=204, headers={"X-OneMind-Principal": f"person:{who.id}", "X-OneMind-Role": who.role})
+        if status == 204:  # an app that signs its own clients in (spec.web.access: app): allowed, no person to name
+            return Response(status_code=204)
         code = {401: "unauthenticated", 403: "permission_denied", 404: "not_found"}[status]
         raise ApiError(status, code, {401: "sign in first", 403: "no access to this app", 404: "no such app"}[status])
 

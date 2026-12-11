@@ -736,6 +736,10 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 65535
+            },
+            "access": {
+              "description": "Who may open the web UI: owner, adults (default), signed_in, or app. app: the app signs its own clients in (a phone's ntfy app carries ntfy's token, never a OneMind session), so the gateway proxy asks for no OneMind sign-in on that host. Use it only for an app that denies anonymous access itself; it learns of no person. The network tier still applies.",
+              "enum": ["owner", "adults", "signed_in", "app"]
             }
           }
         },

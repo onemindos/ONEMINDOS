@@ -27,6 +27,6 @@ metadata:
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 256}
-  web: {port: 8080}
+  web: {port: 8080, access: app}   # phones and the gateway publish with ntfy's own token; ntfy denies anonymous access itself
   manifests: manifests/
   updates: {channel: stable, automerge: patch}

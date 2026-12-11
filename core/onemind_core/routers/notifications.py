@@ -504,6 +504,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
             q.append(now)
         return svc.test_target(ch.id, p.id)
 
+    @app.post("/v1/notifications/test", operation_id="notifications.test", tags=[TAG],
+              responses={429: {"description": "rate_limited (Retry-After)"}, **error_responses(401, 403)})
+    def test_everything(p: Principal = Depends(principal)):
+        """Send one test notification to the caller's inbox, every channel and every push device."""
+        _person(p)
+        now = gw.clock()
+        with tests_lock:
+            q = tests[p.id]
+            while q and (now - q[0]).total_seconds() >= 60:
+                q.popleft()
+            if len(q) >= TESTS_PER_MIN:
+                return _rate_limited(max(1, int(60 - (now - q[0]).total_seconds())))
+            q.append(now)
+        return svc.test_all(p.id)
+
     # ---- preferences --------------------------------------------------------------------
     @app.get("/v1/notifications/preferences", operation_id="notifications.preferences.get", tags=[TAG],
              responses={200: {"content": {"application/json": {"schema": PREFERENCES_SCHEMA}}}, **error_responses(401, 403)})
