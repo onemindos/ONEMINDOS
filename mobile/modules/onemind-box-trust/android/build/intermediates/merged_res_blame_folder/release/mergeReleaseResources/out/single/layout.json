@@ -1,0 +1,182 @@
+[
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_screen_toolbar.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_screen_toolbar.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_search_dropdown_item_icons_2line.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_search_dropdown_item_icons_2line.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_alert_dialog_button_bar_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_cascading_menu_item_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_cascading_menu_item_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_bar_up_container.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_bar_up_container.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_list_menu_item_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_list_menu_item_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/ime_secondary_split_test_activity.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout/ime_secondary_split_test_activity.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_screen_simple_overlay_action_mode.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_screen_simple_overlay_action_mode.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/select_dialog_singlechoice_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/select_dialog_singlechoice_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_list_menu_item_icon.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_list_menu_item_icon.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_activity_chooser_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_activity_chooser_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_expanded_menu_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_expanded_menu_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_list_menu_item_radio.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_list_menu_item_radio.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/custom_dialog.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout/custom_dialog.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_popup_menu_item_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_popup_menu_item_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_menu_item_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_menu_item_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_screen_content_include.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_screen_content_include.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/dev_loading_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/dev_loading_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/select_dialog_item_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/select_dialog_item_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_alert_dialog_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_alert_dialog_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_menu_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_menu_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_activity_chooser_view_list_item.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_activity_chooser_view_list_item.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/ime_base_split_test_activity.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout/ime_base_split_test_activity.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/notification_template_part_chronometer.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout/notification_template_part_chronometer.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/notification_template_part_time.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout/notification_template_part_time.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_list_menu_item_checkbox.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_list_menu_item_checkbox.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/redbox_item_frame.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/redbox_item_frame.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/select_dialog_multichoice_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/select_dialog_multichoice_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_popup_menu_header_item_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_popup_menu_header_item_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/redbox_item_title.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/redbox_item_title.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/fps_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/fps_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/paused_in_debugger_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/paused_in_debugger_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_search_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_search_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_alert_dialog_title_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_alert_dialog_title_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_mode_bar.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_mode_bar.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/support_simple_spinner_dropdown_item.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/support_simple_spinner_dropdown_item.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/alert_title_layout.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/alert_title_layout.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_select_dialog_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_select_dialog_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_bar_title_item.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_bar_title_item.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_tooltip.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_tooltip.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/redbox_view.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-react-android-0.88.1-release-22:/layout/redbox_view.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_dialog_title_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_dialog_title_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/autofill_inline_suggestion.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-autofill-1.3.0-17:/layout/autofill_inline_suggestion.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_action_mode_close_item_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_action_mode_close_item_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout/abc_screen_simple.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout/abc_screen_simple.xml"
+    }
+]

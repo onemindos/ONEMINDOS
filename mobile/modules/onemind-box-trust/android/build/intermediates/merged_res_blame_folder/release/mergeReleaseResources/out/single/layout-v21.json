@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-v21/notification_action_tombstone.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout-v21/notification_action_tombstone.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-v21/notification_template_icon_group.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout-v21/notification_template_icon_group.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-v21/notification_template_custom_big.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout-v21/notification_template_custom_big.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-v21/notification_action.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-core-1.13.1-4:/layout-v21/notification_action.xml"
+    }
+]
