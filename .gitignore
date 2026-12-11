@@ -21,3 +21,4 @@ __pycache__/
 /sdk/ts/src/gen/schema.ts
 # local agent sessions and worktrees (Claude Code); never shared
 /.claude/
+.worktrees/
