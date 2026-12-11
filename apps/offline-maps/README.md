@@ -8,8 +8,9 @@ Vector street maps of your region that work with no internet, from OpenStreetMap
 | | |
 |---|---|
 | Version | 1.31.2 (upstream release `v1.31.2`, published 2026-07-22) |
-| Licence | `BSD-3-Clause`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Licence | `BSD-3-Clause`, Market class **L1** (licence gate, scan of 2026-12-11) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | field |
 | GitHub | <https://github.com/protomaps/go-pmtiles> |
 | Website | <https://protomaps.com> |
@@ -33,7 +34,7 @@ Storage: PVC `offline-maps-data` 16Gi, PVC `offline-maps-packs` 16Gi.
 
 Images:
 
-- `docker.io/library/python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f`
+- `docker.io/library/python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e`
 - `docker.io/protomaps/go-pmtiles:v1.31.2@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3`
 
 <!-- onemind:notes:begin -->
@@ -128,11 +129,11 @@ signed catalog.
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:16:44Z by `sdk/tools/app-gate`: **pass**. Licence `BSD-3-Clause` class L1; smoke test pass.
+Scanned 2026-12-11T20:50:24Z by `sdk/tools/app-gate`: **pass**. Licence `BSD-3-Clause` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/library/python:3.14.10-slim-trixie@sha256:9aaa474097d094040649f2162a627c0049b408f52138d980916788d80f04802f` | amd64, arm64 | 0 (0) | 56 | 0 infected (daily-28190) | 0 | unsigned |
-| `docker.io/protomaps/go-pmtiles:v1.31.2@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3` | amd64, arm64 | 0 (0) | 36 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/library/python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e` | amd64, arm64 | 0 (0) | 48 | 0 infected (daily-28208) | 0 | unsigned |
+| `docker.io/protomaps/go-pmtiles:v1.31.2@sha256:06574f01f55a78f78f887bc7ebf729a5c093c0d6e17d9876300cfcb0758b59d3` | amd64, arm64 | 0 (0) | 35 | 0 infected (daily-28208) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

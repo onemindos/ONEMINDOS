@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: prometheus
   name: "Prometheus"
-  version: "3.16.0"
+  version: "3.17.0"
   description: "The Prometheus monitoring system and time series database."
   # Market category slug from docs/design/TAXONOMY.md §1; sub-tags (metrics) are listed in README.md
   # until the schema has metadata.tags.
@@ -23,7 +23,7 @@ metadata:
     github: "https://github.com/prometheus/prometheus"
     website: "https://prometheus.io/"
     support: "https://github.com/prometheus/prometheus/issues"
-  upstream: {release: "3.16.0", released_at: "2026-11-05T16:06:52Z", archived: false}
+  upstream: {release: "v3.17.0", released_at: "2026-12-11T09:08:54Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

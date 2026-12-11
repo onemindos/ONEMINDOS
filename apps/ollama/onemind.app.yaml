@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: ollama
   name: "Ollama"
-  version: "0.40.19"
+  version: "0.40.22"
   description: "Get up and running with Kimi, GLM, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and other models."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -24,7 +24,7 @@ metadata:
     github: "https://github.com/ollama/ollama"
     website: "https://ollama.com"
     support: "https://github.com/ollama/ollama/issues"
-  upstream: {release: "v0.40.19", released_at: "2026-11-26T17:52:02Z", archived: false}
+  upstream: {release: "v0.40.22", released_at: "2026-12-05T16:41:42Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

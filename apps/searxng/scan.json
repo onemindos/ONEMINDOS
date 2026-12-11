@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T15:45:21Z",
+  "scanned_at": "2026-12-11T21:13:05Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/searxng/searxng:2026.11.11-626105eec@sha256:606fc8852a53f0be4ac05116950ff480f6f56b8ef7d77b366868cc76478036e5",
+      "ref": "docker.io/searxng/searxng:2026.12.11-810901eb5@sha256:67af0a37a3c4e391971a4926940070a1716b28100922ca4275e759d650391c9e",
       "archs": [
         "amd64",
         "arm64"
@@ -15,10 +15,11 @@
         "high": 0
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28208",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +27,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "none",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": false,
+        "nothing_unverified": false
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: metube
   name: "MeTube"
-  version: "2026.11.10"
+  version: "2026.12.11"
   description: "Self-hosted video downloader for YouTube and other sites: a web UI for yt-dlp."
   # Market category slug from docs/design/TAXONOMY.md §1; sub-tags (downloads) are listed in README.md
   # until the schema has metadata.tags.
@@ -23,7 +23,7 @@ metadata:
     github: "https://github.com/alexta69/metube"
     website: "https://github.com/alexta69/metube"
     support: "https://github.com/alexta69/metube/issues"
-  upstream: {release: "2026.11.10", released_at: "2026-11-10T18:30:27Z", archived: false}
+  upstream: {release: "2026.12.11", released_at: "2026-12-11T07:18:47Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

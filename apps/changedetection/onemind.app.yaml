@@ -8,7 +8,7 @@ kind: App
 metadata:
   id: changedetection
   name: "changedetection.io"
-  version: "0.70.3"
+  version: "0.71.3"
   description: "Watches web pages for changes and sends an alert when they change."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -25,7 +25,7 @@ metadata:
     github: "https://github.com/dgtlmoon/changedetection.io"
     website: "https://changedetection.io"
     support: "https://github.com/dgtlmoon/changedetection.io/issues"
-  upstream: {release: "0.70.3", released_at: "2026-11-09T14:57:31Z", archived: false}
+  upstream: {release: "0.71.3", released_at: "2026-12-11T17:41:36Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

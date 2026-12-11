@@ -7,9 +7,10 @@ Build your personal knowledge base with Trilium Notes
 
 | | |
 |---|---|
-| Version | 0.107.0 (upstream release `v0.107.0`, published 2026-11-08) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Version | 0.108.1 (upstream release `v0.108.1`, published 2026-12-11) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-11) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | notes |
 | GitHub | <https://github.com/TriliumNext/Trilium> |
 | Website | <https://triliumnotes.org> |
@@ -32,7 +33,7 @@ Storage: PVC `trilium-data` 5Gi.
 
 Images:
 
-- `ghcr.io/triliumnext/trilium:v0.107.0@sha256:739ba0f0488f506549f7c21dc9e792decd99382cc759f01d5ec1abba32e87da8`
+- `ghcr.io/triliumnext/trilium:v0.108.1@sha256:a023f1a6ffec527b0c4bff509f2f9a910aabeed7ec9be7858067646b99487bce`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -64,10 +65,10 @@ From the upstream documentation, https://docs.triliumnotes.org/:
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:53:39Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-11T21:17:51Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/triliumnext/trilium:v0.107.0@sha256:739ba0f0488f506549f7c21dc9e792decd99382cc759f01d5ec1abba32e87da8` | amd64, arm64 | 0 (0) | 115 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/triliumnext/trilium:v0.108.1@sha256:a023f1a6ffec527b0c4bff509f2f9a910aabeed7ec9be7858067646b99487bce` | amd64, arm64 | 0 (0) | 92 | 0 infected (daily-28208) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

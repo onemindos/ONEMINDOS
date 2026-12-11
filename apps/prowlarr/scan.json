@@ -1,24 +1,40 @@
 {
-  "scanned_at": "2026-11-21T15:37:23Z",
-  "result": "fail",
+  "scanned_at": "2026-12-11T21:05:15Z",
+  "result": "pass",
   "images": [
     {
-      "ref": "ghcr.io/linuxserver/prowlarr:2.7.0.5723-ls168@sha256:6660787a99b2e58203539583663c973b48979fc00ff2cb78dc0ea17429e1f6ef",
+      "ref": "ghcr.io/linuxserver/prowlarr:3.1.0.5799-ls172@sha256:425932f2e287921add8ce5378730de5120e4375f697006d948f1cd6abc209f67",
       "archs": [
         "amd64",
         "arm64"
       ],
       "trivy": {
         "version": "0.76.2",
-        "critical_fixable": 4,
-        "critical": 4,
-        "high": 43
+        "critical_fixable": 0,
+        "critical": 0,
+        "high": 16
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28208",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-128145",
+        "CVE-2026-133284",
+        "CVE-2026-133285",
+        "CVE-2026-133289",
+        "CVE-2026-133290",
+        "CVE-2026-133291",
+        "CVE-2026-133296",
+        "CVE-2026-133297",
+        "CVE-2026-133298",
+        "CVE-2026-133299",
+        "CVE-2026-133301",
+        "CVE-2026-136568",
+        "CVE-2026-136570",
+        "CVE-2026-136581"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +42,29 @@
     "spdx": "GPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }
