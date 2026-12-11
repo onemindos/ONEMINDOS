@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: libretranslate
+  name: LibreTranslate
+  version: 1.9.6
+  description: Self-hosted translation with locally prepared language models; blocked
+    pending model licence review and app gate
+  category: ai
+  icon: icon.svg
+  license: AGPL-3.0
+  source: https://github.com/LibreTranslate/LibreTranslate
+  links:
+    docs: https://docs.libretranslate.com/
+    github: https://github.com/LibreTranslate/LibreTranslate
+    website: https://docs.libretranslate.com/
+    support: https://github.com/LibreTranslate/LibreTranslate/issues
+  upstream:
+    release: v1.9.6
+    released_at: '2026-05-26T17:45:39Z'
+    archived: false
+  tier: blocked
+spec:
+  archs:
+  - amd64
+  - arm64
+  requires:
+    gpu: false
+    minMemoryMb: 2048
+  web:
+    port: 5000
+  manifests: manifests/
+  updates:
+    channel: stable
+    automerge: none
+  backup:
+    mode: cold
+    exclude:
+    - '*.log'
+    - cache/
+    - tmp/
+  settings:
+  - name: model_licences_reviewed
+    env: ONEMIND_MODEL_LICENCES_REVIEWED
+    type: boolean
+    title: Installed model licences reviewed
+    description: Owner attestation for separately prepared en/es models. Does not
+      unblock the app or replace the app gate.
+    default: false

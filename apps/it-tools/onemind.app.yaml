@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# NMD-04 (#129). Release/licence: GitHub at 7ca59331784bfe564cfbca2a5b1971ea7ae82735; image/platforms: registry, 2026-11-19.
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: it-tools
+  name: IT-Tools
+  version: "2024.10.22-7ca5933"
+  description: Everyday browser utilities for developers and administrators
+  category: developer
+  icon: icon.svg
+  license: GPL-3.0
+  source: https://github.com/corentinth/it-tools
+  links:
+    docs: https://github.com/corentinth/it-tools/blob/7ca59331784bfe564cfbca2a5b1971ea7ae82735/README.md
+    github: https://github.com/corentinth/it-tools
+    website: https://it-tools.tech
+    support: https://github.com/corentinth/it-tools/issues
+  upstream: {release: "v2024.10.22-7ca5933", released_at: "2024-10-22T09:58:03Z", archived: false}
+  tier: blocked  # Full app-gate and restricted-runtime smoke evidence not available yet.
+spec:
+  archs: [amd64, arm64]
+  requires: {gpu: false, minMemoryMb: 128}
+  web: {port: 8080}
+  manifests: manifests/
+  updates: {channel: stable, automerge: none}

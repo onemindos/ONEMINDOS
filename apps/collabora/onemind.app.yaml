@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# NMD-04 (#129). Facts: official image config and index, read 2026-11-19.
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: collabora
+  name: Collabora CODE
+  version: "26.04.6.1.1"
+  description: Collaborative document editor for a WOPI document host such as Nextcloud
+  category: productivity
+  icon: icon.svg
+  license: MPL-2.0
+  source: https://github.com/CollaboraOnline/online
+  links:
+    docs: https://sdk.collaboraonline.com/CO-SDK-manual.pdf
+    github: https://github.com/CollaboraOnline/online
+    website: https://www.collaboraonline.com/code/
+    support: https://github.com/CollaboraOnline/online/issues
+  # Image creation time, not the unrelated mobile release returned by releases/latest.
+  upstream: {release: "CODE image 26.04.6.1.1", released_at: "2026-11-07T10:25:49Z", archived: false}
+  tier: blocked
+spec:
+  archs: [amd64, arm64]
+  requires: {gpu: false, minMemoryMb: 2048}
+  web: {port: 9980}
+  manifests: manifests/
+  updates: {channel: stable, automerge: none}

@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: libretranslate
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: &id001
+      app.kubernetes.io/name: libretranslate
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1032
+        runAsGroup: 1032
+        fsGroup: 1032
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: libretranslate
+        image: docker.io/libretranslate/libretranslate:v1.9.6@sha256:1de2d7056bb8ad607a412f4563d9abe324ff632b43b5be9428bcc8e213aebb32
+        ports:
+        - name: http
+          containerPort: 5000
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            cpu: '2'
+            memory: 2Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        startupProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /
+            port: http
+          periodSeconds: 15
+          timeoutSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 30
+          timeoutSeconds: 5
+        command:
+        - /app/venv/bin/python
+        - -I
+        - -B
+        - /opt/onemind/start.py
+        envFrom:
+        - configMapRef:
+            name: onemind-settings
+            optional: true
+        env:
+        - name: LT_LOAD_ONLY
+          value: en,es
+        - name: LT_UPDATE_MODELS
+          value: 'false'
+        - name: LT_FORCE_UPDATE_MODELS
+          value: 'false'
+        - name: LT_DISABLE_FILES_TRANSLATION
+          value: 'true'
+        - name: LT_THREADS
+          value: '1'
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: data
+          mountPath: /home/libretranslate/.local
+        - name: db
+          mountPath: /app/db
+        - name: launcher
+          mountPath: /opt/onemind
+          readOnly: true
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: libretranslate-data
+      - name: tmp
+        emptyDir:
+          sizeLimit: 1Gi
+      - name: db
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: launcher
+        configMap:
+          name: libretranslate-launcher

@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Apache-2.0
+# Independently authored packaging. No upstream deployment or chart code copied.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: collabora}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: collabora}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: collabora}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: collabora
+          image: docker.io/collabora/code:26.04.6.1.1@sha256:95f29f1c0a1778999125f53f058d968fe0afb37c95e32ebfb9f3444140faebd2
+          # TLS terminates at the app proxy. No host privileges or sandbox exceptions.
+          args: ["--o:ssl.enable=false", "--o:ssl.termination=true", "--o:security.capabilities=false"]
+          ports: [{name: http, containerPort: 9980, protocol: TCP}]
+          startupProbe:
+            httpGet: {path: /hosting/discovery, port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /hosting/discovery, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "2", memory: 2Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: children, mountPath: /opt/cool/child-roots}
+            - {name: cache, mountPath: /opt/cool/cache}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: children
+          emptyDir: {sizeLimit: 2Gi}
+        - name: cache
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
