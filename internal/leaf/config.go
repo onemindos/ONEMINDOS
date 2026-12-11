@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Defaults (§3 ports table, §7 leaf.conf).
@@ -30,6 +31,40 @@ const (
 	DefaultListen       = "127.0.0.1:4222"
 	DefaultMonitor      = "127.0.0.1:8222"
 	DefaultMaxFileStore = "256MB"
+)
+
+// Leaf budget defaults (#749), set from the measured run in
+// research-output/evidence/lab/leaf-budget/results.md (test/perf/leaf-budget): the shipped leaf
+// with the outbox on, one summary every 5 s. config_defaults_test.go pins every value; re-run the
+// kit before changing one.
+const (
+	// MeasuredSummaryBytesPerDay is what one summary every 5 s added to the outbox per day
+	// (stream bytes, 17,280 messages), the basis for the outbox and store caps below.
+	MeasuredSummaryBytesPerDay int64 = 5_320_000
+
+	// DefaultPingInterval and DefaultPingMax: the leaf pings the hub every minute and drops the
+	// link after 3 missed answers, so a dead hub is noticed within about 3 minutes (nats-server's
+	// own default is 2m x 2 = 4 minutes). The mesh keeps NAT mappings open itself, so the ping
+	// only has to find a dead peer; it costs a few bytes a minute.
+	DefaultPingInterval = "1m"
+	DefaultPingMax      = 3
+
+	// DefaultMaxPending caps what the server buffers for one slow client (nats-server default
+	// 64MB, which is most of a small board's spare memory). Local clients are onemindd and a few
+	// services publishing small summaries, so 8MB is ample.
+	DefaultMaxPending = "8MB"
+	// DefaultMaxPayload is the largest single message (the nats-server default, written out so a
+	// later change is a visible decision).
+	DefaultMaxPayload = "1MB"
+	// DefaultMaxConnections bounds local clients on the loopback listener (plus the hub link).
+	DefaultMaxConnections = 64
+
+	// DefaultLeafGoMemLimit and DefaultLeafMemoryMax are the process memory caps for
+	// onemind-nats-leaf.service: GOMEMLIMIT makes the Go runtime collect harder near the soft
+	// limit, and systemd MemoryMax is the hard ceiling (about 4x and 8x the measured peak RSS).
+	// The kit runs nats-server with GOMEMLIMIT set to the soft value.
+	DefaultLeafGoMemLimit = "48MiB"
+	DefaultLeafMemoryMax  = "96M"
 )
 
 // Config is everything the node's leaf.conf is rendered from. Paths are
@@ -59,6 +94,86 @@ type Config struct {
 	// operator-mode hub) authenticates the leaf.
 	NkeyFile  string
 	CredsFile string
+
+	// Budget (#749): rendered only when set. WithBudget fills them with the defaults above;
+	// zero values leave the nats-server defaults in place.
+	PingInterval   string // e.g. 1m; 5s to 1h
+	PingMax        int    // missed pings before the link is dropped; 0 = server default
+	MaxPending     string // per-client outbound buffer, e.g. 8MB
+	MaxPayload     string // largest message, at most 8MB
+	MaxConnections int    // 0 = server default
+}
+
+// WithBudget returns a copy of c with every empty budget field set to its default (#749).
+func (c *Config) WithBudget() Config {
+	d := *c
+	if d.PingInterval == "" {
+		d.PingInterval = DefaultPingInterval
+	}
+	if d.PingMax == 0 {
+		d.PingMax = DefaultPingMax
+	}
+	if d.MaxPending == "" {
+		d.MaxPending = DefaultMaxPending
+	}
+	if d.MaxPayload == "" {
+		d.MaxPayload = DefaultMaxPayload
+	}
+	if d.MaxConnections == 0 {
+		d.MaxConnections = DefaultMaxConnections
+	}
+	return d
+}
+
+// parseSize reads a NATS size such as 256MB (units are powers of 1024, as nats-server reads them).
+func parseSize(s string) (int64, error) {
+	m := sizeRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("size must look like 8MB, got %q", s)
+	}
+	n, _ := strconv.ParseInt(strings.TrimSuffix(s, m[1]), 10, 64)
+	switch m[1] {
+	case "KB", "K":
+		n <<= 10
+	case "MB", "M":
+		n <<= 20
+	case "GB", "G":
+		n <<= 30
+	}
+	return n, nil
+}
+
+func (c *Config) validateBudget() error {
+	if c.PingInterval != "" {
+		d, err := time.ParseDuration(c.PingInterval)
+		if err != nil || d < 5*time.Second || d > time.Hour || d.String() == "" || strings.ContainsAny(c.PingInterval, "\"\\\n ") {
+			return fmt.Errorf("ping interval must be a duration from 5s to 1h, got %q", c.PingInterval)
+		}
+	}
+	if c.PingMax < 0 || c.PingMax > 100 {
+		return fmt.Errorf("ping max must be 0-100, got %d", c.PingMax)
+	}
+	if c.MaxConnections < 0 || c.MaxConnections > 65536 {
+		return fmt.Errorf("max connections must be 0-65536, got %d", c.MaxConnections)
+	}
+	var pending int64
+	if c.MaxPending != "" {
+		n, err := parseSize(c.MaxPending)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("max pending: size must look like 8MB, got %q", c.MaxPending)
+		}
+		pending = n
+	}
+	if c.MaxPayload != "" {
+		n, err := parseSize(c.MaxPayload)
+		if err != nil || n <= 0 || n > 8<<20 {
+			return fmt.Errorf("max payload must be a size up to 8MB, got %q", c.MaxPayload)
+		}
+		if pending > 0 && n > pending {
+			return fmt.Errorf("max payload %s is above max pending %s", c.MaxPayload, c.MaxPending)
+		}
+	}
+	return nil
 }
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -134,6 +249,9 @@ func (c *Config) Validate() error {
 	if !sizeRe.MatchString(d.MaxFileStore) {
 		return fmt.Errorf("max file store must look like 256MB, got %q", d.MaxFileStore)
 	}
+	if err := d.validateBudget(); err != nil {
+		return err
+	}
 	if len(d.HubURLs) == 0 {
 		return errors.New("at least one hub leaf URL is required")
 	}
@@ -180,6 +298,21 @@ func (c *Config) Render(confPath string) ([]byte, error) {
 	fmt.Fprintf(&b, "server_name: %q\n", d.ServerName)
 	fmt.Fprintf(&b, "listen: %q\n", d.Listen)
 	fmt.Fprintf(&b, "http: %q\n", d.Monitor)
+	if d.PingInterval != "" {
+		fmt.Fprintf(&b, "ping_interval: %q\n", d.PingInterval)
+	}
+	if d.PingMax > 0 {
+		fmt.Fprintf(&b, "ping_max: %d\n", d.PingMax)
+	}
+	if d.MaxPending != "" {
+		fmt.Fprintf(&b, "max_pending: %s\n", d.MaxPending)
+	}
+	if d.MaxPayload != "" {
+		fmt.Fprintf(&b, "max_payload: %s\n", d.MaxPayload)
+	}
+	if d.MaxConnections > 0 {
+		fmt.Fprintf(&b, "max_connections: %d\n", d.MaxConnections)
+	}
 	fmt.Fprintf(&b, "jetstream {\n  store_dir: %q\n  domain: %q\n  max_file_store: %s\n  max_memory_store: 0\n}\n", d.StoreDir, d.Domain, d.MaxFileStore)
 	b.WriteString("leafnodes {\n  remotes: [\n    {\n")
 	quoted := make([]string, len(d.HubURLs))
