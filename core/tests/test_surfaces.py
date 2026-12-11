@@ -120,6 +120,9 @@ AWAITING_TOOL_SNAPSHOT = frozenset({
     "GET /v1/apps/{app_id}",
     "GET /v1/apps/{app_id}/access",
     "GET /v1/apps/{app_id}/dependencies",
+    "GET /v1/bridges",
+    "GET /v1/bridges/{bridge_id}",
+    "GET /v1/bridges/{bridge_id}/latest",
     "GET /v1/apps/{app_id}/exposure",
     "GET /v1/apps/{app_id}/host-ports",
     "GET /v1/apps/{app_id}/logs",
@@ -241,7 +244,7 @@ def test_the_registry_route_and_radio_confirm_are_not_parked():
     assert "GET /v1/surfaces" not in parity.AWAITING_TOOL
     assert parity.HUMAN_ONLY["GET /v1/surfaces"] == parity.DOOR
     assert parity.HUMAN_ONLY["POST /v1/radios/{radio_id}/confirm"] == parity.OVERSIGHT
-    assert {"GET /v1/radios", "GET /v1/search"} <= parity.AWAITING_TOOL  # reads served before the freeze
+    assert {"GET /v1/radios", "GET /v1/search", "GET /v1/bridges"} <= parity.AWAITING_TOOL  # written before the freeze
 
 
 # ---- read tools return the same body as their REST route ---------------------------------------------

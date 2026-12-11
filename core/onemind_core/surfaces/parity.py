@@ -34,8 +34,9 @@ REASONS: dict[str, str] = {
     PERSON: "The signed-in person's own record (profile, Home, inbox, windows); an agent has no such record.",
     BYTES: "File bytes, uploads, event streams, consoles, Prometheus text or the restic repository protocol, "
            "not a JSON tool result.",
-    DOOR: "A door of its own (the MCP endpoint, installed-app tool calls, sign-in page, health probe, OpenAPI "
-          "document, surface registry, sync feed and file transfer, dashboard files); a tool over it adds nothing.",
+    DOOR: "A door of its own (the MCP endpoint, installed-app tool calls, bridge intake, sign-in page, health "
+          "probe, OpenAPI document, surface registry, sync feed and file transfer, dashboard files); a tool over "
+          "it adds nothing.",
     WRITE: "Changes the box directly. An agent never writes: it files a request (request_action or a "
            "request_<type> tool) that a person approves.",
 }
@@ -106,6 +107,12 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
     "DELETE /v1/auth/app-session": CREDENTIAL,
     "POST /v1/auth/app-session": CREDENTIAL,
+    # #702 approver keys and #715 My devices: device trust and the keys that approve
+    "GET /v1/auth/approver-keys": CREDENTIAL,
+    "POST /v1/auth/approver-keys": CREDENTIAL,
+    "DELETE /v1/auth/approver-keys/{key_id}": CREDENTIAL,
+    "GET /v1/me/devices": CREDENTIAL,
+    "DELETE /v1/me/devices/{device_id}": CREDENTIAL,
     "POST /v1/auth/enrol": CREDENTIAL,
     "GET /v1/auth/forward": CREDENTIAL,
     "POST /v1/auth/login": CREDENTIAL,
@@ -205,8 +212,10 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/photos/uploads": BYTES,
     "PATCH /v1/photos/uploads/{upload_id}": BYTES,
     "PUT /v1/sync/chunks/{chunk_hash}": BYTES,
+    "GET /v1/system/services/{unit}/logs": BYTES,  # #636: redacted journal text or an SSE stream
     # ---- door: routes that are doors of their own
     "GET /healthz": DOOR,
+    "POST /v1/bridges/{bridge_id}/events": DOOR,  # #610: an installed bridge's own intake door
     "DELETE /mcp": DOOR,
     "GET /mcp": DOOR,
     "POST /mcp": DOOR,
@@ -222,6 +231,9 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /{full_path:path}": DOOR,
     # ---- write: direct changes; agents file requests instead
     "POST /v1/alerts/{alert_id}/ack": WRITE,
+    "POST /v1/bridges/{bridge_id}/resume": WRITE,  # #610: an owner lets a paused bridge in again
+    "PUT /v1/mesh/settings": WRITE,  # CORE-NET-8: owner-only mesh choice
+    "POST /v1/system/services/{unit}/restart": WRITE,  # #636: files service.restart; the owner approves
     "POST /v1/alerts/{alert_id}/fix": WRITE,
     "POST /v1/alerts/{alert_id}/resolve": WRITE,
     "PUT /v1/apps/{app_id}/access": WRITE,
@@ -298,6 +310,9 @@ AWAITING_TOOL: frozenset[str] = frozenset({
     "GET /v1/apps/{app_id}",
     "GET /v1/apps/{app_id}/access",
     "GET /v1/apps/{app_id}/dependencies",
+    "GET /v1/bridges",  # #610: bridge reads written before the freeze (merged after it)
+    "GET /v1/bridges/{bridge_id}",
+    "GET /v1/bridges/{bridge_id}/latest",
     "GET /v1/apps/{app_id}/exposure",
     "GET /v1/apps/{app_id}/host-ports",
     "GET /v1/apps/{app_id}/logs",
