@@ -13,13 +13,16 @@
  * A session starts only from the Enter VR or Enter AR button (requestSession straight from the click).
  * Nothing offers a session or enters a granted one. The scene is empty, asks for no room data (no
  * planes, meshes, anchors or hit tests) and loads no controller or hand models, so nothing is fetched
- * from outside the hub. A headset never approves: there are no action controls here.
+ * from outside the hub. A headset never approves: there are no action controls here, and the input
+ * layer (input/, issue #816) only moves the twin.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { WebGLRenderer } from 'three';
 import { Button, Card } from '@onemind/ui';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { FrameCounter, type FrameSnapshot } from './frameStats';
+import { InputLayer, InputStatus } from './input/InputLayer';
+import type { InputSnapshot } from './input/SpatialInput';
 
 type Mode = 'immersive-vr' | 'immersive-ar';
 const LABEL: Record<Mode, string> = { 'immersive-vr': 'VR', 'immersive-ar': 'AR' };
@@ -55,6 +58,8 @@ export default function Engine({ vr, ar }: { vr: boolean; ar: boolean }) {
   const [mode, setMode] = useState<Mode | null>(null);
   const [entering, setEntering] = useState(false);
   const [error, setError] = useState<string>();
+  const [live, setLive] = useState<XRSession | null>(null); // the running session, for the input layer (#816)
+  const [input, setInput] = useState<InputSnapshot | null>(null);
   const session = useRef<XRSession | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -75,12 +80,12 @@ export default function Engine({ vr, ar }: { vr: boolean; ar: boolean }) {
       session.current = started;
       started.addEventListener('end', () => {
         if (session.current === started) session.current = null;
-        if (mounted.current) setMode(null);
+        if (mounted.current) { setMode(null); setLive(null); }
       }, { once: true });
       renderer.xr.setReferenceSpaceType('local');
       await renderer.xr.setSession(started);
       counter.restart();
-      if (mounted.current && session.current === started) setMode(next);
+      if (mounted.current && session.current === started) { setMode(next); setLive(started); }
     } catch (e) {
       if (started && session.current === started) { session.current = null; await started.end().catch(() => {}); }
       if (mounted.current) setError(e instanceof DOMException || e instanceof Error ? `${e.name}: ${e.message}` : 'The headset did not start a session.');
@@ -99,9 +104,11 @@ export default function Engine({ vr, ar }: { vr: boolean; ar: boolean }) {
     {mode && <Button onClick={() => void session.current?.end().catch(() => {})}>Exit session</Button>}
     <p role="status">{status}</p>
     <FrameStats counter={counter} mode={mode} />
+    <InputStatus snapshot={live ? input : null} />
     <div className="om-spatial-canvas" style={{ height: 240 }}>
       <Canvas frameloop="demand" aria-label="Spatial scene (empty)">
         <Bridge counter={counter} onRenderer={setRenderer} />
+        <InputLayer session={live} onChange={setInput} />
       </Canvas>
     </div>
   </Card>;
