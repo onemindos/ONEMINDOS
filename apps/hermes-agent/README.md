@@ -7,8 +7,8 @@ Self-hosted AI agent with memory, skills and messaging gateways, by Nous Researc
 
 | | |
 |---|---|
-| Version | 0.23.6+om.1 (upstream release `v0.23.6`, published 2026-12-02) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-03) |
+| Version | 1.0.2+om.1 (upstream release `v1.0.2`, published 2026-12-11) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-11) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | ai |
@@ -36,7 +36,7 @@ Storage: PVC `hermes-agent-data` 5Gi.
 
 Images:
 
-- `ghcr.io/onemindos/apps/hermes-agent:0.23.6-om1@sha256:f62a321ddede35ec1170831690986f92aec1181eccef1d72580b07ddb012c0d0`
+- `ghcr.io/onemindos/apps/hermes-agent:1.0.2-om1@sha256:eaa97c64464d469b7c0a4db95019d51d68dd822027e885110cb0a62267b7f405`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -87,7 +87,7 @@ The last scan of this image failed (see below), so the gateway refuses to instal
 
 ## Latest security scan
 
-Scanned 2026-12-03T04:29:26Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test fail.
+Scanned 2026-12-11T21:32:36Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test fail.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
