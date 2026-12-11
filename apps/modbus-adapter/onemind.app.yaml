@@ -30,7 +30,7 @@ metadata:
     support: https://github.com/onemindos/ONEMINDOS/issues
   # OneMind ships this app from the repo itself: the "release" is this manifest version.
   upstream: {release: "0.1.0", released_at: "2026-11-19T12:00:00Z", archived: false}
-  tier: community   # set by CI (sdk/tools/app-gate --tier write), not by hand
+  tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 64}

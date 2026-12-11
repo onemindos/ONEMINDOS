@@ -7,9 +7,10 @@ Bridges Zigbee devices to MQTT, so sensors, lights and switches work without a v
 
 | | |
 |---|---|
-| Version | 2.14.3 (upstream release `2.14.3`, published 2026-11-01) |
-| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Version | 2.14.4 (upstream release `2.14.4`, published 2026-12-01) |
+| Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-11) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | home-automation |
 | GitHub | <https://github.com/Koenkk/zigbee2mqtt> |
 | Website | <https://www.zigbee2mqtt.io> |
@@ -32,7 +33,7 @@ Storage: PVC `zigbee2mqtt-data` 1Gi.
 
 Images:
 
-- `ghcr.io/koenkk/zigbee2mqtt:2.14.3@sha256:fb4a6b0f6868ad1cd6a9996479802b2420e599c3463b62bbff8c8cd9a908f43a`
+- `ghcr.io/koenkk/zigbee2mqtt:2.14.4@sha256:c8148d9f81561af71078b4d74515911748366c32ca6e8a722923b6d2e53ec76a`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -84,10 +85,10 @@ Upstream publishes no sizing guidance. Measured in the OneMind smoke test (2026-
 
 ## Latest security scan
 
-Scanned 2026-11-21T16:05:14Z by `sdk/tools/app-gate`: **pass**. Licence `GPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-11T21:22:16Z by `sdk/tools/app-gate`: **pass**. Licence `GPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/koenkk/zigbee2mqtt:2.14.3@sha256:fb4a6b0f6868ad1cd6a9996479802b2420e599c3463b62bbff8c8cd9a908f43a` | amd64, arm64 | 0 (0) | 7 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/koenkk/zigbee2mqtt:2.14.4@sha256:c8148d9f81561af71078b4d74515911748366c32ca6e8a722923b6d2e53ec76a` | amd64, arm64 | 0 (0) | 14 | 0 infected (daily-28208) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

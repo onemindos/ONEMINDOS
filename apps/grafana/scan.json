@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T13:50:57Z",
+  "scanned_at": "2026-12-11T20:18:31Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf",
+      "ref": "docker.io/grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2",
       "archs": [
         "amd64",
         "arm64"
@@ -12,13 +12,40 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 10
+        "high": 9
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28208",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-107493",
+        "CVE-2026-107494",
+        "CVE-2026-107496",
+        "CVE-2026-120666",
+        "CVE-2026-121482",
+        "CVE-2026-124709",
+        "CVE-2026-128085",
+        "CVE-2026-140044",
+        "CVE-2026-21728",
+        "CVE-2026-28377",
+        "CVE-2026-4738",
+        "CVE-2026-84785",
+        "CVE-2026-84786",
+        "CVE-2026-88822",
+        "CVE-2026-88823",
+        "CVE-2026-95691",
+        "CVE-2026-95692",
+        "CVE-2026-97044",
+        "CVE-2026-97047",
+        "CVE-2026-97048",
+        "CVE-2026-97049",
+        "CVE-2026-97050",
+        "CVE-2026-97053",
+        "CVE-2026-97054",
+        "GO-2026-5932"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +53,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T15:02:40Z",
+  "scanned_at": "2026-12-11T20:41:22Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/library/eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98",
+      "ref": "docker.io/library/eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4",
       "archs": [
         "amd64",
         "arm64"
@@ -12,13 +12,41 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 0
+        "high": 10
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28208",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2026-107493",
+        "CVE-2026-107494",
+        "CVE-2026-107496",
+        "CVE-2026-119371",
+        "CVE-2026-119372",
+        "CVE-2026-119373",
+        "CVE-2026-119374",
+        "CVE-2026-119375",
+        "CVE-2026-119376",
+        "CVE-2026-119377",
+        "CVE-2026-119378",
+        "CVE-2026-119379",
+        "CVE-2026-119591",
+        "CVE-2026-120666",
+        "CVE-2026-121482",
+        "CVE-2026-124709",
+        "CVE-2026-127039",
+        "CVE-2026-127040",
+        "CVE-2026-127231",
+        "CVE-2026-140044",
+        "CVE-2026-84785",
+        "CVE-2026-84786",
+        "CVE-2026-88822",
+        "CVE-2026-88823",
+        "CVE-2026-95691",
+        "CVE-2026-95692"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +54,29 @@
     "spdx": "EPL-2.0 OR BSD-3-Clause",
     "class": "L1"
   },
-  "smoke": "skipped"
+  "smoke": "skipped",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": false,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }

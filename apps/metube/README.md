@@ -7,9 +7,10 @@ Self-hosted video downloader for YouTube and other sites: a web UI for yt-dlp.
 
 | | |
 |---|---|
-| Version | 2026.11.10 (upstream release `2026.11.10`, published 2026-11-10) |
-| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-11-21) |
+| Version | 2026.12.11 (upstream release `2026.12.11`, published 2026-12-11) |
+| Licence | `AGPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-11) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
 | GitHub | <https://github.com/alexta69/metube> |
 | Website | <https://github.com/alexta69/metube> |
@@ -32,7 +33,7 @@ Storage: PVC `metube-downloads` 20Gi.
 
 Images:
 
-- `ghcr.io/alexta69/metube:2026.11.10@sha256:6654866e76eab4228530dc5ed828ccfd702d1ee810feab2d629028272b399e14`
+- `ghcr.io/alexta69/metube:2026.12.11@sha256:e8a00e0db8304c255a6f4b8e27a203658ea8fa68fd1e94cb0a5d974d8cfa9f03`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -65,10 +66,10 @@ Images:
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:03:57Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
+Scanned 2026-12-11T20:38:50Z by `sdk/tools/app-gate`: **pass**. Licence `AGPL-3.0` class L2; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/alexta69/metube:2026.11.10@sha256:6654866e76eab4228530dc5ed828ccfd702d1ee810feab2d629028272b399e14` | amd64, arm64 | 1 (0) | 126 | 0 infected (daily-28190) | 0 | unsigned |
+| `ghcr.io/alexta69/metube:2026.12.11@sha256:e8a00e0db8304c255a6f4b8e27a203658ea8fa68fd1e94cb0a5d974d8cfa9f03` | amd64, arm64 | 1 (0) | 58 | 0 infected (daily-28208) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
