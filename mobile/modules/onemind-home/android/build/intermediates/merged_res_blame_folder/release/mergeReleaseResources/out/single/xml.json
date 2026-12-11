@@ -1,0 +1,14 @@
+[
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/xml/onemind_widget_space.xml",
+        "source": "os.onemind.home.onemind-home-main-11:/xml/onemind_widget_space.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/xml/onemind_widget_legacy.xml",
+        "source": "os.onemind.home.onemind-home-main-11:/xml/onemind_widget_legacy.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/xml/onemind_widget_needs_you.xml",
+        "source": "os.onemind.home.onemind-home-main-11:/xml/onemind_widget_needs_you.xml"
+    }
+]

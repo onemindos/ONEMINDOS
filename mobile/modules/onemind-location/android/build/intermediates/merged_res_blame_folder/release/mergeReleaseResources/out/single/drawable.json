@@ -1,0 +1,42 @@
+[
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_answer_video.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_answer_video.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_answer_low.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_answer_low.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/notification_bg_low.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/notification_bg_low.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_answer.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_answer.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_answer_video_low.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_answer_video_low.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/notification_bg.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/notification_bg.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_decline.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_decline.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/ic_call_decline_low.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/ic_call_decline_low.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/notification_icon_background.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/notification_icon_background.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable/notification_tile_bg.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable/notification_tile_bg.xml"
+    }
+]

@@ -1,0 +1,34 @@
+{
+    "logs": [
+        {
+            "outputFile": "os.onemind.boxtrust.onemind-box-trust-release-27:/values-v24/values-v24.xml",
+            "map": [
+                {
+                    "source": "/Users/zeus/.gradle/caches/9.4.1/transforms/d95848e9ee115622e056376fe27097e7/transformed/appcompat-1.7.0/res/values-v24/values-v24.xml",
+                    "from": {
+                        "startLines": "2,3",
+                        "startColumns": "4,4",
+                        "startOffsets": "55,212",
+                        "endColumns": "156,134",
+                        "endOffsets": "207,342"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "os.onemind.boxtrust.onemind-box-trust-mergeReleaseResources-25:/values-v24/values-v24.xml",
+            "map": [
+                {
+                    "source": "/Users/zeus/.gradle/caches/9.4.1/transforms/d95848e9ee115622e056376fe27097e7/transformed/appcompat-1.7.0/res/values-v24/values-v24.xml",
+                    "from": {
+                        "startLines": "2,3",
+                        "startColumns": "4,4",
+                        "startOffsets": "55,212",
+                        "endColumns": "156,134",
+                        "endOffsets": "207,342"
+                    }
+                }
+            ]
+        }
+    ]
+}

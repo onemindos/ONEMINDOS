@@ -1,0 +1,22 @@
+[
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/layout/custom_dialog.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/layout/custom_dialog.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/layout/ime_base_split_test_activity.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/layout/ime_base_split_test_activity.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/layout/notification_template_part_time.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/layout/notification_template_part_time.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/layout/notification_template_part_chronometer.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/layout/notification_template_part_chronometer.xml"
+    },
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/layout/ime_secondary_split_test_activity.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/layout/ime_secondary_split_test_activity.xml"
+    }
+]

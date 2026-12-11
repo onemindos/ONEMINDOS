@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="os.onemind.home" >
+
+    <uses-sdk android:minSdkVersion="24" />
+
+    <application>
+
+        <!--
+         Home-screen widgets (G4). Exported only because the launcher must be able to update them; they
+         show a count or a few words the app last saved, and open the app on tap.
+        -->
+        <receiver
+            android:name="os.onemind.home.NeedsYouWidget"
+            android:exported="true"
+            android:label="@string/onemind_widget_needs_you" >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/onemind_widget_needs_you" />
+        </receiver>
+        <receiver
+            android:name="os.onemind.home.LegacyWidget"
+            android:exported="true"
+            android:label="@string/onemind_widget_legacy" >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/onemind_widget_legacy" />
+        </receiver>
+        <receiver
+            android:name="os.onemind.home.SpaceWidget"
+            android:exported="true"
+            android:label="@string/onemind_widget_space" >
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/onemind_widget_space" />
+        </receiver>
+        <!--
+         Quick Settings tiles (N2). The system binds to them, so they are exported but guarded by the tile
+         permission only the system holds. They show saved state and open a link into this app.
+        -->
+        <service
+            android:name="os.onemind.home.StopTileService"
+            android:exported="true"
+            android:icon="@drawable/onemind_tile"
+            android:label="@string/onemind_tile_stop"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" >
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name="os.onemind.home.NeedsYouTileService"
+            android:exported="true"
+            android:icon="@drawable/onemind_tile"
+            android:label="@string/onemind_tile_needs_you"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" >
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+
+</manifest>

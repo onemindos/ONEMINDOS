@@ -1,0 +1,50 @@
+[
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/notification_bg_low.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/notification_bg_low.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_answer_low.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_answer_low.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_answer_video_low.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_answer_video_low.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_decline.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_decline.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/onemind_tile.xml",
+        "source": "os.onemind.home.onemind-home-main-11:/drawable/onemind_tile.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/notification_tile_bg.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/notification_tile_bg.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/onemind_widget_bg.xml",
+        "source": "os.onemind.home.onemind-home-main-11:/drawable/onemind_widget_bg.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_answer_video.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_answer_video.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/notification_bg.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/notification_bg.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/notification_icon_background.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/notification_icon_background.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_decline_low.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_decline_low.xml"
+    },
+    {
+        "merged": "os.onemind.home.onemind-home-release-10:/drawable/ic_call_answer.xml",
+        "source": "os.onemind.home.onemind-home-core-1.17.0-3:/drawable/ic_call_answer.xml"
+    }
+]

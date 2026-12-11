@@ -1,0 +1,30 @@
+-- Merging decision tree log ---
+manifest
+ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:2:1-14:12
+INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:2:1-14:12
+	package
+		INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml
+	xmlns:android
+		ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:2:11-69
+application
+ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:3:3-13:17
+service#os.onemind.unifiedpush.OneMindPushService
+ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:6:5-12:15
+	android:exported
+		ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:8:7-31
+	android:name
+		ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:7:7-63
+intent-filter#action:name:org.unifiedpush.android.connector.PUSH_EVENT
+ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:9:7-11:23
+action#org.unifiedpush.android.connector.PUSH_EVENT
+ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:10:9-79
+	android:name
+		ADDED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml:10:17-76
+uses-sdk
+INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml
+INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from /Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-unifiedpush/android/src/main/AndroidManifest.xml

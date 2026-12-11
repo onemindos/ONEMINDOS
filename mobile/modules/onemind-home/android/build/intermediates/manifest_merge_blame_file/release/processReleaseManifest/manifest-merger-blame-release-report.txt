@@ -1,0 +1,127 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<!-- SPDX-License-Identifier: Apache-2.0 -->
+3<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+4    package="os.onemind.home" >
+5
+6    <uses-sdk android:minSdkVersion="24" />
+6-->INJECTED
+6-->INJECTED
+7
+8    <application>
+8-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:3:3-30:17
+9
+10        <!--
+11         Home-screen widgets (G4). Exported only because the launcher must be able to update them; they
+12         show a count or a few words the app last saved, and open the app on tap.
+13        -->
+14        <receiver
+14-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:6:5-9:16
+15            android:name="os.onemind.home.NeedsYouWidget"
+15-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:6:15-60
+16            android:exported="true"
+16-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:6:61-84
+17            android:label="@string/onemind_widget_needs_you" >
+17-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:6:85-133
+18            <intent-filter>
+18-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:7-105
+19                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+19-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:22-89
+19-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:30-86
+20            </intent-filter>
+21
+22            <meta-data
+22-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:7-111
+23                android:name="android.appwidget.provider"
+23-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:18-59
+24                android:resource="@xml/onemind_widget_needs_you" />
+24-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:60-108
+25        </receiver>
+26        <receiver
+26-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:10:5-13:16
+27            android:name="os.onemind.home.LegacyWidget"
+27-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:10:15-58
+28            android:exported="true"
+28-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:10:59-82
+29            android:label="@string/onemind_widget_legacy" >
+29-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:10:83-128
+30            <intent-filter>
+30-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:7-105
+31                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+31-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:22-89
+31-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:30-86
+32            </intent-filter>
+33
+34            <meta-data
+34-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:7-111
+35                android:name="android.appwidget.provider"
+35-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:18-59
+36                android:resource="@xml/onemind_widget_legacy" />
+36-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:60-108
+37        </receiver>
+38        <receiver
+38-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:14:5-17:16
+39            android:name="os.onemind.home.SpaceWidget"
+39-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:14:15-57
+40            android:exported="true"
+40-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:14:58-81
+41            android:label="@string/onemind_widget_space" >
+41-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:14:82-126
+42            <intent-filter>
+42-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:7-105
+43                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+43-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:22-89
+43-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:7:30-86
+44            </intent-filter>
+45
+46            <meta-data
+46-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:7-111
+47                android:name="android.appwidget.provider"
+47-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:18-59
+48                android:resource="@xml/onemind_widget_space" />
+48-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:8:60-108
+49        </receiver>
+50        <!--
+51         Quick Settings tiles (N2). The system binds to them, so they are exported but guarded by the tile
+52         permission only the system holds. They show saved state and open a link into this app.
+53        -->
+54        <service
+54-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:20:5-24:15
+55            android:name="os.onemind.home.StopTileService"
+55-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:20:14-60
+56            android:exported="true"
+56-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:20:61-84
+57            android:icon="@drawable/onemind_tile"
+57-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:21:7-44
+58            android:label="@string/onemind_tile_stop"
+58-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:21:45-86
+59            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" >
+59-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:22:7-71
+60            <intent-filter>
+60-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:7-108
+61                <action android:name="android.service.quicksettings.action.QS_TILE" />
+61-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:22-92
+61-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:30-89
+62            </intent-filter>
+63        </service>
+64        <service
+64-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:25:5-29:15
+65            android:name="os.onemind.home.NeedsYouTileService"
+65-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:25:14-64
+66            android:exported="true"
+66-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:25:65-88
+67            android:icon="@drawable/onemind_tile"
+67-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:26:7-44
+68            android:label="@string/onemind_tile_needs_you"
+68-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:26:45-91
+69            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" >
+69-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:27:7-71
+70            <intent-filter>
+70-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:7-108
+71                <action android:name="android.service.quicksettings.action.QS_TILE" />
+71-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:22-92
+71-->/Users/zeus/ONEMINDOS/.wt-phone-live-1205/mobile/modules/onemind-home/android/src/main/AndroidManifest.xml:23:30-89
+72            </intent-filter>
+73        </service>
+74    </application>
+75
+76</manifest>

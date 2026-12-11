@@ -1,0 +1,6 @@
+[
+    {
+        "merged": "os.onemind.location.onemind-location-release-10:/drawable-v21/notification_action_background.xml",
+        "source": "os.onemind.location.onemind-location-core-1.17.0-3:/drawable-v21/notification_action_background.xml"
+    }
+]

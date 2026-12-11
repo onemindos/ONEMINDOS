@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "os.onemind.boxtrust.onemind-box-trust-release-27:/layout-watch-v20/abc_alert_dialog_title_material.xml",
+        "source": "os.onemind.boxtrust.onemind-box-trust-appcompat-1.7.0-23:/layout-watch-v20/abc_alert_dialog_title_material.xml"
+    }
+]
