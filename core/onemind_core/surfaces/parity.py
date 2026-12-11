@@ -101,6 +101,12 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/apps/{app_id}/credentials": CREDENTIAL,
     "GET /v1/apps/{app_id}/secrets": CREDENTIAL,
     "POST /v1/apps/{app_id}/secrets": CREDENTIAL,
+    # A person's own API-key connections (#775): agents are refused at the route.
+    "GET /v1/connections": CREDENTIAL,
+    "POST /v1/connections": CREDENTIAL,
+    "GET /v1/connections/{connection_id}": CREDENTIAL,
+    "POST /v1/connections/{connection_id}/check": CREDENTIAL,
+    "DELETE /v1/connections/{connection_id}": CREDENTIAL,
     "DELETE /v1/auth/app-session": CREDENTIAL,
     "POST /v1/auth/app-session": CREDENTIAL,
     "POST /v1/auth/enrol": CREDENTIAL,
