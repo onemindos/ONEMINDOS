@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "os.onemind.approvalkey.onemind-approval-key-release-7:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml",
+        "source": "os.onemind.approvalkey.onemind-approval-key-appcompat-1.2.0-4:/layout-watch-v20/abc_alert_dialog_button_bar_material.xml"
+    },
+    {
+        "merged": "os.onemind.approvalkey.onemind-approval-key-release-7:/layout-watch-v20/abc_alert_dialog_title_material.xml",
+        "source": "os.onemind.approvalkey.onemind-approval-key-appcompat-1.2.0-4:/layout-watch-v20/abc_alert_dialog_title_material.xml"
+    }
+]

@@ -1,0 +1,9 @@
+os.onemind.approvalkey.onemind-approval-key-pngs-0 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/generated/res/pngs/release
+os.onemind.approvalkey.onemind-approval-key-updated_navigation_xml-1 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/generated/updated_navigation_xml/release
+os.onemind.approvalkey.onemind-approval-key-mergeReleaseResources-2 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+os.onemind.approvalkey.onemind-approval-key-mergeReleaseResources-3 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+os.onemind.approvalkey.onemind-approval-key-release-4 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/intermediates/merged_res/release/mergeReleaseResources
+os.onemind.approvalkey.onemind-approval-key-release-5 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/build/intermediates/packaged_res/release/packageReleaseResources
+os.onemind.approvalkey.onemind-approval-key-main-6 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/src/main/res
+os.onemind.approvalkey.onemind-approval-key-release-7 /Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/src/release/res
+gradleHome-0 /Users/zeus/.gradle

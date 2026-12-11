@@ -1,0 +1,14 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<!-- SPDX-License-Identifier: Apache-2.0 -->
+3<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+4    package="os.onemind.approvalkey" >
+5
+6    <uses-sdk android:minSdkVersion="24" />
+6-->INJECTED
+6-->INJECTED
+7    <!-- The system biometric prompt (BiometricPrompt). Normal permission: no runtime dialog. -->
+8    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+8-->/Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/src/main/AndroidManifest.xml:4:3-70
+8-->/Users/zeus/ONEMINDOS/.wt-spike3/mobile/modules/onemind-approval-key/android/src/main/AndroidManifest.xml:4:20-67
+9
+10</manifest>
