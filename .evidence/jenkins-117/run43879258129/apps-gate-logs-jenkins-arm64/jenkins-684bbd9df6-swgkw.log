@@ -1,0 +1,44 @@
+Running from: /usr/share/jenkins/jenkins.war
+webroot: /var/jenkins_home/war
+2026-11-16 15:37:39.435+0000 [id=1]	INFO	winstone.Logger#logInternal: Beginning extraction from war file
+2026-11-16 15:37:39.875+0000 [id=1]	WARNING	o.e.j.ee9.nested.ContextHandler#setContextPath: Empty contextPath
+2026-11-16 15:37:39.928+0000 [id=1]	INFO	org.eclipse.jetty.server.Server#doStart: jetty-12.1.14; built: 2026-10-02T05:48:05.032Z; git: 15cecbd757a2f6b0fdc6a8944f4c6d0020b17da0; jvm 21.0.13+9-LTS
+2026-11-16 15:37:40.286+0000 [id=1]	INFO	o.e.j.e.w.StandardDescriptorProcessor#visitServlet: NO JSP Support for /, did not find org.eclipse.jetty.ee9.jsp.JettyJspServlet
+2026-11-16 15:37:40.331+0000 [id=1]	INFO	o.e.j.s.DefaultSessionIdManager#doStart: Session workerName=node0
+2026-11-16 15:37:40.695+0000 [id=1]	INFO	hudson.WebAppMain#contextInitialized: Jenkins home directory: /var/jenkins_home found at: EnvVars.masterEnvVars.get("JENKINS_HOME")
+2026-11-16 15:37:40.792+0000 [id=1]	INFO	o.e.j.s.handler.ContextHandler#doStart: Started oeje9n.ContextHandler$CoreContextHandler@7173ae5b{Jenkins v2.590,/,b=file:///var/jenkins_home/war/,a=AVAILABLE,h=oeje9n.ContextHandler$CoreContextHandler$CoreToNestedHandler@72456279{STARTED}}
+2026-11-16 15:37:40.800+0000 [id=1]	INFO	o.e.j.server.AbstractConnector#doStart: Started oejs.ServerConnector@59d77850{HTTP/1.1, (http/1.1)}{0.0.0.0:8080}
+2026-11-16 15:37:40.801+0000 [id=1]	INFO	org.eclipse.jetty.server.Server#doStart: Started oejs.Server@60859f5a{STARTING}[12.1.14,sto=0] @874ms
+2026-11-16 15:37:40.802+0000 [id=31]	INFO	winstone.Logger#logInternal: Winstone Servlet Engine running: controlPort=disabled
+2026-11-16 15:37:40.913+0000 [id=30]	INFO	jenkins.model.Jenkins#<init>: Starting version 2.590
+2026-11-16 15:37:40.992+0000 [id=39]	INFO	jenkins.InitReactorRunner$1#onAttained: Started initialization
+2026-11-16 15:37:41.000+0000 [id=37]	INFO	jenkins.InitReactorRunner$1#onAttained: Listed all plugins
+2026-11-16 15:37:41.804+0000 [id=37]	INFO	jenkins.InitReactorRunner$1#onAttained: Prepared all plugins
+2026-11-16 15:37:41.808+0000 [id=40]	INFO	jenkins.InitReactorRunner$1#onAttained: Started all plugins
+2026-11-16 15:37:41.808+0000 [id=37]	INFO	jenkins.InitReactorRunner$1#onAttained: Augmented all extensions
+2026-11-16 15:37:41.971+0000 [id=40]	INFO	jenkins.InitReactorRunner$1#onAttained: System config loaded
+2026-11-16 15:37:41.972+0000 [id=38]	INFO	jenkins.InitReactorRunner$1#onAttained: System config adapted
+2026-11-16 15:37:41.972+0000 [id=38]	INFO	jenkins.InitReactorRunner$1#onAttained: Loaded all jobs
+2026-11-16 15:37:41.974+0000 [id=38]	INFO	jenkins.InitReactorRunner$1#onAttained: Configuration for all jobs updated
+2026-11-16 15:37:41.991+0000 [id=54]	INFO	hudson.util.Retrier#start: Attempt #1 to do the action check updates server
+2026-11-16 15:37:42.475+0000 [id=40]	INFO	jenkins.install.SetupWizard#init: 
+[LF]> 
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> 
+[LF]> Jenkins initial setup is required. An admin user has been created and a password generated.
+[LF]> Please use the following password to proceed to installation:
+[LF]> 
+[LF]> 29e2817a6a40433b8b44a125998de69b
+[LF]> 
+[LF]> This may also be found at: /var/jenkins_home/secrets/initialAdminPassword
+[LF]> 
+[LF]> *************************************************************
+[LF]> *************************************************************
+[LF]> *************************************************************
+
+2026-11-16 15:37:46.083+0000 [id=39]	INFO	jenkins.InitReactorRunner$1#onAttained: Completed initialization
+2026-11-16 15:37:46.095+0000 [id=30]	INFO	hudson.lifecycle.Lifecycle#onReady: Jenkins is fully up and running
+2026-11-16 15:37:46.529+0000 [id=54]	INFO	h.m.DownloadService$Downloadable#load: Obtained the updated data file for hudson.tasks.Maven.MavenInstaller
+2026-11-16 15:37:46.530+0000 [id=54]	INFO	hudson.util.Retrier#start: Performed the action check updates server successfully at the attempt #1

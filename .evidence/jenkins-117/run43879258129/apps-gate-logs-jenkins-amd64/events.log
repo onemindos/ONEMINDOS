@@ -1,0 +1,12 @@
+LAST SEEN   TYPE     REASON                  OBJECT                               MESSAGE
+2m11s       Normal   Scheduled               pod/jenkins-684bbd9df6-6mkn9         Successfully assigned app-jenkins/jenkins-684bbd9df6-6mkn9 to k3d-gate-server-0
+2m11s       Normal   Pulling                 pod/jenkins-684bbd9df6-6mkn9         Pulling image "docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260"
+2m8s        Normal   Pulled                  pod/jenkins-684bbd9df6-6mkn9         Successfully pulled image "docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260" in 3.506s (3.506s including waiting). Image size: 242115171 bytes.
+2m8s        Normal   Created                 pod/jenkins-684bbd9df6-6mkn9         Container created
+2m8s        Normal   Started                 pod/jenkins-684bbd9df6-6mkn9         Container started
+2m17s       Normal   SuccessfulCreate        replicaset/jenkins-684bbd9df6        Created pod: jenkins-684bbd9df6-6mkn9
+2m17s       Normal   WaitForFirstConsumer    persistentvolumeclaim/jenkins-home   waiting for first consumer to be created before binding
+2m17s       Normal   ExternalProvisioning    persistentvolumeclaim/jenkins-home   Waiting for a volume to be created either by the external provisioner 'rancher.io/local-path' or manually by the system administrator. If volume creation is delayed, please verify that the provisioner is running and correctly registered.
+2m17s       Normal   Provisioning            persistentvolumeclaim/jenkins-home   External provisioner is provisioning volume for claim "app-jenkins/jenkins-home"
+2m13s       Normal   ProvisioningSucceeded   persistentvolumeclaim/jenkins-home   Successfully provisioned volume pvc-aae6527e-b47a-40b9-bccd-37a996ff89ad
+2m17s       Normal   ScalingReplicaSet       deployment/jenkins                   Scaled up replica set jenkins-684bbd9df6 from 0 to 1

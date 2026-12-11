@@ -1,0 +1,13 @@
+LAST SEEN   TYPE      REASON                  OBJECT                               MESSAGE
+2m21s       Normal    Scheduled               pod/jenkins-684bbd9df6-swgkw         Successfully assigned app-jenkins/jenkins-684bbd9df6-swgkw to k3d-gate-server-0
+2m21s       Normal    Pulling                 pod/jenkins-684bbd9df6-swgkw         Pulling image "docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260"
+2m17s       Normal    Pulled                  pod/jenkins-684bbd9df6-swgkw         Successfully pulled image "docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260" in 3.883s (3.883s including waiting). Image size: 241089068 bytes.
+2m17s       Normal    Created                 pod/jenkins-684bbd9df6-swgkw         Container created
+2m17s       Normal    Started                 pod/jenkins-684bbd9df6-swgkw         Container started
+2m10s       Warning   Unhealthy               pod/jenkins-684bbd9df6-swgkw         Startup probe failed: HTTP probe failed with statuscode: 503
+2m26s       Normal    SuccessfulCreate        replicaset/jenkins-684bbd9df6        Created pod: jenkins-684bbd9df6-swgkw
+2m26s       Normal    WaitForFirstConsumer    persistentvolumeclaim/jenkins-home   waiting for first consumer to be created before binding
+2m25s       Normal    ExternalProvisioning    persistentvolumeclaim/jenkins-home   Waiting for a volume to be created either by the external provisioner 'rancher.io/local-path' or manually by the system administrator. If volume creation is delayed, please verify that the provisioner is running and correctly registered.
+2m26s       Normal    Provisioning            persistentvolumeclaim/jenkins-home   External provisioner is provisioning volume for claim "app-jenkins/jenkins-home"
+2m22s       Normal    ProvisioningSucceeded   persistentvolumeclaim/jenkins-home   Successfully provisioned volume pvc-211ab239-3e6b-4b66-865d-72d3087fd9ba
+2m26s       Normal    ScalingReplicaSet       deployment/jenkins                   Scaled up replica set jenkins-684bbd9df6 from 0 to 1

@@ -1,0 +1,10 @@
+FAIL apps/jenkins/ (tier community, smoke fail)
+  [licence] GitHub licence MIT matches the manifest
+  [licence] no research licence-matrix row: not preinstallable on sold boxes until one is added (brief 30 B10)
+  [supply-chain] OpenSSF Scorecard: 6.4 (informational)
+  [supply-chain] docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260: no cosign signature published (recorded as unsigned)
+  [vulnerabilities] docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260: CRITICAL without a fix: CVE-2026-60002 in openssh-client
+  [malware] docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260 (amd64): 8584 files scanned with daily-28185
+  [malware] docker.io/jenkins/jenkins:2.590-jdk21@sha256:1b8068fd8b82518be3bb2e89560efa44f67f5fbc1ab3a9b59826c7f8f70f2260 (arm64): 8590 files scanned with daily-28185
+  [smoke] FAIL: GET / on Service jenkins:8080 returned 403
+  [smoke] smoke failed: scrubbed pod logs and events for 1 pod(s) saved to /home/runner/work/_temp/logs
