@@ -8,7 +8,7 @@ kind: App
 metadata:
   id: hermes-agent
   name: Hermes Agent
-  version: "0.23.6+om.1"
+  version: "1.0.2+om.1"
   description: Self-hosted AI agent with memory, skills and messaging gateways, by Nous Research
   category: ai
   age_rating: 18   # proposed minimum age (apps/README.md rubric); the owner can override per app
@@ -24,16 +24,16 @@ metadata:
     github: https://github.com/NousResearch/hermes-agent
     website: https://hermes-agent.nousresearch.com
     support: https://github.com/NousResearch/hermes-agent/issues
-  upstream: {release: "v0.23.6", released_at: "2026-12-02T05:35:59Z", archived: false}
+  upstream: {release: "v1.0.2", released_at: "2026-12-11T08:05:57Z", archived: false}
   build:   # written by sdk/tools/app-factory; the image below is built by OneMind, not by upstream
     builder: onemind-app-factory
     recipe: factory.yaml
     revision: 1
-    upstreamTag: "v0.23.6"
-    base: docker.io/nousresearch/hermes-agent:v0.23.6@sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
+    upstreamTag: "v1.0.2"
+    base: docker.io/nousresearch/hermes-agent:v1.0.2@sha256:08cb9e4a747055943ab6e7d9c3940c1a622cd032e7bf2f0c63cf9afcb080158a
     patched: [linux-libc-dev]
-    builtAt: "2026-12-03T04:26:53Z"
-    image: ghcr.io/onemindos/apps/hermes-agent:0.23.6-om1@sha256:f62a321ddede35ec1170831690986f92aec1181eccef1d72580b07ddb012c0d0
+    builtAt: "2026-12-11T21:31:21Z"
+    image: ghcr.io/onemindos/apps/hermes-agent:1.0.2-om1@sha256:eaa97c64464d469b7c0a4db95019d51d68dd822027e885110cb0a62267b7f405
   tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
