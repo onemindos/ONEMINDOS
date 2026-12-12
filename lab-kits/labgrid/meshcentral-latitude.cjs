@@ -97,14 +97,19 @@ async function run() {
     await page.waitForFunction(id =>
       typeof nodes !== "undefined" &&
       nodes.some(node => node._id === id && node.name === "Latitude 5540" && node.intelamt?.tls === 1),
-    device, { timeout: 15000 });
+    device, { timeout: 45000 });
 
     if (operation === "install" || operation === "install-probe") {
       stage = "running the Latitude nightly installer";
+      const closeOnEof = () => void browser.close().catch(() => {});
       process.stdin.resume();
-      process.stdin.once("end", () => void browser.close());
-      await require("./nightly-installer.cjs").install(page, device, operation === "install-probe");
-      process.stdin.pause();
+      process.stdin.once("end", closeOnEof);
+      try {
+        await require("./nightly-installer.cjs").install(page, device, operation === "install-probe");
+      } finally {
+        process.stdin.off("end", closeOnEof);
+        process.stdin.pause();
+      }
       return;
     }
     if (operation === "screenshot") {
@@ -157,6 +162,6 @@ async function run() {
 
 run().catch(() => {
   // Browser errors can include the login URL. Keep those out of the console.
-  console.error("Latitude operation failed while " + stage);
+  console.error(`Latitude ${operation} failed while ${stage}`);
   process.exitCode = 1;
 });
