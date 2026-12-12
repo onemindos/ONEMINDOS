@@ -9,6 +9,12 @@ const F12 = 65481;
 const MANIFEST = "/var/lib/onemind-latitude-pxe/manifest.json";
 const normalize = text => text.toLowerCase().replace(/\s+/g, " ").trim();
 const bootMarker = /ONEMIND-NETBOOT: (?:NIC driver bound: (?:e1000e|igc)|interface selected: eth0|requesting DHCP lease|DHCP lease acquired on eth0|HTTP fetch (?:started|finished)|ISO SHA-256 verified|root mounted: ISO9660 on \/dev\/loop0|handing off to installer)|ONEMIND-INSTALLER: ready disks=\d+/;
+// Tesseract read "numeOn1" on the real Latitude finish screen. These variants
+// still refer to the same NVMe path, and never accept another disk number.
+const diskPath = String.raw`/dev/n[vuw]me[0o]n1(?![a-z0-9])`;
+const diskRow = new RegExp(String.raw`^\[1\] ` + diskPath);
+const eraseTarget = new RegExp("^all data on " + diskPath);
+const finishLine = new RegExp("done target=" + diskPath + " role=hub");
 
 async function grab(page) {
   return page.locator("#Desk").evaluate(canvas => {
@@ -190,13 +196,12 @@ async function install(page, device, menuOnly) {
   if (!/^[a-zA-Z0-9.+_-]+$/.test(version) || typeof disk_model !== "string" ||
       !/^[a-zA-Z0-9 ._-]{6,64}$/.test(disk_model)) throw new Error("Invalid build manifest");
 
-  const disk = "/dev/nvme0n1";
   const model = normalize(disk_model);
   await attachSerial(page, device);
   await selectNetworkBoot(page, device);
   const menu = await screenUntil(page, "the expected build and internal NVMe menu", rows => {
     const offered = rows.filter(row => /^\s*[\[({]?\d+[\])}]?\s+\/dev\//.test(row.text));
-    if (offered.length !== 1 || !offered[0].text.startsWith("[1] " + disk + " ") ||
+    if (offered.length !== 1 || !diskRow.test(offered[0].text) ||
         !offered[0].text.includes(model)) return;
     if (!rows.some(row => row.text.includes("onemind " + normalize(version) + " (x86_64-efi)"))) return;
     return rows.find(row => row.text === "install onemind on disk number:");
@@ -214,7 +219,7 @@ async function install(page, device, menuOnly) {
   await keys(page, device, [ENTER]);
 
   const confirm = rows => {
-    if (!rows.some(row => row.text.startsWith("all data on " + disk + " ") && row.text.includes(model))) return;
+    if (!rows.some(row => eraseTarget.test(row.text) && row.text.includes(model))) return;
     return rows.find(row => row.text === "type erase to erase this disk and install onemind:");
   };
   const settings = await screenUntil(page, "Secure Boot or the confirmed erase target", rows =>
@@ -231,7 +236,7 @@ async function install(page, device, menuOnly) {
   console.error("Submitted the approved Latitude internal NVMe install");
 
   const finish = await screenUntil(page, "verified installation completion", rows => rows.find(
-    row => row.text.includes("done target=" + disk + " role=hub")), 20 * 60_000);
+    row => finishLine.test(row.text)), 20 * 60_000);
   await evidence(page, "finish", finish);
 }
 
