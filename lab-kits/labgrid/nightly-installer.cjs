@@ -32,7 +32,7 @@ function lines(png) {
   return [...groups.values()].map(words => ({ words, text: normalize(words.map(word => word.text).join(" ")) }));
 }
 
-async function screenUntil(page, label, match, limit) {
+async function screenUntil(page, label, match, limit, poll = 800) {
   const deadline = Date.now() + limit;
   while (Date.now() < deadline) {
     if (!await page.evaluate(() => desktop?.State === 3)) {
@@ -45,8 +45,9 @@ async function screenUntil(page, label, match, limit) {
     const rows = lines(png);
     const selected = match(rows);
     if (selected) return { png, selected };
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(poll);
   }
+  console.error("Latitude installer timed out waiting for " + label);
   throw new Error("Timeout waiting for " + label);
 }
 
@@ -102,7 +103,7 @@ async function selectNetworkBoot(page, device) {
     }
   }
   const { selected } = await screenUntil(page, "the Dell IPv4 boot entry", rows => {
-    const choices = rows.filter(row => /\bonboard nic\s*\(ipv4\)\b|\bonboard nic\s*\(ipv4\)$/.test(row.text));
+    const choices = rows.filter(row => /\bonboard nic\s*\(ipv4\)(?:\s|$)/.test(row.text));
     return choices.length === 1 ? choices[0] : null;
   }, 30000);
   const canvas = page.locator("#Desk");
@@ -113,6 +114,9 @@ async function selectNetworkBoot(page, device) {
   if (!box || !width || !height) throw new Error("Lost the Dell boot menu");
   const word = selected.words.find(item => /onboard/i.test(item.text));
   if (!word) throw new Error("The Dell IPv4 entry changed");
+  if (!await page.evaluate(id => currentNode?._id === id && desktop?.State === 3, device)) {
+    throw new Error("The Dell KVM session changed before selecting IPv4");
+  }
   await page.mouse.click(box.x + ((word.x + word.w / 2) / width) * box.width,
     box.y + ((word.y + word.h / 2) / height) * box.height);
   console.error("Selected the Dell one-time onboard IPv4 network boot");
@@ -132,8 +136,9 @@ async function install(page, device, menuOnly) {
         !offered[0].text.includes(model)) return;
     if (!rows.some(row => row.text.includes("onemind " + normalize(version) + " (x86_64-efi)"))) return;
     return rows.find(row => row.text === "install onemind on disk number:");
-  }, 42 * 60_000);
+  }, 42 * 60_000, 4000);
   await evidence(page, "disk-menu", menu);
+  console.error("Verified the expected installer version and Latitude NVMe at the disk menu");
   if (menuOnly) return;
 
   await keys(page, device, [49, ENTER]);
@@ -159,6 +164,7 @@ async function install(page, device, menuOnly) {
   await screenUntil(page, "the visible ERASE entry", rows => rows.find(
     row => row.text === "type erase to erase this disk and install onemind: erase"), 12000);
   await keys(page, device, [ENTER]);
+  console.error("Submitted the approved Latitude internal NVMe install");
 
   const finish = await screenUntil(page, "verified installation completion", rows => rows.find(
     row => row.text.includes("done target=" + disk + " role=hub")), 20 * 60_000);
