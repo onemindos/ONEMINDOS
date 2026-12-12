@@ -6,6 +6,7 @@
 #   make repro-check BOARD=x86_64-efi                   -> builds the rootfs twice and compares (reproducible build)
 #   make image   BOARD=x86_64-efi [VERSION=...]         -> out/image-<board>/ (disk .img, .raucb, SHA256SUMS)
 #   make image   BOARD=x86_64-efi [SECUREBOOT=0]        -> the board's boot route: signed UKI per slot on x86_64-efi (dev db key), GRUB with SECUREBOOT=0
+#   make image   BOARD=x86_64-efi-node                 -> the node image, on demand only: a worker or leaf, no screen stack, not released (os/boards/x86_64-efi-node/README.md)
 #   make image   BOARD=x86_64-efi VERSION=0.1.0 KEYRING=rauc-ca.pem SECUREBOOT=0 -> GRUB-route image trusting the real RAUC CA (Step 5; public cert only)
 #   make release-image BOARD=x86_64-efi VERSION=... TRUST=<dir> SBKEYS=<dir> -> out/image-<board>/ with the release CA as keyring, UKIs signed with the db key (installer stick)
 #   make fixtures BOARD=x86_64-efi [UPTO=T5] [HW=1]     -> out/fx-<board>/ (battery inputs; HW=1 for founder kits)
@@ -35,7 +36,8 @@ UPTO       ?= T5
 HW         ?= 0
 DATA_FS    ?=
 # Boot route (D-019, Lane S): the board's default from board.yaml `boot:`. efi on x86_64-efi (one signed UKI per slot,
-# RAUC efi backend); GRUB where the line is absent (vm, cloud, cloud-proxmox, x86_64-efi-nvidia, x86_64-efi-rt, ...).
+# RAUC efi backend) and its node variant x86_64-efi-node; GRUB where the line is absent (vm, cloud, cloud-proxmox,
+# x86_64-efi-nvidia, x86_64-efi-rt, ...).
 # SECUREBOOT=0 or SECUREBOOT=1 on the command line overrides it.
 BOOT_DEFAULT = $(shell sed -n 's/^boot: *\([a-z]*\).*/\1/p' os/boards/$(BOARD)/board.yaml 2>/dev/null)
 SECUREBOOT ?= $(if $(filter efi,$(BOOT_DEFAULT)),1,0)

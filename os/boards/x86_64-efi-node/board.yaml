@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# The node variant of x86_64-efi (founder, 2026-12-07 call 3 and 2026-12-08; README.md here): the same kernel, boot
+# chain, A/B slots, RAUC, data partition and update path, without the screen stack and the hub's data, for a box that
+# is a worker or a leaf of a hub. Built only on demand (`make image BOARD=x86_64-efi-node`): not released, not
+# published, not offered by the installer. Why a board and not a flag: a board is the one switch the build, the RAUC
+# compatible strings and the update channel already follow, so a node box only ever takes node images.
+name: x86_64-efi-node
+arch: amd64
+# RAUC compatible of the GRUB route (`make image SECUREBOOT=0`); never x86_64-efi's, so the two never cross in an update
+compatible: onemind-x86_64-efi-node
+route: grub-efi
+# The same boot route as x86_64-efi (D-019): one signed UKI per slot by default, so Secure Boot can be turned on later
+boot: efi
+efi_compatible: onemind-x86_64-efi-node-uki
+rauc_bootloader: grub
+grub_target: x86_64-efi
+efi_binary: BOOTX64.EFI
+console: "console=tty0 console=ttyS0,115200"
+layout: ../x86_64-efi/layout.yaml  # x86_64-efi's own file: the layouts can never drift apart
+outputs: [raw]
+network: networkmanager          # as x86_64-efi: a node on Wi-Fi needs it
+# The roles a box from this image can be are in rootfs/usr/lib/onemind/image-roles (worker, leaf); first boot reads it.

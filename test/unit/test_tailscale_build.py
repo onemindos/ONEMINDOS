@@ -106,6 +106,39 @@ class Reproducible(unittest.TestCase):
         self.assertTrue(s.startswith("#!/bin/sh") and "\nset -eu\n" in s)
 
 
+class DeployClient(unittest.TestCase):
+    def test_offline_or_staged_client_must_match_image_pins(self):
+        import hashlib
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            for name in ("tailscale", "tailscaled"):
+                (path / name).write_bytes(name.encode())
+            # Exercise the production verification code with two small fixture digests.
+            script = rd(BUILD)
+            for variable, name in (("TAILSCALE_SHA", "tailscale"), ("TAILSCALED_SHA", "tailscaled")):
+                digest = hashlib.sha256(name.encode()).hexdigest()
+                script = re.sub(rf"{variable}=[a-f0-9]{{64}};", f"{variable}={digest};", script, count=1)
+            (path / "verify.sh").write_text(script)
+            cmd = ["sh", str(path / "verify.sh"), "amd64", d, "--verify-only"]
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            (path / "tailscaled").write_bytes(b"upstream daemon of the same version")
+            # A colocated checksum file cannot authorize different bytes.
+            (path / "SHA256SUMS").write_text(hashlib.sha256((path / "tailscaled").read_bytes()).hexdigest() + "  tailscaled\n")
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True, env={**os.environ, "TS_VERIFY": "0"}).returncode, 0)
+
+    def test_deploy_installs_the_verified_pair_and_offline_bundle_packs_it(self):
+        install = rd("deploy", "install.sh").split("tailscale_install() {", 1)[1].split("\nhs()", 1)[0]
+        check = install.index('sh "$builder" "$ARCH" "$client" --verify-only || die')
+        self.assertLess(check, install.index('install -m0755 "$client/tailscaled" /usr/sbin/tailscaled'))
+        self.assertLess(check, install.index('install -m0755 "$client/tailscale" /usr/bin/tailscale'))
+        self.assertIn('TMPDIR="$CACHE/mesh-build" TS_VERIFY=1 sh "$builder" "$ARCH" "$client"', install)
+        self.assertIn('systemctl try-restart tailscaled', install)
+        self.assertNotIn('install -m0755 "$d/', install)
+        self.assertIn('client="$BUNDLE/src/out/tailscale-$ARCH"', install)
+        self.assertIn('"$OUT/src/out/tailscale-$ARCH"', rd("deploy", "bundle.sh"))
+
+
 class Patch(unittest.TestCase):
     def test_patch_touches_only_the_three_files_and_explains_each_hunk(self):
         p = rd(PATCH)

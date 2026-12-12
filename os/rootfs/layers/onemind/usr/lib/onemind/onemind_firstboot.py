@@ -54,6 +54,9 @@ import onemind_files_storage as files_storage  # noqa: E402
 import onemind_k3s_state as durable  # noqa: E402  (atomic writes, syncfs; same folder, -I does not add it)
 
 ROLES = ("hub", "worker", "leaf")
+# An image that cannot be every role names the ones it can be here, one per line. Only the node image has the file
+# (os/boards/x86_64-efi-node: worker and leaf; it ships without the hub's dashboard and maps). No file: every role.
+IMAGE_ROLES = "/usr/lib/onemind/image-roles"
 # Started on every boot. A unit whose Condition* is not met yet is skipped without error (for
 # example tailscaled before the box CA exists, or the NATS leaf before `onemind fabric join` wrote
 # its config); whoever creates the missing file starts the unit itself.
@@ -279,10 +282,26 @@ def _is_ip(s: str) -> bool:
         return False
 
 
+def image_roles(path: str | None = None) -> tuple[str, ...]:
+    """The roles this image can be: all of them, or the ones IMAGE_ROLES lists. A list that is empty or holds an
+    unknown word is an error, never "every role": a damaged node image must not become a hub."""
+    text = _read(path or IMAGE_ROLES)
+    if text is None:
+        return ROLES
+    listed = [w for line in text.splitlines() for w in line.split("#", 1)[0].split()]
+    if not listed or set(listed) - set(ROLES):
+        raise ConfigError(f"{IMAGE_ROLES} must list roles out of {', '.join(ROLES)}; this image is damaged")
+    return tuple(r for r in ROLES if r in listed)
+
+
 def validate(cfg: dict) -> dict:
     role = cfg.get("role", "").strip().lower()
     if role not in ROLES:
         raise ConfigError(f"role must be one of {', '.join(ROLES)} (got {role!r})")
+    allowed = image_roles()
+    if role not in allowed:
+        raise ConfigError(f"role {role}: this image can only be a {' or a '.join(allowed)} (it is a node image, "
+                          f"{IMAGE_ROLES}); a {role} needs the standard OneMind image")
     out = {"role": role, "name": cfg.get("name", "").strip() or "OneMind"}
     if not NAME_RE.match(out["name"]):
         raise ConfigError("name: 1-64 printable characters, no quotes or backslashes")
@@ -1826,6 +1845,15 @@ def apply(p: Paths) -> int:
     if st:
         msg = f"ONEMIND-FIRSTBOOT: already configured role={st['role']} node_id={st.get('node_id', '?')}"
         log(msg); console(p, msg)
+        try:
+            fits = st["role"] in image_roles()
+        except ConfigError:
+            fits = False
+        if not fits:    # a data disk set up by another image (validate() never lets this image write such a role)
+            msg = (f"ONEMIND-FIRSTBOOT: this image cannot run a {st['role']} (see {IMAGE_ROLES}); no OneMind service "
+                   f"is started. Install the standard OneMind image for a {st['role']}")
+            log(msg); console(p, msg)
+            return 0
         if not st.get("mesh"):
             msg = ("ONEMIND-FIRSTBOOT: this box was set up before the mesh (IMG-MESH-01) and keeps running as it is; "
                    "to put it on the mesh, reinstall it (docs/leap/core/IMAGES.md §3)")

@@ -4,8 +4,8 @@
 # foundation images"):
 #   Tier 1  x86_64-efi and its installer stick. Built and tested on every OS pull request (image.yml) and built,
 #           tested, signed and published by every release (security-nightly.yml).
-#   Tier 2  every other board with a folder under os/boards/: arm64-efi, rpi5, jetson-orin, vm, vm-do, the GPU and
-#           realtime variants of x86_64-efi, and the cloud images (aws, azure, gcp, hetzner, proxmox; they share the
+#   Tier 2  every other board with a folder under os/boards/: arm64-efi, rpi5, jetson-orin, vm, vm-do, the GPU,
+#           realtime and node variants of x86_64-efi, and the cloud images (aws, azure, gcp, hetzner, proxmox; they share the
 #           `cloud` rootfs). The one list is scripts/ci-tier2-boards.py; its `check` fails this workflow, and the unit
 #           tests, when a board folder is in neither tier.
 # What this workflow does: it BUILDS each tier 2 board, so a change that breaks one is seen within a week instead of
@@ -27,7 +27,7 @@ on:
         description: 'The tier 2 board to build and keep as an artifact (all = build every board, keep nothing)'
         type: choice
         default: all
-        options: [all, arm64-efi, rpi5, jetson-orin, vm, vm-do, x86_64-efi-nvidia, x86_64-efi-rt, cloud-aws, cloud-azure, cloud-gcp, cloud-hetzner, cloud-proxmox]
+        options: [all, arm64-efi, rpi5, jetson-orin, vm, vm-do, x86_64-efi-nvidia, x86_64-efi-rt, x86_64-efi-node, cloud-aws, cloud-azure, cloud-gcp, cloud-hetzner, cloud-proxmox]
 permissions:
   contents: read
 # One weekly run at a time; manual runs never cancel each other or the weekly run.

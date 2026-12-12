@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# The node image adds no package of its own: a worker or a leaf runs on the shared lists (os/rootfs/packages/), which
+# already hold the agent's needs, NetworkManager for this board, RAUC's runtime, the TPM and LUKS tools and the kernel.
+# Left out on purpose, all of them only in os/boards/x86_64-efi/packages-debian.txt (test/unit/test_node_image.py
+# keeps every one of them out of this file, and post-install.sh stops the build if the main ones are in the image):
+#   - the screen: cage, chromium, labwc, greetd, waybar, Thunar, foot, the portals, swaylock and the display tools,
+#   - sound and Bluetooth for that screen (PipeWire, WirePlumber, BlueZ), spoken alerts (espeak-ng),
+#   - hardware video decode for that screen (the VA-API drivers).
+# A package a node really needs goes here, named, with its reason (Recommends are off, so name every one).

@@ -2072,3 +2072,101 @@ class WizardOnTheBoxScreen(Box):
         base, _ = self.serve()
         urllib.request.urlopen(base + "/setup", data=b"role=hub&name=Lab&kiosk=off").read()
         self.assertFalse(os.path.exists(self.p.kiosk_flag))
+
+
+class NodeImageRoles(Box):
+    """A node image (os/boards/x86_64-efi-node) names the roles it can be in /usr/lib/onemind/image-roles: worker and
+    leaf. Every way in (a seed, onemind.conf, the CLI, the wizard and its root helper) refuses hub there, the wizard
+    never offers it, and an image without the file can still be every role."""
+    STANDARD = ('<label><input type="radio" name="role" value="hub" checked> Hub: the box that runs the dashboard and the bus</label>\n'
+                '<label><input type="radio" name="role" value="worker"> Worker: joins a hub and runs workloads</label>\n'
+                '<label><input type="radio" name="role" value="leaf"> Leaf: an edge device that forwards to a hub</label>\n')
+
+    def node_image(self, text="# the roles this image can be\nworker\nleaf\n"):
+        pt = mock.patch.object(fb, "IMAGE_ROLES", self.put("usr/lib/onemind/image-roles", text))
+        pt.start()
+        self.addCleanup(pt.stop)
+
+    def serve(self):
+        setup.Wizard.helper = in_process_helper(self.p)
+        setup.Wizard.done = threading.Event()
+        srv = setup.ThreadingHTTPServer(("127.0.0.1", 0), setup.Wizard)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        return f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def test_an_image_without_the_list_can_be_every_role_and_its_form_is_unchanged(self):
+        self.assertEqual(fb.image_roles(os.path.join(self.tmp.name, "missing")), fb.ROLES)
+        self.assertEqual(fb.validate({"role": "hub"})["role"], "hub")
+        self.assertIn(self.STANDARD, urllib.request.urlopen(self.serve() + "/").read().decode())
+
+    def test_the_node_board_ships_the_list_first_boot_reads(self):
+        shipped = os.path.join(ROOT, "os", "boards", "x86_64-efi-node", "rootfs", fb.IMAGE_ROLES.lstrip("/"))
+        self.assertEqual(fb.image_roles(shipped), ("worker", "leaf"))
+
+    def test_hub_is_refused_and_worker_and_leaf_pass(self):
+        self.node_image()
+        with self.assertRaisesRegex(fb.ConfigError, "only be a worker or a leaf"):
+            fb.validate({"role": "hub"})
+        self.assertEqual(fb.validate({"role": "worker", "join_code": JOIN})["role"], "worker")
+        self.assertEqual(fb.validate({"role": "leaf", "join_code": LEAF_JOIN})["role"], "leaf")
+
+    def test_a_damaged_list_never_widens_to_every_role(self):
+        for text in ("", "# no role\n", "server\n", "worker\nserver\n"):
+            with self.subTest(text=text):
+                self.node_image(text)
+                for cfg in ({"role": "hub"}, {"role": "worker", "join_code": JOIN}):
+                    with self.assertRaisesRegex(fb.ConfigError, "image-roles"):
+                        fb.validate(cfg)
+
+    def test_first_boot_refuses_a_hub_from_onemind_conf_and_writes_nothing(self):
+        self.node_image()
+        self.put("boot/efi/onemind.conf", "role = hub\n")
+        self.assertEqual(fb.apply(self.p), 0)
+        self.assertIn("invalid settings (", self.console())
+        self.assertIn("only be a worker or a leaf", self.console())
+        self.assertEqual(self.started, [("start", "--no-block", "onemind-setup.service")])
+        self.assertTrue(os.path.exists(self.p.esp_conf))                 # not used, so not renamed .applied
+        for made in (self.p.state, self.p.gateway, self.p.nats_keys, self.p.etc):
+            self.assertFalse(os.path.exists(made), made)
+
+    def test_first_boot_still_sets_up_a_worker(self):
+        self.node_image()
+        self.put("boot/efi/onemind.conf", f"role = worker\njoin_code = {JOIN}\n")
+        self.assertEqual(fb.apply(self.p), 0)
+        self.assertEqual(json.load(open(self.p.state))["role"], "worker")
+        self.assertIn("onemind-fabric-join.service", self.started[-1])
+
+    def test_the_cli_and_the_root_helper_refuse_hub(self):
+        self.node_image()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(fb.main(["--root", self.tmp.name, "configure", "--role", "hub"]), 1)
+        self.assertIn("only be a worker or a leaf", err.getvalue())
+        res = setup_helper.handle(self.p, json.dumps({"op": "apply", "config": {"role": "hub", "name": "Lab"}}).encode())
+        self.assertEqual((res["ok"], res["kind"]), (False, "invalid"))
+        self.assertIn("only be a worker or a leaf", res["error"])
+        self.assertFalse(os.path.exists(self.p.state))
+
+    def test_the_wizard_never_offers_hub_and_refuses_it(self):
+        self.node_image()
+        base = self.serve()
+        page = urllib.request.urlopen(base + "/").read().decode()
+        self.assertNotIn('value="hub"', page)
+        self.assertIn('name="role" value="worker" checked>', page)
+        self.assertIn('name="role" value="leaf">', page)
+        with self.assertRaises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(base + "/setup", data=b"role=hub&name=Lab")
+        again = e.exception.read().decode()
+        self.assertEqual(e.exception.code, 400)
+        self.assertIn("only be a worker or a leaf", again)
+        self.assertNotIn('value="hub"', again)
+        self.assertFalse(os.path.exists(self.p.state))
+
+    def test_a_box_already_set_up_as_a_hub_starts_nothing_on_a_node_image(self):
+        self.node_image()
+        os.makedirs(os.path.dirname(self.p.state))
+        open(self.p.state, "w").write(json.dumps({"schema": fb.SCHEMA, "role": "hub", "node_id": "abc", "mesh": 1}))
+        self.assertEqual(fb.apply(self.p), 0)
+        self.assertEqual(self.started, [])
+        self.assertIn("this image cannot run a hub", self.console())

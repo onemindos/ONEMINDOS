@@ -239,6 +239,10 @@ def build_tree(work, ref, *, extra_binaries=()):
         else:   # Docker fallback (go 1.26 per go.mod)
             subprocess.run(["docker", "run", "--rm", "-v", f"{src}:/s", "-w", "/s", "-e", "CGO_ENABLED=0", "-e", "GOOS=linux", "-e", "GOARCH=amd64",
                             "golang:1.26", "go", "build", *flags, "-o", out, pkg], check=True)
+    # Build once on the runner, as for an offline install. Both guests verify the image pins themselves.
+    builder = os.path.join(src, "os", "rootfs", "build-tailscale.sh")
+    if os.path.isfile(builder):  # older source_ref checkouts can predate the hardened build
+        subprocess.run(["sh", builder, "amd64", os.path.join(src, "out", "tailscale-amd64")], check=True)
     tgz = os.path.join(work, "src.tgz")
     subprocess.run(["tar", "-czf", tgz, "-C", src, "."], check=True)
     return tgz, src

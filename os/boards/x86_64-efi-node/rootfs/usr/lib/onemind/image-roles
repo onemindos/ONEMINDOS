@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# The roles a box from this image can be, one per line (read by onemind_firstboot.image_roles). The node image
+# has no dashboard, built-in map or starter apps, so it is never a hub: first boot, onemind.conf, a cloud-init seed,
+# the setup page and its helper all refuse it. The standard image has no such file and can be every role.
+worker
+leaf
