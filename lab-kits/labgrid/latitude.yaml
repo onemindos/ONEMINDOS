@@ -8,11 +8,11 @@ targets:
         name: latitude-5540
     drivers:
       ExternalPowerDriver:
-        cmd_on: latitude-control on
-        cmd_off: latitude-control off
-        cmd_cycle: latitude-control cycle
+        cmd_on: /usr/local/bin/latitude-control on
+        cmd_off: /usr/local/bin/latitude-control off
+        cmd_cycle: /usr/local/bin/latitude-control cycle
       ExternalConsoleDriver:
-        cmd: latitude-control sol
+        cmd: /usr/local/bin/latitude-control sol
       LatitudeStrategy: {}
 options:
   coordinator_address: 127.0.0.1:20408

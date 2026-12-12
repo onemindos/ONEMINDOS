@@ -8,6 +8,8 @@ import attr
 from labgrid import step, target_factory
 from labgrid.strategy import Strategy
 
+CONTROL = "/usr/local/bin/latitude-control"
+
 
 class Status(Enum):
     unknown = auto()
@@ -28,9 +30,9 @@ class LatitudeStrategy(Strategy):
             return
         if status is Status.pxe:
             self.target.activate(self.console)
-            subprocess.run(["latitude-control", "pxe-start"], check=True, timeout=60)
+            subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
             try:
-                subprocess.run(["latitude-control", "pxe-boot"], check=True, timeout=75)
+                subprocess.run([CONTROL, "pxe-boot"], check=True, timeout=75)
             except (subprocess.SubprocessError, OSError):
                 self.close_pxe()
                 raise
@@ -43,5 +45,5 @@ class LatitudeStrategy(Strategy):
         self.status = status
 
     def close_pxe(self):
-        subprocess.run(["latitude-control", "pxe-stop"], check=True, timeout=30)
+        subprocess.run([CONTROL, "pxe-stop"], check=True, timeout=30)
         self.status = Status.unknown
