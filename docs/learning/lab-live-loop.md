@@ -122,6 +122,23 @@ After `unlock`, every `lab-dev.sh` run for the next 8 hours, including an AI age
 - **The log:** every change any run makes on the box (sync of each part, undo, unlock, lock) is appended to `/data/onemind/lab-dev.log` (root only), with the time, the account and how sudo was granted (`password`, `unlock` or `nopasswd`).
 - **The risk, plainly:** for those 8 hours, anything running as `admin` on the box can become root without a password. That is the point (an agent pushes for you), and it is why it works only on a marked lab box, lasts at most 8 hours, ends at reboot, shows on every screen and is logged.
 
+## 2c. Try an app as a throwaway side copy
+
+```sh
+docker save -o /tmp/myapp.tar myapp:dev                                   # only if you built the image yourself
+scripts/lab-dev.sh app <lab-box-address> apps/<id> --image /tmp/myapp.tar  # --image may be given more than once
+scripts/lab-dev.sh undo <lab-box-address>                                 # removes it (so does any reboot)
+```
+The founder chose this on 2026-12-12 (option 1 of four): test an app change on the lab box in a minute, without touching the app's real install.
+- **What runs:** the app folder from your checkout, in a namespace of its own, `labdev-<id>`, with **empty data**. Each push deletes that namespace (and its volumes) first, so every push starts fresh. The app's real install, `app-<id>`, and its data are never touched.
+- **What is skipped, for this copy only:** the owner's approval and the image scan. That is what makes it fast.
+- **What still applies:** the install sandbox. The box renders and checks the copy with the gateway's own rules (`core/onemind_core/labdev_app.py`, which calls `policy.py` like a real install), running as the gateway's user, not root. So no remote bases, no host network, no privileged pods, the object allow-list, Pod Security at the app's level and the default-deny network policy with the app's declared egress. One rule is relaxed: images must be pinned by digest, except an image this push imported itself (it is never pulled, so there is no tag to drift).
+- **Not supported:** an agent app or an app with declared secrets (only the gateway makes those at install); host grants, settings and dependency paths.
+- **How you reach it:** nothing is opened on the network. The end of `app` prints an SSH command that forwards a port on your Mac to the copy's service (`kubectl port-forward` on the box), then you open `http://127.0.0.1:18080`.
+- **How it goes away:** `undo` deletes every namespace labelled `onemind.io/lab-dev=true` and the images the pushes imported. At every boot `onemind-labdev-clean.service` does the same, from the record in `/data/onemind/lab-dev-apps` (it waits for k3s; if k3s never answers, the record stays and the next boot tries again). While a copy is recorded, the DEV strip says **app copy**.
+- **Logged:** each push is a line in `/data/onemind/lab-dev.log`.
+- **The risk, plainly:** an unscanned image runs on the lab box for a while. It runs inside the same sandbox as any app, on a box marked lab, and it is gone at the next undo or reboot. Never use this to put an app on a live box: the real path is the Market or your own app through approval.
+
 ## 3. The phone app in dev mode on the S24, against the lab box
 
 ```sh
@@ -152,6 +169,7 @@ scripts/lab-dev.sh undo "$LAB_HOST" --yes
 Agents never edit the allow-list, never create the marker, and never point any of this at a live-ring box.
 
 ## Where it is tested
+- `core/tests/test_labdev_app.py`: the side copy keeps the install sandbox (what a real install refuses stays refused), digest pinning is relaxed only for images the push imported, and a remote base is never rendered. `test/unit/test_labdev_clean.py`: the boot clean-up removes only labelled namespaces and recorded images, and keeps its record when k3s does not answer.
 - `test/unit/test_lab_dev.py` runs the real script against a fake `ssh`. It checks the refusals: a host not in the allow-list, a missing, linked or group-writable allow-list, odd host names, and a box without the marker. In those cases it proves that nothing beyond the read-only check reaches the box, and that every script sent to the box parses. It also runs shellcheck.
 - `dashboard/build/dev-hub.test.ts`: the unchanged default, the proxy to a box with the pinned CA, the refusal without a pin, the insecure opt-in, the Origin rewrite only for the dev server's own page, and `vite.config.ts` reading `ONEMIND_DEV_HUB`.
 - `mobile/app.config.test.js`: normal builds unchanged, the dev variant is a separate app id, unknown variants refused.

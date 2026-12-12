@@ -33,6 +33,8 @@ services:
   - {unit: onemind-offline-maps-rebind.timer, name: Offline Maps rebind schedule, docs: docs/leap/core/APP-LIFECYCLE.md,
      restartable: false, risk: low, depends_on: [onemind-offline-maps-rebind.service],
      description: "Checks for an Offline Maps volume released by an uninstall while Kubernetes is running."}
+  - {unit: onemind-labdev-clean.service, name: Lab app copies clean-up, docs: docs/learning/lab-live-loop.md, restartable: false, risk: low,
+     depends_on: [k3s.service], description: "Lab boxes only: at each start removes the throwaway test copies of apps a developer ran with lab-dev.sh, with their test data. Real apps are not touched."}
   - {unit: onemind-images.service, name: App image cleanup, docs: docs/leap/core/APP-LIFECYCLE.md, restartable: true, risk: low, depends_on: [k3s.service],
      description: "Removes app images that a newer version replaced, so the disk does not fill up. Images in use are never touched."}
   - {unit: onemind-catalog.service, name: Market catalog sync, docs: docs/learning/08-security-pipeline-and-tuf.md, restartable: false, risk: low,

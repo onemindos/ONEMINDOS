@@ -27,6 +27,9 @@ LAB_DEV_DIR = Path("/data/onemind/dev")
 LAB_DEV_PARTS = {"core": "gateway", "bin": "daemon", "dashboard": "dashboard"}
 # Written by `lab-dev.sh unlock` next to the sudo rule it adds under /run, removed by `lab-dev.sh lock`; /run is memory.
 LAB_UNLOCK_STATE = Path("/run/onemind/lab-unlock.json")
+# One file per app that `lab-dev.sh app` runs as a throwaway side copy; removed by `lab-dev.sh undo` and at every
+# boot (onemind-labdev-clean.service). Outside LAB_DEV_DIR, which boot clears before k3s starts the copies again.
+LAB_DEV_APPS = Path("/data/onemind/lab-dev-apps")
 
 
 def lab_unlocked_until(state: Path | None = None, now: datetime | None = None) -> str | None:
@@ -45,18 +48,28 @@ def lab_unlocked_until(state: Path | None = None, now: datetime | None = None) -
     return end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def lab_app_copies(record: Path | None = None) -> bool:
+    """True while a lab side copy of an app is recorded (it may still run until the boot clean-up removes it)."""
+    record = LAB_DEV_APPS if record is None else record
+    try:
+        return record.is_dir() and not record.is_symlink() and any(record.iterdir())
+    except OSError:
+        return False
+
+
 def dev_layer(root: Path | None = None) -> dict:
-    """{active, parts}: active when the lab dev folder exists; parts names the dev code in it (gateway, daemon,
-    dashboard). Only these fixed words leave the box, never a path, version or file name."""
+    """{active, parts}: active when the lab dev folder exists or an app side copy is recorded; parts names the dev
+    code (gateway, daemon, dashboard, app copy). Only these fixed words leave the box, never a path, version or name."""
     root = LAB_DEV_DIR if root is None else root
     unlocked = lab_unlocked_until()
+    apps = ["app copy"] if lab_app_copies() else []
     try:
         if not root.is_dir() or root.is_symlink():
-            return {"active": False, "parts": [], "unlocked_until": unlocked}
+            return {"active": bool(apps), "parts": apps, "unlocked_until": unlocked}
         parts = [label for name, label in LAB_DEV_PARTS.items() if (root / name).is_dir()]
     except OSError:
-        return {"active": False, "parts": [], "unlocked_until": unlocked}
-    return {"active": True, "parts": parts, "unlocked_until": unlocked}
+        return {"active": bool(apps), "parts": apps, "unlocked_until": unlocked}
+    return {"active": True, "parts": parts + apps, "unlocked_until": unlocked}
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
