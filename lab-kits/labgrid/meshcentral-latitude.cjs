@@ -53,13 +53,16 @@ async function power() {
       console.log(before === 1 ? "on" : isOff(before) ? "off" : "sleep");
       return;
     }
+    if ((operation === "cycle" || operation === "pxe-boot") && before !== 1) {
+      stage = "waiting for the Latitude to be powered on before reset";
+      throw new Error("Reset requires a running Latitude");
+    }
     stage = "requesting the Latitude AMT power transition";
-    const actiontype = operation === "pxe-boot" && isOff(before) ? 315 :
-      operation === "cycle" && before !== 1 ? 302 : powerCommands[operation];
+    const actiontype = powerCommands[operation];
     const reply = await request("poweraction", { nodeids: [device], actiontype });
     if (reply.result !== "ok") throw new Error("AMT power request rejected");
     const expected = actiontype === 308 ? isOff : value => value === 1;
-    if ([302, 308, 315].includes(actiontype)) {
+    if ([302, 308].includes(actiontype)) {
       for (let attempt = 0; attempt < 15; attempt++) {
         await new Promise(resolve => setTimeout(resolve, 2000));
         if (expected(await state())) return;
