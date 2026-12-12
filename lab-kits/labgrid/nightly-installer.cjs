@@ -8,6 +8,7 @@ const ENTER = 65293;
 const F12 = 65481;
 const MANIFEST = "/var/lib/onemind-latitude-pxe/manifest.json";
 const normalize = text => text.toLowerCase().replace(/\s+/g, " ").trim();
+const bootMarker = /ONEMIND-NETBOOT: (?:NIC driver bound: (?:e1000e|igc)|interface selected: eth0|requesting DHCP lease|DHCP lease acquired on eth0|HTTP fetch (?:started|finished)|ISO SHA-256 verified|root mounted: ISO9660 on \/dev\/loop0|handing off to installer)|ONEMIND-INSTALLER: ready disks=\d+/;
 
 async function grab(page) {
   return page.locator("#Desk").evaluate(canvas => canvas.toDataURL().split(",")[1]);
@@ -83,6 +84,29 @@ async function keys(page, device, sequence) {
   }
 }
 
+async function attachSerial(page, device) {
+  let remainder = "";
+  await page.exposeFunction("latitudeSerial", data => {
+    const entries = (remainder + data).split("\n");
+    remainder = entries.pop().slice(-512);
+    for (const line of entries) {
+      const match = line.match(bootMarker);
+      if (match) console.log(JSON.stringify({ marker: match[0] }));
+    }
+  });
+  await page.evaluate(id => {
+    // Create the same SOL relay used by MeshCentral's Terminal tab, without
+    // starting a second browser or taking focus away from KVM.
+    const serial = CreateAmtRedirect({
+      protocol: 1,
+      ProcessData: data => void window.latitudeSerial(data),
+      xxStateChange: () => {},
+    }, authCookie);
+    serial.Start(id, 16994, "*", "*", 0);
+    window.latitudeNightlySerial = serial;
+  }, device);
+}
+
 async function selectNetworkBoot(page, device) {
   await page.evaluate(id => gotoDevice(id, 11), device);
   await page.locator("#connectbutton1h").click({ timeout: 12000 });
@@ -129,6 +153,7 @@ async function install(page, device, menuOnly) {
 
   const disk = "/dev/nvme0n1";
   const model = normalize(disk_model);
+  await attachSerial(page, device);
   await selectNetworkBoot(page, device);
   const menu = await screenUntil(page, "the expected build and internal NVMe menu", rows => {
     const offered = rows.filter(row => /^\s*[\[({]?\d+[\])}]?\s+\/dev\//.test(row.text));

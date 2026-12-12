@@ -23,26 +23,30 @@ from labgrid import Environment
 KIT = Path(__file__).resolve().parent
 CONTROL = "/usr/local/bin/latitude-control"
 CLIENT = ("labgrid-client", "-c", str(KIT / "latitude.yaml"), "-p", "latitude-5540")
-MARKER = re.compile(rb"(?:ONEMIND-NETBOOT|ONEMIND-INSTALLER): [^\x00-\x1f\x7f]{1,200}")
-
-
 def run(args, *, timeout=30, **options):
     return subprocess.run(args, check=True, timeout=timeout, **options)
 
 
-def save_screen_events(stream, output):
+def save_installer_events(stream, output):
     names = set()
-    for line in stream:
-        event = json.loads(line)
-        name = event["name"]
-        if name not in {"disk-menu", "finish"} or name in names:
-            raise ValueError("Unexpected installer screen event")
-        png = base64.b64decode(event["png"], validate=True)
-        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 2_000_000:
-            raise ValueError("Invalid installer screenshot")
-        (output / f"{name}.png").write_bytes(png)
-        names.add(name)
-    return names
+    markers = 0
+    with (output / "console.txt").open("w", encoding="utf-8") as console:
+        for line in stream:
+            event = json.loads(line)
+            if marker := event.get("marker"):
+                console.write(marker + "\n")
+                console.flush()
+                markers += 1
+                continue
+            name = event["name"]
+            if name not in {"disk-menu", "finish"} or name in names:
+                raise ValueError("Unexpected installer screen event")
+            png = base64.b64decode(event["png"], validate=True)
+            if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 2_000_000:
+                raise ValueError("Invalid installer screenshot")
+            (output / f"{name}.png").write_bytes(png)
+            names.add(name)
+    return names, markers
 
 
 def wait_for_hub(url):
@@ -59,39 +63,14 @@ def wait_for_hub(url):
     raise TimeoutError("Latitude did not return healthy after install")
 
 
-def take_console(strategy, output, command):
-    """Drain the labgrid console while holding the PXE place."""
-    markers = []
-    partial = b""
-    console_error = None
+def run_installer(output, command):
     with subprocess.Popen([CONTROL, command], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as installer:
-        # Pipe reading happens off the console's polling thread. The installer
-        # outputs at most two cropped PNG records and neither contains login data.
         with ThreadPoolExecutor(max_workers=1) as pool:
-            screens = pool.submit(save_screen_events, installer.stdout, output)
-            deadline = time.monotonic() + 65 * 60
+            captured = pool.submit(save_installer_events, installer.stdout, output)
             try:
-                while installer.poll() is None:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("Latitude install exceeded its time budget")
-                    try:
-                        # ExternalConsoleDriver in labgrid 26.0 passes this
-                        # timeout directly to poll(), which takes milliseconds.
-                        chunk = strategy.console.read(size=4096, timeout=200)
-                    except Exception as error:
-                        console_error = console_error or type(error).__name__
-                        time.sleep(0.25)
-                        continue
-                    partial += chunk
-                    entries = partial.split(b"\n")
-                    partial = entries.pop()[-512:]
-                    for entry in entries:
-                        if match := MARKER.search(entry):
-                            # Never store the full raw SOL stream.
-                            marker = match.group()
-                            if b"code" not in marker.lower() and b"password" not in marker.lower():
-                                markers.append(marker)
+                result = captured.result(timeout=65 * 60)
+                installer.wait(timeout=10)
             finally:
                 if installer.poll() is None:
                     installer.stdin.close()
@@ -100,11 +79,9 @@ def take_console(strategy, output, command):
                     except subprocess.TimeoutExpired:
                         installer.kill()
                         installer.wait()
-                (output / "console.txt").write_bytes(b"\n".join(markers) + b"\n")
-            result = screens.result(timeout=5)
     if installer.returncode:
         raise RuntimeError(f"Latitude KVM installer exited {installer.returncode}")
-    return result, len(markers), console_error
+    return result
 
 
 def main():
@@ -140,11 +117,11 @@ def main():
             strategy = target.get_driver("LatitudeStrategy")
             boot_requested = False
             try:
-                strategy.prepare_pxe()
+                strategy.prepare_pxe(open_console=False)
                 boot_requested = True
                 command = "install" if args.install else "install-probe"
-                screens, markers, console_error = take_console(strategy, args.output, command)
-                report.update(screenshots=sorted(screens), console_markers=markers, console_error=console_error)
+                screens, markers = run_installer(args.output, command)
+                report.update(screenshots=sorted(screens), console_markers=markers)
             finally:
                 try:
                     strategy.close_pxe()
