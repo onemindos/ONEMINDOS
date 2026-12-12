@@ -4,7 +4,7 @@ set -eu
 [ "$#" -eq 1 ] || exit 64
 case "$1" in
     sol|install|install-probe) exec ssh -T -F /etc/labgrid/latitude-ssh.conf latitude-lab "$1" ;;
-    status|on|off|cycle|screenshot|pxe-start|pxe-stop|pxe-boot|manifest|boot-preflight|boot-check) ;;
+    status|on|off|off-policy|cycle|screenshot|pxe-start|pxe-stop|pxe-boot|manifest|boot-preflight|boot-check) ;;
     *) exit 64 ;;
 esac
 exec ssh -nT -F /etc/labgrid/latitude-ssh.conf latitude-lab "$1"

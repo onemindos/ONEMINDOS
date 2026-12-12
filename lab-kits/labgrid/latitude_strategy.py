@@ -27,6 +27,14 @@ class BootBlocked(ExecutionError):
 class LatitudePowerDriver(ExternalPowerDriver):
     @Driver.check_active
     @step()
+    def off(self):
+        policy = subprocess.check_output([CONTROL, "off-policy"], text=True, timeout=15).strip()
+        if policy != "enabled":
+            raise ExecutionError("Latitude power-off is disabled. Use reset or an OS reboot.")
+        super().off()
+
+    @Driver.check_active
+    @step()
     def get(self):
         state = subprocess.check_output([CONTROL, "status"], text=True, timeout=15).strip()
         if state not in {"on", "sleep", "off"}:
@@ -75,21 +83,24 @@ class LatitudeStrategy(Strategy):
                 raise
         elif status is Status.booted:
             self.close_pxe()
-            self.target.activate(self.power)
-            self.power.on()
+            self.require_powered()
             self.check_boot()
         else:
             raise ValueError(f"Unsupported Latitude status {status}")
         self.status = status
 
     def prepare_pxe(self, *, open_console=True):
-        self.target.activate(self.power)
-        if open_console and self.power.get():
+        self.require_powered()
+        if open_console:
             self.check_boot(preflight=True)
-        self.power.on()
         if open_console:
             self.target.activate(self.console)
         subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
+
+    def require_powered(self):
+        self.target.activate(self.power)
+        if not self.power.get():
+            raise ExecutionError("Turn on the Latitude with its power button before starting the lab.")
 
     def check_boot(self, *, preflight=False, output=None):
         operation = "boot-preflight" if preflight else "boot-check"

@@ -15,6 +15,8 @@ Set up two matching SSH configurations.
 
 Each operation uses MeshCentral's local login-token utility. The token stays in a pipe and process memory inside CT 100. Power requests use the local control API. KVM and SOL use MeshCentral's Intel AMT browser relay. The SOL stream is read-only. MeshCentral holds the device password. This bridge uses the single enrolled Latitude ID and gives CT 120 no general SSH shell.
 
+Power-off is disabled because the Latitude lost AMT reachability in the off state. Use `labgrid-client power cycle` for an AMT reset, or reboot from OneMind. After Zeus changes the firmware power setting and supervises a cold-power proof, the root-owned CT 100 file `/etc/onemind-latitude/allow-power-off` can contain `yes` to allow cold shutdowns.
+
 ## Network boot and cleanup
 
 Stage the build's prepared wrapper as `/var/lib/onemind-latitude-pxe/tftp/onemind-lab-pxe.efi` and its verified ISO as `/var/lib/onemind-latitude-pxe/http/installer.iso` in CT 100. The wrapper must use the CT 100 LAN HTTP address on port 18080 and embed the checksum for that ISO. The transient unit offers both files to the saved Latitude MAC. It stops both listeners and removes its own firewall rules on stop or after 50 minutes.

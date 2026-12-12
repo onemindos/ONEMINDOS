@@ -4,7 +4,17 @@ set -euo pipefail
 umask 077
 cd /opt/onemind-latitude
 operation=${SSH_ORIGINAL_COMMAND:-}
+allow_off() {
+  local setting=/etc/onemind-latitude/allow-power-off
+  [[ -r $setting && $(< "$setting") == yes ]]
+}
 case "$operation" in
+  off-policy) if allow_off; then echo enabled; else echo disabled; fi; exit ;;
+  off)
+    if ! allow_off; then
+      echo 'Latitude power-off is disabled. Use reset or an OS reboot.' >&2
+      exit 77
+    fi ;;
   pxe-start) exec ./pxe.sh start ;;
   pxe-stop) exec ./pxe.sh stop ;;
   manifest)
@@ -14,7 +24,7 @@ case "$operation" in
     test -r ./nightly-installer.cjs
     test -r /var/lib/onemind-latitude-pxe/manifest.json
     systemctl is-active --quiet onemind-labgrid-latitude-pxe.service ;;
-  status|on|off|cycle|pxe-boot|sol|screenshot|boot-preflight|boot-check) ;;
+  status|on|cycle|pxe-boot|sol|screenshot|boot-preflight|boot-check) ;;
   *) echo 'Unsupported Latitude operation' >&2; exit 64 ;;
 esac
 node=$(cat /etc/onemind-latitude/mesh-node)
