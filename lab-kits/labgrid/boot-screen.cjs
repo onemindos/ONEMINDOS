@@ -29,7 +29,7 @@ function bootBlock(rows) {
     }
   };
   return match("admin-unlock", /^(?:onemind )?admin unlock\b/) ||
-    match("dell-boot-menu", /\bonboard nic\s*\(ipv[46]\b|^one[- ]time boot menu\b/) ||
+    match("dell-boot-menu", /\bonboard nic\s*\(ipv[46]\b|^one[- ]time boot(?: menu| options)?\s*$/) ||
     match("bios-setup", /^(?:dell (?:latitude 5540 )?)?(?:bios setup|system setup)(?:\s|$)/) ||
     (rows.some(row => /\bapply changes\b/.test(row.text)) &&
       match("bios-setup", /^boot configuration\b/));

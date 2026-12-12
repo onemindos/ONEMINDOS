@@ -9,6 +9,7 @@ script=/opt/onemind-latitude/pxe.sh
 
 case "${1:-}" in
   start)
+    systemctl is-active --quiet "$unit" && exit 0
     systemd-run --quiet --collect --unit="$unit" --property=Type=notify --property=NotifyAccess=all \
       --property=RuntimeDirectory="$unit" --property=RuntimeMaxSec=50m \
       --property="ExecStopPost=$script cleanup" "$script" serve
