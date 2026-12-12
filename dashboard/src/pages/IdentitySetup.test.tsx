@@ -104,7 +104,46 @@ it('uses the screen during first run and waits for a file download and explicit 
   expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain('test-owner-key');
 });
 
-it('confirms a saved encrypted recovery kit after a reboot clears the handoff', async () => {
+it('renews the screen code from owner details and submits the replacement', async () => {
+  let codeRequests = 0;
+  let pending = false;
+  const call = vi.fn<Route>((_method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'unclaimed', screen: true });
+    if (path === '/v1/auth/setup/options') return json(codeRequests++ === 0 ? challenge : { ...challenge, challenge_id: 'replacement-challenge' });
+    if (path === '/v1/auth/setup') {
+      pending = true;
+      return json({ access_token: 'owner-demo' }, 201);
+    }
+  });
+  mount(call, () => pending);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
+  await user.type(await screen.findByLabelText(/Code on the box/), '012345');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.type(screen.getByLabelText('Your name'), 'Bea Example');
+  const details = screen.getByLabelText('Your name').closest('form')!;
+  for (const field of details.querySelectorAll('input[autocomplete="new-password"]')) {
+    await user.type(field, 'a long passphrase');
+  }
+
+  await user.click(screen.getByRole('button', { name: 'Show a new code' }));
+  const digits = await screen.findByLabelText(/Code on the box/);
+  expect(digits).toHaveValue('');
+  expect(digits).toHaveFocus();
+  expect(codeRequests).toBe(2);
+  expect(call.mock.calls.some(([, path]) => path === '/v1/auth/setup')).toBe(false);
+  await user.type(digits, '654321');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(screen.getByLabelText('Your name')).toHaveValue('Bea Example');
+  expect(screen.getByLabelText(/^Password/)).toHaveValue('a long passphrase');
+  await user.click(screen.getByRole('button', { name: 'Create the owner' }));
+  expect(await screen.findByRole('heading', { name: 'Finish setting up your account' })).toBeVisible();
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/setup').map(([, , body]) => body)).toEqual([
+    expect.objectContaining({ challenge_id: 'replacement-challenge', box_code: '654321' }),
+  ]);
+});
+
+it.each(['print', 'paper'] as const)('confirms a saved encrypted recovery kit from %s after a reboot clears the handoff', async (savedMethod) => {
   let pending = true;
   const call = vi.fn<Route>((method, path, body) => {
     if (path === '/v1/auth/setup/status') return json({ state: 'pending', screen: true });
@@ -112,12 +151,13 @@ it('confirms a saved encrypted recovery kit after a reboot clears the handoff', 
       error: 'unavailable', reason: 'disk_recovery_key_missing', message: 'The disk key handoff was lost.',
     }, 503);
     if (method === 'POST' && path === '/v1/auth/setup/finish') {
-      expect(body).toEqual({ saved: true, method: 'print', recovery_code: 'saved-account-code', disk_recovery_key: 'saved-disk-key' });
+      expect(body).toEqual({ saved: true, method: savedMethod, recovery_code: 'saved-account-code', disk_recovery_key: 'saved-disk-key' });
       pending = false;
       return new Response(null, { status: 204 });
     }
   });
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  if (savedMethod === 'paper') window.sessionStorage.setItem('onemind.kiosk', '1');
   mount(call, () => pending);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Continue to recovery kit' }));
@@ -125,10 +165,58 @@ it('confirms a saved encrypted recovery kit after a reboot clears the handoff', 
   expect(confirm).toBeDisabled();
   await user.type(screen.getByLabelText('Recovery code'), 'saved-account-code');
   await user.type(screen.getByLabelText('Disk recovery key'), 'saved-disk-key');
-  await user.selectOptions(screen.getByLabelText('How did you save the kit?'), 'print');
+  const method = screen.getByLabelText('How did you save the kit?');
+  if (savedMethod === 'paper') expect(method).toHaveValue('paper');
+  else await user.selectOptions(method, 'print');
   await user.click(confirm);
   await waitFor(() => expect(pending).toBe(false));
   expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain('saved-disk-key');
+});
+
+it('verifies a private paper copy before finishing owner setup on the native screen', async () => {
+  let pending = true;
+  const call = vi.fn<Route>((method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'pending', screen: true });
+    if (method === 'POST' && path === '/v1/auth/setup/kit') return json({
+      recovery_code: 'fixture-account', disk_recovery_key: 'fixture-disk', owner_key: 'fixture-owner', owner_key_check: 'WXYZ',
+    });
+    if (method === 'POST' && path === '/v1/auth/setup/finish') {
+      pending = false;
+      return new Response(null, { status: 204 });
+    }
+  });
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  window.sessionStorage.setItem('onemind.kiosk', '1');
+  mount(call, () => pending);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Continue to recovery kit' }));
+  expect(await screen.findByText(/Write each value below on paper/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Download kit' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Print kit' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Verify paper copy' }));
+  expect(screen.queryByText('fixture-account')).not.toBeInTheDocument();
+  expect(screen.queryByText('fixture-owner')).not.toBeInTheDocument();
+  const finish = screen.getByRole('button', { name: 'Finish' });
+  const confirmed = screen.getByRole('checkbox', { name: 'I saved the recovery kit somewhere safe' });
+  expect(confirmed).toBeDisabled();
+  expect(finish).toBeDisabled();
+  await user.type(screen.getByLabelText('Recovery code'), 'fixture-account');
+  await user.type(screen.getByLabelText('Disk recovery key'), 'fixture-disk');
+  await user.type(screen.getByLabelText(/^Owner recovery key/), 'wrong-key');
+  await user.type(screen.getByLabelText('Check group'), 'WXYZ');
+  expect(finish).toBeDisabled();
+  await user.click(confirmed);
+  await user.click(finish);
+  expect(screen.getByRole('alert')).toHaveTextContent('The entries do not match this kit.');
+  expect(call.mock.calls.some(([, path]) => path === '/v1/auth/setup/finish')).toBe(false);
+  await user.clear(screen.getByLabelText(/^Owner recovery key/));
+  await user.type(screen.getByLabelText(/^Owner recovery key/), 'fixture-owner');
+  await user.click(finish);
+  await waitFor(() => expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup/finish')?.[2]).toEqual({
+    saved: true, method: 'paper', recovery_code: 'fixture-account',
+  }));
+  const stored = JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
+  for (const value of ['fixture-account', 'fixture-disk', 'fixture-owner']) expect(stored).not.toContain(value);
 });
 
 it('puts the password form first and explains the outside-network factor requirement', async () => {
@@ -275,12 +363,19 @@ it('opens setup on a box nobody owns yet, and Back to sign in stays on the sign-
   mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
   const user = userEvent.setup();
   expect(await screen.findByRole('heading', { name: 'Set up this box' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Set up on another device' })).toBeNull();
   expect(screen.queryByLabelText('Username')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
   expect(await screen.findByLabelText('Username')).toBeVisible();
   // It does not bounce back: the first-time link is still there for whoever wants it.
   expect(screen.getByRole('button', { name: /first time on this box/i })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull();
+});
+
+it('shows the certificate verification page link on the box’s setup screen', async () => {
+  window.history.replaceState(null, '', '/?kiosk=1');
+  mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
+  expect(await screen.findByRole('link', { name: 'Set up on another device' })).toHaveAttribute('href', '/trust');
 });
 
 it('keeps the sign-in form on a box that already has its owner', async () => {

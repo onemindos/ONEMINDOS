@@ -6,6 +6,7 @@ import { ApiError } from '../api/types';
 import { t } from '../i18n';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { inKiosk } from '../shell/lock/state';
 import { IdentityFactors } from './IdentityFactors';
 import { RecoveryKit } from './RecoveryKit';
 import { SignInCard } from './SignIn';
@@ -22,7 +23,7 @@ export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () =>
   const [useSavedKit, setUseSavedKit] = useState(false);
   const [accountCode, setAccountCode] = useState('');
   const [diskKey, setDiskKey] = useState('');
-  const [savedMethod, setSavedMethod] = useState<FinishBody['method']>('download');
+  const [savedMethod, setSavedMethod] = useState<FinishBody['method']>(() => inKiosk() ? 'paper' : 'download');
   const attempt = (job: () => Promise<void>) => void run(async () => {
     setError(undefined);
     try { await job(); }
@@ -72,9 +73,13 @@ export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () =>
         <TextField id="saved-account-code" label={t('kit.code')} type="password" value={accountCode} onChange={setAccountCode} />
         <TextField id="saved-disk-key" label={t('kit.diskKey')} type="password" value={diskKey} onChange={setDiskKey} />
         <label>{t('kit.savedMethod')}{' '}
-          <select value={savedMethod} onChange={(event) => setSavedMethod(event.target.value === 'print' ? 'print' : 'download')}>
+          <select value={savedMethod} onChange={(event) => {
+            const method = event.target.value;
+            if (method === 'download' || method === 'print' || method === 'paper') setSavedMethod(method);
+          }}>
             <option value="download">{t('kit.savedDownload')}</option>
             <option value="print">{t('kit.savedPrint')}</option>
+            <option value="paper">{t('kit.savedPaper')}</option>
           </select>
         </label>
         <Button type="submit" variant="primary" disabled={busy || !accountCode.trim() || !diskKey.trim()}>{t('kit.confirmSaved')}</Button>

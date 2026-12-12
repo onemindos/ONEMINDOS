@@ -30,7 +30,7 @@ MAC = {"box": "52:54:00:fe:00:01", "scan": "52:54:00:fe:00:02"}
 ADDR = {"lan": {"box": "192.168.77.1", "scan": "192.168.77.2"}, "pub": {"box": "198.51.100.1", "scan": "198.51.100.2"}}
 TCP = [22, 80, 443, 445, 631, 4222, 6443, 7422, 7443, 8080, 8443, 8444, 10250]
 UDP = [123, 3478, 5353, 8472, 9999, 41641, 51820]
-WANT_LAN = {("tcp", p) for p in (443, 631, 7443, 8443, 8444)} | {("udp", p) for p in (123, 3478, 5353, 41641)}
+WANT_LAN = {("tcp", p) for p in (80, 443, 631, 7443, 8443, 8444)} | {("udp", p) for p in (123, 3478, 5353, 41641)}
 PROBE_PY = r'''
 import socket, sys, threading
 src, dst, tcp, udp = sys.argv[1], sys.argv[2], [int(x) for x in sys.argv[3].split(",") if x], [int(x) for x in sys.argv[4].split(",") if x]
@@ -132,6 +132,23 @@ def open_ports(scan, tag, box, ports):
     """The ports of `ports` the scanner reaches on the box from this address (tag: lan or pub)."""
     out = probe(scan, ADDR[tag]["scan"], ADDR[tag]["box"], ports, [])
     return {int(p) for p in re.findall(r"^T (\d+) open", out, re.M)}
+
+
+def trust_landing_test(box, scan):
+    _, local = box.run("curl -fsS --max-time 8 http://localhost:8080/trust")
+    fingerprint = re.search(r"<code>([0-9a-f]{64})</code>", local)
+    url = f"http://{ADDR['lan']['box']}"
+    curl = f"curl -s --max-time 8 --interface {ADDR['lan']['scan']}"
+    _, remote = scan.run(f"{curl} -w '\\nLANDING=%{{http_code}}\\n' {url}/; "
+                         f"{curl} --fail {url}/ca.crt | sha256sum; "
+                         f"{curl} -o /dev/null -w 'STATUS=%{{http_code}}\\n' {url}/v1/auth/setup/status; "
+                         f"{curl} -o /dev/null -w 'POST=%{{http_code}}\\n' -X POST {url}/v1/auth/setup", 40)
+    same_page = fingerprint is not None and f"<code>{fingerprint[1]}</code>" in remote
+    digest = re.search(r"^([0-9a-f]{64})\s+-\s*$", remote, re.M)
+    same_file = fingerprint is not None and digest is not None and fingerprint[1] == digest[1]
+    isolated = "STATUS=404" in remote and "POST=405" in remote
+    record("FWT1", "LANDING=200" in remote and same_page and same_file and isolated,
+           f"matching_fingerprint={same_page} matching_ca={same_file} setup_unreachable_over_http={isolated}")
 
 
 def owner_chain(box, name):
@@ -299,6 +316,7 @@ def main():
         record("FWP1", complete and lan["/"] == "200" and all(lan[p] == "403" for p in ("/admin", "/admin/conf", "/admin/log"))
                and pub == "000" and ("tcp", 631) in reach["lan"] and ("tcp", 631) not in reach["pub"],
                f"lan={lan} public={pub} counter_lan_accepts_631={('tcp', 631) in reach['lan']} counter_public_accepts_631={('tcp', 631) in reach['pub']}")
+        trust_landing_test(box, scan)
         allow_tests(box, scan)
         rc = 0
     except (TimeoutError, RuntimeError) as e:

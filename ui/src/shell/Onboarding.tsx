@@ -8,7 +8,7 @@
 // reach from anywhere, the brief, theme), backups with the emergency kit (cannot be skipped, ONB-B2), and
 // a summary that opens the desktop Map. Full-screen, no navigation; each step has one heading that
 // receives focus, and each answer adds one honest thing to the map.
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cx } from '../lib/cx';
 import { applyTheme, type ThemeChoice } from '../lib/theme';
@@ -77,6 +77,7 @@ export interface OnboardingProps {
   ownerConfigured?: boolean;
   onDownloadKit?: () => void;
   onThemeChange?: (t: ThemeChoice) => void;
+  onAccentChange?: (accent: OnboardingDraft['accent']) => void;
   onRestore?: () => void;
   /** Software preferences only, not backup enablement or kit issuance. Awaited before summary. */
   onSaveSettings?: (draft: OnboardingDraft) => Promise<void>;
@@ -179,16 +180,27 @@ function Field({ label, hint, error, children, id }: { label: string; hint?: Rea
 }
 
 /** One read-only plan preview. Nothing runs; the owner approves the exact plan later in Approvals. */
-export function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
+export function PlanLine({ appId, name, previewPlan, onSettled }: {
+  appId: string;
+  name: string;
+  previewPlan: (appId: string) => Promise<string>;
+  onSettled?: (appId: string, ok: boolean) => void;
+}) {
   const [text, setText] = useState<{ ok: boolean; value: string }>();
   // Read through a ref so a parent that passes a fresh function each render cannot re-run the request.
   const preview = useRef(previewPlan);
   preview.current = previewPlan;
   useEffect(() => {
     let live = true;
-    preview.current(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
+    const show = (ok: boolean, value: string) => {
+      if (!live) return;
+      setText({ ok, value });
+      onSettled?.(appId, ok);
+    };
+    void preview.current(appId).then((value) => show(true, value),
+      (e: unknown) => show(false, e instanceof Error ? e.message : 'No plan available.'));
     return () => { live = false; };
-  }, [appId]);
+  }, [appId, onSettled]);
   return <p className="om-hint" data-plan={appId}><strong>{name}</strong>: {text ? (text.ok ? text.value : `no plan (${text.value})`) : 'Checking the plan…'}</p>;
 }
 
@@ -240,6 +252,7 @@ export function Onboarding({
   ownerConfigured,
   onDownloadKit,
   onThemeChange = applyTheme,
+  onAccentChange,
   onRestore,
   onSaveSettings,
   backupDestinations = [],
@@ -309,7 +322,7 @@ export function Onboarding({
   const canAnimate = typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.animate === 'function';
   const askDevice = useMemo(() => deviceLocation ?? browserLocation(), [deviceLocation]);
   const heading = useRef<HTMLHeadingElement>(null);
-  const form = useRef<HTMLFormElement>(null);
+  const stepCard = useRef<HTMLElement>(null);
   const changingStep = useRef(false);
   const reduced = useReducedMotion();
   const beat = drawing && !reduced && canAnimate;
@@ -320,6 +333,12 @@ export function Onboarding({
   const offer = useMemo(() => offerable(apps), [apps]);
 
   const s = steps[step]!;
+  const [planResults, setPlanResults] = useState(new Map<string, boolean>());
+  const recordPlan = useCallback((appId: string, ok: boolean) => {
+    setPlanResults((results) => new Map(results).set(appId, ok));
+  }, []);
+  const requests = s.id === 'done' ? finishRequests(d) : [];
+  const plansPending = !!previewPlan && requests.some((r) => !planResults.has(r.params.app_id));
   // Reach from anywhere is read from the box when the owner gets to "A few new things"; if it cannot be read, nothing is shown.
   const onFeatures = s.id === 'features';
   useEffect(() => {
@@ -328,9 +347,15 @@ export function Onboarding({
     onReachState().then((r) => { if (live) setReachNow(r); }, () => undefined);
     return () => { live = false; };
   }, [onFeatures, onReachState]);
-  // The connected settings flow cannot issue a kit; it never fabricates kitSaved.
+  const destinationKind = { usb: 'usb', peer: 'box', s3: 's3', later: undefined }[d.backup.destination];
+  const matchingDestinations = backupDestinations.filter((destination) => destination.kind === destinationKind);
+  const selectedDestination = matchingDestinations.find((destination) => destination.id === d.backup.destinationId);
+  const missingDestination = d.backup.destination !== 'later' && !selectedDestination;
   const issues = onSaveSettings && s.id === 'backups'
-    ? (kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : [])
+    ? [
+      ...(missingDestination ? ['Choose an existing backup destination or select Decide later.'] : []),
+      ...(kit && !kitConfirmed && !kitSkipped ? ['Create and confirm your emergency kit first. Without it nobody can recover this box.'] : []),
+    ]
     : stepIssues(s.id, d);
   const reach = onSaveSettings ? Math.min(step, steps.length - 2) : furthestReachable(d, steps);
   const at = (id: StepId) => steps.findIndex((x) => x.id === id);
@@ -357,7 +382,7 @@ export function Onboarding({
   useEffect(() => {
     // The previous card's exit holds at opacity 0 until the next step has rendered, so it never flashes back.
     // During the beat card there is no form yet: the old card is already gone, so the exit waits for the step.
-    const card = form.current;
+    const card = stepCard.current;
     if (!card) return;
     exiting.current?.cancel();
     exiting.current = undefined;
@@ -376,12 +401,13 @@ export function Onboarding({
     if (target === step || changingStep.current) return;
     direction.current = target > step ? 1 : -1;
     changingStep.current = true;
-    const card = form.current;
+    const card = stepCard.current;
     const exit = card && animate(card, [{ opacity: 1 }, { opacity: 0 }],
       { duration: 140, fill: 'forwards', easing: 'ease-in' }, reduced);
     try {
       exiting.current = exit || undefined;
       if (exit) await exit.finished;
+      if (steps[target]?.id === 'done') setPlanResults(new Map());
       setStep(target);
       arrived?.();
     } catch {
@@ -428,7 +454,7 @@ export function Onboarding({
 
   const next = async (e?: FormEvent, skip = false) => {
     e?.preventDefault();
-    if (savingRef.current || changingStep.current) return;
+    if (savingRef.current || changingStep.current || plansPending) return;
     if (issues.length && !skip) {
       setTried(true);
       return;
@@ -444,7 +470,7 @@ export function Onboarding({
       if (s.id === 'features' && !skip) await onSaveFeatures?.(d);
       if (s.id === 'done') {
         // The finish work first, with "Saving…" showing; a failure keeps the owner here with the reason.
-        await onFinish(d, finishRequests(d));
+        await onFinish(d, previewPlan ? requests.filter((r) => planResults.get(r.params.app_id)) : requests);
         if (onLeave) {
           await handOff();
           onLeave();
@@ -645,7 +671,10 @@ export function Onboarding({
               <div className="oms-swatches">
                 {ACCENT_IDS.map((a) => (
                   <label key={a} className={cx('oms-swatch', d.accent === a && 'oms-on')} style={accentVars(a)}>
-                    <input type="radio" name="oms-accent" value={a} checked={d.accent === a} onChange={() => set({ accent: a })} />
+                    <input type="radio" name="oms-accent" value={a} checked={d.accent === a} onChange={() => {
+                      set({ accent: a });
+                      onAccentChange?.(a);
+                    }} />
                     <span className="oms-swatch-dot" aria-hidden="true">
                       {d.accent === a && <ShellIcon name="check" size={16} />}
                     </span>
@@ -775,10 +804,14 @@ export function Onboarding({
             </fieldset>
             {onSaveSettings && <>
               <p className="om-hint">Saving a choice does not enable backups. Destinations and recovery keys are managed by the secure backup flow; existing protection and schedules stay unchanged.</p>
-              {d.backup.destination !== 'later' && <Field id={`${ids.kit}-destination`} label="Existing backup destination">
-                <select disabled={saving} id={`${ids.kit}-destination`} className="oms-input" value={d.backup.destinationId ?? ''} onChange={(e) => set({ backup: { ...d.backup, destinationId: e.target.value || undefined } })}>
-                  <option value="">Intention only — configure later</option>
-                  {backupDestinations.filter((x) => x.kind === ({ usb: 'usb', peer: 'box', s3: 's3', later: '' }[d.backup.destination])).map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+              {d.backup.destination !== 'later' && <Field id={`${ids.kit}-destination`} label="Existing backup destination"
+                hint={matchingDestinations.length === 0 ? 'Choose Decide later to finish setup and configure a destination from Backups.' : undefined}>
+                <select disabled={saving || matchingDestinations.length === 0} id={`${ids.kit}-destination`} className="oms-input"
+                  aria-describedby={matchingDestinations.length === 0 ? `${ids.kit}-destination-msg` : undefined}
+                  aria-invalid={tried && missingDestination || undefined} value={selectedDestination?.id ?? ''}
+                  onChange={(e) => set({ backup: { ...d.backup, destinationId: e.target.value || undefined } })}>
+                  <option value="" disabled>Choose a destination</option>
+                  {matchingDestinations.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
                 </select>
               </Field>}
             </>}
@@ -831,7 +864,6 @@ export function Onboarding({
           </>
         );
       case 'done': {
-        const reqs = finishRequests(d);
         return (
           <>
             <div className="oms-done-art" aria-hidden="true">
@@ -892,13 +924,13 @@ export function Onboarding({
               <div>
                 <dt>Backups</dt>
                 <dd>
-                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Intention saved'}; ${kitConfirmed ? 'emergency kit confirmed.' : kitSkipped ? 'emergency kit skipped for now; create it from Backups.' : 'this does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · emergency kit saved</>}
+                  {onSaveSettings ? `${d.backup.destinationId ? 'Existing destination selected' : 'Destination choice left for later'}. ${kitConfirmed ? 'Emergency kit confirmed.' : kitSkipped ? 'Emergency kit skipped for now. Create it from Backups.' : 'This does not enable backups or issue a recovery kit.'}` : <>{d.backup.destination === 'later' ? <StatusPill tone="warn" label="Not set up" /> : DESTS.find((x) => x.id === d.backup.destination)!.title} · emergency kit saved</>}
                 </dd>
               </div>
               <div>
                 <dt>Starter apps</dt>
-                <dd>{reqs.length === 0 ? 'None. Browse the Market from Home.' : `${reqs.length} install ${reqs.length === 1 ? 'request' : 'requests'} will wait for you on Home`}
-                  {previewPlan && reqs.map((r) => <PlanLine key={r.params.app_id} appId={r.params.app_id} name={apps.find((a) => a.id === r.params.app_id)?.name ?? r.params.app_id} previewPlan={previewPlan} />)}
+                <dd>{requests.length === 0 ? 'None. Browse the Market from Home.' : previewPlan ? 'Apps with a plan go to Approvals.' : `${requests.length} install ${requests.length === 1 ? 'request' : 'requests'} will wait for you on Home`}
+                  {previewPlan && requests.map((r) => <PlanLine key={r.params.app_id} appId={r.params.app_id} name={apps.find((a) => a.id === r.params.app_id)?.name ?? r.params.app_id} previewPlan={previewPlan} onSettled={recordPlan} />)}
                 </dd>
               </div>
             </dl>
@@ -925,9 +957,14 @@ export function Onboarding({
     features: 'All optional, and each one lives in Network or Settings later.',
     appearance: 'Pick a theme and an accent. Everyone who signs in can choose their own later.',
     apps: 'Each app you tick becomes an install request and joins your dock, waiting. Nothing installs until you approve it.',
-    backups: onSaveSettings ? 'Choose an intention or select an existing secure destination. This does not switch protection on.' : 'A box without a backup is a box you can lose. Choose a destination and save your keys.',
+    backups: onSaveSettings ? 'Select an existing backup destination or decide later.' : 'A box without a backup is a box you can lose. Choose a destination and save your keys.',
     done: `${d.boxName || 'Your box'} is ready. Here is what you set up; next you land on your map.`,
   };
+
+  // The recovery kit has its own form. On this step only the footer submits the wizard.
+  const hasRecoveryKit = s.id === 'backups' && !!onSaveSettings && !!kit;
+  const StepCard = hasRecoveryKit ? 'div' : 'form';
+  const StepFooter = hasRecoveryKit ? 'form' : 'footer';
 
   return (
     <div ref={root} className={cx('oms-onb', beat && 'oms-onb-beating')} style={accentVars(d.accent)}>
@@ -1011,7 +1048,8 @@ export function Onboarding({
             </footer>
           </section>
         ) : (
-        <form ref={form} className="oms-onb-form" onSubmit={next} noValidate key={s.id}>
+        <StepCard ref={(card: HTMLElement | null) => { stepCard.current = card; }} className="oms-onb-form" key={s.id}
+          onSubmit={hasRecoveryKit ? undefined : next} noValidate={!hasRecoveryKit || undefined}>
           <header className="oms-onb-head">
             <h2 ref={heading} tabIndex={-1} className="oms-onb-title">
               {s.title}
@@ -1030,7 +1068,7 @@ export function Onboarding({
               </ul>
             </div>
           )}
-          <footer className="oms-onb-foot">
+          <StepFooter className="oms-onb-foot" onSubmit={hasRecoveryKit ? next : undefined} noValidate={hasRecoveryKit || undefined}>
             {step > 0 ? (
               <button type="button" disabled={saving} className="om-btn om-btn-ghost" onClick={() => void moveTo(step - 1)}>
                 Back
@@ -1044,15 +1082,15 @@ export function Onboarding({
                   Skip
                 </button>
               )}
-              <button type="submit" disabled={saving} aria-busy={saving || undefined} className="om-btn om-btn-primary oms-onb-next" aria-describedby={tried && issues.length ? ids.issues : undefined}>
+              <button type="submit" disabled={saving || plansPending} aria-busy={saving || plansPending || undefined} className="om-btn om-btn-primary oms-onb-next" aria-describedby={tried && issues.length ? ids.issues : undefined}>
                 {saving ? 'Saving…' : s.id === 'done' ? finishLabel : s.id === 'backups' ? 'Finish setup' : s.id === 'welcome' ? 'Start'
                   : s.id === 'box' ? 'Draw my map' : s.id === 'address' && d.location && onSaveLocation && !site ? 'Save my place'
                   : s.id === 'spaces' && d.spaceKit && !space ? 'Create this Space' : 'Continue'}
                 <ShellIcon name="arrow" size={18} />
               </button>
             </span>
-          </footer>
-        </form>
+          </StepFooter>
+        </StepCard>
         )}
       </div>
     </div>

@@ -121,7 +121,20 @@ def drm_env(base, root="/"):
     return {"WLR_DRM_DEVICES": ":".join(cards)} if cards else {}
 
 
-def plan(which=shutil.which):
+def chromium_screen_gl_args(root="/"):
+    """Use Chromium's bundled software GL driver for the managed screen when it has no usable DRM render node."""
+    driver = os.path.join(root, "usr", "lib", "chromium", "libvk_swiftshader.so")
+    if not os.path.isfile(driver):
+        return []
+    nodes = glob.glob(os.path.join(root, "dev", "dri", "renderD*"))
+    if any(os.access(node, os.R_OK | os.W_OK) for node in nodes):
+        return []
+    # Chromium blocks automatic software WebGL on some GPU-less seats. Select its ANGLE
+    # software driver explicitly, only in the loopback dashboard windows under managed policy.
+    return ["--use-gl=angle", "--use-angle=swiftshader"]
+
+
+def plan(which=shutil.which, *, root="/"):
     """The command to run: cage around a browser, or None when either is missing (then the text screen runs)."""
     cage = which("cage")
     if not cage:
@@ -129,7 +142,8 @@ def plan(which=shutil.which):
     for name, flags in BROWSERS:
         path = which(name)
         if path:
-            return [cage, "--", path, *flags, KIOSK_URL]
+            graphics = chromium_screen_gl_args(root) if name == "chromium" else []
+            return [cage, "--", path, *flags, *graphics, KIOSK_URL]
     return None
 
 

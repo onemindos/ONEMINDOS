@@ -138,11 +138,97 @@ it('finds a typed town on the box, offline, places the map at its centre, and le
 it('says so plainly when the box knows no such town or has no place list', async () => {
   const user = userEvent.setup();
   const lookup = vi.fn().mockResolvedValueOnce({ state: 'ready', places: [] }).mockResolvedValueOnce({ state: 'not_installed', places: [] });
-  connected({ initialStep: 'address', onLookupPlace: lookup });
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
   await user.type(screen.getByLabelText('Your address'), 'Atlantis');
   await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
   expect(await screen.findByText(/No town or city by that name on this box/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
   expect(await screen.findByText(/no place list installed/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Save my place/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(await screen.findByRole('heading', { level: 2, name: 'Become the owner' })).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['region error', 'no matches'])('offers a town search after an address lookup returns %s', async (failure) => {
+  const user = userEvent.setup();
+  const lookup = vi.fn();
+  if (failure === 'region error') lookup.mockRejectedValueOnce(new Error('Region not downloaded'));
+  else lookup.mockResolvedValueOnce({ state: 'ready', places: [] });
+  lookup.mockResolvedValueOnce({
+    state: 'ready', places: [{ name: 'Perth', admin1: 'Western Australia', country: 'AU', lat: -31.95224, lon: 115.8614, label: 'Perth, Western Australia, AU' }],
+  });
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
+  const address = '12 Example Street, WA 6000';
+  await user.type(screen.getByLabelText('Your address'), address);
+  await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
+  await user.type(await screen.findByLabelText('Town or city'), 'Perth, WA, AU');
+  await user.click(screen.getByRole('button', { name: 'Find town or city' }));
+  expect(lookup.mock.calls).toEqual([[address], ['Perth, WA, AU']]);
+  expect(screen.getByLabelText('Your address')).toHaveValue(address);
+  expect(screen.getByLabelText('Coordinates')).toHaveValue('');
+  await user.click(await screen.findByRole('button', { name: 'Perth, Western Australia, AU' }));
+  await user.click(screen.getByRole('button', { name: /Save my place/ }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    address, location: { lat: -31.95224, lon: 115.8614, source: 'place', label: 'Perth, Western Australia, AU' },
+  }));
+  expect(network).not.toHaveBeenCalled();
+});
+
+const oldPlace = { name: 'Rome', country: 'IT', lat: 41.89, lon: 12.49, label: 'Rome, IT' };
+
+it.each(['Find it on this box', 'Use this device’s location'])('keeps manual coordinates when %s returns late', async (action) => {
+  const user = userEvent.setup();
+  let complete!: (place: typeof oldPlace) => void;
+  const stale = new Promise<typeof oldPlace>((resolve) => { complete = resolve; });
+  const save = connected({
+    initialStep: 'address',
+    onLookupPlace: async () => ({ state: 'ready', places: [await stale] }),
+    deviceLocation: () => stale,
+  });
+  await user.type(screen.getByLabelText('Your address'), 'Rome');
+  await user.click(screen.getByRole('button', { name: action }));
+  await user.type(screen.getByLabelText('Coordinates'), '40.7128, -74.0060');
+  await user.click(screen.getByRole('button', { name: /Move my map here/ }));
+  await act(async () => { complete(oldPlace); });
+  await user.click(screen.getByRole('button', { name: /Save my place/ }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    location: expect.objectContaining({ lat: 40.7128, lon: -74.0060 }),
+  }));
+});
+
+it('uses the edited address when an earlier town search has not returned', async () => {
+  const user = userEvent.setup();
+  let complete!: (place: typeof oldPlace) => void;
+  const oldSearch = new Promise<typeof oldPlace>((resolve) => { complete = resolve; });
+  const newPlace = { name: 'Paris', country: 'FR', lat: 48.86, lon: 2.35, label: 'Paris, FR' };
+  const lookup = vi.fn(async (address: string) => ({ state: 'ready' as const, places: [address === 'Rome' ? await oldSearch : newPlace] }));
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
+  const address = screen.getByLabelText('Your address');
+  await user.type(address, 'Rome{Enter}');
+  await user.clear(address);
+  await user.type(address, 'Paris');
+  await user.click(screen.getByRole('button', { name: 'Find it on this box' }));
+  expect(await screen.findByText(/Your map moved to the centre of Paris/)).toBeVisible();
+  await act(async () => { complete(oldPlace); });
+  await user.click(screen.getByRole('button', { name: 'Save my place' }));
+  expect(lookup.mock.calls).toEqual([['Rome'], ['Paris']]);
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    address: 'Paris', location: expect.objectContaining({ lat: 48.86, lon: 2.35 }),
+  }));
+});
+
+it('ignores a town result that arrives after the owner skips the address step', async () => {
+  const user = userEvent.setup();
+  let complete!: (place: typeof oldPlace) => void;
+  const oldSearch = new Promise<typeof oldPlace>((resolve) => { complete = resolve; });
+  const save = connected({ initialStep: 'address', onLookupPlace: async () => ({ state: 'ready', places: [await oldSearch] }) });
+  await user.type(screen.getByLabelText('Your address'), 'Rome{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(await screen.findByRole('heading', { name: 'Become the owner' })).toBeVisible();
+  await act(async () => { complete(oldPlace); });
+  await user.click(screen.getByRole('button', { name: 'Back' }));
+  expect(await screen.findByLabelText('Coordinates')).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'Save my place' })).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });

@@ -44,3 +44,11 @@ Required for this task's "done": FW1 to FWP1 PASS on x86_64-efi. It is written w
 ## 5. Amendment (2026-12-01): chrony UDP 123 stays on the LAN (Lane B6)
 
 **Status:** PRE-REGISTERED before the firewall or image changes. On Debian x86_64-efi, FW1 and FW2 also probe UDP 123. The packet must reach the LAN NTP port and must be dropped from the public source. Existing TCP/UDP expectations and all later checks are unchanged. The port classification check uses the firewall counters and does not assume that restricted QEMU networking provides an upstream time server.
+
+## 6. Amendment (2026-12-10) · Second-device setup guidance (#2204, D-016)
+
+**Status** · PRE-REGISTERED before the change to the firewall harness. FW1 additionally requires TCP 80 on the LAN. FW2 still requires that TCP 80 and all other scanned ports are dropped from the public source.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| FWT1 | The second device can verify the box CA before HTTPS | Without trusting a certificate, the LAN scanner gets HTTP 200 at `/`, sees the fingerprint printed by the box's loopback guidance page, and downloads the public `/ca.crt` with a SHA-256 digest matching that fingerprint. An HTTP GET for the setup status gets 404 and an HTTP POST to setup gets 405. | The fingerprint or certificate is missing or differs, or an HTTP request reaches owner setup. |

@@ -4,7 +4,8 @@
 # the same file loads on the first start and on every restart, and never touches other tables
 # (mesh-guard.nft, k3s/flannel/kube-proxy keep their own).
 #
-# Reachable from the LAN only (private ranges below):  443 and 8443 (gateway, HTTPS), 8444 (Headscale join, until
+# Reachable from the LAN only (private ranges below):  80 (public certificate guidance), 443 and 8443 (gateway, HTTPS),
+#   8444 (Headscale join, until
 #   the mesh is up), 7443 (rescue console, owner login), 631 (CUPS printing: IPP and its web page; /admin is
 #   localhost-only in cupsd.conf), 123/udp (NTP), 5353/udp (mDNS), 3478/udp (STUN), 41641/udp (mesh).
 # Reachable from loopback, the mesh and the pod network only:  k3s API 6443, kubelet 10250, flannel 8472/51820/51821,
@@ -72,7 +73,7 @@ table inet onemind_host {
     jump ssh
     jump turn
     jump owner_lan
-    tcp dport { 443, 8443, 8444, 7443 } accept
+    tcp dport { 80, 443, 8443, 8444, 7443 } accept
     tcp dport 631 accept
     udp dport { 123, 5353, 3478, 41641 } accept
   }

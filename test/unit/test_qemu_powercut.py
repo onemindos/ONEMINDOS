@@ -41,6 +41,21 @@ class Helpers(unittest.TestCase):
         self.assertEqual(n, 9)
         self.assertEqual(self.pc.empty_k3s_files(FakeVM("CHECKED=12\n")), ([], 12))
 
+    def test_f35_requires_both_btrfs_mount_options(self):
+        for mount, expected in (
+            ("btrfs rw,notreelog,flushoncommit,subvol=/@", True),
+            ("btrfs rw,flushoncommit,subvol=/@", False),
+            ("btrfs rw,notreelog,subvol=/@", False),
+            ("btrfs rw,treelog,flushoncommit,subvol=/@", False),
+            ("ext4 rw,nodelalloc", True),
+            ("", False),
+        ):
+            with self.subTest(mount=mount):
+                vm = FakeVM(f"F35_MOUNT={mount}\n")
+                ok, detail = self.pc.f35_data_mount(vm)
+                self.assertEqual(ok, expected, detail)
+                self.assertIn("--mountpoint /data", vm.cmds[0])
+
     def test_criteria_and_harness_agree(self):
         text = open(os.path.join(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md")).read()
         sec = text[text.index("## 21. Amendment (2026-11-25): F26"):]

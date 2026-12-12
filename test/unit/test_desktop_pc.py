@@ -39,6 +39,16 @@ class Desktop(unittest.TestCase):
             self.assertIn("--disable-background-networking", command)
             self.assertNotIn("--no-sandbox", command)
 
+    def test_software_driver_is_limited_to_the_managed_dashboard_browser(self):
+        flags = ["--use-gl=angle", "--use-angle=swiftshader"]
+        args = self.launcher["browser_args"]
+        profile = Path("/run/user/965/session/browser")
+        with patch.dict(args.__globals__, chromium_screen_gl_args=lambda: flags):
+            for kiosk in (False, True):
+                self.assertEqual([arg for arg in args(profile, kiosk) if arg in flags], flags)
+        browser = self.launcher["app_command"]("browser", [], Path("/home/owner"))
+        self.assertFalse(set(flags).intersection(browser))
+
     def test_desktop_keeps_the_seat_runtime_and_cleans_up_the_profile(self):
         main = self.launcher["main"]
         with tempfile.TemporaryDirectory() as runtime:
