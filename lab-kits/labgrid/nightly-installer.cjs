@@ -11,7 +11,10 @@ const normalize = text => text.toLowerCase().replace(/\s+/g, " ").trim();
 const bootMarker = /ONEMIND-NETBOOT: (?:NIC driver bound: (?:e1000e|igc)|interface selected: eth0|requesting DHCP lease|DHCP lease acquired on eth0|HTTP fetch (?:started|finished)|ISO SHA-256 verified|root mounted: ISO9660 on \/dev\/loop0|handing off to installer)|ONEMIND-INSTALLER: ready disks=\d+/;
 
 async function grab(page) {
-  return page.locator("#Desk").evaluate(canvas => canvas.toDataURL().split(",")[1]);
+  return page.locator("#Desk").evaluate(canvas => {
+    if (!canvas.width || !canvas.height) return null;
+    return canvas.toDataURL().split(",")[1] || null;
+  }, null, { timeout: 3000 });
 }
 
 function lines(png) {
@@ -35,17 +38,28 @@ function lines(png) {
 
 async function screenUntil(page, label, match, limit, poll = 800) {
   const deadline = Date.now() + limit;
+  let reportedGap = false;
   while (Date.now() < deadline) {
-    if (!await page.evaluate(() => desktop?.State === 3)) {
-      const connect = page.locator("#connectbutton1h");
-      if (await connect.isVisible()) await connect.click({ timeout: 5000 });
-      await page.waitForTimeout(1500);
-      continue;
+    try {
+      if (await page.evaluate(() => desktop?.State === 3)) {
+        const png = await grab(page);
+        if (png) {
+          const selected = match(lines(png));
+          if (selected) return { png, selected };
+        }
+      } else {
+        const connect = page.locator("#connectbutton1h");
+        if (await connect.isVisible()) await connect.click({ timeout: 3000 });
+      }
+    } catch (error) {
+      if (page.isClosed()) throw error;
+      // Firmware and Linux switch display modes during boot. Re-read the
+      // framebuffer after a lost frame, without sending any installer input.
+      if (!reportedGap) {
+        console.error("Waiting for a stable KVM frame at " + label);
+        reportedGap = true;
+      }
     }
-    const png = await grab(page);
-    const rows = lines(png);
-    const selected = match(rows);
-    if (selected) return { png, selected };
     await page.waitForTimeout(poll);
   }
   console.error("Latitude installer timed out waiting for " + label);
