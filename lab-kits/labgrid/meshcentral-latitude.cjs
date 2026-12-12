@@ -93,19 +93,15 @@ async function run() {
     });
     await page.evaluate(() => history.replaceState(null, "", "/"));
     stage = "identifying the configured AMT device";
-    try {
-      await page.waitForFunction(id =>
-        typeof nodes !== "undefined" &&
-        nodes.some(node => node._id === id),
-      device, { timeout: 45000 });
-    } catch {
-      const state = await page.evaluate(id => ({
-        connected: typeof meshserver !== "undefined" && meshserver?.State === 2,
-        devices: typeof nodes !== "undefined" && Array.isArray(nodes) ? nodes.length : 0,
-        matched: typeof nodes !== "undefined" && Array.isArray(nodes) && nodes.some(node => node._id === id),
-      }), device);
-      console.error(`MeshCentral browser connected=${state.connected} visible_devices=${state.devices} latitude_matched=${state.matched}`);
-      throw new Error("Pinned Latitude unavailable");
+    // A headless page can receive MeshCentral's device list while the
+    // browser has throttled its animation-frame callbacks.
+    const deviceVisible = () => page.evaluate(id =>
+      typeof nodes !== "undefined" &&
+      Array.isArray(nodes) && nodes.some(node => node._id === id), device);
+    const deadline = Date.now() + 20000;
+    while (!await deviceVisible()) {
+      if (Date.now() >= deadline) throw new Error("Pinned Latitude unavailable");
+      await page.waitForTimeout(250);
     }
 
     if (operation === "install" || operation === "install-probe") {
@@ -132,7 +128,7 @@ async function run() {
       await page.evaluate(id => gotoDevice(id, 11), device);
       await page.locator("#connectbutton1h").click({ timeout: 8000 });
       await page.waitForFunction(() => typeof desktop !== "undefined" && desktop?.State === 3,
-        null, { timeout: 12000 });
+        null, { polling: 200, timeout: 12000 });
       // Wait for a drawn frame after redirection connects.
       stage = "capturing the AMT framebuffer";
       await page.waitForFunction(() => {
@@ -159,7 +155,7 @@ async function run() {
         // Forward the original byte stream before the browser renders it.
         terminal.m.ProcessData = data => void window.labgridReadSerial(data);
       }, device);
-      await page.waitForFunction(() => terminal?.State === 3, null, { timeout: 12000 });
+      await page.waitForFunction(() => terminal?.State === 3, null, { polling: 200, timeout: 12000 });
       process.stderr.write("Latitude AMT SOL connected\n");
       // This is a read-only console. Keep the viewer open while SSH has input.
       process.stdin.resume();
