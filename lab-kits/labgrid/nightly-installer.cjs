@@ -15,7 +15,7 @@ const diskRow = new RegExp(String.raw`^\[1\] ` + diskPath);
 const eraseTarget = new RegExp("^all data on " + diskPath);
 const finishLine = new RegExp("done target=" + diskPath + " role=hub");
 
-async function screenUntil(page, label, match, limit, poll = 800) {
+async function screenUntil(page, label, match, limit, { poll = 800, optional = false } = {}) {
   const deadline = Date.now() + limit;
   while (Date.now() < deadline) {
     const frame = await readFrame(page);
@@ -26,6 +26,7 @@ async function screenUntil(page, label, match, limit, poll = 800) {
     }
     await page.waitForTimeout(poll);
   }
+  if (optional) return null;
   console.error("Latitude installer timed out waiting for " + label);
   throw new Error("Timeout waiting for " + label);
 }
@@ -69,7 +70,6 @@ async function attachSerial(page, device) {
 }
 
 async function startNetworkBoot(page, device) {
-  await page.evaluate(id => gotoDevice(id, 11), device);
   await watchBoot(page, 12000);
   await page.evaluate(id => {
     if (currentNode?._id !== id) throw new Error("Wrong device");
@@ -85,14 +85,20 @@ async function install(page, device, menuOnly) {
 
   const model = normalize(disk_model);
   await attachSerial(page, device);
-  await startNetworkBoot(page, device);
-  const menu = await screenUntil(page, "the expected build and internal NVMe menu", rows => {
+  await page.evaluate(id => gotoDevice(id, 11), device);
+  const matchMenu = rows => {
     const offered = rows.filter(row => /^\s*[\[({]?\d+[\])}]?\s+\/dev\//.test(row.text));
     if (offered.length !== 1 || !diskRow.test(offered[0].text) ||
         !offered[0].text.includes(model)) return;
     if (!rows.some(row => row.text.includes("onemind " + normalize(version) + " (x86_64-efi)"))) return;
     return rows.find(row => row.text === "install onemind on disk number:");
-  }, 42 * 60_000, 4000);
+  };
+  const label = "the expected build and internal NVMe menu";
+  let menu = await screenUntil(page, label, matchMenu, 12000, { optional: true });
+  if (!menu) {
+    await startNetworkBoot(page, device);
+    menu = await screenUntil(page, label, matchMenu, 42 * 60_000, { poll: 4000 });
+  }
   await screenEvidence(page, "disk-menu", menu.png, menu.selected);
   console.error("Verified the expected installer version and Latitude NVMe at the disk menu");
   if (menuOnly) return;

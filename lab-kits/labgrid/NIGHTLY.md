@@ -11,4 +11,6 @@ The bot's Mode B chooses a full image workflow run, stages that run's x86 instal
 6. For a full run, use the finish capture, filtered console transcript, `checks.xml` and `report.json`. The images contain cropped prompt lines to keep setup codes, MACs and disk serials out of the report. The pytest checks report skips for hardware paths that are unavailable. The Mac client can run the [signed-in tests](CHECKLIST.md) separately once setup is claimed. It reads the `latitude-lab` entry on stdin and sends credentials only to the Latitude's verified OneMind HTTPS endpoint.
 7. Record R530 changes and undo lines in the R530 change log. The bot attaches the abridged report, screenshots, exact build SHA, merged changes, filed issues and run time to the morning post. The bot retains its existing schedule and Mode A logic.
 
+If Zeus needs to choose the network entry manually, start the same scoped PXE unit for the staged build and let him make the one-time boot choice. Once the expected installer disk prompt is visible, the strategy can attach to it and continue without resetting the machine again.
+
 Run the manual proof outside the nightly ownership window of 00:45–07:15 ET. The bot owns the machine in that window after the coordinator switches Mode B over.
