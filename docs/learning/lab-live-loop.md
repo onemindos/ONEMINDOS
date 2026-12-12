@@ -69,14 +69,15 @@ The gateway was read for every check a proxied browser request meets. None was w
 
 **One thing does not work through the dev server: passkeys.** A browser runs a passkey ceremony only for the page's own name, and the page is `localhost` while the box's relying party is the box's name. Sign in with your password (and authenticator code) in the dev page. For an approval or step-up that needs a passkey, use the box's real dashboard or the phone. This is the WebAuthn rule, not a gateway setting, so there is nothing to relax.
 
-## 2. Gateway (Python) and node daemon / CLI (Go) on the lab box
+## 2. Gateway (Python), node daemon / CLI (Go) and dashboard on the lab box
 
 ```sh
 scripts/lab-dev.sh status <lab-box-address>                  # read only: marker, arch, CA sha256, what runs (image or dev)
 scripts/lab-dev.sh sync   <lab-box-address> --core --dry-run # print the plan, change nothing
 scripts/lab-dev.sh sync   <lab-box-address> --core --yes     # gateway only (about 10 s)
 scripts/lab-dev.sh sync   <lab-box-address> --go --yes       # onemindd + onemind only
-scripts/lab-dev.sh sync   <lab-box-address> --yes            # both
+scripts/lab-dev.sh sync   <lab-box-address> --yes            # gateway and Go
+scripts/lab-dev.sh sync   <lab-box-address> --dashboard --yes # a fresh dashboard build on the box's own screen
 scripts/lab-dev.sh undo   <lab-box-address> --yes            # back to the image's own code
 ```
 Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without a terminal (an AI agent) it refuses unless `--yes` is given. Agents: read the printed plan in the output.
@@ -91,11 +92,16 @@ Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without
 - The dev CLI is `/data/onemind/dev/bin/onemind` on the box. The image's `/usr/bin/onemind` is untouched.
 - UNVERIFIED until the first real run: that AppArmor sees the bind-mounted binary by its `/usr/bin` path (it judges paths as the unit's own mount view shows them). If `onemindd` fails to start, look for `apparmor="DENIED"` in `sudo journalctl -k` and run `undo`.
 
+**What `sync --dashboard` does.** It runs `npm run build` in `dashboard/`, or takes an already built folder from `ONEMIND_LAB_DASHBOARD_DIST`. It refuses a build without `index.html` or with a link or special file in it. The build is copied to `/data/onemind/dev/dashboard`, owned by root, with files 0644 and folders 0755. The gateway's drop-in then adds `BindReadOnlyPaths=/data/onemind/dev/dashboard:/usr/lib/onemind/dashboard`, the gateway restarts and the script waits for `/healthz`.
+- Inside the gateway only, the dev build appears at the image's own dashboard path, so `ONEMIND_DASHBOARD_DIST` in `gateway.env` and the gateway's AppArmor rules stay as shipped. The gateway part and the dashboard part share the one drop-in; each sync writes it from what is in `/data/onemind/dev`, so pushing one keeps the other.
+- The box screen shows the new build at its next page load (sign out and in, or reload). The service worker is network-first for pages, so a reload gets the new build.
+- A fresh clone first needs `cd dashboard && npm ci` and `make -C sdk gen-code`. The build takes about 15 seconds on a Mac, and the copy is about 17 MB.
+
 **Undo.** `undo` removes every `90-onemind-lab-dev.conf` drop-in the script wrote, restarts those units on the image's code and deletes `/data/onemind/dev`. A reboot also returns to the image's code, because the drop-ins live in `/run` (the root filesystem is read-only, so `/etc/systemd` is not an option anyway).
 
 **When the dev layer is not enough (build an image instead):**
 - a new or changed Python dependency (`core/uv.lock`) or native module;
-- a changed systemd unit, AppArmor profile, sandbox setting, file under `os/`, or the dashboard bundle the box serves (for UI, use the dev server above);
+- a changed systemd unit, AppArmor profile, sandbox setting, or file under `os/`;
 - anything about boot, updates or first boot.
 
 ## 3. The phone app in dev mode on the S24, against the lab box
