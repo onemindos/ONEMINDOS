@@ -15,11 +15,14 @@ printf '%s\n' "$VERSION" | grep -Eq '^0\.1\.[0-9]+-dev$' || { echo "REFUSED: use
 case "$mode" in
   prepare)
     : "${ROOTFS:?}"
+    if [ -n "${SOURCE_SHA:-}" ]; then
+      [ "${#SOURCE_SHA}" -eq 40 ] && printf '%s\n' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$' ||
+        { echo "REFUSED: invalid source SHA" >&2; exit 2; }
+    fi
     work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
     python3 -I "$asm" tree --board "$board" --rootfs "$ROOTFS" --work "$work" --version "$VERSION" \
       --dev-channel-root "$root" --keyring "$ca"
     if [ -n "${SOURCE_SHA:-}" ]; then
-      printf '%s\n' "$SOURCE_SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "REFUSED: invalid source SHA" >&2; exit 2; }
       printf '\nONEMIND_SOURCE_SHA=%s\n' "$SOURCE_SHA" >> "$work/tree/usr/lib/os-release"
     fi
     python3 -I "$asm" ext4 --work "$work" --out "$stage/$image.ext4"

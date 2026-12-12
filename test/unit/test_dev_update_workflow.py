@@ -22,7 +22,7 @@ GREEN = {
 
 
 class DevUpdateWorkflow(unittest.TestCase):
-    def verify(self, run=GREEN, artifacts=FULL):
+    def verify(self, run=GREEN, artifacts=FULL, comparison="identical"):
         steps = WORKFLOW["jobs"]["verify"]["steps"]
         script = next(step["run"] for step in steps if step.get("id") == "image")
         with tempfile.TemporaryDirectory() as tmp:
@@ -32,6 +32,7 @@ class DevUpdateWorkflow(unittest.TestCase):
                 '  */workflows/image.yml) echo 42;;\n'
                 '  */runs/123/artifacts) echo "$ARTIFACTS";;\n'
                 '  */runs/123) echo "$RUN";;\n'
+                '  */compare/*...main) echo "$COMPARISON";;\n'
                 '  *) exit 1;;\nesac\n'
             )
             stub.chmod(0o700)
@@ -41,11 +42,13 @@ class DevUpdateWorkflow(unittest.TestCase):
                 "GITHUB_REPOSITORY": "onemindos/ONEMINDOS", "GITHUB_SERVER_URL": "https://github.com",
                 "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": tmp + "/summary",
                 "IMAGE_RUN_ID": "123", "SOURCE_SHA": SHA, "RUN": json.dumps(run), "ARTIFACTS": artifacts,
+                "COMPARISON": comparison,
             })
             return result.returncode, output.read_text() if output.exists() else ""
 
     def test_green_full_main_run_supplies_checkout_sha(self):
         self.assertEqual(self.verify(), (0, f"sha={SHA}\n"))
+        self.assertEqual(self.verify(comparison="ahead"), (0, f"sha={SHA}\n"))
         publish = WORKFLOW["jobs"]["publish"]
         self.assertEqual(publish["needs"], "verify")
         self.assertEqual(publish["steps"][0]["with"]["ref"], "${{ needs.verify.outputs.sha }}")
@@ -63,3 +66,4 @@ class DevUpdateWorkflow(unittest.TestCase):
         code, output = self.verify(artifacts="image-debian-arm64-efi\ninstaller-debian-x86_64")
         self.assertNotEqual(code, 0)
         self.assertEqual(output, "")
+        self.assertEqual(self.verify(comparison="diverged"), (1, ""))

@@ -40,8 +40,9 @@ jobs:
           IMAGE_RUN_ID: ${{ inputs.image_run_id }}
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
-          set -eu
-          [[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          set -euo pipefail
+          [[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::Expected an image run ID and a full source SHA"; exit 1; }
           api="repos/$GITHUB_REPOSITORY/actions"
           workflow_id=$(gh api "$api/workflows/image.yml" --jq .id)
           gh api "$api/runs/$IMAGE_RUN_ID" |
@@ -51,6 +52,9 @@ jobs:
               .event == "workflow_dispatch" and .status == "completed" and
               .conclusion == "success" and .head_sha == $sha
             ' >/dev/null
+          history=$(gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_SHA...main" --jq .status)
+          [[ "$history" == identical || "$history" == ahead ]] ||
+            { echo "::error::The image commit must be in main's history"; exit 1; }
           # Like dev-build, use the tier 3 artifacts to distinguish full dispatches.
           names=$(gh api "$api/runs/$IMAGE_RUN_ID/artifacts" --paginate --jq '.artifacts[] | select(.expired | not) | .name')
           for name in image-debian-rpi5 image-debian-arm64-efi installer-debian-x86_64; do
