@@ -4,14 +4,44 @@ LAN address (2-VM criterion N2-5 checks the same on a real box)."""
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import socket
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from onemind_core import serve
 from onemind_core.netconf import MeshSettings, NetSettings
+
+
+@pytest.mark.anyio
+async def test_trust_landing_has_only_public_guidance_and_certificate(tmp_path):
+    ca = serve.BoxCA(tmp_path, "my-box")
+    cert = ca.ca_der()
+    remote, local = serve.trust_pages(cert, ("my-box.local",), 80, 8443)
+    async with AsyncClient(transport=ASGITransport(app=remote), base_url="http://untrusted.example") as client:
+        page = await client.get("/?setup_token=secret")
+        assert page.status_code == 200
+        assert hashlib.sha256(cert).hexdigest() in page.text
+        assert "https://my-box.local:8443/" in page.text
+        assert "untrusted.example" not in page.text and "secret" not in page.text
+        assert "box’s own screen" in page.text
+        assert page.headers["cache-control"] == "no-store"
+        public_ca = await client.get("/ca.crt")
+        assert public_ca.content == cert
+        assert (await client.head("/ca.crt")).content == b""
+        for path in ("/healthz", "/v1/auth/setup/status", "/v1/tls/ca.key", "/trust"):
+            assert (await client.get(path)).status_code == 404
+        for path in ("/", "/ca.crt", "/v1/auth/setup"):
+            assert (await client.post(path, json={"password": "private"})).status_code == 405
+    async with AsyncClient(transport=ASGITransport(app=local), base_url="http://localhost:8080") as client:
+        page = await client.get("/trust")
+        assert "http://my-box.local/" in page.text
+        assert "https://my-box.local:8443/" in page.text
+        assert hashlib.sha256(cert).hexdigest() in page.text
 
 
 @pytest.mark.parametrize("host", ["0.0.0.0", "::", "[::]", "", "198.51.100.1", "hub.example.test"])
@@ -58,7 +88,7 @@ def test_serve_all_binds_plain_http_to_loopback(settings, tmp_path: Path, monkey
 HUB_MESH_IP = "100.64.0.1"
 
 
-def _run_serve_all(settings, tmp_path, monkeypatch, *, mesh, https_host="0.0.0.0", app=None):
+def _run_serve_all(settings, tmp_path, monkeypatch, *, mesh, https_host="0.0.0.0", app=None, trust_port=0):
     """serve_all with fake servers; returns (configs, binds as (host, port), served sockets)."""
     seen: dict[str, list] = {"configs": [], "binds": [], "socks": []}
 
@@ -84,12 +114,43 @@ def _run_serve_all(settings, tmp_path, monkeypatch, *, mesh, https_host="0.0.0.0
     monkeypatch.setattr(serve, "_Server", FakeServer)
     monkeypatch.setattr(serve, "_bind", fake_bind)
     net = NetSettings(tls=True, tls_dir=tmp_path / "tls", https_host=https_host, https_ports=("8443",),
-                      tor_port=8446)
+                      tor_port=8446, http_trust_port=trust_port)
     s = replace(settings, port=_free_port(), sections={**settings.sections, "net": net, "mesh": mesh})
     import asyncio
 
     asyncio.run(serve.serve_all(app if app is not None else object(), s))
     return seen
+
+
+def test_trust_listener_does_not_mount_the_gateway_app(settings, tmp_path, monkeypatch):
+    from starlette.responses import PlainTextResponse
+
+    async def gateway(scope, receive, send):
+        await PlainTextResponse("gateway")(scope, receive, send)
+
+    seen = _run_serve_all(settings, tmp_path, monkeypatch, mesh=MeshSettings(), app=gateway, trust_port=80)
+    local, https, trust = seen["configs"]
+    assert local.host == "127.0.0.1"
+    assert https.app is gateway and https.ssl_certfile
+    assert seen["binds"] == [("0.0.0.0", 8443), ("0.0.0.0", 80)]
+    assert not trust.proxy_headers and not trust.access_log and trust.ws == "none"
+
+    async def check():
+        async with AsyncClient(transport=ASGITransport(app=local.app), base_url="http://localhost") as client:
+            reference = (await client.get("/trust")).text
+            assert (await client.get("/healthz")).text == "gateway"
+        async with AsyncClient(transport=ASGITransport(app=trust.app), base_url="http://box.local") as client:
+            certificate = (await client.get("/ca.crt")).content
+            assert hashlib.sha256(certificate).hexdigest() in reference
+            assert (await client.get("/healthz")).status_code == 404
+
+    asyncio.run(check())
+
+
+def test_occupied_trust_port_leaves_https_available(settings, tmp_path, monkeypatch):
+    seen = _run_serve_all(settings, tmp_path, monkeypatch, mesh=MeshSettings(), trust_port=8443)
+    assert seen["binds"] == [("0.0.0.0", 8443)]
+    assert len(seen["configs"]) == 2
 
 
 def _mesh(hub_ip):

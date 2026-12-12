@@ -45,6 +45,7 @@ class NetSettings:
     https_host: str = "0.0.0.0"          # ONEMIND_NET_HTTPS_HOST
     https_ports: tuple[str, ...] = ("443", "8443")  # ONEMIND_NET_HTTPS_PORTS
     http_redirect_port: int = 0          # ONEMIND_NET_HTTP_REDIRECT_PORT: e.g. 80 -> https; 0 = off
+    http_trust_port: int = 0             # ONEMIND_NET_HTTP_TRUST_PORT: public CA guidance; 0 = off
     mdns: bool = False                   # ONEMIND_NET_MDNS=1: publish onemind.local and app names (avahi)
     path_routes: bool = False            # ONEMIND_NET_PATH_ROUTES=1: also /apps/<id>/ (see proxy.py)
     # ONEMIND_NET_TRUSTED_PROXIES: comma-separated CIDRs of edges whose X-OneMind-Path is believed
@@ -83,6 +84,8 @@ class NetSettings:
                 raise ValueError("ONEMIND_NET_HTTPS_PORTS must be a comma-separated list of ports")
         if not 0 <= self.http_redirect_port <= 65535:
             raise ValueError("ONEMIND_NET_HTTP_REDIRECT_PORT must be a port or 0")
+        if not 0 <= self.http_trust_port <= 65535:
+            raise ValueError("ONEMIND_NET_HTTP_TRUST_PORT must be a port or 0")
         if not 0 <= self.tor_port <= 65535:
             raise ValueError("ONEMIND_NET_TOR_PORT must be a port or 0")
         if self.tor_port:

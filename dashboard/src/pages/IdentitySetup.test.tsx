@@ -275,12 +275,19 @@ it('opens setup on a box nobody owns yet, and Back to sign in stays on the sign-
   mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
   const user = userEvent.setup();
   expect(await screen.findByRole('heading', { name: 'Set up this box' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Set up on another device' })).toBeNull();
   expect(screen.queryByLabelText('Username')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
   expect(await screen.findByLabelText('Username')).toBeVisible();
   // It does not bounce back: the first-time link is still there for whoever wants it.
   expect(screen.getByRole('button', { name: /first time on this box/i })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull();
+});
+
+it('shows the certificate verification page link on the box’s setup screen', async () => {
+  window.history.replaceState(null, '', '/?kiosk=1');
+  mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
+  expect(await screen.findByRole('link', { name: 'Set up on another device' })).toHaveAttribute('href', '/trust');
 });
 
 it('keeps the sign-in form on a box that already has its owner', async () => {
