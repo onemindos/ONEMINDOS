@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The PC desktop keeps the kiosk's local sign-in and isolates browser state."""
 import configparser
+from functools import partial
 import os
 from pathlib import Path
 import runpy
@@ -121,6 +122,49 @@ class Desktop(unittest.TestCase):
         self.assertTrue(command.startswith("/usr/lib/onemind/onemind-screen --safe --sign-in /usr/bin/tuigreet "), command)
         self.assertEqual(config["default_session"]["user"], "_greetd")
         self.assertTrue((LAYERS / "onemind/usr/lib/onemind/onemind-screen").exists())
+
+    def test_greetd_retries_the_compositor_with_a_working_display_path(self):
+        main = self.launcher["main"]
+        drm_env = self.launcher["drm_env"]
+        cases = (
+            (("0x10de", "0x8086"), {}, {"WLR_DRM_DEVICES": "/dev/dri/card1"}),
+            (("0x10de", "0x1002"), {}, {"WLR_DRM_DEVICES": "/dev/dri/card1"}),
+            (("0x10de",), {}, {"WLR_RENDERER": "pixman"}),
+            (("0x8086", "0x1002"), {}, {}),
+            (("0x10de", "0x8086"), {"WLR_DRM_DEVICES": "/dev/dri/card0"}, {}),
+            (("0x10de",), {"WLR_RENDERER": "gles2"}, {}),
+        )
+        for vendors, overrides, fallback in cases:
+            with self.subTest(vendors=vendors, overrides=overrides), tempfile.TemporaryDirectory() as root:
+                root = Path(root)
+                dri = root / "dev/dri"
+                dri.mkdir(parents=True)
+                for i, vendor in enumerate(vendors):
+                    card = root / f"sys/class/drm/card{i}"
+                    (card / "device").mkdir(parents=True)
+                    (card / "device/vendor").write_text(vendor + "\n")
+                    connector = card.with_name(f"card{i}-HDMI-A-1")
+                    connector.mkdir()
+                    (connector / "status").write_text("connected\n")
+                    (dri / card.name).touch()
+
+                # Exercise the no-argument launcher used by greetd's initial session.
+                with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                      patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(root), **overrides}, clear=True),
+                      patch.dict(main.__globals__, drm_env=partial(drm_env, root=root),
+                                 nvidia_retry_env=partial(self.launcher["nvidia_retry_env"], root=root)),
+                      patch("os.geteuid", return_value=965),
+                      patch("time.sleep"),
+                      patch("sys.stderr"),
+                      patch("subprocess.run", side_effect=[
+                          subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0),
+                      ]) as run):
+                    self.assertEqual(main(), 0)
+                first, retry = [call.kwargs["env"] for call in run.call_args_list]
+                cards = ":".join(f"/dev/dri/card{i}" for i in range(len(vendors)))
+                self.assertEqual(first["WLR_DRM_DEVICES"], overrides.get("WLR_DRM_DEVICES", cards))
+                self.assertEqual(first.get("WLR_RENDERER"), overrides.get("WLR_RENDERER"))
+                self.assertEqual(retry, first | fallback)
 
 
 class KeepScreen(unittest.TestCase):
