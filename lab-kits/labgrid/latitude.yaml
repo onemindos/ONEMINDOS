@@ -11,7 +11,7 @@ targets:
         cmd_on: /usr/local/bin/latitude-control on
         cmd_off: /usr/local/bin/latitude-control off
         cmd_cycle: /usr/local/bin/latitude-control cycle
-      ExternalConsoleDriver:
+      LatitudeConsoleDriver:
         cmd: /usr/local/bin/latitude-control sol
       LatitudeStrategy: {}
 options:

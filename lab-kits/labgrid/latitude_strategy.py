@@ -6,9 +6,24 @@ import subprocess
 
 import attr
 from labgrid import step, target_factory
+from labgrid.driver import ExternalConsoleDriver
 from labgrid.strategy import Strategy
 
 CONTROL = "/usr/local/bin/latitude-control"
+
+
+@target_factory.reg_driver
+@attr.s(eq=False)
+class LatitudeConsoleDriver(ExternalConsoleDriver):
+    def close(self):
+        # 26.0 raises from close() if the SSH child already disconnected.
+        # Reads still report that failure, but releasing the place must work.
+        if self._child is not None and self._child.poll() is not None:
+            self._child.communicate()
+            self._child = None
+            self.status = 0
+            return
+        super().close()
 
 
 class Status(Enum):
@@ -20,7 +35,7 @@ class Status(Enum):
 @target_factory.reg_driver
 @attr.s(eq=False)
 class LatitudeStrategy(Strategy):
-    bindings = {"power": "ExternalPowerDriver", "console": "ExternalConsoleDriver"}
+    bindings = {"power": "ExternalPowerDriver", "console": "LatitudeConsoleDriver"}
     status = attr.ib(default=Status.unknown)
 
     @step(args=["status"])
