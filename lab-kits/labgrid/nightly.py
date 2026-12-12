@@ -18,11 +18,14 @@ import urllib.request
 from xml.etree import ElementTree
 
 from labgrid import Environment
+from labgrid.driver.exception import ExecutionError
 
 
 KIT = Path(__file__).resolve().parent
 CONTROL = "/usr/local/bin/latitude-control"
 CLIENT = ("labgrid-client", "-c", str(KIT / "latitude.yaml"), "-p", "latitude-5540")
+
+
 def run(args, *, timeout=30, **options):
     return subprocess.run(args, check=True, timeout=timeout, **options)
 
@@ -30,6 +33,7 @@ def run(args, *, timeout=30, **options):
 def save_installer_events(stream, output):
     names = set()
     markers = 0
+    blocked = None
     with (output / "console.txt").open("w", encoding="utf-8") as console:
         for line in stream:
             event = json.loads(line)
@@ -39,14 +43,18 @@ def save_installer_events(stream, output):
                 markers += 1
                 continue
             name = event["name"]
-            if name not in {"disk-menu", "finish"} or name in names:
+            if name not in {"disk-menu", "finish", "boot-blocked"} or name in names:
                 raise ValueError("Unexpected installer screen event")
             png = base64.b64decode(event["png"], validate=True)
             if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 2_000_000:
                 raise ValueError("Invalid installer screenshot")
             (output / f"{name}.png").write_bytes(png)
             names.add(name)
-    return names, markers
+            if name == "boot-blocked":
+                blocked = event["reason"]
+                print(f"Latitude boot needs Zeus ({blocked}). Screenshot: {output / 'boot-blocked.png'}",
+                      file=sys.stderr, flush=True)
+    return names, markers, blocked
 
 
 def wait_for_hub(url):
@@ -79,7 +87,7 @@ def run_installer(output, command):
                     except subprocess.TimeoutExpired:
                         installer.kill()
                         installer.wait()
-    if installer.returncode:
+    if installer.returncode and not result[2]:
         raise RuntimeError(f"Latitude KVM installer exited {installer.returncode}")
     return result
 
@@ -115,13 +123,16 @@ def main():
             environment = Environment(str(KIT / "latitude.yaml"))
             target = environment.get_target()
             strategy = target.get_driver("LatitudeStrategy")
-            boot_requested = False
+            restore_internal_boot = False
             try:
                 strategy.prepare_pxe(open_console=False)
-                boot_requested = True
                 command = "install" if args.install else "install-probe"
-                screens, markers = run_installer(args.output, command)
+                screens, markers, blocked = run_installer(args.output, command)
                 report.update(screenshots=sorted(screens), console_markers=markers)
+                if blocked:
+                    report.update(result="boot-blocked", boot_blocker=blocked)
+                    return 2
+                restore_internal_boot = args.menu_only and screens == {"disk-menu"}
             finally:
                 try:
                     strategy.close_pxe()
@@ -129,8 +140,10 @@ def main():
                     try:
                         target.cleanup()
                     finally:
-                        if args.menu_only and boot_requested:
+                        if restore_internal_boot:
+                            strategy.check_boot(preflight=True, output=args.output)
                             run([CONTROL, "cycle"], timeout=75)
+                            strategy.check_boot(output=args.output)
         finally:
             run([*CLIENT, "release"])
         if args.menu_only:
@@ -161,6 +174,14 @@ def main():
     except KeyboardInterrupt:
         report["result"] = "cancelled"
         return 130
+    except ExecutionError as error:
+        if (args.output / "boot-blocked.png").exists():
+            report.update(result="boot-blocked", screenshots=["boot-blocked", "disk-menu"])
+            print(error, file=sys.stderr)
+            return 2
+        report["error"] = type(error).__name__
+        print(f"Latitude nightly failed: {type(error).__name__}", file=sys.stderr)
+        return 1
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         report["error"] = type(error).__name__
         print(f"Latitude nightly failed: {type(error).__name__}", file=sys.stderr)
