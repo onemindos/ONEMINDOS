@@ -31,13 +31,14 @@ Words used below:
    One host per line, exactly as you will type it on the command line (`#` starts a comment). The file must be owned by you and writable by nobody else, or the script refuses.
 2. **Mark the lab box** (the one manual command; never run it on a live-ring box):
    ```sh
-   ssh -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
+   ssh -t -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
    ```
    The marker lives on the box's data disk, so it survives OS updates. A factory reset removes it. Remove it by hand to take a box out of the lab ring: `sudo rm /data/onemind/lab-ring`.
 3. **Tell the script how to reach it** (in your shell profile, not in the repo):
    ```sh
-   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin (needs sudo without a password)
+   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin
    ```
+4. **sudo on the box.** The image gives `admin` sudo with its password. Run `scripts/lab-dev.sh` from a terminal: it asks once per run for that password, with echo off. It keeps the password only in its own memory and sends it as the first line of the encrypted SSH session's input, where the box hands it to `sudo -S` through a pipe. It never stores, logs, echoes or puts it on a command line. Press Enter without typing for a box whose admin has passwordless sudo. Without a terminal (an AI agent) nothing is asked, so only a passwordless-sudo box works: an agent never types your password.
 
 ## 1. Dashboard and design system against the lab box
 
