@@ -29,8 +29,7 @@ class LatitudeStrategy(Strategy):
         if status is self.status:
             return
         if status is Status.pxe:
-            self.target.activate(self.console)
-            subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
+            self.prepare_pxe()
             try:
                 subprocess.run([CONTROL, "pxe-boot"], check=True, timeout=75)
             except (subprocess.SubprocessError, OSError):
@@ -43,6 +42,12 @@ class LatitudeStrategy(Strategy):
         else:
             raise ValueError(f"Unsupported Latitude status {status}")
         self.status = status
+
+    def prepare_pxe(self):
+        self.target.activate(self.power)
+        self.power.on()
+        self.target.activate(self.console)
+        subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
 
     def close_pxe(self):
         subprocess.run([CONTROL, "pxe-stop"], check=True, timeout=30)

@@ -101,7 +101,10 @@ async function run() {
 
     if (operation === "install" || operation === "install-probe") {
       stage = "running the Latitude nightly installer";
+      process.stdin.resume();
+      process.stdin.once("end", () => void browser.close());
       await require("./nightly-installer.cjs").install(page, device, operation === "install-probe");
+      process.stdin.pause();
       return;
     }
     if (operation === "screenshot") {
