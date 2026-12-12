@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """UX-07 (#242 part 2): kiosk mode. plan() is a pure function of which programs the image has; the units
 and the CLI share one flag file, so a test pins them to each other."""
-import importlib.util, os, unittest
+import importlib.util, os, tempfile, unittest
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -32,6 +33,25 @@ class Plan(unittest.TestCase):
         argv = k.plan(have("cage", "firefox-esr"))
         self.assertEqual(argv[2], "/usr/bin/firefox-esr")
         self.assertIn("--private-window", argv)
+
+    def test_chromium_uses_its_bundled_software_driver_on_a_display_without_a_render_node(self):
+        flags = ["--use-gl=angle", "--use-angle=swiftshader"]
+        with tempfile.TemporaryDirectory() as root:
+            driver = Path(root, "usr/lib/chromium/libvk_swiftshader.so")
+            driver.parent.mkdir(parents=True)
+            argv = k.plan(have("cage", "chromium"), root=root)
+            self.assertFalse(set(flags).intersection(argv))
+
+            driver.touch()
+            argv = k.plan(have("cage", "chromium"), root=root)
+            self.assertEqual(argv[-3:-1], flags)
+            self.assertNotIn("--enable-unsafe-swiftshader", argv)
+            self.assertFalse(set(flags).intersection(k.plan(have("cage", "firefox"), root=root)))
+
+            dri = Path(root, "dev/dri")
+            dri.mkdir(parents=True)
+            (dri / "renderD128").touch()
+            self.assertFalse(set(flags).intersection(k.plan(have("cage", "chromium"), root=root)))
 
     def test_without_cage_or_a_browser_the_text_screen_is_the_fallback(self):
         self.assertIsNone(k.plan(have("chromium")))
