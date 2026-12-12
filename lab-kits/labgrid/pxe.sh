@@ -1,0 +1,71 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+umask 077
+unit=onemind-labgrid-latitude-pxe
+root=/var/lib/onemind-latitude-pxe
+directory=/run/$unit
+script=/opt/onemind-latitude/pxe.sh
+
+case "${1:-}" in
+  start)
+    systemd-run --quiet --unit="$unit" --property=Type=notify --property=NotifyAccess=all \
+      --property=RuntimeDirectory="$unit" --property=RuntimeMaxSec=50m \
+      --property="ExecStopPost=$script cleanup" "$script" serve
+    exit
+    ;;
+  stop)
+    if [[ $(systemctl show "$unit" --property=LoadState --value) != not-found ]]; then
+      systemctl stop "$unit"
+    fi
+    exit
+    ;;
+  cleanup)
+    handles=$(nft -a list chain inet meshcentral input | awk -v tag="$unit" '$0 ~ "comment \"" tag "\"" {print $NF}')
+    for handle in $handles; do nft delete rule inet meshcentral input handle "$handle"; done
+    exit
+    ;;
+  serve) ;;
+  *) exit 64 ;;
+esac
+
+mac=$(cat /etc/onemind-latitude/mac)
+[[ $mac =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]
+ip=$(ip -4 -o addr show dev eth0 scope global | awk 'NR == 1 {split($4,a,"/"); print a[1]}')
+net=$(ip -4 route show dev eth0 proto kernel scope link | awk 'NR == 1 {split($1,a,"/"); print a[1]}')
+[[ -n $ip && -n $net ]]
+test -s "$root/tftp/onemind-lab-pxe.efi"
+test -s "$root/http/installer.iso"
+
+cat > "$directory/dnsmasq.conf" <<CONFIG
+port=0
+interface=eth0
+bind-interfaces
+dhcp-range=$net,proxy,255.255.255.0
+dhcp-mac=set:latitude,$mac
+dhcp-ignore=tag:!latitude
+dhcp-boot=tag:latitude,onemind-lab-pxe.efi,,$ip
+enable-tftp=eth0
+tftp-root=$root/tftp
+pxe-service=tag:latitude,BC_EFI,"OneMind Latitude lab",onemind-lab-pxe.efi,$ip
+pxe-service=tag:latitude,X86-64_EFI,"OneMind Latitude lab",onemind-lab-pxe.efi,$ip
+CONFIG
+
+dnsmasq --test --conf-file="$directory/dnsmasq.conf"
+nft -f - <<RULES
+insert rule inet meshcentral input iifname eth0 ether saddr $mac udp dport { 67, 69, 4011 } accept comment "$unit"
+insert rule inet meshcentral input iifname eth0 ether saddr $mac tcp dport 18080 accept comment "$unit"
+insert rule inet meshcentral input iifname eth0 ether saddr != $mac tcp dport 18080 drop comment "$unit"
+insert rule inet meshcentral input iifname eth0 ether saddr != $mac udp dport { 69, 4011 } drop comment "$unit"
+RULES
+python3 -m http.server 18080 --bind "$ip" --directory "$root/http" &
+dnsmasq --no-daemon --conf-file="$directory/dnsmasq.conf" &
+for _ in {1..20}; do
+    if ss -H -lnt 'sport = :18080' | grep -q . && ss -H -lnu 'sport = :67' | grep -q .; then
+        systemd-notify --ready
+        wait -n
+        exit 1
+    fi
+    sleep 0.25
+done
+exit 1
