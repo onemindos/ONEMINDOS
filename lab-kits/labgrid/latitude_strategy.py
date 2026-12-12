@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Latitude power and the temporary MAC-scoped PXE window."""
 
+import base64
 from enum import Enum, auto
+import json
+from pathlib import Path
 import subprocess
+import tempfile
 
 import attr
 from labgrid import step, target_factory
@@ -12,6 +16,10 @@ from labgrid.driver.exception import ExecutionError
 from labgrid.strategy import Strategy
 
 CONTROL = "/usr/local/bin/latitude-control"
+
+
+class BootBlocked(ExecutionError):
+    pass
 
 
 @target_factory.reg_driver
@@ -61,23 +69,38 @@ class LatitudeStrategy(Strategy):
             self.prepare_pxe()
             try:
                 subprocess.run([CONTROL, "pxe-boot"], check=True, timeout=75)
-            except (subprocess.SubprocessError, OSError):
+                self.check_boot()
+            except (subprocess.SubprocessError, OSError, ExecutionError):
                 self.close_pxe()
                 raise
         elif status is Status.booted:
             self.close_pxe()
             self.target.activate(self.power)
             self.power.on()
+            self.check_boot()
         else:
             raise ValueError(f"Unsupported Latitude status {status}")
         self.status = status
 
     def prepare_pxe(self, *, open_console=True):
         self.target.activate(self.power)
+        if open_console and self.power.get():
+            self.check_boot(preflight=True)
         self.power.on()
         if open_console:
             self.target.activate(self.console)
         subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
+
+    def check_boot(self, *, preflight=False, output=None):
+        operation = "boot-preflight" if preflight else "boot-check"
+        result = subprocess.run([CONTROL, operation], capture_output=True, text=True, timeout=100)
+        if result.stdout.strip():
+            event = json.loads(result.stdout)
+            directory = Path(output) if output else Path(tempfile.mkdtemp(prefix="latitude-boot-"))
+            path = directory / "boot-blocked.png"
+            path.write_bytes(base64.b64decode(event["png"], validate=True))
+            raise BootBlocked(f"Latitude boot needs Zeus ({event['reason']}). Screenshot: {path}")
+        result.check_returncode()
 
     def close_pxe(self):
         subprocess.run([CONTROL, "pxe-stop"], check=True, timeout=30)

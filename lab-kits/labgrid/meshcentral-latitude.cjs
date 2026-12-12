@@ -121,6 +121,12 @@ async function run() {
       }
       return;
     }
+    if (operation === "boot-preflight" || operation === "boot-check") {
+      stage = "checking for a blocked Latitude boot";
+      await page.evaluate(id => gotoDevice(id, 11), device);
+      await require("./boot-screen.cjs").watchBoot(page, operation === "boot-preflight" ? 12000 : 35000);
+      return;
+    }
     if (operation === "screenshot") {
       stage = "opening the Latitude AMT KVM";
       await page.evaluate(id => gotoDevice(id, 11), device);

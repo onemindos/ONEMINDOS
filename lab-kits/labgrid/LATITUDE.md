@@ -5,7 +5,7 @@ The reserved place uses AMT for power, Serial-over-LAN (SOL) for text, KVM for v
 
 ## Set up the bridge
 
-In CT 100, install `meshcentral-dispatch.sh`, `meshcentral-latitude.cjs`, `pxe.sh` and `ssh-ingress.sh` under `/opt/onemind-latitude/`, owned by root. Make the shell scripts executable. The helper uses the existing pinned MeshCentral install, Chromium headless shell and Playwright used for the Latitude proof. Set root-only files in `/etc/onemind-latitude/` with the existing exact MeshCentral node ID (`mesh-node`), the approved local account ID (`mesh-account`) and the Latitude's onboard MAC (`mac`). Keep these site details out of Git.
+In CT 100, install `meshcentral-dispatch.sh`, `meshcentral-latitude.cjs`, `boot-screen.cjs`, `pxe.sh` and `ssh-ingress.sh` under `/opt/onemind-latitude/`, owned by root. Make the shell scripts executable. The helper uses the existing pinned MeshCentral install, Chromium headless shell, Playwright and Tesseract from the Latitude proof. Set root-only files in `/etc/onemind-latitude/` with the existing exact MeshCentral node ID (`mesh-node`), the approved local account ID (`mesh-account`) and the Latitude's onboard MAC (`mac`). Keep these site details out of Git.
 
 Set up two matching SSH configurations.
 
@@ -19,6 +19,6 @@ Each operation uses MeshCentral's local login-token utility. The token stays in 
 
 Stage the build's prepared wrapper as `/var/lib/onemind-latitude-pxe/tftp/onemind-lab-pxe.efi` and its verified ISO as `/var/lib/onemind-latitude-pxe/http/installer.iso` in CT 100. The wrapper must use the CT 100 LAN HTTP address on port 18080 and embed the checksum for that ISO. The transient unit offers both files to the saved Latitude MAC. It stops both listeners and removes its own firewall rules on stop or after 50 minutes.
 
-In CT 120 acquire `latitude-5540` before starting. Use `latitude.yaml` with `LatitudeStrategy`. Its `pxe` transition opens the console, starts the scoped services and requests one AMT PXE boot. `booted` stops PXE and ensures power is on. A test that uses the strategy calls `close_pxe()` in its cleanup and releases the place. For the direct commands use `latitude-control pxe-start`, `latitude-control pxe-boot` and `latitude-control pxe-stop`. If the one-time AMT boot override falls through to the internal disk, check the Dell's boot menu through KVM before continuing.
+In CT 120 acquire `latitude-5540` before starting. Use `latitude.yaml` with `LatitudeStrategy`. Its `pxe` transition opens the console, starts the scoped services and requests one AMT PXE boot. `booted` stops PXE and ensures power is on. If BIOS setup, the Dell boot selector or Admin Unlock appears, the strategy stops with a private screenshot for Zeus. A test that uses the strategy calls `close_pxe()` in its cleanup and releases the place. For the direct commands use `latitude-control pxe-start`, `latitude-control pxe-boot` and `latitude-control pxe-stop`. Zeus controls the BIOS and boot menus.
 
 The existing VM wrapper uses `ttyS0`. Confirm the Latitude's real AMT serial device on the lab image before adding a serial-console kernel argument or enabling a lab-only serial getty. A connected MeshCentral SOL session alone does not establish that the installed OS writes to the port.

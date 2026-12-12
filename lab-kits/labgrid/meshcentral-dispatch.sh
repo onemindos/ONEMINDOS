@@ -14,7 +14,7 @@ case "$operation" in
     test -r ./nightly-installer.cjs
     test -r /var/lib/onemind-latitude-pxe/manifest.json
     systemctl is-active --quiet onemind-labgrid-latitude-pxe.service ;;
-  status|on|off|cycle|pxe-boot|sol|screenshot) ;;
+  status|on|off|cycle|pxe-boot|sol|screenshot|boot-preflight|boot-check) ;;
   *) echo 'Unsupported Latitude operation' >&2; exit 64 ;;
 esac
 node=$(cat /etc/onemind-latitude/mesh-node)
