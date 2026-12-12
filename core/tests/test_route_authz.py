@@ -38,6 +38,7 @@ from sec_world import DESCRIBE, KINDS, MINTABLE, PENDING_KINDS, World, route_met
 PUBLIC = {
     ("GET", "/healthz"),                       # liveness probe for the health gate
     ("GET", "/v1/instance/name"),              # the box name alone, so the sign-in page can show it
+    ("GET", "/v1/instance/dev-layer"),         # whether lab dev code runs (fixed part names only), for the DEV banner on every screen
     ("GET", "/v1/protocol"),                   # the protocol generations served (#697); an app too old to sign in must read it
     ("GET", "/openapi.json"),                  # the contract; reveals the version only
     ("POST", "/v1/auth/setup"),                # first owner; screen code or headless install token

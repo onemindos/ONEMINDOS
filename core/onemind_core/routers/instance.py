@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
 
 from .. import __version__
-from ..apimodels import Healthz, Instance, InstanceName
+from ..apimodels import DevLayer, Healthz, Instance, InstanceName
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
@@ -15,6 +17,25 @@ from ..onboarding import OnboardingService
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 100
+
+# Where scripts/lab-dev.sh puts dev code on a lab box (docs/learning/lab-live-loop.md). It exists only while dev code
+# runs: `lab-dev.sh undo` deletes it, and so does every boot (usr/lib/tmpfiles.d/onemind-lab-dev.conf), which is when
+# the /run drop-ins that load it are gone too. The parts lab-dev.sh knows, by folder name.
+LAB_DEV_DIR = Path("/data/onemind/dev")
+LAB_DEV_PARTS = {"core": "gateway", "bin": "daemon", "dashboard": "dashboard"}
+
+
+def dev_layer(root: Path | None = None) -> dict:
+    """{active, parts}: active when the lab dev folder exists; parts names the dev code in it (gateway, daemon,
+    dashboard). Only these fixed words leave the box, never a path, version or file name."""
+    root = LAB_DEV_DIR if root is None else root
+    try:
+        if not root.is_dir() or root.is_symlink():
+            return {"active": False, "parts": []}
+        parts = [label for name, label in LAB_DEV_PARTS.items() if (root / name).is_dir()]
+    except OSError:
+        return {"active": False, "parts": []}
+    return {"active": True, "parts": parts}
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -34,6 +55,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     )
     def instance_name():
         return {"name": OnboardingService(gw.db).read()["box_name"] or settings.instance_name}
+
+    # The box screen and every dashboard show a DEV banner while lab dev code runs (lab ring only), so nobody mistakes
+    # a lab-dev build for the release. Open like the name above: the banner must show on the sign-in screen too.
+    @app.get(
+        "/v1/instance/dev-layer", tags=["instance"], operation_id="instance.devLayer",
+        responses={200: {"model": DevLayer}},
+    )
+    def instance_dev_layer():
+        return dev_layer()
 
     # ---- instance -----------------------------------------------------------------------
     @app.get(
