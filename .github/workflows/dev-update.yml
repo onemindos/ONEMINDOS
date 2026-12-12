@@ -1,16 +1,66 @@
 # SPDX-License-Identifier: Apache-2.0
 name: OS dev update channel
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_run_id:
+        description: Successful full image.yml dispatch on main
+        required: true
+        type: string
+      source_sha:
+        description: Full SHA recorded by that image run
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
   group: os-channel-dev
   cancel-in-progress: false
 jobs:
-  publish:
+  verify:
     if: github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/main' && vars.ONEMIND_DEV_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      sha: ${{ steps.image.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require a main-only signing environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I os/update/check-env-policy.py os-dev-signing
+      - name: Verify the image run before requesting signing access
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_RUN_ID: ${{ inputs.image_run_id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -eu
+          [[ "$IMAGE_RUN_ID" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          workflow_id=$(gh api "$api/workflows/image.yml" --jq .id)
+          gh api "$api/runs/$IMAGE_RUN_ID" |
+            jq -e --argjson workflow "$workflow_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$SOURCE_SHA" '
+              .workflow_id == $workflow and .path == ".github/workflows/image.yml" and
+              .head_repository.full_name == $repo and .head_branch == "main" and
+              .event == "workflow_dispatch" and .status == "completed" and
+              .conclusion == "success" and .head_sha == $sha
+            ' >/dev/null
+          # Like dev-build, use the tier 3 artifacts to distinguish full dispatches.
+          names=$(gh api "$api/runs/$IMAGE_RUN_ID/artifacts" --paginate --jq '.artifacts[] | select(.expired | not) | .name')
+          for name in image-debian-rpi5 image-debian-arm64-efi installer-debian-x86_64; do
+            grep -Fxq "$name" <<< "$names" || { echo "::error::Full image run is missing $name"; exit 1; }
+          done
+          echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+          printf 'Source: `%s` ([full image run](%s/%s/actions/runs/%s))\n' \
+            "$SOURCE_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$IMAGE_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+  publish:
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: os-dev-signing
@@ -18,10 +68,14 @@ jobs:
       contents: write
     env:
       CHANNEL_TAG: os-channel-dev
+      SOURCE_SHA: ${{ needs.verify.outputs.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          ref: ${{ needs.verify.outputs.sha }}
+      - name: Check the source revision
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - name: Free disk
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Build x86 lab root filesystem
@@ -39,7 +93,7 @@ jobs:
           printf 'DEV_TRUST_DIR=%s\n' "$trust" >> "$GITHUB_ENV"
           mkdir -p out/dev-stage out/dev
           docker run --rm --platform linux/amd64 -v "$PWD":/src:ro -v "$PWD/out":/out -v "$trust":/devtrust:ro \
-            -e VERSION="0.1.${GITHUB_RUN_NUMBER}-dev" -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e DEV_TRUST=/devtrust \
+            -e VERSION="0.1.${GITHUB_RUN_NUMBER}-dev" -e SOURCE_SHA -e ROOTFS=/out/rootfs-debian-x86_64-efi.tar -e DEV_TRUST=/devtrust \
             onemind-tools:dev-channel sh /src/os/update/build-dev-release.sh prepare /out/dev-stage
       - name: Sign the prepared dev system
         env:
@@ -96,10 +150,11 @@ jobs:
           set -eu
           if [ -f out/dev-prev/initial ]; then
             # This must create a new tag. Refuse to reset a channel after a failed metadata lookup.
-            gh release create "$CHANNEL_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$CHANNEL_TAG" --target "$SOURCE_SHA" --prerelease --latest=false \
               --title 'OneMind OS DEV lab channel' --notes 'Lab-only signed x86 updates. Production boxes cannot use these bundles.'
           fi
           gh release upload "$CHANNEL_TAG" out/dev/*.raucb out/dev/*.packages.txt out/dev/*.keyring.pem
           gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/*root.json out/dev-channel/targets.json
           gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/snapshot.json
           gh release upload "$CHANNEL_TAG" --clobber out/dev-channel/timestamp.json
+          printf 'Published `0.1.%s-dev` from `%s`.\n' "$GITHUB_RUN_NUMBER" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
