@@ -7,7 +7,13 @@ operation=${SSH_ORIGINAL_COMMAND:-}
 case "$operation" in
   pxe-start) exec ./pxe.sh start ;;
   pxe-stop) exec ./pxe.sh stop ;;
-  install) test -r ./nightly-installer.cjs && test -r /etc/onemind-latitude/nightly-build.json ;;
+  manifest)
+    exec python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps({k:d[k] for k in ("commit","version","iso_sha256")}))' \
+      /var/lib/onemind-latitude-pxe/manifest.json ;;
+  install|install-probe)
+    test -r ./nightly-installer.cjs
+    test -r /var/lib/onemind-latitude-pxe/manifest.json
+    systemctl is-active --quiet onemind-labgrid-latitude-pxe.service ;;
   status|on|off|cycle|pxe-boot|sol|screenshot) ;;
   *) echo 'Unsupported Latitude operation' >&2; exit 64 ;;
 esac

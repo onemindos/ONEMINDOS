@@ -99,9 +99,9 @@ async function run() {
       nodes.some(node => node._id === id && node.name === "Latitude 5540" && node.intelamt?.tls === 1),
     device, { timeout: 15000 });
 
-    if (operation === "install") {
+    if (operation === "install" || operation === "install-probe") {
       stage = "running the Latitude nightly installer";
-      await require("./nightly-installer.cjs").install(page, device);
+      await require("./nightly-installer.cjs").install(page, device, operation === "install-probe");
       return;
     }
     if (operation === "screenshot") {

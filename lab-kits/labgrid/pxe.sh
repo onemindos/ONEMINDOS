@@ -36,6 +36,16 @@ net=$(ip -4 route show dev eth0 proto kernel scope link | awk 'NR == 1 {split($1
 [[ -n $ip && -n $net ]]
 test -s "$root/tftp/onemind-lab-pxe.efi"
 test -s "$root/http/installer.iso"
+if [[ -r $root/manifest.json ]]; then
+    python3 -c 'import hashlib,json,sys
+from pathlib import Path
+path = Path(sys.argv[1])
+manifest = json.loads((path / "manifest.json").read_text())
+for artifact, key in (("tftp/onemind-lab-pxe.efi","efi_sha256"), ("http/installer.iso","iso_sha256")):
+    with (path / artifact).open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != manifest[key]:
+            raise SystemExit("Staged Latitude artifact checksum mismatch: " + artifact)' "$root"
+fi
 
 cat > "$directory/dnsmasq.conf" <<CONFIG
 port=0
