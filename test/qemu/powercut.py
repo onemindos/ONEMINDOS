@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, power cut in the first minute and during Files upload (F26-F28, F33, F35 and F39). Criteria: CRITERIA-FIRSTBOOT.md §21, §22, §25, §30 and §36
+"""OneMind QEMU battery, power cut in the first minute and during Files upload (F26-F28, F33, F35 and F39). Criteria: CRITERIA-FIRSTBOOT.md §21, §22, §25, §30, §36 and §54
 (pre-registered; never edited to make a result pass). VM 501 bug 1 (2026-11-25): a power cut about 45 s after the
 first boot left k3s's keys, certificates, token and node password empty and k3s never came back. Refs #234.
 
@@ -261,9 +261,25 @@ def owner_ok(vm, token):
     return fb.http_code(vm, f"{fb.GW}/v1/nodes", token, timeout=600) == "200"
 
 
+def f35_data_mount(vm):
+    """Confirm the running Btrfs mount uses full transaction commits for fsync (#1714)."""
+    rc, out = vm.run("info=$(findmnt -n -r -o FSTYPE,OPTIONS --mountpoint /data) && "
+                     "printf 'F35_MOUNT=%s\\n' \"$info\"")
+    mount = re.search(r"^F35_MOUNT=(\S+) (\S+)\s*$", out, re.M)
+    if rc != 0 or not mount:
+        return False, f"/data mount unreadable (exit={rc})"
+    fs, options = mount.groups()
+    ok = fs != "btrfs" or {"flushoncommit", "notreelog"}.issubset(options.split(","))
+    return ok, f"{fs}:{options}"
+
+
 def f35(vm, token):
     """Prove a live, uncommitted PATCH cannot expose its partial file after reboot."""
     vm.mark("F35: cut power while the gateway is receiving a Files upload")
+    durable, mount_before = f35_data_mount(vm)
+    if not durable:
+        record("F35", False, f"/data lacks the required durability options before the cut: {mount_before}")
+        return
     # F26's owner read happens before the final k3s settle check. Wait for the
     # actual Files route right before sending the first control upload.
     files = f"{fb.GW}/v1/files/list?root=home%3Aowner"
@@ -332,6 +348,7 @@ def f35(vm, token):
 
     vm.kill()
     _, gate = boot_again(vm, "F35 reboot after interrupting Files PATCH")
+    mount_ok, mount_after = f35_data_mount(vm)
     status = "-o /dev/null -w '%{http_code}'"
     healthy = fb.http_code(vm, f"{fb.GW}/healthz", timeout=600) == "200"
     rc, after = vm.run(
@@ -344,6 +361,7 @@ def f35(vm, token):
         120,
     )
     checks = {
+        "data_mount_durable": mount_ok,
         "gateway_healthy": healthy,
         "listing_clean": "F35_LIST=clean" in after,
         "partial_stat_404": "F35_STAT=404" in after,
@@ -352,6 +370,7 @@ def f35(vm, token):
     }
     record("F35", rc == 0 and all(checks.values()),
            f"partial_bytes={measured[1]} patch_bytes={chunk_size} announced_bytes={length} gate={gate} "
+           f"data_mount_before={mount_before} data_mount_after={mount_after} "
            + " ".join(f"{key}={value}" for key, value in checks.items()))
 
 

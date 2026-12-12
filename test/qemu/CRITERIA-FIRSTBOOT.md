@@ -702,3 +702,9 @@ What F72 and F73 do not prove, stated up front: (1) the gateway's HTTP path that
 | F42 (f), replaces section 39 (f) | The installed app answers through the gateway's app proxy on the box's own network address, over HTTPS | Within **60 s**, a request from the box to its own LAN address (`/data/onemind/etc/lan-addr`, else its first global IPv4 address) on **:443**, over TLS with server name (SNI) and `Host` both `battery-hello.onemind.local`, verifying the server certificate and that name against the box's own CA (`/data/onemind/gateway/tls/ca.crt`) and nothing else, with the owner token as `Authorization: Bearer`, returns HTTP 200 and a body containing `onemind-battery-hello` | No such answer within the 60 s: another status, a body without the marker, a certificate that does not verify against the box CA for that name, or no connection |
 
 (a)-(e) and (g)-(i) of section 39 are unchanged. What this does not prove: that a phone or another machine on the LAN reaches the app (the request still comes from the box itself to its own address) or that a browser trusts the box CA (that needs the CA installed on the device, as the dashboard's guide says); the rest is as section 39 states.
+
+## 54. Amendment (2026-12-10) · F35 verifies Btrfs durability before and after the cut
+
+**Status** · PRE-REGISTERED before the harness change. Serves #1714 and D-020. The x86 power-cut log from GitHub run 47688869796 showed Btrfs replay failing with EEXIST and leaving `/data` unmounted. The image's existing mitigation uses `notreelog` so fsync commits the full transaction.
+
+F35 still requires every result in section 30. Before starting the upload and after reboot, the harness must also read the active `/data` mount options. On Btrfs, both `flushoncommit` and `notreelog` must be active on both boots. Failure to read the mount fails F35. Other filesystem types have no Btrfs option requirement.
