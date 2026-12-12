@@ -64,12 +64,13 @@ def take_console(strategy, output, command):
     markers = []
     partial = b""
     console_error = None
-    with subprocess.Popen([CONTROL, command], stdout=subprocess.PIPE) as installer:
+    with subprocess.Popen([CONTROL, command], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as installer:
         # Pipe reading happens off the console's polling thread. The installer
         # outputs at most two cropped PNG records and neither contains login data.
         with ThreadPoolExecutor(max_workers=1) as pool:
             screens = pool.submit(save_screen_events, installer.stdout, output)
-            deadline = time.monotonic() + 56 * 60
+            deadline = time.monotonic() + 65 * 60
             try:
                 while installer.poll() is None:
                     if time.monotonic() >= deadline:
@@ -93,7 +94,7 @@ def take_console(strategy, output, command):
                                 markers.append(marker)
             finally:
                 if installer.poll() is None:
-                    installer.terminate()
+                    installer.stdin.close()
                     try:
                         installer.wait(timeout=5)
                     except subprocess.TimeoutExpired:
@@ -139,7 +140,7 @@ def main():
             strategy = target.get_driver("LatitudeStrategy")
             boot_requested = False
             try:
-                strategy.transition("pxe")
+                strategy.prepare_pxe()
                 boot_requested = True
                 command = "install" if args.install else "install-probe"
                 screens, markers, console_error = take_console(strategy, args.output, command)
@@ -180,6 +181,9 @@ def main():
             }
         report["result"] = "passed" if result.returncode == 0 else "check-failed"
         return result.returncode
+    except KeyboardInterrupt:
+        report["result"] = "cancelled"
+        return 130
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         report["error"] = type(error).__name__
         print(f"Latitude nightly failed: {type(error).__name__}", file=sys.stderr)

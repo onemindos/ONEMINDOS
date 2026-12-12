@@ -5,6 +5,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 
 const ENTER = 65293;
+const F12 = 65481;
 const MANIFEST = "/var/lib/onemind-latitude-pxe/manifest.json";
 const normalize = text => text.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -81,6 +82,42 @@ async function keys(page, device, sequence) {
   }
 }
 
+async function selectNetworkBoot(page, device) {
+  await page.evaluate(id => gotoDevice(id, 11), device);
+  await page.locator("#connectbutton1h").click({ timeout: 12000 });
+  await page.waitForFunction(() => desktop?.State === 3, null, { timeout: 15000 });
+  await page.evaluate(id => {
+    if (currentNode?._id !== id) throw new Error("Wrong device");
+    meshserver.send({ action: "poweraction", nodeids: [id], actiontype: 316 });
+  }, device);
+  // On this Dell the AMT override alone can fall through to the internal
+  // drive. Open the one-time Dell boot menu during the reset.
+  for (let attempt = 0; attempt < 64; attempt++) {
+    if (await page.evaluate(() => desktop?.State === 3)) {
+      await keys(page, device, [F12]);
+    } else {
+      const connect = page.locator("#connectbutton1h");
+      if (await connect.isVisible()) await connect.click({ timeout: 5000 });
+      await page.waitForTimeout(250);
+    }
+  }
+  const { selected } = await screenUntil(page, "the Dell IPv4 boot entry", rows => {
+    const choices = rows.filter(row => /\bonboard nic\s*\(ipv4\)\b|\bonboard nic\s*\(ipv4\)$/.test(row.text));
+    return choices.length === 1 ? choices[0] : null;
+  }, 30000);
+  const canvas = page.locator("#Desk");
+  const { width, height } = await canvas.evaluate(element => ({
+    width: element.width, height: element.height,
+  }));
+  const box = await canvas.boundingBox();
+  if (!box || !width || !height) throw new Error("Lost the Dell boot menu");
+  const word = selected.words.find(item => /onboard/i.test(item.text));
+  if (!word) throw new Error("The Dell IPv4 entry changed");
+  await page.mouse.click(box.x + ((word.x + word.w / 2) / width) * box.width,
+    box.y + ((word.y + word.h / 2) / height) * box.height);
+  console.error("Selected the Dell one-time onboard IPv4 network boot");
+}
+
 async function install(page, device, menuOnly) {
   const { version, disk_model } = JSON.parse(fs.readFileSync(MANIFEST, "utf8"));
   if (!/^[a-zA-Z0-9.+_-]+$/.test(version) || typeof disk_model !== "string" ||
@@ -88,14 +125,14 @@ async function install(page, device, menuOnly) {
 
   const disk = "/dev/nvme0n1";
   const model = normalize(disk_model);
-  await page.evaluate(id => gotoDevice(id, 11), device);
+  await selectNetworkBoot(page, device);
   const menu = await screenUntil(page, "the expected build and internal NVMe menu", rows => {
     const offered = rows.filter(row => /^\s*[\[({]?\d+[\])}]?\s+\/dev\//.test(row.text));
     if (offered.length !== 1 || !offered[0].text.startsWith("[1] " + disk + " ") ||
         !offered[0].text.includes(model)) return;
     if (!rows.some(row => row.text.includes("onemind " + normalize(version) + " (x86_64-efi)"))) return;
     return rows.find(row => row.text === "install onemind on disk number:");
-  }, 35 * 60_000);
+  }, 42 * 60_000);
   await evidence(page, "disk-menu", menu);
   if (menuOnly) return;
 
