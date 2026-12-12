@@ -98,6 +98,20 @@ async function keys(page, device, sequence) {
   }
 }
 
+async function connectViewer(page) {
+  if (await page.evaluate(() => desktop?.State === 3)) return true;
+  const connect = page.locator("#connectbutton1h");
+  if (await connect.isVisible()) {
+    try {
+      await connect.click({ timeout: 3000 });
+    } catch (error) {
+      if (page.isClosed()) throw error;
+    }
+  }
+  return page.waitForFunction(() => desktop?.State === 3, null, { timeout: 3000 })
+    .then(() => true, () => false);
+}
+
 async function attachSerial(page, device) {
   let remainder = "";
   await page.exposeFunction("latitudeSerial", data => {
@@ -123,8 +137,15 @@ async function attachSerial(page, device) {
 
 async function selectNetworkBoot(page, device) {
   await page.evaluate(id => gotoDevice(id, 11), device);
-  await page.locator("#connectbutton1h").click({ timeout: 12000 });
-  await page.waitForFunction(() => desktop?.State === 3, null, { timeout: 15000 });
+  let connected = false;
+  for (let attempt = 0; attempt < 8 && !connected; attempt++) {
+    connected = await connectViewer(page);
+  }
+  if (!connected) {
+    console.error("The Latitude AMT KVM did not connect before reset");
+    throw new Error("KVM unavailable");
+  }
+  console.error("Latitude AMT KVM connected before reset");
   await page.evaluate(id => {
     if (currentNode?._id !== id) throw new Error("Wrong device");
     meshserver.send({ action: "poweraction", nodeids: [id], actiontype: 316 });
@@ -133,7 +154,11 @@ async function selectNetworkBoot(page, device) {
   // drive. Open the one-time Dell boot menu during the reset.
   for (let attempt = 0; attempt < 64; attempt++) {
     if (await page.evaluate(() => desktop?.State === 3)) {
-      await keys(page, device, [F12]);
+      try {
+        await keys(page, device, [F12]);
+      } catch (error) {
+        if (page.isClosed()) throw error;
+      }
     } else {
       const connect = page.locator("#connectbutton1h");
       if (await connect.isVisible()) await connect.click({ timeout: 5000 });
