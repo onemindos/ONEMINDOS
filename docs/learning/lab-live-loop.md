@@ -4,7 +4,7 @@
 **Founder request, 2026-12-06.** Make UI and backend work fast against the live **lab** box, with no image rebuild per change. This page is the how-to for the founder and for every AI agent. It serves the live pipeline ([docs/leap/PIPELINE.md](../leap/PIPELINE.md)): step 3 "reproduce in the lab" and step 5 "fix" get a loop of seconds instead of 30 to 90 minutes per image build and boot.
 
 ## Why it is safe
-The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs) is where AI may install, break and reset freely. The **live ring** (the Dell hub, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
+The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs and, during development, the Dell Latitude 5540 by founder decision 2026-12-12) is where AI may install, break and reset freely. The **live ring** (the Dell hub once moved back to live, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
 
 Everything on this page is for the lab ring only, and the tools enforce it:
 
