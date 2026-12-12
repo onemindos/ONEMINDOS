@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
     outputs:
       sha: ${{ steps.image.outputs.sha }}
     steps:
