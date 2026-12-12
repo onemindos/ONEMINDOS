@@ -9,9 +9,9 @@ const F12 = 65481;
 const MANIFEST = "/var/lib/onemind-latitude-pxe/manifest.json";
 const normalize = text => text.toLowerCase().replace(/\s+/g, " ").trim();
 const bootMarker = /ONEMIND-NETBOOT: (?:NIC driver bound: (?:e1000e|igc)|interface selected: eth0|requesting DHCP lease|DHCP lease acquired on eth0|HTTP fetch (?:started|finished)|ISO SHA-256 verified|root mounted: ISO9660 on \/dev\/loop0|handing off to installer)|ONEMIND-INSTALLER: ready disks=\d+/;
-// Tesseract read "numeOn1" on the real Latitude finish screen. These variants
-// still refer to the same NVMe path, and never accept another disk number.
-const diskPath = String.raw`/dev/n[vuw]me[0o]n1(?![a-z0-9])`;
+// Tesseract read "nuneOnt" on the menu and "numeOn1" on the finish screen.
+// These letter substitutions cannot match a different NVMe disk number.
+const diskPath = String.raw`/dev/n[vuw][mn]e[0o]n[1lt](?![a-z0-9])`;
 const diskRow = new RegExp(String.raw`^\[1\] ` + diskPath);
 const eraseTarget = new RegExp("^all data on " + diskPath);
 const finishLine = new RegExp("done target=" + diskPath + " role=hub");
