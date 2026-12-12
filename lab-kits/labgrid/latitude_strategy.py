@@ -6,10 +6,24 @@ import subprocess
 
 import attr
 from labgrid import step, target_factory
-from labgrid.driver import ExternalConsoleDriver
+from labgrid.driver import ExternalConsoleDriver, ExternalPowerDriver
+from labgrid.driver.common import Driver
+from labgrid.driver.exception import ExecutionError
 from labgrid.strategy import Strategy
 
 CONTROL = "/usr/local/bin/latitude-control"
+
+
+@target_factory.reg_driver
+@attr.s(eq=False)
+class LatitudePowerDriver(ExternalPowerDriver):
+    @Driver.check_active
+    @step()
+    def get(self):
+        state = subprocess.check_output([CONTROL, "status"], text=True, timeout=15).strip()
+        if state not in {"on", "sleep", "off"}:
+            raise ExecutionError("Unknown Latitude AMT power state")
+        return state != "off"
 
 
 @target_factory.reg_driver
@@ -35,7 +49,7 @@ class Status(Enum):
 @target_factory.reg_driver
 @attr.s(eq=False)
 class LatitudeStrategy(Strategy):
-    bindings = {"power": "ExternalPowerDriver", "console": "LatitudeConsoleDriver"}
+    bindings = {"power": "LatitudePowerDriver", "console": "LatitudeConsoleDriver"}
     status = attr.ib(default=Status.unknown)
 
     @step(args=["status"])

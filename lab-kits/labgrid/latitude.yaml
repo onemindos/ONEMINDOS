@@ -7,7 +7,7 @@ targets:
       RemotePlace:
         name: latitude-5540
     drivers:
-      ExternalPowerDriver:
+      LatitudePowerDriver:
         cmd_on: /usr/local/bin/latitude-control on
         cmd_off: /usr/local/bin/latitude-control off
         cmd_cycle: /usr/local/bin/latitude-control cycle

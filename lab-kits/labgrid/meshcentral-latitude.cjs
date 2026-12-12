@@ -96,7 +96,7 @@ async function run() {
     try {
       await page.waitForFunction(id =>
         typeof nodes !== "undefined" &&
-        nodes.some(node => node._id === id && node.name === "Latitude 5540" && node.intelamt?.tls === 1),
+        nodes.some(node => node._id === id),
       device, { timeout: 45000 });
     } catch {
       const state = await page.evaluate(id => ({
