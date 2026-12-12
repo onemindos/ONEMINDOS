@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, os, re, subprocess, tempfile, unittest
+import importlib.util, os, re, subprocess, tempfile, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -186,6 +186,81 @@ class ScreenLock(unittest.TestCase):
         finally:
             disp.signature, disp.publish, disp.commands, disp.lock_requested = orig
         self.assertEqual(spawned, [disp.SWAYLOCK, disp.SWAYLOCK])  # each new request once; none at start
+
+    def boot(self, configured=True, swaylock=0):
+        """Run boot-lock; (exit code, swaylock runs, ready mark)."""
+        ready = os.path.join(tempfile.mkdtemp(), "screen-ready")
+        ran = []
+        code = disp.boot_lock({"WAYLAND_DISPLAY": "wayland-0", "ONEMIND_SCREEN_READY": ready},
+                              run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, swaylock),
+                              is_configured=lambda: configured)
+        return code, ran, open(ready).read() if os.path.exists(ready) else None
+
+    def opens(self, answers, configured=True):
+        """Run boot-open with the gateway's answers in order; (lifted, posts, signals sent)."""
+        answers, posted, sent = iter(answers), [], []
+        with unittest.mock.patch("sys.stderr"):
+            lifted = disp.boot_open(post=lambda path, body: posted.append(path) or next(answers), sleep=lambda s: None,
+                                    is_configured=lambda: configured, find=lambda: [41, 42],
+                                    kill=lambda pid, sig: sent.append((pid, sig)), tries=3)
+        return lifted, posted, sent
+
+    def test_the_screen_starts_locked_at_once_without_asking_the_gateway(self):
+        # Issue #2330: the desktop session is locked before the bar or any app starts, the same swaylock as after idle.
+        self.assertEqual(self.boot(), (0, [disp.SWAYLOCK], "locked\n"))
+
+    def test_a_box_without_a_role_runs_its_setup_on_an_open_screen(self):
+        code, ran, mark = self.boot(configured=False)
+        self.assertEqual((code, ran), (0, []))
+        self.assertTrue(mark.startswith("open"))
+        self.assertEqual(self.opens([], configured=False), (False, [], []))   # and nothing to lift
+
+    def test_the_lock_lifts_only_on_the_gateways_word_that_nobody_has_a_password(self):
+        lifted, posted, sent = self.opens([(200, {"lock_screen": False})])
+        self.assertTrue(lifted)
+        self.assertEqual(posted, ["/v1/auth/screen/lock"])
+        self.assertEqual(sent, [(41, disp.signal.SIGUSR1), (42, disp.signal.SIGUSR1)])  # swaylock: unlock and exit
+        lifted, posted, sent = self.opens([(0, {}), (0, {}), (200, {"lock_screen": False})])
+        self.assertEqual((lifted, len(posted)), (True, 3))   # it waits for the gateway to start
+
+    def test_a_gateway_that_does_not_answer_or_has_an_owner_keeps_the_lock(self):
+        for answers in ([(200, {"lock_screen": True})], [(0, {})] * 3, [(500, {})] * 3, [(404, {})] * 3,
+                        [(200, {})], [(401, {"lock_screen": False})] * 3):
+            self.assertEqual(self.opens(answers)[::2], (False, []), answers)
+
+    def test_a_lock_that_cannot_be_shown_ends_the_session_and_opens_nothing(self):
+        code, _, mark = self.boot(swaylock=2)
+        self.assertEqual((code, mark), (2, None))
+
+        def broken(argv, **kw):
+            raise FileNotFoundError(argv[0])
+        ready = os.path.join(tempfile.mkdtemp(), "screen-ready")
+        with unittest.mock.patch("sys.stderr"):
+            code = disp.boot_lock({"WAYLAND_DISPLAY": "w", "ONEMIND_SCREEN_READY": ready}, run=broken,
+                                  is_configured=lambda: True)
+            self.assertEqual((code, os.path.exists(ready)), (1, False))
+            self.assertEqual(disp.boot_lock({"WAYLAND_DISPLAY": "w"}), 1)   # not a OneMind desktop session
+
+    def test_only_this_users_swaylock_is_signalled(self):
+        proc = tempfile.mkdtemp()
+        for pid, comm in (("10", "swaylock"), ("11", "labwc"), ("12", "swaylock"), ("self", "swaylock")):
+            os.makedirs(os.path.join(proc, pid))
+            with open(os.path.join(proc, pid, "comm"), "w") as f:
+                f.write(comm + "\n")
+        self.assertEqual(sorted(disp.own_swaylocks(proc)), [10, 12])
+        self.assertEqual(disp.own_swaylocks(proc, uid=os.getuid() + 1), [])   # another user's lock is never touched
+
+    def test_only_a_surely_missing_role_file_counts_as_not_set_up(self):
+        def stat_raising(exc):
+            def stat(path):
+                raise exc
+            return stat
+        self.assertFalse(disp.configured("/x", stat=stat_raising(FileNotFoundError())))
+        self.assertTrue(disp.configured("/x", stat=stat_raising(PermissionError())))   # a folder we may not enter
+        self.assertTrue(disp.configured("/x", stat=lambda path: None))
+        self.assertEqual(disp.CONFIGURED, "/data/onemind/firstboot/state.json")
+        self.assertIn("ConditionPathExists=!/data/onemind/firstboot/state.json",
+                      rd("os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-setup.service").splitlines())
 
     def test_the_image_ships_swaylock_with_a_pam_file_that_asks_the_gateway(self):
         words = set(re.sub(r"#.*", "", rd("os/boards/x86_64-efi/packages-debian.txt")).split())

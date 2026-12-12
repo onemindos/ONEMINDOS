@@ -49,6 +49,23 @@ LAUNCH_MAX_AGE_S = 120
 APP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}")
 BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
+# Issue #2330: the desktop session starts locked. labwc's autostart runs `onemind-display boot-lock` first; it shows
+# swaylock (unlocked with an owner's OneMind password, as after idle) and only then writes this file. Until it exists
+# the session's launchers (the key bindings in rc.xml, the launcher, an approved launch) open nothing. It lives in
+# the session's own temporary folder and is removed before every compositor start, so a restarted labwc is shut too.
+READY_FILE = "screen-ready"
+NOT_READY = "onemind-desktop: the box's screen is not unlocked yet: sign in on the lock screen first"
+
+
+def screen_ready(env: dict[str, str]) -> bool:
+    ready = env.get("ONEMIND_SCREEN_READY")
+    return bool(ready) and Path(ready).is_file()
+
+
+def require_ready(env: dict[str, str]) -> None:
+    if not screen_ready(env):
+        raise SystemExit(NOT_READY)
+
 
 def app_command(app: str, extra: list[str], home: Path) -> list[str]:
     """The command of one desktop app. The browser is a regular Chromium window with a lasting profile in the
@@ -180,11 +197,14 @@ SAFE_SCREEN = ["/usr/lib/onemind/onemind-screen", "--safe", "--for", str(SAFE_SC
 
 def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
                 rounds: int | None = None) -> int:
-    """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests."""
+    """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests.
+    Every start begins locked (issue #2330): the ready mark of the run before is removed first."""
     run, sleep, clock = run or subprocess.run, sleep or time.sleep, clock or time.monotonic
     failures, n, code = 0, 0, 1
     while rounds is None or n < rounds:
         n += 1
+        if env.get("ONEMIND_SCREEN_READY"):
+            Path(env["ONEMIND_SCREEN_READY"]).unlink(missing_ok=True)
         started = clock()
         try:
             code = run(command, env=env, check=False).returncode
@@ -227,6 +247,11 @@ def main() -> int:
         wait_for_gateway()
         args = browser_args(profile, kiosk=False)
         os.execv(args[0], args)
+    if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request"):
+        require_ready(dict(os.environ))
+    if mode == ["launcher"]:
+        # The app launcher (fuzzel) from a key binding; the bar itself starts only once the screen is ready.
+        os.execv("/usr/bin/fuzzel", ["/usr/bin/fuzzel"])
     if mode[0] in ("browser", "terminal", "files"):
         return launch(mode[0], mode[1:], dict(os.environ))
     if mode[0] == "run" and len(mode) > 1:
@@ -243,7 +268,7 @@ def main() -> int:
         return 0 if app_id is None else run_unit(flatpak_command(app_id), dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
         raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
-                         " | app APP_ID | run COMMAND... | launch-request")
+                         " | launcher | app APP_ID | run COMMAND... | launch-request")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind
     # session (pam_systemd did not run, live bug #1849): say so instead of a traceback nobody sees.
     if not os.environ.get("XDG_RUNTIME_DIR"):
@@ -257,6 +282,7 @@ def main() -> int:
         env.setdefault("WLR_RENDERER_ALLOW_SOFTWARE", "1")
         env.update(XDG_CURRENT_DESKTOP="labwc", XDG_SESSION_TYPE="wayland",
                    ONEMIND_DESKTOP_PROFILE=run + "/browser", ONEMIND_DESKTOP_MODE=mode[0],
+                   ONEMIND_SCREEN_READY=run + "/" + READY_FILE,
                    XDG_DATA_DIRS=data_dirs(env.get("XDG_DATA_DIRS")))
         # The account's home is /home/<user> on /data (tmpfiles.d/onemind-desktop.conf), so the desktop keeps
         # its state. Without one (the data disk is missing) the session still starts, in a throwaway home.
