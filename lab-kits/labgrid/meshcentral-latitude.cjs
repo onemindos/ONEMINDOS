@@ -81,8 +81,7 @@ async function run() {
   stage = "opening MeshCentral on loopback";
   const browser = await chromium.launch({
     executablePath: "/bin/chromium-headless-shell",
-    args: ["--disable-dev-shm-usage", "--disable-background-networking",
-      "--disable-gpu", "--no-zygote", "--single-process"],
+    args: ["--disable-dev-shm-usage", "--disable-background-networking", "--disable-gpu"],
   });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.once(signal, () => void browser.close());
@@ -94,10 +93,20 @@ async function run() {
     });
     await page.evaluate(() => history.replaceState(null, "", "/"));
     stage = "identifying the configured AMT device";
-    await page.waitForFunction(id =>
-      typeof nodes !== "undefined" &&
-      nodes.some(node => node._id === id && node.name === "Latitude 5540" && node.intelamt?.tls === 1),
-    device, { timeout: 45000 });
+    try {
+      await page.waitForFunction(id =>
+        typeof nodes !== "undefined" &&
+        nodes.some(node => node._id === id && node.name === "Latitude 5540" && node.intelamt?.tls === 1),
+      device, { timeout: 45000 });
+    } catch {
+      const state = await page.evaluate(id => ({
+        connected: typeof meshserver !== "undefined" && meshserver?.State === 2,
+        devices: typeof nodes !== "undefined" && Array.isArray(nodes) ? nodes.length : 0,
+        matched: typeof nodes !== "undefined" && Array.isArray(nodes) && nodes.some(node => node._id === id),
+      }), device);
+      console.error(`MeshCentral browser connected=${state.connected} visible_devices=${state.devices} latitude_matched=${state.matched}`);
+      throw new Error("Pinned Latitude unavailable");
+    }
 
     if (operation === "install" || operation === "install-probe") {
       stage = "running the Latitude nightly installer";

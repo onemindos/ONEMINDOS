@@ -58,10 +58,11 @@ class LatitudeStrategy(Strategy):
             raise ValueError(f"Unsupported Latitude status {status}")
         self.status = status
 
-    def prepare_pxe(self):
+    def prepare_pxe(self, *, open_console=True):
         self.target.activate(self.power)
         self.power.on()
-        self.target.activate(self.console)
+        if open_console:
+            self.target.activate(self.console)
         subprocess.run([CONTROL, "pxe-start"], check=True, timeout=60)
 
     def close_pxe(self):
