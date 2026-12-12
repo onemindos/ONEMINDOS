@@ -37,7 +37,6 @@ async function power() {
     const reply = await request("nodes");
     const node = Object.values(reply.nodes).flat().find(item => item._id === device);
     if (node?.name !== "Latitude 5540" || node.intelamt?.tls !== 1) throw new Error("Device mismatch");
-    if (![1, 2, 3, 4, 5, 6, 8].includes(node.pwr)) throw new Error("Unknown power state");
     return node.pwr;
   }
   const isOff = value => [5, 6, 8].includes(value);
@@ -47,11 +46,13 @@ async function power() {
       socket.on("error", reject);
     });
     const before = await state();
+    if (operation !== "on" && ![1, 2, 3, 4, 5, 6, 8].includes(before)) {
+      throw new Error("Unknown power state");
+    }
     if (operation === "status") {
       console.log(before === 1 ? "on" : isOff(before) ? "off" : "sleep");
       return;
     }
-    if ((operation === "on" && before === 1) || (operation === "off" && isOff(before))) return;
     stage = "requesting the Latitude AMT power transition";
     const actiontype = operation === "pxe-boot" && isOff(before) ? 315 :
       operation === "cycle" && before !== 1 ? 302 : powerCommands[operation];
