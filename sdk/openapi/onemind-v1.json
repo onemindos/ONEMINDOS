@@ -66700,7 +66700,7 @@
     },
     "/v1/instance/dev-layer": {
       "get": {
-        "operationId": "instance.devLayer",
+        "operationId": "instance.dev_layer",
         "responses": {
           "200": {
             "content": {

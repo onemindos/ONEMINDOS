@@ -59,7 +59,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     # The box screen and every dashboard show a DEV banner while lab dev code runs (lab ring only), so nobody mistakes
     # a lab-dev build for the release. Open like the name above: the banner must show on the sign-in screen too.
     @app.get(
-        "/v1/instance/dev-layer", tags=["instance"], operation_id="instance.devLayer",
+        "/v1/instance/dev-layer", tags=["instance"], operation_id="instance.dev_layer",
         responses={200: {"model": DevLayer}},
     )
     def instance_dev_layer():
