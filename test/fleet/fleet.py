@@ -269,13 +269,34 @@ class Fleet:
         return bool(done), (f"QR {'; '.join(tried)}; code {node_code} matched; approve rc={rc}; joined={bool(done)}"
                             + ("" if done else f": {jlog()[-160:]}"))
 
+    def distinct_guest_identities(self):
+        """Check inside all four guests before configure can give a worker its join name."""
+        machine_ids, hostnames = set(), set()
+        for vmid, *_ in self.vms:
+            if vmid != self.vms[0][0] and not self.reachable.get(vmid):
+                continue
+            rc, output = self.guest(vmid, "cat /etc/machine-id && uname -n")
+            fields = output.splitlines()
+            if rc or len(fields) != 2:
+                continue
+            mid, hostname = fields
+            if re.fullmatch(r"[0-9a-f]{32}", mid) and mid != "0" * 32:
+                machine_ids.add(mid)
+            hostname = hostname.lower().rstrip(".")
+            if hostname:
+                hostnames.add(hostname)
+        count = len(self.vms)
+        return (len(machine_ids) == len(hostnames) == count,
+                f"distinct guest machine IDs {len(machine_ids)}/{count}, hostnames {len(hostnames)}/{count}")
+
     def joins(self, booted):
         """Every node that came up tries the join, so a node that boots but cannot enrol fails here, in the
         join path (the per-node states feed the negative control's verdict); one that never came up is
         "not-tried" and F2 cannot pass."""
         if not getattr(self, "hub_up", False):
             return self.set("F2", "BLOCKED", "the hub never came up, so no join could be tried (F1)")
-        ev = []
+        distinct, evidence = self.distinct_guest_identities()
+        ev = [evidence]
         for vmid, name, *_ in self.vms[1:]:
             if not self.reachable.get(vmid):
                 self.join_state[name] = "not-tried"
@@ -284,7 +305,7 @@ class Fleet:
             j, why = self.join(vmid, name)
             self.join_state[name] = "joined" if j else "failed"
             ev.append(f"{name}{' (broken CLI)' if vmid in self.broken else ''}: {why}")
-        ok = len(self.join_state) == 3 and set(self.join_state.values()) == {"joined"}
+        ok = distinct and len(self.join_state) == 3 and set(self.join_state.values()) == {"joined"}
         self.set("F2", "PASS" if ok else "FAIL", "; ".join(ev), nodes=dict(self.join_state))
 
     # -- F3-F6: one system
