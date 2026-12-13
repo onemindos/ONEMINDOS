@@ -505,6 +505,7 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/sync/chunks/{chunk_hash}": BYTES,
     # ---- door: routes that are doors of their own
     "GET /healthz": DOOR,
+    "GET /v1/instance/dev-layer": DOOR,  # open probe like /healthz: whether lab dev code runs, for the DEV banner
     "DELETE /mcp": DOOR,
     "GET /mcp": DOOR,
     "POST /mcp": DOOR,

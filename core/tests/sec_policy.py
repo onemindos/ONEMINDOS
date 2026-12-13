@@ -77,6 +77,7 @@ POLICY: dict[tuple[str, str], Row] = {
     # ---- open (§3: only /healthz and /openapi.json; the dashboard shell is static) ------------------
     ("GET", "/healthz"): Row(OPEN, w.p_static("/healthz"), "§3 open health check"),
     ("GET", "/v1/instance/name"): Row(OPEN, w.p_static("/v1/instance/name"), "the box name alone, so the sign-in page can show it"),
+    ("GET", "/v1/instance/dev-layer"): Row(OPEN, w.p_static("/v1/instance/dev-layer"), "whether lab dev code runs (fixed part names only), so every screen incl. sign-in shows the DEV banner"),
     ("GET", "/v1/protocol"): Row(OPEN, w.p_static("/v1/protocol"), "protocol generations served (#697), so an app too old to sign in can say Update needed"),
     ("GET", "/openapi.json"): Row(OPEN, w.p_static("/openapi.json"), "§3 OpenAPI is published"),
     ("HEAD", "/openapi.json"): Row(OPEN, w.p_static("/openapi.json"), "§3 OpenAPI is published"),
