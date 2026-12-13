@@ -45,7 +45,7 @@ function board(index: number) {
       c.rotate(Math.PI / 2);
       for (let i = -16; i <= 16; i++) {
         const x = i * 9, y = -186 - Math.abs(i) * 5;
-        c.strokeStyle = i % 4 === 0 ? '#fff4ed' : ['#65c8cc','#ffb0aa','#d9e7ed','#b3bdbd'][index];
+        c.strokeStyle = i % 4 === 0 ? '#fff4ed' : ['#65c8cc','#b0d3e9','#d9e7ed','#b3bdbd'][index];
         c.lineWidth = i % 4 === 0 ? 5 : 2;
         c.beginPath(); c.moveTo(x,-135); c.lineTo(x,y); c.lineTo(x*2,y-Math.abs(x)); c.lineTo(x*2,-435); c.stroke();
         c.fillStyle = c.strokeStyle;
@@ -80,7 +80,7 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   camera.position.set(0,6.8,13); camera.lookAt(0,0,0);
   const key = new DirectionalLight(0xffffff,3.1), edge = new DirectionalLight(0xdbeaff,4);
   key.position.set(-5,8,6); edge.position.set(6,2,-5);
-  const glow = new PointLight(0xff2433,3,4);
+  const glow = new PointLight(0x9bd5f1,3,4);
   glow.position.set(0,.2,2);
   scene.add(key,edge); body.add(glow);
   const logo = new Image(512,512);
@@ -93,7 +93,7 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
       c.fillStyle='#080c10'; c.fillRect(i*27,0,15,932);
     }
   });
-  const decks = ['#24565d','#b90d19','#384854','#20272e'].map((color,i) => {
+  const decks = ['#24565d','#25445b','#384854','#20272e'].map((color,i) => {
     const deck = new Group();
     body.add(deck);
     const base = plate(3.4,.125,.2,color);
@@ -136,8 +136,8 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     c.scale(1,4.6); c.fillText(PRODUCT_NAME,10,190,1000);
   }),1.06,.17);
   brand.position.set(-.87,-.01,1.792); brand.rotation.x=0; floor.add(brand);
-  const led = plate(.23,.048,.02,'#ff333a');
-  led.material.emissive.setHex(0xff333a); led.scale.z=.12;
+  const led = plate(.23,.048,.02,'#c0fafa');
+  led.material.emissive.setHex(0xa0f4fa); led.scale.z=.12;
   led.position.set(1.16,0,1.79); floor.add(led);
   for (let side=0;side<4;side++) {
     const grille = decal(vents,2.85,.17);
@@ -149,9 +149,9 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   body.add(cover,floor);
   const light = texture(c=>{
     const g=c.createLinearGradient(0,0,0,1024);
-    g.addColorStop(0,'#ff001000'); g.addColorStop(.5,'#ff172788'); g.addColorStop(1,'#ff001000');
+    g.addColorStop(0,'#9af5ff00'); g.addColorStop(.5,'#9ae7ff71'); g.addColorStop(1,'#9af5ff00');
     c.fillStyle=g; c.fillRect(0,0,1024,1024);
-    c.fillStyle='#ffacae'; c.fillRect(64,485,896,32);
+    c.fillStyle='#c3e9ff'; c.fillRect(64,485,896,32);
   });
   const aura = new Group();
   for(let i=0;i<4;i++){
@@ -168,7 +168,10 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   }),6);
   body.add(shadow);
 
-  let rotation = -.65, angle = rotation, spread = 1, target = 1, active = 1;
+  // Below the fold the layers rise as the object comes into view. A manual
+  // choice takes precedence, even when the reader scrolls back up.
+  let reveal = !!canvas.closest('[data-lazy]') && !reduced.matches;
+  let rotation = -.65, angle = rotation, spread = reveal ? 0 : 1, target = 1, active = 1;
   let progress = 0, frame = 0, visible = false, drag: number | undefined;
   let last = 0;
   // No perpetual render loop. Draw only while moving, resizing or scrolling.
@@ -191,8 +194,8 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     shadow.position.y=-lift-.21;
     decks.forEach(({deck,base,rim},i)=>{
       deck.position.y=(1.5-i)*gap+(i < active ? .18 : -.05)*spread;
-      base.material.emissive.setHex(i===active ? 0x95131a : 0x000000);
-      rim.material.emissive.setHex(i===active ? 0xff3036 : 0x000000);
+      base.material.emissive.setHex(i===active ? 0x18495f : 0x000000);
+      rim.material.emissive.setHex(i===active ? 0x9bddf9 : 0x000000);
       deck.scale.setScalar(1+(i===active ? .045*spread : 0));
     });
     glow.position.y=decks[active].deck.position.y;
@@ -204,7 +207,10 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     if (Math.abs(angle-rotation)+Math.abs(target-spread)>.001) invalidate();
   }
   function scroll() {
-    progress = reduced.matches ? 0 : Math.min(1,Math.max(0,-canvas.getBoundingClientRect().top / canvas.clientHeight));
+    const top = canvas.getBoundingClientRect().top;
+    const height = Math.max(canvas.clientHeight,1);
+    progress = reduced.matches ? 0 : Math.min(1,Math.max(0,-top / height));
+    if (reveal) target = reduced.matches ? 1 : Math.min(1,Math.max(0,(innerHeight-top) / (.84*height)));
     invalidate();
   }
   new ResizeObserver(()=>{
@@ -224,7 +230,7 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   };
   canvas.onlostpointercapture = ()=>{drag=undefined;};
   return {
-    open(value:boolean){target=Number(value);invalidate();},
+    open(value:boolean){reveal=false;target=Number(value);invalidate();},
     rotate(by:number){rotation+=by;invalidate();},
     select(layer:number){active=layer;invalidate();},
   };

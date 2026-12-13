@@ -18,7 +18,7 @@ const description = `Explore how ${PRODUCT_NAME} could fit into your home, commu
       </div>
       <nav aria-label="All fields">
         {fields.map((field, i) => (
-          <a href={base + 'fields/' + field.slug + '/'}>
+          <a style={`--field:var(--field-${field.slug})`} href={base + 'fields/' + field.slug + '/'}>
             <Scene name={field.slug} lazy={i > 1} />
             <div>
               <h2>{field.name}</h2>
@@ -47,14 +47,14 @@ const description = `Explore how ${PRODUCT_NAME} could fit into your home, commu
     align-items: center;
     gap: clamp(.65rem, 2vw, 1.8rem);
     padding-block: .95rem;
-    color: var(--text);
+    color: var(--field);
     text-decoration: none;
     border-top: 1px solid var(--line);
   }
-  h2 { font: 550 clamp(1.2rem, 2.25vw, 2rem)/1.1 var(--display); letter-spacing: -.02em; }
+  h2 { font: 700 clamp(1.2rem, 2.25vw, 2rem)/1.1 var(--display); letter-spacing: -.02em; }
   nav p { font-size: clamp(.88rem, 1.25vw, 1rem); color: var(--soft); line-height: 1.45; margin-top: .4rem; }
-  svg { color: var(--sea); transition: transform var(--motion); }
-  nav a:is(:hover, :focus-visible) { color: var(--accent); }
+  svg { color: var(--field); transition: transform var(--motion); }
+  nav a:is(:hover, :focus-visible) { color: var(--text); }
   nav a:is(:hover, :focus-visible) svg { transform: translateX(.3rem); }
   @media (min-width: 800px) {
     .directory .wrap { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: start; }

@@ -45,8 +45,9 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       lastUpdated: false,
-      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@fontsource-variable/fraunces', './src/styles/brand.generated.css', './src/styles/theme.css'],
+      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', './src/styles/brand.generated.css', './src/styles/theme.css'],
       components: {
+        Footer: './src/components/DocsFooter.astro',
         Header: './src/components/DocsHeader.astro',
         PageTitle: './src/components/PageTitle.astro',
         SiteTitle: './src/components/SiteTitle.astro',

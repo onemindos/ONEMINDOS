@@ -26,12 +26,12 @@ function slab(w: number, d: number, y: number, h: number, palette: string[]) {
 }
 
 const Cabin = memo(function Cabin({ glass = false }: { glass?: boolean }) {
-  const walls = glass ? ['#ffd2d4','#bb4a50','#ffe6e7'] : ['#ffffff','#8d8d8d','#eeeeee'];
+  const walls = glass ? ['#cfe8eb','#658585','#ddf8fa'] : ['#ffffff','#8d8d8d','#eeeeee'];
   return <>
     {slab(34, 43, 0, 42, walls)}
     {face(walls[0], [-34,42,43],[34,42,43],[0,75,43])}
-    {face('#a8141c', [-39,38,48],[0,77,48],[0,77,-48],[-39,38,-48])}
-    {face(glass ? '#ff969b' : '#ED1C24', [39,38,48],[0,77,48],[0,77,-48],[39,38,-48])}
+    {face('#354250', [-39,38,48],[0,77,48],[0,77,-48],[-39,38,-48])}
+    {face(glass ? '#95c7cc' : '#607484', [39,38,48],[0,77,48],[0,77,-48],[39,38,-48])}
     <path d={[-48,-36,-24,-12,0,12,24,36,48].map(z =>
       'M'+project(0,77,z)+'L'+project(39,38,z)).join('')} stroke="#393939" opacity=".55"/>
     {face('#3c3c3c', [-9,0,43],[9,0,43],[9,29,43],[-9,29,43])}
@@ -73,10 +73,10 @@ export function Village({ scale }: { scale: number }) {
               <Grove/>
               <Cabin glass={level === 1}/>
               <path className="local-flow" d={'M'+project(-31,8,59)+'L'+project(0,8,59)+'L'+project(0,8,43)}
-                stroke="#9a1118" strokeWidth="3" strokeDasharray="4 2" fill="none"/>
+                stroke="#34797c" strokeWidth="3" strokeDasharray="4 2" fill="none"/>
               <g transform={`translate(${project(-31,0,59)})`}>
                 {slab(13,11,0,9,['#232323','#3b3b3b','#626262'])}
-                {slab(13,11,9,3,['#FF333A','#ED1C24','#fafafa'])}
+                {slab(13,11,9,3,['#abc9cf','#607484','#fafafa'])}
                 {slab(13,11,12,5,['#3b3b3b','#282828','#676767'])}
               </g>
             </g>

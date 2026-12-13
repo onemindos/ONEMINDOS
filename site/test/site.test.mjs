@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { fieldColors } from '../src/data/field-colors.mjs';
 import { PRODUCT_NAME } from '../src/brand.mjs';
 import { isStable } from '../src/lib/stable.mjs';
 import { embeds, founder, bookingUrl, communityUrl } from '../src/data/experience.mjs';
@@ -13,7 +14,7 @@ const site = path.resolve(import.meta.dirname, '..');
 const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
-const fields = ['security','agriculture','homesteading','business','personal-optimization'];
+const fields = ['security','agriculture','homesteading','business','personal-optimization','education'];
 const pages = ['fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
 test('every marketing page is built with one h1, the shared menu and a skip link', () => {
@@ -167,5 +168,32 @@ test('each field has a round trip to the overview and a contact action', () => {
     const story = page('fields/' + slug).split('<main id="main">')[1].split('</main>')[0];
     assert.match(story, /href="[^"]*\/fields\/"[^>]*>All fields<\/a>/, slug);
     assert.match(story, /href="[^"]*\/contact\/"[^>]*>Work with us<\/a>/, slug);
+  }
+});
+
+test('one palette drives six field previews and their status-labelled examples', () => {
+  const home = page('');
+  assert.deepEqual(Object.keys(fieldColors), fields);
+  for (const slug of fields) {
+    const variable = '--field-' + slug;
+    for (const color of Object.values(fieldColors[slug])) assert.ok(home.includes(variable + ':' + color));
+    for (const route of ['', 'fields', 'fields/' + slug]) {
+      const main = page(route).split('<main id="main">')[1].split('</main>')[0];
+      assert.ok(main.includes('var(' + variable + ')'), route + '/' + slug);
+    }
+    const story = page('fields/' + slug);
+    assert.equal([...story.matchAll(/<li data-state="(works|building|planned)"/g)].length, 3, slug);
+    assert.ok(story.includes('class="signal ') && story.includes('class="cutaway '), slug);
+    assert.ok(existsSync(path.join(dist, 'scenes', slug + '.webp')));
+  }
+  assert.match(page('fields/security'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Team positions from ATAK/);
+  assert.match(page('fields/agriculture'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Greenhouse on OneMap/);
+  assert.ok(page('fields/education').includes('#approval'));
+});
+
+test('the field example stays available after reference material and forms', () => {
+  for (const route of ['docs', 'apps', 'apps/memos', 'blog', 'about', 'community', 'learn', 'os', 'downloads', ...Object.keys(embeds)]) {
+    const html = page(route);
+    assert.ok(html.includes('Continue exploring') && html.includes('class="signal '), route);
   }
 });

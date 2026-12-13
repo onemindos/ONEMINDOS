@@ -2,27 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // A small next step for a visitor reading a reference page or waiting for a form.
 import { PRODUCT_NAME } from '../brand.mjs';
+import Signal from './Signal.astro';
+import { fieldColors } from '../data/field-colors.mjs';
 import { fields } from '../data/fields';
 const { page } = Astro.props as { page:string };
 const field = fields.find(f=>f.links.some(([,url])=>url===page));
 const related: Record<string,string[]> = {
-  downloads: ['closed','What can I run today?', 'Check the build status before you try a developer install.', 'docs/', 'Read the status board'],
-  subscribe: ['learn','While you wait', 'Follow the build through the lessons written for the founder.', 'learn/', 'Browse the lessons'],
+  docs: ['education', 'Practice an approval', 'Follow one request from the Market to the audit log.', 'fields/education/', 'Explore education'],
+  apps: ['business', 'Who approves an install?', 'Follow a request from a team desktop to the owner’s phone.', 'fields/business/', 'Explore business'],
+  downloads: ['education','What can I run today?', 'Check the build status before you try a developer install.', 'docs/', 'Read the status board'],
+  subscribe: ['education','While you wait', 'Follow the build through the lessons written for the founder.', 'learn/', 'Browse the lessons'],
   contact: ['agriculture','Start with one question', 'Explore how a local computer could help a grower notice a change in a greenhouse.', 'fields/agriculture/', 'Explore agriculture'],
   'book-a-call': ['business','Plan the conversation', 'Which records should stay on your own hardware? See how a team could use the box.', 'fields/business/', 'Explore business'],
-  blog: ['learn','Learn alongside the build', 'Go from the first install to running apps on your own machine.', 'learn/', 'Browse the lessons'],
+  blog: ['education','Learn alongside the build', 'Go from the first install to running apps on your own machine.', 'learn/', 'Browse the lessons'],
   about: ['homesteading',`${PRODUCT_NAME} in practice`, 'See the computer at work in a household inventory example.', 'fields/homesteading/', 'Explore homesteading'],
   community: ['security','A shared map', 'How could neighbors share a local observation and keep control of the original records?', 'fields/security/', 'Explore security'],
-  learn: ['box','Try a decision', 'See what happens when an AI agent asks to install a notification app.', '#approval', 'Run the demo'],
+  learn: ['education','Try a decision', 'See what happens when an AI agent asks to install a notification app.', '#approval', 'Run the demo'],
   os: ['agriculture','Beyond one computer', 'Explore what a second computer could do for a grower.', 'fields/agriculture/', 'Explore agriculture'],
 };
 const [name,title,description,path,label] = field
   ? [field.slug, field.name, field.short, 'fields/' + field.slug + '/', 'See the example']
-  : related[page] || [];
+  : related[page] || (page.startsWith('apps/') ? related.apps : []);
+const scene = fields.find(f => f.slug === name) ?? fields.find(f => f.slug === 'education')!;
+const pair = fieldColors[scene.slug];
 const base = import.meta.env.BASE_URL;
 ---
-{path && <aside class="related" aria-label="Continue exploring">
-  <img class="scene-picture" width="420" height="325" loading="lazy" src={base+'scenes/'+name+'.webp'} alt=""/>
+{path && <aside class="related" data-pagefind-ignore style={`--field:light-dark(${pair.light},${pair.dark})`} aria-label="Continue exploring">
+  <Signal icon={scene.icon} map={['security','agriculture'].includes(name)}/>
   <div>
     <h2>{title}</h2>
     <p>{description}</p>
@@ -31,9 +37,8 @@ const base = import.meta.env.BASE_URL;
 </aside>}
 <style>
   .related { width: min(100% - 2rem,56rem); margin: 3rem auto; display: grid; align-items: center; gap: 1.5rem; }
-  .related img { width: min(100%,17rem); height: auto; justify-self: center; }
-  .related h2 { font: 550 clamp(1.6rem,3vw,2.5rem)/1.12 var(--display,var(--reading-title)); }
+  .related h2 { font: 700 clamp(1.6rem,3vw,2.5rem)/1.12 var(--display,var(--reading-title)); }
   .related p { margin: .85rem 0; max-width: 41ch; }
-  .related a { display: inline-flex; min-height: 44px; align-items: center; }
-  @media (min-width: 680px) { .related { grid-template-columns: minmax(0,1fr) minmax(0,1.7fr); } }
+  .related a { color: var(--field); display: inline-flex; min-height: 44px; align-items: center; }
+  @media (min-width: 880px) { .related { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 </style>

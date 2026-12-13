@@ -25,7 +25,7 @@ export function DirectionAwareTabs({ tabs, activeTab, onChange }: Props) {
               onChange(id);
             }}>
             {activeTab === id && (
-              <motion.span layoutId="scale-bubble" className="absolute inset-0 rounded-full bg-(--red)"
+              <motion.span layoutId="scale-bubble" className="absolute inset-0 rounded-full bg-(--text)"
                 transition={calm ? { duration: 0 } : { duration: 0.22, ease: 'easeOut' }} />
             )}
             <span className="relative">{label}</span>

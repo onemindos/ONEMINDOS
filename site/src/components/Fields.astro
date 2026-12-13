@@ -14,7 +14,7 @@ const base = import.meta.env.BASE_URL;
       <div class="preview"><Scene name="security" lazy /></div>
       <nav aria-label="Fields">
         {fields.map(f=>(
-          <a href={base + 'fields/' + f.slug + '/'} data-field={f.slug}>
+          <a href={base + 'fields/' + f.slug + '/'} style={`--field:var(--field-${f.slug})`} data-field={f.slug}>
             <span>{f.name}<small>{f.short}</small></span>
             <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg>
           </a>
@@ -27,6 +27,7 @@ const base = import.meta.env.BASE_URL;
   const preview = document.querySelector<HTMLImageElement>('.field-index img')!;
   for(const link of document.querySelectorAll<HTMLAnchorElement>('a[data-field]')) {
     link.onfocus = link.onmouseenter = () => {
+      preview.parentElement!.style.setProperty('--preview-accent', `var(--field-${link.dataset.field})`);
       preview.src = import.meta.env.BASE_URL + 'scenes/' + link.dataset.field + '.webp';
     };
   }
@@ -35,11 +36,11 @@ const base = import.meta.env.BASE_URL;
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
   .heading a { display: inline-flex; align-items: center; min-height: 44px; }
   .field-index { display: grid; align-items: center; gap: clamp(1rem,4vw,4rem); margin-top: 1.5rem; }
-  .preview { display: grid; background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--sea) 18%,transparent),transparent); }
-  nav a { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 1.25rem 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--text); font: 540 clamp(1.4rem,2.2vw,2.1rem)/1.1 var(--display); }
-  nav a:hover, nav a:focus-visible { color: var(--accent); }
+  .preview { display: grid; background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--preview-accent,var(--field-security)) 16%,transparent),transparent); }
+  nav a { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 1.25rem 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--field); font: 700 clamp(1.4rem,2.2vw,2.1rem)/1.1 var(--display); }
+  nav a:hover, nav a:focus-visible { color: var(--text); }
   small { display: block; margin-top: .45rem; font: 400 1rem/1.45 var(--body); color: var(--soft); }
-  svg { flex: none; color: var(--sea); transition: transform var(--motion); }
+  svg { flex: none; color: var(--field); transition: transform var(--motion); }
   a:is(:hover,:focus-visible) svg { transform: translateX(.3rem); }
   @media(min-width: 800px) { .field-index { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); } }
 </style>

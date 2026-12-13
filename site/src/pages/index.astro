@@ -4,6 +4,7 @@ import { PRODUCT_NAME } from '../brand.mjs';
 // W-1, W-3, W-5, W-8. Keep the product tour and all its deep links below the story.
 import { founder } from '../data/experience.mjs';
 import Box from '../components/Box.astro';
+import Signal from '../components/Signal.astro';
 import Fields from '../components/Fields.astro';
 import Growth from '../components/Growth';
 import WorkWithUs from '../components/WorkWithUs.astro';
@@ -94,6 +95,20 @@ const different: [string, string][] = [
         <a href={`${base}docs/concepts/approvals-and-agents/`}>Read the approval rules</a>
       </div>
       <ApprovalDemo />
+    </div>
+  </section>
+
+  <!-- docs/map/clients-and-map.md (offline map, phone Map tab, box placement)
+       and docs/map/interface-shell.md (places in Overview). -->
+  <section class="sec" id="onemap" style="--field:var(--field-security)">
+    <div class="wrap story-grid">
+      <Signal map />
+      <div class="stack">
+        <h2 class="display">Put your places on OneMap.</h2>
+        <p class="lede">See places in Overview. Install a map pack to explore streets and machines offline on your desktop.</p>
+        <p class="sub">We’re building the phone map. Box placement is planned.</p>
+        <a href={base + 'fields/agriculture/'}>Explore the greenhouse</a>
+      </div>
     </div>
   </section>
 

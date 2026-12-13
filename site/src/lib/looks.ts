@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Import the OS patterns and shapes. The site always uses the founder's
 // red, black and white palette, even when the OS preset uses a different hue.
+import { fieldColors } from '../data/field-colors.mjs';
 import { THEME_PACKS } from '../../../ui/src/customize/packs';
 import { WALLPAPERS, type Stops, type WallpaperId } from '../../../ui/src/customize/wallpapers';
 import { contrast, mix } from '../../../ui/src/customize/color';
@@ -31,16 +32,16 @@ const brand = { red: '#FF333A', deep: '#ED1C24', black: '#171717', white: '#FFFF
 const palette = {
   dark: {
     night: brand.black, 'night-2': '#1b1b1b', stone: '#1f1f1f', surface: '#242424', raise: '#303030', line: '#444444',
-    text: brand.white, soft: '#dedede', muted: '#b8b8b8', accent: '#ff696e', 'red-hi': brand.red,
+    text: brand.white, soft: '#dedede', muted: '#b8b8b8', accent: fieldColors.education.dark,
   },
   light: {
     night: brand.white, 'night-2': '#fafafa', stone: '#f5f5f5', surface: '#eeeeee', raise: '#ffffff', line: '#d3d3d3',
-    text: brand.black, soft: '#383838', muted: '#595959', accent: '#bd1119', 'red-hi': brand.deep,
+    text: brand.black, soft: '#383838', muted: '#595959', accent: fieldColors.education.light,
   },
 };
 const stopsByTheme: Record<LookTheme, Stops> = {
-  dark: [brand.black, '#494949', '#282828', '#722328', brand.red],
-  light: [brand.white, '#cccccc', '#f5f5f5', '#f8aaad', brand.deep],
+  dark: [brand.black, '#494949', '#282828', '#303d43', '#647780'],
+  light: [brand.white, '#cccccc', '#f5f5f5', '#d7dfe1', '#8a999f'],
 };
 
 export const wallpaperFile = (id: WallpaperId, theme: LookTheme) => `${id}-${theme}.svg`;
@@ -59,7 +60,7 @@ function build(pack: (typeof THEME_PACKS)[number]): Look {
   const wallpaper = pack.set.wallpaper as WallpaperId;
   const colors = palette[theme];
   const { night, stone, surface, raise, accent, text, soft, muted } = colors;
-  for (const fg of [text, soft, muted, accent]) {
+  for (const fg of [text, soft, muted, accent, ...Object.values(fieldColors).map(pair => pair[theme])]) {
     for (const bg of [night, stone, surface, raise]) {
       if (contrast(fg, bg) < AA) throw new Error(`looks: ${pack.id}: ${fg} on ${bg} is below AA`);
     }
@@ -67,6 +68,7 @@ function build(pack: (typeof THEME_PACKS)[number]): Look {
   if (contrast(brand.red, brand.black) < AA) throw new Error('Button contrast is below AA');
   const [radius, pill] = RADIUS[pack.set.corners as keyof typeof RADIUS] ?? RADIUS.standard;
   const vars = {
+    ...Object.fromEntries(Object.entries(fieldColors).map(([slug, pair]) => [`--field-${slug}`, pair[theme]])),
     ...Object.fromEntries(Object.entries(colors).map(([k, v]) => [`--${k}`, v])),
     '--red': brand.red, '--deep-red': brand.deep, '--black': brand.black, '--white': brand.white,
     '--wall': `url(${import.meta.env.BASE_URL}wallpapers/${wallpaperFile(wallpaper, theme)})`,
@@ -75,7 +77,7 @@ function build(pack: (typeof THEME_PACKS)[number]): Look {
     'color-scheme': theme,
   };
   const terrain = wallpaper === 'contour'
-    ? { base: night, line: mix(text, night, 0.25), hot: mix(brand.red, night, 0.7) }
+    ? { base: night, line: mix(text, night, 0.25), hot: mix(text, night, 0.52) }
     : undefined;
   const note = `${theme === 'dark' ? 'Dark' : 'Light'} · ${pack.set.corners} corners`;
   return { id: pack.id, name: pack.name, note, theme, wallpaper, wallpaperName: WALLPAPERS[wallpaper].name, file: wallpaperFile(wallpaper, theme), accent, terrain, vars };

@@ -3,7 +3,7 @@
 import { PRODUCT_NAME } from '../brand.mjs';
 // About OneMind: the business and method, kept apart from the person (Zeus Delacruz) and the
 // software. The founder's words are quoted from his own site's pages.
-import Scene from '../components/Scene.astro';
+import Box from '../components/Box.astro';
 import Site from '../layouts/Site.astro';
 import brand from '../brand.mjs';
 import { loadApps } from '../lib/apps';
@@ -23,7 +23,7 @@ const lessons = loadLessons();
         <h1 class="display">Understand your tools. <span class="act">Own what you build.</span></h1>
         <p class="lede">OneMind is a business and a method built around education and sovereign systems. The operating system is one part of that work. Helping people understand and operate it is the other.</p>
       </div>
-      <Scene name="closed"/>
+      <Box />
     </div>
   </section>
 

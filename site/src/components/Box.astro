@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Concept drawing, not a hardware specification. Each deck uses the same projection.
 import mark from '../assets/brand/onemind-mark-on-dark.svg';
+const { lazy = false } = Astro.props;
+// site/src/data/status.ts, site/src/content/docs/docs/concepts/{approvals-and-agents,backups}.md.
 const still = import.meta.env.BASE_URL + 'scenes/';
 ---
-<figure class="cutaway" id="computer">
+<figure class="cutaway" id="computer" data-lazy={lazy || undefined}>
   <div class="model">
-    <img width="1280" height="1082" src={still + 'box.webp'} alt="Concept illustration of a home computer with four layers under the lid" fetchpriority="high"/>
+    <img width="1280" height="1082" src={still + 'box.webp'} alt="Concept illustration of a home computer with four layers under the lid" fetchpriority={lazy ? 'auto' : 'high'} loading={lazy ? 'lazy' : 'eager'}/>
     <img width="1280" height="1082" src={still + 'closed.webp'} alt="Concept illustration of the assembled home computer" loading="lazy"/>
     <canvas aria-hidden="true" data-mark={mark.src}></canvas>
   </div>
@@ -24,7 +26,7 @@ const still = import.meta.env.BASE_URL + 'scenes/';
         {[
           ['Apps', 'Run apps on your own computer. Check each trust card before installing.'],
           ['AI', 'An agent can ask the gateway for permission to act.'],
-          ['Approvals', 'AI can ask. Only you approve. Try a decision below.'],
+          ['Approvals', 'AI can ask. Only you approve. Check the decision in the audit log.'],
           ['Storage and backups', 'Keep files on your drive. Choose and approve a backup destination.'],
         ].map(([name, text],i) => (
           <details name="layer" data-layer={i}>
@@ -56,7 +58,9 @@ const still = import.meta.env.BASE_URL + 'scenes/';
   type Model = Awaited<ReturnType<typeof import('../scripts/box').mountBox>>;
   let model: Model;
   let selected = 1;
+  let manual = false;
   function open(value: boolean) {
+    manual = true;
     box.classList.toggle('closed', !value);
     button.textContent = value ? 'Assemble box' : 'Open box';
     model?.open(value);
@@ -82,7 +86,7 @@ const still = import.meta.env.BASE_URL + 'scenes/';
       if (!model) return fallback();
       const focusTurn = document.activeElement === turn;
       turn.hidden=true;
-      model.open(!box.classList.contains('closed'));
+      if (manual || !box.hasAttribute('data-lazy')) model.open(!box.classList.contains('closed'));
       model.select(selected);
       box.querySelector<HTMLElement>('[data-drag]')!.hidden = false;
       box.querySelectorAll<HTMLButtonElement>('[data-turn]').forEach(b=>{
@@ -115,8 +119,13 @@ const still = import.meta.env.BASE_URL + 'scenes/';
   });
   const saver=(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
   if (!saver && !reduced.matches && matchMedia('(min-width: 900px)').matches) {
-    if ('requestIdleCallback' in window) requestIdleCallback(load);
-    else setTimeout(load,600);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      if ('requestIdleCallback' in window) requestIdleCallback(load);
+      else setTimeout(load,220);
+    }, { rootMargin: '160px' });
+    observer.observe(box);
   }
   if (saver || reduced.matches || matchMedia('(max-width: 899px)').matches) {
     turn.hidden=false;
@@ -126,7 +135,7 @@ const still = import.meta.env.BASE_URL + 'scenes/';
 </script>
 
 <style>
-  .cutaway { margin: 0; position: relative; background: radial-gradient(ellipse closest-side, color-mix(in srgb,var(--red) 14%,transparent), transparent); }
+  .cutaway { margin: 0; position: relative; background: radial-gradient(ellipse closest-side, color-mix(in srgb,var(--field, var(--sea)) 13%,transparent), transparent); }
   .model { position: relative; aspect-ratio: 6.2/5.24; width: 100%; }
   canvas, img { display: block; width: 100%; }
   canvas { position: absolute; inset:0; height: 100%; touch-action: pan-y; cursor: grab; }

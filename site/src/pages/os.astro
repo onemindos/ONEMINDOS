@@ -4,7 +4,7 @@ import { PRODUCT_NAME } from '../brand.mjs';
 // The OS tour. Each part carries the same status as the board on the home page (src/data/status.ts).
 // Screens are from the design-system demo (docs/design/screens, demo data) and the first-run setup.
 import { Image } from 'astro:assets';
-import Scene from '../components/Scene.astro';
+import Box from '../components/Box.astro';
 import Site from '../layouts/Site.astro';
 import { loadApps } from '../lib/apps';
 import { statusRows, stateLabel, type State } from '../data/status';
@@ -72,7 +72,7 @@ const building: [string, string, string, string][] = [
         <h1 class="display">An operating system that waits for <span class="act">your yes.</span></h1>
         <p class="lede">{PRODUCT_NAME} runs on the machines you own and makes them one private cloud. Here is what is in it, with each part marked as working today or still being built.</p>
       </div>
-      <Scene name="box"/>
+      <Box />
     </div>
   </section>
 
