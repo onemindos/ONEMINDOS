@@ -126,12 +126,29 @@ class NoBroadGrant(unittest.TestCase):
             sa = find(docs(path), "ServiceAccount", "onemind-gateway", "onemind-system")
             self.assertIs(sa["automountServiceAccountToken"], False)
 
-    def test_the_only_cluster_wide_binding_is_the_namespaces_role(self):
+    def test_cluster_wide_bindings_grant_only_namespace_management_and_care_inventory(self):
         ds = docs(IMAGE)
         crbs = [d for d in ds if d["kind"] == "ClusterRoleBinding"]
-        self.assertEqual([d["metadata"]["name"] for d in crbs], ["onemind-gateway-namespaces"])
-        self.assertEqual(crbs[0]["subjects"], [GATEWAY])
-        self.assertEqual(grants(find(ds, "ClusterRole", crbs[0]["roleRef"]["name"])), CLUSTER_WIDE)
+        expected = {
+            "onemind-gateway-namespaces": CLUSTER_WIDE,
+            "onemind-gateway-care-inventory": {
+                (group, resource, ""): {"list"}
+                for group, resources in (
+                    ("", ("pods", "persistentvolumeclaims")),
+                    ("apps", ("deployments", "statefulsets", "daemonsets", "replicasets")),
+                    ("batch", ("jobs", "cronjobs")),
+                )
+                for resource in resources
+            },
+        }
+        self.assertCountEqual([d["metadata"]["name"] for d in crbs], expected.keys())
+        for name, rules in expected.items():
+            binding = find(ds, "ClusterRoleBinding", name)
+            self.assertEqual(binding["subjects"], [GATEWAY])
+            self.assertEqual(binding["roleRef"], {
+                "apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": name,
+            })
+            self.assertEqual(grants(find(ds, "ClusterRole", name)), rules)
 
     def test_the_namespaced_roles_grant_exactly_this(self):
         ds = docs(IMAGE)

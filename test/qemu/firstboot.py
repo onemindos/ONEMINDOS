@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -630,6 +630,16 @@ def f41(vm):
     seen = f41_denials(out)
     record("F41", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
            + (" denied: " + "; ".join(seen) if seen else ""))
+
+def f74(vm):
+    path = "/run/f74.py"
+    with open(os.path.join(HERE, "care-inventory.py"), encoding="utf-8") as script:
+        send_file(vm, path, script.read())
+    _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 300)
+    matches = re.findall(r"^F74_JSON=(.*)$", out, re.M)
+    facts = json.loads(matches[-1]) if matches else {}
+    record("F74", facts.get("passed") is True and facts.get("cleaned") is True, json.dumps(facts, sort_keys=True))
+
 
 # F43 (section 40, alpha live review E3): the node agent and the host helper are refused nothing this boot. GET /v1/time
 # on the host socket is the call that ran chronyc; onemindd's heartbeat (and so the old login-shell lookup) runs at once.
@@ -3286,6 +3296,7 @@ def main():
         vm.mark("F37 the OneMind AppArmor profiles are loaded and enforced (I28)"); f37(vm)
         vm.mark("F41 the gateway's kubectl runs under its own AppArmor profile (alpha)"); f41(vm)
         vm.mark("F43 the node agent and the host helper are refused nothing (alpha E3)"); f43(vm)
+        vm.mark("F74 Care reads workload inventory with the gateway identity (#2390)"); f74(vm)
         vm.mark("F40 the box has its own name, in its settings and certificate (#1719)"); f40(vm)
         vm.mark("F45 the health gate is the check boot-complete.target requires (Debian-native audit rank 10)"); f45(vm)
         vm.mark("F60 the OneRadio core tools are in the image, run and start nothing by themselves"); f60(vm)

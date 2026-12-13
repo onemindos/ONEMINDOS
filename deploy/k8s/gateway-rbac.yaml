@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-# The gateway's Kubernetes identity without cluster-wide rights (hardening H-03,
+# The gateway's scoped Kubernetes identity (hardening H-03,
 # docs/leap/core/SANDBOX.md §3.4). Applied by deploy/install.sh with the k3s admin kubeconfig.
 #
 # Three fences, each enough to stop a different mistake:
-# 1. RBAC: cluster-wide the gateway may only manage namespaces, create RoleBindings and bind
-#    one ClusterRole (onemind-app-deployer). It reads and writes app objects only inside a
-#    namespace where it bound that role to itself (the executor does this per app-<id>).
+# 1. RBAC: cluster-wide the gateway lists workloads for Care, manages namespaces, creates
+#    RoleBindings and binds one ClusterRole (onemind-app-deployer). App deployment rights
+#    come from a RoleBinding the executor creates in each app-<id> namespace.
 # 2. The ValidatingAdmissionPolicy below: every write the gateway makes must be in an app-* (or be a node join token in kube-system)
 #    namespace (or be an app-* Namespace), a Namespace must carry onemind.io/app and a Pod
 #    Security level of restricted or baseline, and a RoleBinding may only grant a namespaced
@@ -44,6 +44,28 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: onemind-gateway-namespaces}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: onemind-gateway-namespaces}
+subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
+---
+# Care lists full workload objects to inspect owners, probes, volumes and images (FD-08, #2390).
+# Kubernetes has no RBAC permission for individual spec fields. Grant list only for the kinds Care reads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: onemind-gateway-care-inventory}
+rules:
+  - apiGroups: [""]
+    resources: [pods, persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: onemind-gateway-care-inventory}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: onemind-gateway-care-inventory}
 subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
 ---
 # What the gateway may do inside one app-<id> namespace, granted per namespace by a RoleBinding

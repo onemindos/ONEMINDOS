@@ -702,3 +702,15 @@ What F72 and F73 do not prove, stated up front: (1) the gateway's HTTP path that
 | F42 (f), replaces section 39 (f) | The installed app answers through the gateway's app proxy on the box's own network address, over HTTPS | Within **60 s**, a request from the box to its own LAN address (`/data/onemind/etc/lan-addr`, else its first global IPv4 address) on **:443**, over TLS with server name (SNI) and `Host` both `battery-hello.onemind.local`, verifying the server certificate and that name against the box's own CA (`/data/onemind/gateway/tls/ca.crt`) and nothing else, with the owner token as `Authorization: Bearer`, returns HTTP 200 and a body containing `onemind-battery-hello` | No such answer within the 60 s: another status, a body without the marker, a certificate that does not verify against the box CA for that name, or no connection |
 
 (a)-(e) and (g)-(i) of section 39 are unchanged. What this does not prove: that a phone or another machine on the LAN reaches the app (the request still comes from the box itself to its own address) or that a browser trusts the box CA (that needs the CA installed on the device, as the dashboard's guide says); the rest is as section 39 states.
+
+## 54. Amendment (2026-12-13): F74, Care reads workload inventory with the gateway identity (#2390)
+
+**Status:** PRE-REGISTERED in its own commit before the check and the RBAC change. Previous sections are unchanged.
+
+On the first-boot hub after F41, put a uniquely named, zero-replica Deployment with a tag-only image and no health probes in a test namespace outside the platform and app namespaces. No container needs to run or pull an image. As root, run `kubectl auth can-i --as=system:serviceaccount:onemind-system:onemind-gateway --all-namespaces`. The identity must be allowed to list Pods, PVCs, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs. It must be denied permission to list Secrets, read Pod logs across namespaces or patch Deployments across namespaces. The image and probe fields are part of the returned workload objects.
+
+An authenticated owner request to `GET /v1/care/checkup` must return 200 with the test Deployment named in the `probe`, `ownership` and `image` findings. Record the authorization decisions, those three states, and a count of Care inventory warnings from the gateway journal during the request. Zero warnings are required. Output omits credentials and workload specs. Remove the test namespace after the check.
+
+## 55. Amendment (2026-12-13): F74 verifies the gateway kubeconfig identity
+
+**Status:** PRE-REGISTERED before the identity assertion. F74 also reads the configured kubeconfig path from the running gateway process and uses that file as Unix user `onemind` to run `kubectl auth whoami`. Require the same ServiceAccount used for the impersonated checks. Print only the path and whether the identity matches.
