@@ -80,6 +80,43 @@ def has_any(granted: Iterable[str], required: Iterable[str]) -> bool:
     return ALL in g or any(r in g for r in required)
 
 
+def is_read_scope(scope: str) -> bool:
+    return base_of(scope).endswith(":read")
+
+
+def may_write_self(granted: Iterable[str]) -> bool:
+    """Whether an API token holds any write power at all: `*` or a broad scope that is not a read scope.
+
+    Narrowed grants (`actions:read:own`, `actions:request:<type>`, `actions:withdraw:own`, `events:write:own`:
+    the reader and requester bundles) do not count: each opens only the route that asks for exactly it.
+    """
+    return any(s == ALL or (s == base_of(s) and not is_read_scope(s)) for s in granted)
+
+
+# Write methods that carry reads: JSON-RPC on POST /mcp, where the catalogue checks each tool's exact scope.
+READS_OVER_POST = frozenset({("POST", "/mcp")})
+
+
+def token_may_write(method: str, path: str, granted: Iterable[str], required: tuple[str, ...] | None) -> bool:
+    """GHSA-m356-822w-276x: a write method called with an API token needs a write scope on the token.
+
+    The scope table alone let a token holding only read scopes write in two ways: self-service routes (scope None,
+    the handler checks the person, not the token) and write routes a read scope opens (acknowledge an alert with
+    `alerts:read`, mark notifications read with `notifications:read`). Now the token must hold a write scope the
+    route names (a narrowed one counts there, e.g. `actions:request:plugin.invoke`), or the route's read scope
+    plus some broad write scope (may_write_self). A person's own session is not an API token and is not limited
+    by this: it carries the role's scopes, which the route table already checked.
+    """
+    if (method, path) in READS_OVER_POST:
+        return True
+    granted = set(granted)
+    if ALL in granted:
+        return True
+    if required is not None and any(r in granted and not is_read_scope(r) for r in required):
+        return True
+    return may_write_self(granted)
+
+
 # ---- the route table ------------------------------------------------------------------------------
 # (methods, path regex, scopes: any one grants). None = no scope; the handler checks who may call.
 # A feature adds its routes with register_route_scope(...) in its router's register().

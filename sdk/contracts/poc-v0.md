@@ -411,6 +411,8 @@ Agents never request `node.join`, grant or role changes, token creation, policy 
 
 **Scopes** (API.md §8.2). Effective access = (role defaults for a person's session, or the token's scopes) ∩ what the kind allows ∩ resource ownership (own inbox, own tokens, shared apps).
 
+**Writes need a write scope on an API token.** A write method (`POST`, `PUT`, `PATCH`, `DELETE`) called with an API token needs a write scope the route names (a narrowed one counts there, e.g. `actions:request:plugin.invoke`), or `*`, or the route's read scope plus at least one broad scope that is not a read scope. This also holds where the route names no scope (self-service: `/v1/auth/*`, `PATCH /v1/me`, `PUT /v1/me/*`) or only a read scope (`POST /v1/alerts/{id}/ack`, `POST /v1/notifications/read-all`). A token holding only read scopes, or only the `reader` or `requester` bundle, is refused with `403 permission_denied` (audited reason `read_only_token`). JSON-RPC on `POST /mcp` carries reads and is checked per tool instead. A person's own session (dashboard cookie, phone or desktop app bearer) carries its role's scopes and is unchanged.
+
 | Scope | Grants | Allowed for kinds |
 |---|---|---|
 | `instance:read` | `/v1/instance`, `/v1/me` | all |
