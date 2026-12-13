@@ -68,3 +68,31 @@ test('no download is offered while there is no signed stable release', () => {
   if (releases.length === 0) assert.ok(html.includes('No stable release yet') && !html.includes('/releases/download/'));
   else assert.ok(html.includes('/releases/download/'));
 });
+
+test('the home story distinguishes a developer build from the community vision without JavaScript', () => {
+  const html = page('');
+  const ids = ['box', 'approval', 'impact', 'founder', 'work', 'see', 'works', 'install'];
+  let previous = -1;
+  for (const id of ids) {
+    const position = html.search(new RegExp(`<section[^>]*id="${id}"[^>]*data-chapter`));
+    assert.ok(position > previous, id);
+    previous = position;
+  }
+  assert.match(html, /Concept illustration/);
+  assert.match(html, /Developer build/);
+  assert.match(html, /<noscript>.*Homestead.*In development.*Village.*Long-term vision.*<\/noscript>/s);
+  assert.match(html, /href="[^"]*docs\/concepts\/backups\/"/);
+});
+
+test('founder media and Zoho handoffs remain explicit drafts until configured', () => {
+  const story = page('').split('id="founder"')[1].split('<details class="tour"')[0];
+  assert.match(story, /Zeus Delacruz/);
+  assert.match(story, /href="https:\/\/zeusdelacruz.com"/);
+  for (const label of ['Founder photo', 'Founder video', 'Join the list', 'Book a call']) {
+    assert.ok(story.includes(label));
+  }
+  assert.ok(count(story, '[DRAFT: Zeus to confirm]') >= 4);
+  assert.doesNotMatch(story, /<(img|video|iframe|form|input)\b/);
+  assert.match(story, /href="[^"]*community\/"/);
+  for (const name of pages) assert.match(page(name), /href="[^"]*#work"/);
+});

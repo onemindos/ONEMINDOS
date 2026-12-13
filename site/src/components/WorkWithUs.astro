@@ -1,0 +1,33 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// W-5. Supply public Zoho Forms permalinks only after founder approval.
+// Empty slots collect no data and load no third-party scripts.
+import ZohoForm from './ZohoForm.astro';
+interface Props {
+  listUrl?: string;
+  callUrl?: string;
+  communityUrl?: string;
+}
+const { listUrl, callUrl, communityUrl } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const links = [
+  ['Community', communityUrl || base + 'community/'],
+  ['Learning resources', base + 'learn/'],
+  ['zeusdelacruz.com', 'https://zeusdelacruz.com'],
+];
+---
+<section id="work" class="sec sec-stone" data-chapter>
+  <div class="wrap story-grid">
+    <div class="stack">
+      <p class="eyebrow">Work with us</p>
+      <h2 class="display">We are OneMind.</h2>
+      <p class="lede">What would you put on your own box? Bring a question, test a build on a spare computer or help someone else get started.</p>
+    </div>
+    <div class="work-links">
+      <ZohoForm label="Join the list" publicUrl={listUrl} />
+      <ZohoForm label="Book a call" publicUrl={callUrl} />
+      {links.map(([label, url]) => <a href={url}>{label}<span aria-hidden="true">↗</span></a>)}
+      {!communityUrl && <p>community.onemindos.com [DRAFT: Zeus to confirm]</p>}
+    </div>
+  </div>
+</section>

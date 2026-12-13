@@ -2,6 +2,8 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import react from '@astrojs/react';
+import tailwindcss from '@tailwindcss/vite';
 // Name, description and logo come from brand/brand.json via scripts/brand-sync.py.
 import brand from './src/brand.generated.json' with { type: 'json' };
 
@@ -16,8 +18,9 @@ export default defineConfig({
   base: process.env.BASE_PATH || undefined,
   trailingSlash: 'always',
   // Pages show screenshots that live with the code they picture (docs/design, mobile/docs).
-  vite: { server: { fs: { allow: ['..'] } } },
+  vite: { plugins: [tailwindcss()], server: { fs: { allow: ['..'] } } },
   integrations: [
+    react(),
     starlight({
       title: brand.name,
       description: brand.description,

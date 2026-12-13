@@ -1,8 +1,10 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Home. The hero states the thesis and lets the visitor try it: an agent asks, a person decides.
-// Then seven chapters (the bar under the header follows them): the screens, the looks, the
-// machines, the reasons, the honest status list (src/data/status.ts), the apps and the install.
+// W-1, W-3, W-5, W-8. Keep the product tour and all its deep links below the story.
+import Box from '../components/Box.astro';
+import Growth from '../components/Growth';
+import WorkWithUs from '../components/WorkWithUs.astro';
+import '../styles/experience.css';
 import { Image } from 'astro:assets';
 import Site from '../layouts/Site.astro';
 import ApprovalDemo from '../components/ApprovalDemo.astro';
@@ -29,12 +31,13 @@ const install = `git clone ${REPO}.git\ncd ONEMINDOS\nsudo deploy/install.sh --r
 const fabric = rows.find((r) => r.what === 'Multi-site fabric')!;
 const phones = rows.find((r) => r.what === 'Phone apps')!;
 const chapters: [string, string][] = [
-  ['see', 'See it'],
-  ['looks', 'Make it yours'],
-  ['machines', 'Your machines'],
-  ['why', 'Why it exists'],
+  ['box', 'The box'],
+  ['approval', 'Your say'],
+  ['impact', 'Impact'],
+  ['founder', 'Founder'],
+  ['work', 'Work with us'],
+  ['see', 'OS tour'],
   ['works', 'What works today'],
-  ['apps', 'Apps'],
   ['install', 'Install'],
 ];
 const different: [string, string][] = [
@@ -48,25 +51,111 @@ const different: [string, string][] = [
 ---
 
 <Site current="home">
-  <section class="hero">
+  <section class="hero welcome">
     <Terrain />
     <div class="wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span>Open source</span><span>Apache-2.0</span><span>Debian 13</span></p>
-        <h1 class="display">AI can ask.<br /><span class="act">Only you approve.</span></h1>
-        <p class="lede">
-          OneMind OS turns the machines you already own into one private cloud: apps, backups, updates and AI agents.
-          Every change a person, an app or an agent asks for waits for your yes.
-        </p>
+        <p class="eyebrow"><span>OneMind OS</span><span>Open source · In development</span></p>
+        <h1 class="display">Bring your<br />cloud <em>home.</em></h1>
+        <p class="lede">Where do your family photos live? Who decides what AI can do with them?</p>
+        <p class="sub">OneMind OS turns a computer you own into a private cloud. Your apps run there. AI needs your permission to act.</p>
         <div class="actions">
-          <a class="btn btn-act" href="#install">Install it <span class="arr" aria-hidden="true">→</span></a>
-          <a class="btn btn-line" href="#works">What works today</a>
+          <a class="btn btn-act" href="#box">Explore the box <span class="arr" aria-hidden="true">↓</span></a>
+          <a class="btn btn-line" href="#work">Work with us</a>
         </div>
+      </div>
+      <Box />
+    </div>
+  </section>
+
+  <nav class="chapters" aria-label="On this page" data-chapters>
+    <div class="wrap">
+      <ol>{chapters.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ol>
+    </div>
+  </nav>
+
+  <section class="sec" id="box" data-chapter>
+    <div class="wrap">
+      <div class="stack">
+        <p class="eyebrow">Inside the box</p>
+        <h2 class="display">How far can one home reach?</h2>
+      </div>
+      <Growth client:visible />
+    </div>
+  </section>
+
+  <section class="sec sec-stone" id="approval" data-chapter>
+    <div class="wrap story-grid">
+      <div class="stack">
+        <p class="eyebrow">Try a decision</p>
+        <h2 class="display">AI can ask.<br/>Only you approve.</h2>
+        <p class="lede">An AI agent wants to install ntfy, a notification app, on your home computer. Would you let it?</p>
+        <p class="sub">Try both answers. The log shows what happens next. In OneMind OS, the gateway checks permission before a request can go through.</p>
+        <a href={`${base}docs/concepts/approvals-and-agents/`}>Read the approval rules →</a>
       </div>
       <ApprovalDemo />
     </div>
   </section>
 
+  <section class="sec reach" id="impact" data-chapter>
+    <div class="wrap story-grid">
+      <div class="stack">
+        <svg class="globe" viewBox="-202 -202 404 404" fill="none" stroke="currentColor" aria-hidden="true">
+          <circle r="200" />
+          {Array.from({ length: 13 }, (_, i) => i + 1).map(i => (
+            <g transform="rotate(-24)">
+              <ellipse rx={i * 15} ry="200"/>
+              <ellipse rx={Math.sqrt(40000 - ((i - 7) * 30) ** 2)} ry="14" cy={(i - 7) * 30}/>
+            </g>
+          ))}
+          {[-26, 25, 84].map(angle => (
+            <g transform={`rotate(${angle})`} stroke-width="2">
+              <ellipse rx="245" ry="110" />
+              <circle cx="196" cy="-66" r="6" fill="currentColor"/>
+            </g>
+          ))}
+        </svg>
+        <p class="eyebrow">Our mission</p>
+        <h2 class="display">A world where every community can run its own tools.</h2>
+        <a href="#work">Help build it →</a>
+      </div>
+      <ol>
+        <li><h3>At home</h3><p>Start with a family photo. When you know where the original lives and how to restore a copy, you can teach someone else to do it too.</p></li>
+        <li><h3>In the neighborhood</h3><p>Imagine a community greenhouse. Growers could share readings and learn from each other while keeping family files separate.</p></li>
+        <li><h3>Around the world</h3><p>Another community can take the open-source code and the lessons, adapt them to local needs and pass on what works.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="sec" id="founder" data-chapter>
+    <div class="wrap story-grid">
+      <div class="media-slots">
+        {['Founder photo', 'Founder video'].map((label, i) => (
+          <div>
+            <svg viewBox="0 0 40 40" width="42" height="42" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              {i ? <path d="M9 6L32 20 9 34Z"/> : <><circle cx="20" cy="13" r="8"/><path d="M5 37a15 12 0 0 1 30 0"/></>}
+            </svg>
+            {label}<small>[DRAFT: Zeus to confirm]</small>
+          </div>
+        ))}
+      </div>
+      <div class="stack">
+        <p class="eyebrow">Founder of OneMind</p>
+        <h2 class="display">Zeus Delacruz</h2>
+        <blockquote>“A sovereign system should leave you with meaningful choices about your data and the tools you depend on.”</blockquote>
+        <p class="sub">Zeus founded OneMind to help people understand and run the systems they depend on. As he learned how to build OneMind OS, the lessons became part of the project. You can read all {lessons.length} alongside the code.</p>
+        <div class="actions">
+          <a class="btn btn-line" href="https://zeusdelacruz.com">Meet Zeus ↗</a>
+          <a class="btn" href={`${base}learn/`}>Read the lessons</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <WorkWithUs />
+
+  <details class="tour">
+    <summary class="wrap">Explore the OS, check its progress and install it</summary>
   <div class="facts" aria-label="OneMind OS in numbers">
     <div class="wrap">
       <div><b>{working} of {rows.length}</b><span>parts of the system work today. The rest say so.</span></div>
@@ -75,12 +164,6 @@ const different: [string, string][] = [
       <div><b>Apache-2.0</b><span>the OS, the SDK, the app format, the CLI and the gateway.</span></div>
     </div>
   </div>
-
-  <nav class="chapters" aria-label="On this page" data-chapters>
-    <div class="wrap">
-      <ol>{chapters.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ol>
-    </div>
-  </nav>
 
   <section class="sec" id="see" data-chapter>
     <div class="wrap">
@@ -217,57 +300,48 @@ const different: [string, string][] = [
     </div>
   </section>
 
-  <section class="sec sec-stone">
-    <div class="wrap split">
-      <div class="stack">
-        <p class="eyebrow"><span>OneMind</span></p>
-        <h2 class="display">It begins with education.</h2>
-      </div>
-      <div class="stack">
-        <p class="sub">
-          OneMind is the business and method behind the OS. Its first job is to help people understand the choices behind a
-          system before they depend on it. So the plain-English lessons written for the founder, as he learned how an operating
-          system is built, are published next to the code: {lessons.length} of them.
-        </p>
-        <div class="actions">
-          <a class="btn btn-line" href={`${base}learn/`}>Start learning <span class="arr" aria-hidden="true">→</span></a>
-          <a class="btn btn-line" href={`${base}about/`}>About OneMind</a>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="band">
-    <div class="wrap">
-      <div>
-        <h2 class="display">Build it with us.</h2>
-        <p>OneMind is early and built in the open. Read the code, run it on spare hardware, open an issue when something breaks.</p>
-      </div>
-      <div class="actions">
-        <a class="btn" href={REPO}>GitHub <span class="arr" aria-hidden="true">→</span></a>
-        <a class="btn btn-line" href={`${base}community/`}>Community</a>
-      </div>
-    </div>
-  </section>
+  </details>
 </Site>
 
 <script>
   // Chapter bar: mark the chapter that is on screen and keep its link in view.
   const links = new Map<string, HTMLAnchorElement>();
   for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-chapters] a')) links.set(a.hash.slice(1), a);
-  const seen = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        for (const [id, a] of links) a.setAttribute('aria-current', String(id === entry.target.id));
-        const a = links.get(entry.target.id);
-        const list = a?.closest('ol');
-        if (a && list) list.scrollTo({ left: a.offsetLeft - list.offsetLeft - 24, behavior: 'auto' });
+  // Open deep links even in browsers without automatic details expansion.
+  function reveal() {
+    const target = document.getElementById(location.hash.slice(1));
+    const tour = target?.closest('details');
+    if (target && tour && !tour.open) {
+      tour.open = true;
+      target.scrollIntoView();
+    }
+  }
+  reveal();
+  window.addEventListener('hashchange', reveal);
+  const chapters = document.querySelectorAll<HTMLElement>('[data-chapter]');
+  let selected = '';
+  function highlight() {
+    const line = Math.max(140, window.innerHeight * .36);
+    let current = '';
+    for (const chapter of chapters) {
+      const { top, bottom } = chapter.getBoundingClientRect();
+      if (top <= line && bottom > line) {
+        current = chapter.id;
+        break;
       }
-    },
-    { rootMargin: '-45% 0px -50% 0px' },
-  );
-  for (const section of document.querySelectorAll<HTMLElement>('[data-chapter]')) seen.observe(section);
+    }
+    if (['looks', 'machines', 'why'].includes(current)) current = 'see';
+    if (current === 'apps') current = 'works';
+    if (current === selected) return;
+    selected = current;
+    for (const [id, a] of links) a.setAttribute('aria-current', String(id === current));
+    const active = links.get(current);
+    const list = active?.closest('ol');
+    if (active && list) list.scrollLeft = active.offsetLeft - list.offsetLeft - 24;
+  }
+  highlight();
+  window.addEventListener('scroll', highlight, { passive: true });
+  window.addEventListener('resize', highlight);
 
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
     button.addEventListener('click', async () => {

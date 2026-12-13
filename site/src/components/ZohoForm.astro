@@ -1,0 +1,14 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// W-5. Hand off only on click. No embedded tracker or submission to this site.
+interface Props {
+  label: string;
+  publicUrl?: string;
+}
+const { label, publicUrl } = Astro.props;
+if (publicUrl && new URL(publicUrl).protocol !== 'https:') throw new Error('Use an HTTPS form link');
+---
+{publicUrl ?
+  <a href={publicUrl}>{label}<span aria-hidden="true">↗</span></a> :
+  <div>{label}<small>[DRAFT: Zeus to confirm]</small></div>
+}

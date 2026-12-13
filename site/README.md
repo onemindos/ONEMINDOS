@@ -3,12 +3,13 @@
 
 The public website: landing page, docs, blog, apps catalog and community page. Built with **Astro 7.4.11 + Starlight 0.42.10** (both MIT), pinned exactly in `package.json` and `package-lock.json`.
 
-**Serves:** W-1, W-3, W-8 and A-6 (`docs/REQUIREMENTS.md`); REC-W13-09/10 (`research-output/14-…`). Research behind the design: [RESEARCH.md](RESEARCH.md). Forum plan: [FORUM.md](FORUM.md).
+**Serves:** W-1, W-3, W-5, W-8 and A-6 (`docs/REQUIREMENTS.md`); REC-W13-09/10 (`research-output/14-…`). Research behind the design: [RESEARCH.md](RESEARCH.md). Forum plan: [FORUM.md](FORUM.md).
 
 ## Build
 ```sh
 cd site
 npm ci          # reproducible: exact versions from package-lock.json
+npm run check   # Astro and TypeScript diagnostics
 npm run build   # static output in site/dist/
 npm test        # checks on the built pages (run after the build)
 npm run dev     # local preview at http://localhost:4321
@@ -19,8 +20,10 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 | Path | What |
 |---|---|
 | `src/layouts/Site.astro`, `src/styles/site.css` | Shell and design system of the marketing pages. The default look is Atlas Night from `DESIGN.md` (Contour wallpaper, stone surfaces, teal links, red only for "act"). Every colour is a token, because the looks below override them. Fonts are self-hosted from the `@fontsource-variable` packages (Archivo, Inter, JetBrains Mono; OFL-1.1) |
-| `src/pages/index.astro` | Home: the approval demo, real screens, "What works today", apps, install |
-| `src/components/ApprovalDemo.astro` | The hero's interactive approval card. A demo: it walks the real action states and hash-chains its audit lines in the browser; nothing is sent or installed |
+| `src/pages/index.astro` | The home story, founder and ways to participate. The expandable OS tour preserves the screens, status board and install links |
+| `src/components/ApprovalDemo.astro` | The interactive approval card. A demo: it walks the real action states and hash-chains its audit lines in the browser; nothing is sent or installed |
+| `src/components/Box.astro`, `Growth.tsx`, `Village.tsx` | Concept drawing and scale selector. Three.js projects the scene to SVG at build time. React hydrates on visibility. The Cult UI direction-aware tabs (MIT, adapted via shadcn and `components.json`) use Tailwind v4 utilities scoped to that component. |
+| `src/components/WorkWithUs.astro`, `ZohoForm.astro` | Pass public HTTPS Zoho Forms links as `listUrl` and `callUrl` on `<WorkWithUs />` in `index.astro` when approved. Blank slots show a draft label and collect nothing. Supply `communityUrl` once the host is live. Until then the community link uses the local page. |
 | `src/data/status.ts` | The "What works today" rows, shown on the home page and on `/os/` |
 | `src/pages/os.astro` | Tour of the OS, each part marked with its status. Screens come from `docs/design/screens/` (demo data) and `docs/design/onboarding/built/` |
 | `src/pages/learn.astro` | Lessons, **generated at build time** from `../docs/learning/NN-*.md` (`src/lib/lessons.ts`), plus docs entry points and the newest posts |
@@ -29,7 +32,7 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 | `src/pages/downloads.astro`, `src/pages/community.astro` | Downloads (signed releases only) and community |
 | `src/lib/looks.ts`, `src/components/LookMenu.astro`, `Looks.astro` | The site wears the OS's own looks: the theme packs, accents and wallpapers are imported from `ui/src/customize/`, so a pack added to the OS appears here. The build fails if a look's text would not reach WCAG AA. The visitor's choice is saved in their browser (`localStorage`), nothing is sent anywhere |
 | `src/pages/wallpapers/[name].svg.ts` | The OS's wallpapers as static SVG files, straight from the generator in `ui/src/customize/wallpapers.ts` |
-| `src/components/Terrain.astro`, `src/scripts/terrain.ts` | The Contour wallpaper as a 3D landscape behind the home hero (three.js, MIT, about 130 kB compressed). Loaded after the page is idle; not loaded with reduced motion or data saving on; without WebGL the flat wallpaper stays |
+| `src/components/Terrain.astro`, `src/scripts/terrain.ts` | The Contour wallpaper as a 3D landscape behind the home hero (three.js, MIT, about 130 kB compressed). Loaded after the page is idle on screens at least 1024px wide; not loaded with reduced motion or data saving on; without WebGL the flat wallpaper stays |
 | `src/components/FabricMap.astro` | Illustration of machines joined to one hub. Its solid and dashed lines must match the rows in `src/data/status.ts` |
 | `src/content/docs/docs/` | Docs (Starlight): Start here, Concepts, Reference |
 | `src/content/docs/blog/` | Blog posts (frontmatter `date`, `author`); index at `src/pages/blog/index.astro` |
