@@ -54,3 +54,13 @@ Added to the starting state of section 1, done in one stop of the gateway, befor
 - every `appstore_image_scans` row for a digest the app pins is deleted from the hub's database;
 - the `clamav` folder of the scan volume (claim `trivy-cache`) is removed, so only this step's freshclam can fill it;
 - the gateway starts again, so no signature update time from before is remembered.
+
+## 4. Amendment 2026-12-13 (after the first run, run 49163443894): where OS4 reads the volume
+
+Written after the first run, and named as such. In that run OS1, OS2, OS3, OS5, OS6 and OS7 passed and OS4 failed:
+the harness looked for the volume under a fixed path (`/var/lib/rancher/k3s/storage/*_onemind-scan_trivy-cache`)
+on the hub and found nothing. That is a harness bug (section 1: one re-run allowed). The section 3 reset used the
+same fixed path, so in that run it removed no folder. The scan volume is a k3s local-path volume: a folder on
+whichever machine (hub or node) ran the first pod that used it. "Read on the hub's disk" in OS4 therefore means
+**read on the disk of the machine the volume's PersistentVolume names** (its node affinity and its path). OS4's
+PASS and FAIL text is otherwise unchanged. Section 3's folder removal applies to that same folder.
