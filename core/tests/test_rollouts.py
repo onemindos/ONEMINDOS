@@ -68,6 +68,92 @@ def offered(c, rid):
     return sorted(n["node_id"] for n in c.get(f"/v1/os/rollouts/{rid}", headers=OWNER).json()["nodes"] if n["state"] == "offered")
 
 
+def report_offer(c, node_id, offered=NEW, state="idle"):
+    beat = hb(node_id, state=state)
+    beat["update"]["available_version"] = offered
+    beat["update"]["staged_rollout"] = {"version": NEW, "percent": 0, "paused": True, "waiting": True}
+    assert c.svc.gw.registry.ingest(f"onemind.node.{node_id}.status", json.dumps(beat).encode())
+
+
+def test_named_rollout_requires_approval_of_the_exact_selection(fleet):
+    c = fleet
+    for node_id in ("n1", "n3"):
+        report_offer(c, node_id)
+    first = ask(c, "os.rollout.start", {"version": NEW, "node_ids": ["n3"]})
+    other = ask(c, "os.rollout.start", {"version": NEW, "node_ids": ["n1"]})
+    assert first.status_code == other.status_code == 201
+    a, b = first.json(), other.json()
+    assert a["plan"]["params"]["node_ids"] == ["n3"]
+    assert a["plan"]["params"]["version"] == NEW
+    assert a["plan_sha256"] != b["plan_sha256"]
+    path = f"/v1/actions/{a['id']}/approve"
+    unchecked = c.post(path, headers={**OWNER, "OneMind-Legacy-Client": "onemind-cli"})
+    assert unchecked.status_code == 409 and unchecked.json()["reason"] == "plan_unchecked"
+    changed = c.post(path, headers=OWNER, json={"plan_sha256": b["plan_sha256"]})
+    assert changed.status_code == 409 and changed.json()["reason"] == "plan_changed"
+    assert c.sent == []
+    approved = c.post(path, headers=OWNER, json={"plan_sha256": a["plan_sha256"]})
+    assert approved.status_code == 200 and approved.json()["state"] == "succeeded"
+    rid = approved.json()["result"]["steps"][0]["rollout_id"]
+    assert offered(c, rid) == ["n3"]
+    assert len(c.sent) == 1
+    subject, job = c.sent[0]
+    assert subject == job_subject("n3") and job["action_id"] == a["id"]
+    assert job["params"] == {"version": NEW, "node_id": "n3", "rollout_id": rid}
+    c.report("n3", version=NEW, state="trial")
+    c.svc.tick()
+    assert offered(c, rid) == ["n3"]
+    c.report("n3", version=NEW, state="committed")
+    c.svc.tick()
+    row = c.get(f"/v1/os/rollouts/{rid}", headers=OWNER).json()
+    assert row["state"] == "completed"
+    assert row["counts"] == {"waiting": 0, "offered": 0, "succeeded": 1, "failed": 0}
+    assert len(c.sent) == 1
+
+
+@pytest.mark.parametrize(("selected", "status"), [
+    (None, 422), ([], 422), (["n1", "n1"], 422), (["n1", "n.2"], 422),
+    (["n1", "missing"], 409), (["n1", "no_report"], 409),
+    (["n1", "n2"], 409), (["n1", "n3"], 409), (["n1", "n4"], 409),
+])
+def test_named_rollout_rejects_the_entire_invalid_selection(fleet, selected, status):
+    c = fleet
+    report_offer(c, "n4")
+    c.clock.advance(121)
+    report_offer(c, "n1")
+    report_offer(c, "n2", offered=OLD)
+    report_offer(c, "n3", state="trial")
+    beat = hb("no_report")
+    del beat["update"]
+    assert c.svc.gw.registry.ingest("onemind.node.no_report.status", json.dumps(beat).encode())
+    result = ask(c, "os.rollout.start", {"version": NEW, "node_ids": selected})
+    assert result.status_code == status
+    if status == 409:
+        assert result.json()["reason"] == "selection_unavailable"
+    assert c.sent == []
+
+
+def test_named_rollout_rechecks_the_selection_at_approval(fleet):
+    c = fleet
+    report_offer(c, "n1")
+    created = ask(c, "os.rollout.start", {"version": NEW, "node_ids": ["n1"]})
+    assert created.status_code == 201
+    action = created.json()
+    report_offer(c, "n1", offered=OLD)
+    result = c.post(f"/v1/actions/{action['id']}/approve", headers=OWNER,
+                    json={"plan_sha256": action["plan_sha256"]})
+    assert result.status_code == 409
+    assert c.get("/v1/os/rollouts", headers=OWNER).json() == []
+    assert c.sent == []
+
+
+def test_rollout_selection_is_canonical_and_old_params_stay_the_same():
+    fleet = RolloutStartParams(version=NEW).model_dump()
+    assert "node_ids" not in fleet
+    selected = RolloutStartParams(version=NEW, node_ids=["n3", "n1"]).model_dump()
+    assert selected == {**fleet, "node_ids": ["n1", "n3"]}
+
+
 def test_rollout_stages_pauses_on_an_injected_failure_and_resumes(fleet):
     c = fleet
     # The fleet view: every machine on the old version.

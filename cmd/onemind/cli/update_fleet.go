@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,7 @@ func rolloutsCommand(a *App) *cobra.Command {
 		},
 	})
 	var version, stages string
+	var nodes []string
 	var maxFailures int
 	start := &cobra.Command{
 		Use: "start --target-version V", Short: "Request a staged rollout of a version (POST /v1/actions os.rollout.start); an owner approves it", Args: cobra.NoArgs,
@@ -93,6 +95,13 @@ func rolloutsCommand(a *App) *cobra.Command {
 				return usageErr(cmd, "--target-version is required")
 			}
 			params := map[string]any{"version": version, "max_failures": maxFailures}
+			keyParts := []string{version, stages, strconv.Itoa(maxFailures)}
+			if cmd.Flags().Changed("node") {
+				selected := slices.Clone(nodes)
+				slices.Sort(selected)
+				params["node_ids"] = selected
+				keyParts = append(keyParts, selected...)
+			}
 			if stages != "" {
 				var st []int
 				for _, s := range strings.Split(stages, ",") {
@@ -104,10 +113,11 @@ func rolloutsCommand(a *App) *cobra.Command {
 				}
 				params["stages"] = st
 			}
-			return a.fileRolloutAction(cmd, "os.rollout.start", "rollout of "+version, params, version, stages, strconv.Itoa(maxFailures))
+			return a.fileRolloutAction(cmd, "os.rollout.start", "rollout of "+version, params, keyParts...)
 		},
 	}
 	start.Flags().StringVar(&version, "target-version", "", "the OS version to roll out")
+	start.Flags().StringArrayVar(&nodes, "node", nil, "restrict the rollout to this node ID (repeat for more nodes)")
 	start.Flags().StringVar(&stages, "stages", "", "cumulative percentages of machines per wave, ending at 100 (default 10,50,100)")
 	start.Flags().IntVar(&maxFailures, "max-failures", 0, "machines that may fail before the rollout pauses")
 	root.AddCommand(start)

@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -70,5 +71,34 @@ func TestUpdateApplyAheadOfTheRolloutSaysSo(t *testing.T) {
 	g.wave["waiting"] = false
 	if r := run(t, "", false, "update", "apply"); r.code != 0 || strings.Contains(r.errOut, "later wave") {
 		t.Fatalf("in the wave: %+v", r)
+	}
+}
+
+func TestUpdateRolloutStartSelectsExactNodes(t *testing.T) {
+	g := asOwner(t)
+	start := []string{"update", "rollouts", "start", "--target-version", "0.2.0"}
+	for _, flags := range [][]string{
+		{"--node", "n3", "--node", "n1"},
+		{"--node", "n1", "--node", "n3"},
+		{"--node", "n2"},
+		nil,
+	} {
+		if result := run(t, "", false, append(append([]string{}, start...), flags...)...); result.code != 0 {
+			t.Fatal(result)
+		}
+	}
+	actions := g.requests("POST", "/v1/actions")
+	if len(actions) != 4 {
+		t.Fatalf("got %d rollout requests", len(actions))
+	}
+	for i, want := range [][]any{{"n1", "n3"}, {"n1", "n3"}, {"n2"}, nil} {
+		if got := list(obj(actions[i].body["params"])["node_ids"]); !reflect.DeepEqual(got, want) {
+			t.Fatalf("request %d selected %v, want %v", i, got, want)
+		}
+	}
+	if actions[0].body["idempotency_key"] != actions[1].body["idempotency_key"] ||
+		actions[0].body["idempotency_key"] == actions[2].body["idempotency_key"] ||
+		actions[0].body["idempotency_key"] == actions[3].body["idempotency_key"] {
+		t.Fatal("rollout request key does not bind the canonical selection")
 	}
 }

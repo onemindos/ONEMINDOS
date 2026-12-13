@@ -27,8 +27,9 @@ import secrets
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
 from sqlalchemy import JSON, DateTime, Integer, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -40,6 +41,8 @@ from .errors import ApiError
 from .executors import ExecResult
 from .fabric_policy import EpochError, job_epoch
 from .ledger import Base, iso, utc
+from .nodes import MAX_NODES
+from .osupdate import BUSY
 from .store import FeatureSchema, SqlRepository
 
 log = logging.getLogger("onemind.rollouts")
@@ -47,6 +50,7 @@ log = logging.getLogger("onemind.rollouts")
 SCHEMA = FeatureSchema("rollouts")  # version 1 = the shape below
 
 VERSION_RE = r"^[0-9]{1,10}(\.[0-9]{1,20}){0,5}(-dev)?$"  # CHANNEL.md §5: dot-separated integers
+NODE_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 JOB_KIND = "update.apply"
 
 
@@ -74,12 +78,32 @@ def job_subject(node_id: str) -> str:
 class RolloutStartParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: str = Field(min_length=1, max_length=64, pattern=VERSION_RE)
+    node_ids: list[Annotated[str, Field(pattern=NODE_ID_PATTERN)]] | None = Field(
+        default=None, min_length=1, max_length=MAX_NODES,
+        description="Exact machines for this rollout. Omit to keep the existing fleet rollout.",
+    )
     # Cumulative percentages of the eligible machines, strictly rising, ending at 100.
     stages: list[int] = Field(default=[10, 50, 100], min_length=1, max_length=10)
     # How many machines may fail before the rollout pauses. 0 = pause on the first failure.
     max_failures: int = Field(default=0, ge=0, le=100)
     # A machine that has not reported the new version this long after its offer counts as failed.
     node_timeout_s: int = Field(default=6 * 3600, ge=60, le=7 * 86400)
+
+    @field_validator("node_ids")
+    @classmethod
+    def _unique_nodes(cls, value: list[str] | None) -> list[str]:
+        if value is None:
+            raise ValueError("omit node_ids for a fleet rollout or select one or more node IDs")
+        if len(set(value)) != len(value):
+            raise ValueError("node_ids must be distinct")
+        return sorted(value)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_selection(self, serialize: SerializerFunctionWrapHandler) -> dict:
+        data = serialize(self)
+        if self.node_ids is None:
+            data.pop("node_ids", None)  # preserve idempotency for requests filed before selection existed
+        return data
 
     @field_validator("stages")
     @classmethod
@@ -184,15 +208,32 @@ class RolloutService:
                 "active_rollout_id": self.repo.active_id()}
 
     # ---- checks shared by the request and the approval -----------------------------------
-    def _eligible(self) -> list[dict]:
-        return [n for n in self.gw.registry.list() if isinstance(n.get("update"), dict)]
+    def _start_nodes(self, p: RolloutStartParams) -> tuple[list[dict], tuple[str, str] | None]:
+        if (active := self.repo.active_id()) is not None:
+            return [], ("rollout_active", f"Rollout {active} is still running or paused: finish or cancel it first.")
+        nodes = [n for n in self.gw.registry.list() if _update(n) is not None]
+        if p.node_ids is None:
+            if nodes:
+                return nodes, None
+            return [], ("no_updatable_nodes", "No machine reports an update service yet, so there is nothing to roll out to.")
+        eligible = {}
+        for node in nodes:
+            up = node["update"]
+            state = _text(up.get("state"), 32)
+            current = _text(up.get("current_version"), 64)
+            available = _text(up.get("available_version"), 64)
+            version_ready = state in DONE_STATES if current == p.version else available == p.version
+            if node["status"] == "online" and state not in BUSY and version_ready:
+                eligible[node["node_id"]] = node
+        unavailable = [node_id for node_id in p.node_ids if node_id not in eligible]
+        if unavailable:
+            detail = ", ".join(unavailable)[:240]
+            return [], ("selection_unavailable", f"Selected machines do not report {p.version} as available and ready: {detail}.")
+        return [eligible[node_id] for node_id in p.node_ids], None
 
     def start_problem(self, params: dict) -> tuple[str, str] | None:
-        if (active := self.repo.active_id()) is not None:
-            return "rollout_active", f"Rollout {active} is still running or paused: finish or cancel it first."
-        if not self._eligible():
-            return "no_updatable_nodes", "No machine reports an update service yet, so there is nothing to roll out to."
-        return None
+        _, problem = self._start_nodes(RolloutStartParams.model_validate(params))
+        return problem
 
     def resume_problem(self, params: dict) -> tuple[str, str] | None:
         row = self.repo.get(params["rollout_id"])
@@ -218,12 +259,13 @@ class RolloutService:
     def _run_start(self, a, finish) -> None:
         p = RolloutStartParams.model_validate(a.params)
         with self._lock:
-            if (found := self.start_problem(a.params)) is not None:
-                finish(ExecResult("failed", found[1]))
+            eligible, problem = self._start_nodes(p)
+            if problem is not None:
+                finish(ExecResult("failed", problem[1]))
                 return
             now = self.gw.clock()
             nodes = {}
-            for n in sorted(self._eligible(), key=lambda n: n["node_id"]):
+            for n in eligible:
                 done = _text(n["update"].get("current_version"), 64) == p.version
                 nodes[n["node_id"]] = {"wave": None, "state": "succeeded" if done else "waiting", "sent": False,
                                        "offered_at": None, "finished_at": iso(now) if done else None,
@@ -375,7 +417,8 @@ class RolloutService:
         acts = self.gw.actions
         acts.register_type("os.rollout.start", FeatureAction(
             "actuate", self._run_start, REQUESTERS, check=self._recheck(self.start_problem),
-            params_model=RolloutStartParams, check_request=self._check_request(self.start_problem)))
+            params_model=RolloutStartParams, check_request=self._check_request(self.start_problem),
+            bind_plan=lambda params: params.get("node_ids") is not None))
         acts.register_type("os.rollout.resume", FeatureAction(
             "actuate", self._run_resume, REQUESTERS, check=self._recheck(self.resume_problem),
             params_model=RolloutRefParams, check_request=self._check_request(self.resume_problem)))

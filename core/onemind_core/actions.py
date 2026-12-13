@@ -581,12 +581,15 @@ class FeatureAction:
     # Only read and write types that change nothing that exists qualify (a restore copy into a new folder); never physical.
     data_access: bool = False
     # Bind ordinary owner approval to the exact plan this feature puts on the approval card.
-    bind_plan: bool = False
+    bind_plan: bool | Callable[[dict], bool] = False
     # Gateway permissions PR 9: what a request writes to, matched against a rule's `target`
     # (("notes", "vault:<owner>/Agent Inbox/x.md")), and how much it writes ((bytes, items)) for a rule's
     # size caps. A type without target_for can never match a rule that names a target.
     target_for: Callable[[dict], tuple[str, str] | None] | None = None
     size_for: Callable[[dict], tuple[int, int]] | None = None
+
+    def requires_bound_plan(self, params: dict) -> bool:
+        return self.bind_plan(params) if callable(self.bind_plan) else self.bind_plan
 
 
 FEATURE_OUTCOMES = ("succeeded", "failed", "outcome_unknown")
@@ -1472,7 +1475,7 @@ class ActionService:
                 facts = {**(facts or {}), **unbound}
             if spec.plan_for and plan_sha256 is not None and plan_sha256 != a.plan_sha256:
                 raise ApiError(409, "stale_precondition", "the approval plan changed; review it again")
-            if spec.bind_plan and not spec.physical:
+            if spec.requires_bound_plan(a.params) and not spec.physical:
                 if plan_sha256 is None:
                     raise ApiError(409, "stale_precondition", "send plan_sha256 for the plan you reviewed",
                                    reason="plan_unchecked")
@@ -2136,7 +2139,7 @@ class ActionService:
             if plan is None:
                 plan, plan_sha = feature_plan(action_type, params)
             plan = {**plan, PLAN_KEY: taint.note()}
-        if plan is None and (spec.bind_plan or self._rule_could_cover(action_type, params, risk)):
+        if plan is None and (spec.requires_bound_plan(params) or self._rule_could_cover(action_type, params, risk)):
             plan, plan_sha = feature_plan(action_type, params)  # an approval by rule is bound to these params
         self._gate({"id": principal.id, "kind": principal.kind}, action_type, params, risk,
                    physical=spec.physical, plan=plan)
