@@ -4,17 +4,8 @@
 @import 'tailwindcss/utilities.css' layer(utilities) source(none);
 @source '../components/ui/direction-aware-tabs.tsx';
 
-.hero.welcome .wrap { min-height: min(80svh,52rem); padding-block: clamp(1rem,2.6vw,3rem); gap: 0; grid-template-columns: minmax(0,.94fr) minmax(0,1.06fr); }
-.hero.welcome::after { background: linear-gradient(105deg, var(--night) 4%, color-mix(in srgb,var(--night) 90%,transparent) 38%, color-mix(in srgb,var(--night) 30%,transparent)); }
-.welcome h1.display { font-size: clamp(3rem,6.7vw,6rem); letter-spacing: -.04em; }
-
-.welcome .intro { display: grid; gap: 1.3rem; justify-items: start; }
-.welcome .lede { color: var(--text); font-weight: 500; }
-.welcome :is(.sub,.lede) { max-width: 30rem; text-wrap: pretty; }
-.welcome .actions { margin-top: .6rem; }
 .story-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; gap: clamp(2rem,6vw,6rem); }
 .story-grid .stack { max-width: 32rem; }
-#box .story-grid { margin-top: 2.2rem; }
 .village { width: 100%; color: var(--accent); overflow: hidden; }
 .land { transform: scale(2.05) translateY(12px); transition: transform .7s ease; }
 [data-scale="1"] .land { transform: scale(1.32) translate(58px,-20px); }
@@ -55,13 +46,7 @@
   .media-slots small { font-size: .8rem; }
 }
 @media (max-width: 760px) {
-  .hero.welcome .wrap { min-height: 0; grid-template-columns: minmax(0,1fr); padding-block: 2rem 1.6rem; }
-  .welcome .intro { gap: 1rem; }
-  .welcome h1.display { font-size: clamp(2.75rem,13.5vw,4.5rem); }
-  .welcome .eyebrow { font-size: .66rem; letter-spacing: .06em; }
-  .welcome .btn { padding-inline: .9rem; font-size: .87rem; }
-  .welcome figure { width: min(100%,27rem); margin-inline: auto; }
-  .welcome .sub, .welcome .lede { font-size: 1rem; }
+
   .media-slots { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .media-slots > div:nth-child(2) { min-height: 10rem; }
   .scale-switch { min-height: 23rem; }

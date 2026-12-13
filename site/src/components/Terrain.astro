@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Canvas for the 3D contour terrain behind a hero (src/scripts/terrain.ts). Shown only in the looks
 // whose wallpaper is Contour; every other look keeps its own wallpaper. The three.js code is
-// fetched after the page is idle, and not at all with reduced motion or data saving on.
+// fetched as the shot approaches, and not at all with reduced motion or data saving on.
 import { looks } from '../lib/looks';
 const colors = Object.fromEntries(looks.filter((l) => l.terrain).map((l) => [l.id, l.terrain]));
 ---
@@ -19,7 +19,11 @@ const colors = Object.fromEntries(looks.filter((l) => l.terrain).map((l) => [l.i
         .catch(() => {
           /* the flat wallpaper stays */
         });
-    if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 2500 });
-    else setTimeout(go, 800);
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      void go();
+    }, { rootMargin: '240px' });
+    observer.observe(canvas);
   }
 </script>

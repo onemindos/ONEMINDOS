@@ -27,7 +27,7 @@ const description = 'See what works in the developer build, what’s in progress
         {featureIds.map(id => {
           const { name, short, icon, state } = features[id];
           return (
-            <a href={base + 'features/' + id + '/'}>
+            <a data-feature={id} href={base + 'features/' + id + '/'}>
               <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={icon}/></svg>
               <span><strong>{name}</strong>{short}</span>
               <small>{stateLabel[state]}</small>

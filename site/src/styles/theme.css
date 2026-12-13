@@ -2,7 +2,7 @@
 /* Starlight text needs the same AA shades as the marketing pages. */
 :root, :root[data-theme='dark'] {
   --sl-color-accent-low: #253f40;
-  --sl-color-accent: #91d2ce;
+  --sl-color-accent: #80e3f8;
   --sl-color-accent-high: #d4f2ef;
   --om-ok: var(--sl-color-white);
   --om-warn: var(--sl-color-accent);
@@ -78,9 +78,9 @@
   --sl-font-mono: 'JetBrains Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-theme='dark'] {
-  --sl-color-black: #171717;
-  --sl-color-gray-6: #1f1f1f;
-  --sl-color-gray-5: #353535;
+  --sl-color-black: #060913;
+  --sl-color-gray-6: #101627;
+  --sl-color-gray-5: #27334a;
   --sl-color-gray-4: #757575;
   --sl-color-gray-3: #b8b8b8;
   --sl-color-gray-2: #dedede;
@@ -114,3 +114,8 @@ main h1::after { content: ''; display: block; width: 4rem; border-bottom: 3px so
 .page > header .network { position: absolute; inset: 0 0 auto; }
 .sl-menu-button { top: calc((var(--sl-nav-height) + var(--network-height) - var(--sl-menu-button-size)) / 2); }
 @media (max-width: 90rem) { .om-topnav { display: none; } }
+
+:root[data-theme='dark'] main .content-panel:has(h1) {
+  background:radial-gradient(ellipse at 93% 0%,#29368380,transparent 69%),linear-gradient(130deg,#040b17,#0a3142);
+}
+:root[data-theme='dark'] main h1::after { border:0; height:3px; width:6rem; background:linear-gradient(90deg,var(--sl-color-accent),transparent); }

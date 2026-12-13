@@ -26,3 +26,7 @@ The opening preview is a separate 10.5-second loop. Give each of five beats 2.1 
 ## Provenance
 
 The supplied Atlas, Photos, Market, approvals and backups captures live under `mobile/docs/screenshots`, `docs/design/screens` and `docs/design/atlas-phone`. The desktop, files and notes WebP plates were captured from the local dashboard demo (`dashboard/src/shell/DesktopShell.tsx`, the fixture in `dashboard/src/pages/files/FilesAtlas.test.tsx` and `dashboard/src/apps/notes/presentation.tsx` with an illustrative checklist). The star field, cloud mask and projected planes are graphics. No stock footage or actual locations were filmed.
+
+## Recutting the film
+
+Build the site with `npm --prefix site run build` and start a local production preview with `npm --prefix site run preview -- --port 4321`. With Playwright and its Chromium installed in a separate tools folder and FFmpeg with x264 and VP9 on PATH, run `NODE_PATH="$TOOLS/node_modules" node site/review/render-film.mjs http://localhost:4321/` from the repository root. The script replaces the four local media files in `site/public/film` (three videos and one poster). Rebuild to include the new files. Check that both long cuts are 50 seconds, the loop is 10.5 seconds and no file has an audio track. A recut is needed when changing the name, shot order, screenshots or status copy.

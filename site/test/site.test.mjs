@@ -177,7 +177,8 @@ test('one palette drives six field previews and their status-labelled examples',
   assert.deepEqual(Object.keys(fieldColors), fields);
   for (const slug of fields) {
     const variable = '--field-' + slug;
-    for (const color of Object.values(fieldColors[slug])) assert.ok(home.includes(variable + ':' + color));
+    assert.ok(home.includes('--light-' + slug + ':' + fieldColors[slug].partner));
+    for (const color of [fieldColors[slug].light,fieldColors[slug].dark]) assert.ok(home.includes(variable + ':' + color));
     for (const route of ['', 'fields', 'fields/' + slug]) {
       const main = page(route).split('<main id="main">')[1].split('</main>')[0];
       assert.ok(main.includes('var(' + variable + ')'), route + '/' + slug);
@@ -216,4 +217,27 @@ test('all features have deep links, a visual, scoped status, and six field examp
   }
   assert.match(page('features/onemap'), /positions from ATAK are planned/);
   assert.match(page('features/phone'), /no app store release/);
+});
+
+test('the film has a static story, honest labels, local cuts and an escape to the controls', () => {
+  const html = page('');
+  const cinema = html.split('id="storyboard"')[1].split('id="hands-on"')[0];
+  const chapters = [...cinema.matchAll(/<section class="reel" id="([a-z]+)"[^>]*>([\s\S]*?)<\/section>/g)];
+  assert.deepEqual(chapters.map(([,id]) => id), [
+    'scattered', 'box', 'windows', 'memory', 'decision', 'gate', 'place', 'worlds', 'mesh', 'together',
+  ]);
+  for (const [,id,scene] of chapters) {
+    assert.match(scene, /<h2>[^<]+<\/h2>/, id);
+    assert.match(scene, /class="readiness">[^<]+<\/p>/, id);
+    assert.match(scene, /class="shot-link" href=/, id);
+  }
+  for (const asset of ['poster.webp','preview.mp4','onemind.mp4','onemind.webm','desktop.webp','notes.webp','files.webp']) {
+    assert.ok(existsSync(path.join(dist,'film',asset)), asset);
+    assert.ok(html.includes('film/' + asset), asset);
+  }
+  assert.match(cinema, /ATAK tracks planned/);
+  assert.match(cinema, /Village planned/);
+  assert.match(html, /href="#hands-on"/);
+  assert.match(html, /<video [^>]*muted [^>]*preload="none"[^>]*data-teaser=/);
+  assert.match(html, /<dialog id="trailer"/);
 });

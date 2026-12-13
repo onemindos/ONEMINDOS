@@ -16,7 +16,7 @@ const { field, next } = Astro.props;
 const base = import.meta.env.BASE_URL;
 ---
 <Site title={field.name} description={field.lead} current="fields">
-  <article style={`--field:var(--field-${field.slug})`}>
+  <article style={`--field:var(--field-${field.slug});--gel:var(--light-${field.slug})`}>
     <section class="hero">
       <div class="wrap">
         <div class="hero-copy">

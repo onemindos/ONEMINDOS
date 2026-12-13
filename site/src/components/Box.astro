@@ -61,9 +61,23 @@ const still = import.meta.env.BASE_URL + 'scenes/';
   let manual = false;
   function open(value: boolean) {
     manual = true;
+    delete box.dataset.auto;
     box.classList.toggle('closed', !value);
     button.textContent = value ? 'Assemble box' : 'Open box';
     model?.open(value);
+  }
+  const reel = box.closest<HTMLElement>('.reel');
+  if (reel) {
+    // On touch devices the scroll cut uses the two pre-rendered views.
+    // Match the manual control to the visible pose even before loading WebGL.
+    box.dataset.auto = '';
+    new MutationObserver(() => {
+      if (manual) return;
+      const closed = !reduced.matches && Number(reel.style.getPropertyValue('--a')) < .5;
+      if (box.classList.contains('closed') === closed) return;
+      box.classList.toggle('closed', closed);
+      button.textContent = closed ? 'Open box' : 'Assemble box';
+    }).observe(reel, { attributes:true, attributeFilter:['style'] });
   }
   const info = box.querySelector('small')!;
   function fallback() {

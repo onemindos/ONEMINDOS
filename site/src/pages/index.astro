@@ -3,7 +3,7 @@
 import { PRODUCT_NAME } from '../brand.mjs';
 // W-1, W-3, W-5, W-8. Keep the product tour and all its deep links below the story.
 import { founder } from '../data/experience.mjs';
-import Box from '../components/Box.astro';
+import Film from '../components/Film.astro';
 import Signal from '../components/Signal.astro';
 import Fields from '../components/Fields.astro';
 import Growth from '../components/Growth';
@@ -14,7 +14,6 @@ import Site from '../layouts/Site.astro';
 import ApprovalDemo from '../components/ApprovalDemo.astro';
 import Looks from '../components/Looks.astro';
 import FabricMap from '../components/FabricMap.astro';
-import Terrain from '../components/Terrain.astro';
 import { looks } from '../lib/looks';
 import { loadApps } from '../lib/apps';
 import { loadLessons } from '../lib/lessons';
@@ -36,6 +35,7 @@ const fabric = rows.find((r) => r.what === 'Multi-site fabric')!;
 const phones = rows.find((r) => r.what === 'Phone apps')!;
 const chapters: [string, string][] = [
   ['box', 'The box'],
+  ['growth', 'Scale'],
   ['approval', 'Your say'],
   ['fields', 'Fields'],
   ['impact', 'Impact'],
@@ -56,28 +56,14 @@ const different: [string, string][] = [
 ---
 
 <Site current="home">
-  <section class="hero welcome">
-    <Terrain />
-    <div class="wrap">
-      <div class="intro">
-        <h1 class="display">Bring your<br />cloud <span class="act">home.</span></h1>
-        <p class="lede">{PRODUCT_NAME} turns a computer you own into a private cloud for your photos, apps and AI.</p>
-        <div class="actions">
-          <a class="btn btn-act" data-explore href="#box">Explore the box</a>
-          <a class="btn btn-line" href="#work">Work with us</a>
-        </div>
-      </div>
-      <Box />
-    </div>
-  </section>
-
-  <nav class="chapters" aria-label="On this page" data-chapters>
+  <Film/>
+  <nav id="hands-on" class="chapters" aria-label="On this page" data-chapters>
     <div class="wrap">
       <ol>{chapters.map(([id, label]) => <li><a href={`#${id}`}>{label}</a></li>)}</ol>
     </div>
   </nav>
 
-  <section class="sec" id="box" data-chapter>
+  <section class="sec" id="growth" data-chapter>
     <div class="wrap">
       <div class="stack">
         <h2 class="display">How far can one home reach?</h2>

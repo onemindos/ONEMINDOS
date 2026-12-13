@@ -171,6 +171,7 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   // Below the fold the layers rise as the object comes into view. A manual
   // choice takes precedence, even when the reader scrolls back up.
   let reveal = !!canvas.closest('[data-lazy]') && !reduced.matches;
+  const reel = canvas.closest<HTMLElement>('.reel');
   let rotation = -.65, angle = rotation, spread = reveal ? 0 : 1, target = 1, active = 1;
   let progress = 0, frame = 0, visible = false, drag: number | undefined;
   let last = 0;
@@ -185,7 +186,7 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     last=time;
     angle += (rotation-angle)*ease;
     spread += (target-spread)*ease;
-    body.rotation.y=angle+progress*.65;
+    body.rotation.y=angle+progress*(reel ? 2.6 : .65);
     body.rotation.x=progress*.09;
     body.scale.setScalar(1.02 - spread*.135);
     const gap=.145+spread*.36;
@@ -210,7 +211,14 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     const top = canvas.getBoundingClientRect().top;
     const height = Math.max(canvas.clientHeight,1);
     progress = reduced.matches ? 0 : Math.min(1,Math.max(0,-top / height));
-    if (reveal) target = reduced.matches ? 1 : Math.min(1,Math.max(0,(innerHeight-top) / (.84*height)));
+    if (reel && !reduced.matches) {
+      progress = Number(reel.style.getPropertyValue('--p') || .68) - .69;
+      if (reveal) {
+        const p = progress + .69;
+        // The housing arrives closed. Lift the decks into view for inspection.
+        spread = target = Math.min(1, Math.max(0,(p-.29)*2.65));
+      }
+    } else if (reveal) target = reduced.matches ? 1 : Math.min(1,Math.max(0,(innerHeight-top) / (.84*height)));
     invalidate();
   }
   new ResizeObserver(()=>{
@@ -219,7 +227,8 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
     scroll();
   }).observe(canvas);
   new IntersectionObserver(([entry])=>{ visible=entry.isIntersecting; if (visible) scroll(); }).observe(canvas);
-  window.addEventListener('scroll',()=>{ if(visible) scroll(); },{passive:true});
+  if (reel) new MutationObserver(()=>{ if(visible) scroll(); }).observe(reel,{attributes:true,attributeFilter:['style']});
+  else window.addEventListener('scroll',()=>{ if(visible) scroll(); },{passive:true});
   reduced.addEventListener('change',scroll);
   document.addEventListener('visibilitychange',invalidate);
   canvas.addEventListener('webglcontextlost',()=>{delete canvas.dataset.ready;visible=false;});

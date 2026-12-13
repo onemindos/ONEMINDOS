@@ -31,7 +31,7 @@ const RADIUS = { sharp: ['4px', '6px'], standard: ['18px', '999px'], round: ['28
 const brand = { red: '#FF333A', deep: '#ED1C24', black: '#171717', white: '#FFFFFF' };
 const palette = {
   dark: {
-    night: brand.black, 'night-2': '#1b1b1b', stone: '#1f1f1f', surface: '#242424', raise: '#303030', line: '#444444',
+    night: '#060913', 'night-2': '#080c19', stone: '#0b1020', surface: '#111928', raise: '#1d2438', line: '#38445b',
     text: brand.white, soft: '#dedede', muted: '#b8b8b8', accent: fieldColors.education.dark,
   },
   light: {
@@ -69,6 +69,7 @@ function build(pack: (typeof THEME_PACKS)[number]): Look {
   const [radius, pill] = RADIUS[pack.set.corners as keyof typeof RADIUS] ?? RADIUS.standard;
   const vars = {
     ...Object.fromEntries(Object.entries(fieldColors).map(([slug, pair]) => [`--field-${slug}`, pair[theme]])),
+    ...Object.fromEntries(Object.entries(fieldColors).map(([slug, pair]) => [`--light-${slug}`, pair.partner])),
     ...Object.fromEntries(Object.entries(colors).map(([k, v]) => [`--${k}`, v])),
     '--red': brand.red, '--deep-red': brand.deep, '--black': brand.black, '--white': brand.white,
     '--wall': `url(${import.meta.env.BASE_URL}wallpapers/${wallpaperFile(wallpaper, theme)})`,

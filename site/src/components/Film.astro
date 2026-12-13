@@ -1,0 +1,143 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { Image } from 'astro:assets';
+import { film } from '../data/film';
+import { fields } from '../data/fields';
+import { fieldColors } from '../data/field-colors.mjs';
+import { PRODUCT_NAME } from '../brand.mjs';
+import Terrain from './Terrain.astro';
+import Box from './Box.astro';
+import '../styles/film.css';
+import mark from '../assets/brand/onemind-mark-on-dark.svg';
+import phone from '../../../mobile/docs/screenshots/atlas-home/13a-android-dark.png';
+import task from '../../../mobile/docs/screenshots/atlas-approvals/13d-android-dark.png';
+import photos from '../../../mobile/docs/screenshots/photos/02-progress.png';
+import map from '../../../docs/design/atlas-phone/13b-phone-map-dark.png';
+import market from '../../../docs/design/screens/store/app-immich-dark.png';
+import backup from '../../../docs/design/screens/backups.png';
+import review from '../../../docs/design/screens/approvals-dark.png';
+// public/film/desktop, files, notes are local dashboard demo renders. See STORYBOARD.md.
+// A stylized miniature travels as the photo. No real location or personal data.
+const base = import.meta.env.BASE_URL;
+const clip = base + 'film/';
+const models = base + 'scenes/';
+const num = (i:number) => String(i+1).padStart(2, '0');
+const light = (key:keyof typeof fieldColors) => `--beam:${fieldColors[key].dark};--sky:${fieldColors[key].partner}`;
+---
+<div class="cinema" style={`--mist:url(${clip}nebula.webp);--poster:url(${clip}poster.webp)`}>
+  <section class="opening" style={light('security')}>
+    <div class="atmosphere"></div>
+    <div class="wrap">
+      <div class="opening-copy">
+        <h1>Bring your<br/>cloud home.</h1>
+        <p>{PRODUCT_NAME} turns a computer you own into a private cloud for your photos, apps and AI.</p>
+        <div class="actions">
+          <a class="btn btn-act" data-play href={clip+'onemind.mp4'}><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 2L18 10 5 18Z" fill="currentColor"/></svg>Play the film</a>
+          <a class="btn btn-line" href="#box">Explore the box</a>
+        </div>
+      </div>
+      <div class="theater">
+        <video muted loop playsinline preload="none" aria-hidden="true" poster={clip+'poster.webp'} data-teaser={clip+'preview.mp4'}></video>
+        <span class="preview-label" aria-hidden="true">Concept model</span>
+        <button type="button" hidden data-pause>Pause preview</button>
+      </div>
+    </div>
+    <div class="credits wrap"><a href="#scattered">Scroll to begin ↓</a><a href="#hands-on">Skip to the controls ↓</a></div>
+  </section>
+  <dialog id="trailer" aria-label={PRODUCT_NAME+' film'} data-lenis-prevent>
+    <div><button data-close type="button">Close film</button></div>
+    <video controls playsinline preload="none" aria-label="Silent film with on-screen titles" aria-details="storyboard">
+      <source src={clip+'onemind.webm'} type="video/webm"/>
+      <source src={clip+'onemind.mp4'} type="video/mp4"/>
+    </video>
+    <a href="#scattered" data-read>Read the story</a>
+  </dialog>
+  <div id="storyboard">
+    {film.map(({id,title,line,copy,state,path,action,light:hue},i)=>(
+      <section class="reel" id={id} data-chapter style={light(hue)}>
+        <div class="pin">
+          <div class="atmosphere"></div>
+          {id==='place' && <Terrain/>}
+          <div class="dust" aria-hidden="true">
+            {Array.from({length:36},(_,n)=><i style={`left:${(n*41+7)%100}%;top:${(n*n*31+13*n+8)%101}%;--far:${1+n%5}`}/>)}
+          </div>
+          <div class="intertitle" aria-hidden="true"><span>{num(i)}</span>{title}</div>
+          <div class="composition wrap">
+            <div class="lines">
+              <p class="cue"><span>{num(i)}</span> {title}</p>
+              <h2>{line}</h2>
+              <p class="narration">{copy}</p>
+              <p class="readiness">{state}</p>
+              <a class="shot-link" href={base+path}>{action} →</a>
+            </div>
+            <div class={'visual v-'+id} aria-hidden={id==='box' ? undefined : 'true'}>
+              <div class="orbit"><i></i><i></i><i></i></div>
+              {id==='scattered' && <>
+                <div class="fragment files"><img src={clip+'files.webp'} alt="" loading="lazy" /><b>Files</b></div>
+                <div class="fragment notes"><img src={clip+'notes.webp'} alt="" loading="lazy"/><b>Notes</b></div>
+                <div class="mobile-device"><Image src={phone} alt="" width={390}/></div>
+              </>}
+              {id==='box' && <Box lazy/>}
+              {id==='windows' && <>
+                <div class="monitor"><img src={clip+'desktop.webp'} alt="" loading="lazy"/></div>
+                <div class="app-window file-window"><img src={clip+'files.webp'} alt="" loading="lazy"/></div>
+                <div class="app-window note-window"><img src={clip+'notes.webp'} alt="" loading="lazy"/></div>
+                <div class="app-window trust"><Image src={market} width={550} alt=""/><b>Market · Trust card</b></div>
+              </>}
+              {id==='memory' && <>
+                <div class="mobile-device"><Image src={photos} width={380} alt=""/></div>
+                <img class="vault" src={models+'closed.webp'} alt="" loading="lazy"/>
+                <div class="snapshot"><Image src={backup} width={750} alt=""/></div>
+                <div class="photo"><img src={models+'homesteading.webp'} alt="" loading="lazy"/></div>
+                <b class="phase phase-in">Photos · Developer app</b>
+                <b class="phase phase-out">Restore · Demo snapshot</b>
+              </>}
+              {id==='decision' && <>
+                <div class="monitor"><Image src={review} width={970} alt=""/></div>
+                <div class="mobile-device"><Image src={task} width={420} alt=""/><i></i></div>
+                <b class="phase phase-in">Agent requests an install</b>
+                <b class="phase phase-out">Demo · Zeus approves ✓</b>
+              </>}
+              {id==='gate' && <>
+                <div class="tunnel">{Array.from({length:8},(_,n)=><i style={`--ring:${n}`}></i>)}</div>
+                <div class="transit"><img src={mark.src} alt=""/></div>
+                <b class="phase phase-in">Request · Waiting for owner</b>
+                <b class="phase phase-out">Decision recorded</b>
+              </>}
+              {id==='place' && <>
+                <div class="map-plane">
+                  <img src={models+'security.webp'} loading="lazy" alt=""/>
+                  <svg viewBox="0 0 500 386" fill="none" aria-hidden="true">
+                    <path d="M105 205L184 246 270 208 381 265" stroke="currentColor" stroke-width="5" pathLength="1"/>
+                    <path d="M189 128L268 208 212 277" stroke="currentColor" stroke-width="5" pathLength="1"/>
+                  </svg>
+                  <i></i><i></i>
+                </div>
+                <div class="mobile-device"><Image src={map} width={360} alt=""/></div>
+                <b class="phase">OneMap · ATAK concept</b>
+              </>}
+              {id==='worlds' && fields.map((f,n)=>(
+                <div class="world" style={light(f.slug)+';--angle:'+n*60+'deg'}>
+                  <img loading="lazy" src={models+f.slug+'.webp'} alt=""/><b>{f.name}</b>
+                </div>
+              ))}
+              {id==='mesh' && <>
+                <svg class="weave" viewBox="0 0 600 480" fill="none" aria-hidden="true">
+                  <path d="M96 158L301 276 493 155 344 64 96 158 240 389 493 155M301 276L240 389M344 64L301 276" stroke="currentColor" stroke-width="3" pathLength="1"/>
+                </svg>
+                {[[50,57],[16,33],[82,32],[57,13],[40,81]].map(([x,y],n)=>(
+                  <div class="peer" style={`--n:${n};left:${x}%;top:${y}%`}><img loading="lazy" src={models+'closed.webp'} alt=""/></div>
+                ))}
+              </>}
+              {id==='together' && <><img class="end-mark" src={mark.src} alt=""/><b class="wordmark">{PRODUCT_NAME}</b></>}
+            </div>
+          </div>
+          <div class="track" aria-hidden="true"><span></span></div>
+        </div>
+      </section>
+    ))}
+  </div>
+</div>
+<script>
+  import '../scripts/film';
+</script>
