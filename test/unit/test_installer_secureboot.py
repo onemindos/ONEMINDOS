@@ -2,7 +2,8 @@
 """USB installer Secure Boot enrolment (Lane S part S-F; CRITERIA-INSTALLER.md section 4): signature lists, the
 setup-mode writes in order, read-back checks, putting variables back when a write fails, and the menu question.
 A refused write cannot happen under OVMF, so this file is where that rule is held (criteria section 4)."""
-import base64, datetime, hashlib, os, struct, subprocess, sys, tempfile, unittest, uuid
+import base64, datetime, hashlib, os, shutil, struct, subprocess, sys, tempfile, unittest, uuid
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -185,7 +186,7 @@ class Enrol(unittest.TestCase):
 
 
 class InstallerStep(unittest.TestCase):
-    """onemind_installer.secureboot_step: one console line, never an exception, Secure Boot off on any problem."""
+    """The completion line reports existing Secure Boot or explains the result of enrolment."""
 
     def step(self, fw, wanted=True, certs=CERTS, signed=True):
         runs = []
@@ -199,7 +200,7 @@ class InstallerStep(unittest.TestCase):
             return ins.secureboot_step("/dev/x", wanted, ev=fw, certs=certs), runs
 
     def test_each_state_says_why_and_stays_off(self):
-        for fw, why in ((Fw(setup=False, secure=1), "already on"), (Fw(setup=False), "not in setup mode"),
+        for fw, why in ((Fw(setup=False), "not in setup mode"),
                         (sb.Efivars(os.path.join(ROOT, "no-such-dir")), "UEFI mode")):
             line, runs = self.step(fw)
             self.assertTrue(line.startswith("secure boot: not enrolled ("), line)
@@ -209,6 +210,15 @@ class InstallerStep(unittest.TestCase):
         self.assertIn("no Secure Boot keys", self.step(Fw(), certs={})[0])
         line, runs = self.step(Fw(), wanted=False)
         self.assertIn("you chose not to", line)
+        self.assertEqual(runs, [])
+
+    def test_already_on_reports_secure_boot_and_preserves_the_firmware(self):
+        fw = Fw(setup=False, secure=1)
+        before = fw.vars.copy()
+        line, runs = self.step(fw, wanted=None)
+        self.assertEqual(line, "secure boot: already on (existing firmware keys kept)")
+        self.assertEqual(fw.vars, before)
+        self.assertEqual(fw.log, [])
         self.assertEqual(runs, [])
 
     def test_enrols_only_a_boot_file_its_keys_signed(self):
@@ -269,6 +279,40 @@ class Menu(unittest.TestCase):
 
 
 class Stick(unittest.TestCase):
+    def test_explicit_enrollment_checks_every_staged_certificate(self):
+        builder = Path(INST, "build.sh").read_text()
+        start = builder.index("SBD=$T/usr/share/onemind-installer/secureboot")
+        end = builder.index('mkdir -p "$W/esp/EFI/BOOT"', start)
+        stage_certificates = builder[start:end]
+        trust = Path(ROOT, "os", "secureboot", "trust")
+        with tempfile.TemporaryDirectory() as temp:
+            rehearsal = Path(temp, "rehearsal")
+            subprocess.run(
+                [sys.executable, "-I", Path(ROOT, "os", "assemble", "sbrelease.py"),
+                 "throwaway", "--dir", rehearsal],
+                check=True, capture_output=True,
+            )
+            for throwaway in (None, "PK.crt", "KEK.crt", "db.crt", "db-image.crt"):
+                with self.subTest(throwaway=throwaway):
+                    case = Path(temp, throwaway or "ceremony")
+                    enroll = case / "enroll"
+                    image = case / "image"
+                    enroll.mkdir(parents=True)
+                    image.mkdir()
+                    for name in ("PK.crt", "KEK.crt", "db.crt"):
+                        source = rehearsal / "db.crt" if throwaway == name else trust / name
+                        shutil.copyfile(source, enroll / name)
+                    if throwaway == "db-image.crt":
+                        shutil.copyfile(rehearsal / "db.crt", image / "db.crt")
+                    subprocess.run(
+                        ["sh", "-eu", "-c", stage_certificates],
+                        env=dict(os.environ, SRC=ROOT, T=str(case), IMGDIR=str(image), SB_ENROL=str(enroll),
+                                 SB_CERT=str(enroll / "db.crt"), SB_KEY=str(rehearsal / "db.key")),
+                        check=True, capture_output=True,
+                    )
+                    destination = case / "usr/share/onemind-installer/secureboot"
+                    self.assertEqual(sb.load_certs(str(destination))["throwaway"], throwaway is not None)
+
     def test_build_signs_the_stick_and_never_keeps_a_private_key(self):
         b = open(os.path.join(INST, "build.sh")).read()
         self.assertIn("uki.build_uki", b)

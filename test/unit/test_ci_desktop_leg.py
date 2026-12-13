@@ -24,6 +24,14 @@ class DesktopLeg(unittest.TestCase):
         self.assertEqual(upload["if"], "always()")
         self.assertIn("out/firstboot-desktop-x86_64-efi/results.json", upload["with"]["path"])
 
+    def test_it_reports_but_does_not_hold_the_merge_queue_until_its_first_green_run(self):
+        step = next(s for s in IMAGE["desktop"]["steps"] if "FDESKTOP=1" in s.get("run", ""))
+        self.assertIs(step.get("continue-on-error"), True)
+        self.assertNotIn("continue-on-error", IMAGE["desktop"])  # the summary and evidence steps still run
+
+    def test_it_runs_on_the_r530_only_for_main_and_listed_train_heads(self):
+        self.assertEqual(IMAGE["desktop"]["runs-on"], IMAGE["smoke"]["runs-on"])
+
     def test_the_smoke_legs_do_not_also_run_it(self):
         self.assertFalse(any("FDESKTOP" in s.get("run", "") for s in IMAGE["smoke"]["steps"]))
 

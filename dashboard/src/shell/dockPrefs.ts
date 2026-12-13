@@ -5,8 +5,8 @@
 // that is running shows in the dock until it falls off the recent list.
 import { personStorage } from '../data/prefs';
 
-/** The shipped pins (Atlas dock): Home, OneMap, Approvals, Files, Market, Backups, Machines, Fabric. */
-export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric'];
+/** The Spaces dock defaults, filtered to the destinations available to each person. */
+export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'notes', 'terminal'];
 /** How many recently opened places stay in the dock beside the running ones. */
 export const RECENT_LIMIT = 4;
 const KEY = 'dock.v1';

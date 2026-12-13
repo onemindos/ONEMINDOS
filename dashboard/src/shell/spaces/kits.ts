@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The built-in Space kits: the "New space from kit" picker and the first run's Spaces step offer the same list.
+// The built-in Space kits. First-run setup offers the kits it can open in full.
 import { uuid4 } from '@onemind/sdk';
 import type { Layout, Space } from './model';
 

@@ -22,7 +22,7 @@ it('moves a pin earlier or later and stops at the ends', () => {
   expect(pinnedIds(move(EMPTY_PREFS, 'map', -1)).slice(0, 2)).toEqual(['map', 'home']);
   expect(pinnedIds(move(EMPTY_PREFS, 'home', 1)).slice(0, 2)).toEqual(['map', 'home']);
   expect(move(EMPTY_PREFS, 'home', -1)).toBe(EMPTY_PREFS);
-  expect(move(EMPTY_PREFS, 'fabric', 1)).toBe(EMPTY_PREFS);
+  expect(move(EMPTY_PREFS, 'terminal', 1)).toBe(EMPTY_PREFS);
   expect(move(EMPTY_PREFS, 'unknown', 1)).toBe(EMPTY_PREFS);
 });
 

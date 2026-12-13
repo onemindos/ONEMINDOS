@@ -1794,14 +1794,17 @@ def zone_probe(vm):
 def f18(vm):
     """The host applies a time zone now: the symlink on /data is swapped, the offset changes, an unknown zone is refused (section 13)."""
     before = zone_probe(vm)
+    # The host answers in milliseconds on a quiet box, but the R530 runner's guest stalls for many seconds at a time
+    # (#2307: the zone was applied while curl's 10 s limit and a 30 s poll had already given up). 60 s for the POST,
+    # then polls for up to 120 s (a deadline, so slow polls cannot outrun vm.run's limit); the checks are unchanged.
     _, out = vm.run(
-        f"{HOSTSOCK} -o /dev/null -w 'POST=%{{http_code}}\\n' -X POST http://host/v1/operations "
+        f"{HOSTSOCK.replace('--max-time 10', '--max-time 60')} -o /dev/null -w 'POST=%{{http_code}}\\n' -X POST http://host/v1/operations "
         "-d '{\"action_id\":\"f14-tz\",\"kind\":\"set-timezone\",\"zone\":\"Pacific/Auckland\"}'; "
-        "for i in $(seq 1 30); do "
+        "end=$(($(date +%s) + 120)); while [ \"$(date +%s)\" -lt \"$end\" ]; do "
         f"S=$({HOSTSOCK} http://host/v1/operations/f14-tz | sed -n 's/.*\"state\":\"\\([a-z_]*\\)\".*/\\1/p'); "
         "[ \"$S\" = succeeded ] || [ \"$S\" = failed ] && break; sleep 1; done; echo STATE=$S; "
         f"{HOSTSOCK} -w '\\nBAD=%{{http_code}}\\n' -X POST http://host/v1/operations "
-        "-d '{\"action_id\":\"f14-bad\",\"kind\":\"set-timezone\",\"zone\":\"Mars/Olympus\"}'", 90)
+        "-d '{\"action_id\":\"f14-bad\",\"kind\":\"set-timezone\",\"zone\":\"Mars/Olympus\"}'", 420)
     get = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
     after = zone_probe(vm)
     c = {"started_utc": before[0].startswith("/usr/share/zoneinfo/") and before[2] == "UTC",
@@ -1809,7 +1812,8 @@ def f18(vm):
          "link_auckland": after[0].endswith("zoneinfo/Pacific/Auckland"), "offset_plus_1300": after[1] == "+1300",
          "host_reports_zone": after[2] == "Pacific/Auckland",
          "unknown_refused": get("BAD") == "409" and "unknown_zone" in out}
-    record("F18", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" before={before} after={after}")
+    record("F18", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + f" before={before} after={after} post={get('POST')!r} state={get('STATE')!r}")
 
 
 def f19(vm):
@@ -2935,12 +2939,20 @@ from datetime import datetime, timedelta, timezone
 MAGIC, PORT, CONF, SECRET = 0x2112A442, 3479, "/run/onemind-turn/turnserver.conf", "/data/onemind/etc/turn.secret"
 def fact(k, v):
     print(f"F72 {k}={json.dumps(v)}", flush=True)
-def sh(*cmd):
+def sh(*cmd, timeout=60, env=None):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return p.returncode, p.stdout
     except Exception as e:
         return -1, str(e)
+def leak_search(secret):
+    # Every file under /etc and /usr/lib/onemind is read (the starter images, sysext images and maps too), so on a slow
+    # disk this takes minutes: it hit a 60 s limit on the R530 runner (#2306). 300 s, the C locale (a plain byte
+    # search), and a search that did not finish is a leak entry of its own: never read as "no file holds the secret".
+    if not secret:
+        return ["no-secret"]
+    rc, out = sh("grep", "-rlsF", "--", secret, "/etc", "/usr/lib/onemind", timeout=300, env=dict(os.environ, LC_ALL="C"))
+    return out.split() if rc != -1 else ["search-did-not-finish: " + out]
 for _ in range(120):
     if sh("systemctl", "is-active", "onemind-turn.service")[1].strip() == "active":
         break
@@ -2968,7 +2980,7 @@ try:
            "owner": __import__("pwd").getpwuid(st.st_uid).pw_name}
 except OSError as e:
     secret, sec = "", {"error": str(e)}
-leak = sh("grep", "-rlsF", "--", secret, "/etc", "/usr/lib/onemind")[1].split() if secret else ["no-secret"]
+leak = leak_search(secret)
 env = {}
 try:
     for line in open("/data/onemind/etc/gateway.env", encoding="utf-8"):
@@ -3155,7 +3167,7 @@ def f72(vm):
     path = "/run/f72-probe.py"
     try:
         send_file(vm, path, F72_PROBE.strip() + "\n")
-        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 300)
+        _, out = vm.run(f"{PY} -I {path}; rm -f {path}", 600)  # the leak search alone may take 300 s (#2306)
         facts = {}
         for k, v in re.findall(r"^F72 (\w)=(.*?)\s*$", out, re.M):
             try:

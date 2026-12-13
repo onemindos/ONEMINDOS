@@ -16,7 +16,7 @@ it('gives every Settings section a glyph of its own, one set, one weight', () =>
 });
 
 it('keeps the dock places apart: no two of them share a glyph', () => {
-  const dock = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'legacy', 'apps', 'settings', 'trash', 'terminal', 'browser'];
+  const dock = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'legacy', 'apps', 'settings', 'trash', 'terminal', 'browser', 'notes'];
   const glyphs = dock.map((id) => screenGlyph(id));
   expect(glyphs.every(Boolean)).toBe(true);
   expect(new Set(glyphs).size).toBe(glyphs.length);

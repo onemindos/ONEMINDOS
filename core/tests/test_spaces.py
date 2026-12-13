@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import ADULT, AGENT, OWNER
+from conftest import ADULT, AGENT, GUEST, OWNER
 from onemind_core.app import create_app
 from onemind_core.spaces import SpacesRow, SpacesStore
 
@@ -56,6 +56,30 @@ def test_person_auth_and_strong_precondition(client):
     # Identical contents are still a new revision. An ambiguous retry must not write twice.
     assert save(client, ADULT, doc, revision).status_code == 200
     assert save(client, ADULT, doc, revision).status_code == 412
+
+
+@pytest.mark.parametrize(("headers", "layout", "tabs"), [
+    (OWNER, "main-two", [["control-hub", "settings"], ["updates", "backups", "activity"], ["machines"]]),
+    (ADULT, "main-two", [["control-hub", "settings"], ["updates", "backups", "activity"], ["machines"]]),
+    (GUEST, "one", [["activity", "settings"]]),
+])
+def test_system_space_uses_registered_panels_for_the_persons_role(client, headers, layout, tabs):
+    response = client.get(PATH, headers=headers)
+    assert response.status_code == 200
+    system = next(space for space in response.json()["spaces"] if space["id"] == "system")
+    assert system["layout"] == layout
+    assert [slot["tabs"] for slot in system["slots"]] == tabs
+
+
+def test_system_space_keeps_a_saved_layout(client):
+    before = client.get(PATH, headers=OWNER)
+    document = before.json()
+    system = next(space for space in document["spaces"] if space["id"] == "system")
+    system.update(name="My box", layout="one", slots=[{"tabs": ["backups", "activity"], "active_tab": 1}])
+    saved = save(client, OWNER, document, before.headers["etag"])
+    assert saved.status_code == 200, saved.text
+    restored = next(space for space in client.get(PATH, headers=OWNER).json()["spaces"] if space["id"] == "system")
+    assert restored == system
 
 
 @pytest.mark.parametrize("bad", [

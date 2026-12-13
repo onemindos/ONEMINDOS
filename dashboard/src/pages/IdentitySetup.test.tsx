@@ -64,8 +64,9 @@ it('uses the screen during first run and waits for a file download and explicit 
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   mount(call, () => pending);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: /first time on this box/i }));
-  await user.click(screen.getByRole('button', { name: 'Show a code on the box' }));
+  // A box nobody owns yet opens on its setup by itself (onboarding pass 2026-12-08): no sign-in form to get past.
+  await user.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
+  expect(screen.queryByLabelText('Username')).toBeNull();
   expect(screen.queryByLabelText('Your name')).toBeNull();
   await user.type(await screen.findByLabelText(/Code on the box/), '012345');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -268,4 +269,51 @@ it('enrols an everyday passkey directly and tries a proven key again with fresh 
     { credential: { id: 'passkey-2' } },
     { credential: { id: 'passkey-3' }, box_code: '482913' },
   ]);
+});
+
+it('opens setup on a box nobody owns yet, and Back to sign in stays on the sign-in form', async () => {
+  mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
+  const user = userEvent.setup();
+  expect(await screen.findByRole('heading', { name: 'Set up this box' })).toBeVisible();
+  expect(screen.queryByLabelText('Username')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
+  expect(await screen.findByLabelText('Username')).toBeVisible();
+  // It does not bounce back: the first-time link is still there for whoever wants it.
+  expect(screen.getByRole('button', { name: /first time on this box/i })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull();
+});
+
+it('keeps the sign-in form on a box that already has its owner', async () => {
+  mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'ready', screen: true }) : undefined));
+  expect(await screen.findByLabelText('Username')).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull());
+});
+
+it('signs in with the name typed at setup: "Bea Example" is sent as the username made from it', async () => {
+  const call = vi.fn<Route>((_method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'ready', screen: true });
+    if (path === '/v1/auth/login') return json({ error: 'unauthenticated', message: 'no' }, 401);
+  });
+  mount(call);
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText('Username'), ' Bea Example ');
+  await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+  await user.click(screen.getByRole('button', { name: 'Log in' }));
+  await waitFor(() => expect(call.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea-example' }));
+  // The refusal is said next to the form, above the other ways to sign in.
+  const alert = await screen.findByRole('alert');
+  expect(alert.compareDocumentPosition(screen.getByText('Other ways to sign in')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('sends a real username as typed', async () => {
+  const call = vi.fn<Route>((_method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'ready', screen: true });
+    if (path === '/v1/auth/login') return json({ error: 'unauthenticated', message: 'no' }, 401);
+  });
+  mount(call);
+  const user = userEvent.setup();
+  await user.type(await screen.findByLabelText('Username'), 'bea.example_2');
+  await user.type(screen.getByLabelText('Password'), 'a long passphrase');
+  await user.click(screen.getByRole('button', { name: 'Log in' }));
+  await waitFor(() => expect(call.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea.example_2' }));
 });

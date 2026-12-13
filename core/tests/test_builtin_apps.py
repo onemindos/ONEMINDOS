@@ -196,7 +196,7 @@ def test_record_changes_reach_real_nats(settings, clock):
     import os
     from threading import Event, Thread
 
-    import nats
+    from onemind_core.bus import connect  # its flush() returns only once the SUB is live
 
     url = os.environ.get("ONEMIND_TEST_NATS_URL")
     if not url:
@@ -205,7 +205,7 @@ def test_record_changes_reach_real_nats(settings, clock):
     ready, done, stop = Event(), Event(), Event()
 
     async def subscribe():
-        nc = await nats.connect(url)
+        nc = await connect(url)
 
         async def receive(msg):
             envelope = json.loads(msg.data)

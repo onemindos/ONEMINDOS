@@ -191,7 +191,7 @@ async def can(coro) -> bool:
     return False
 
 
-async def probe(broker, seeds, change) -> dict:
+async def probe(broker, seeds, change, *, reconnect_on_admission: bool) -> dict:
     """What each identity can do; then bbb is admitted (permissions only) and aaa removed."""
     out, errors, agents = {"leaf_linked": await broker.leaf_linked()}, asyncio.Queue(), {}
     hub = await connect(broker.url, seeds["gateway"], allow_reconnect=False)
@@ -218,11 +218,20 @@ async def probe(broker, seeds, change) -> dict:
                     while not out[f"{token}_event_refused"]:
                         out[f"{token}_event_refused"] = f"onemind.event.{token}" in await errors.get()
         out["unknown_refused"] = await refused(broker.url, seeds["stranger"])
+        agents["bbb"].back.clear()
         change("admit bbb")  # the gateway's state first, then the file and a reload
-        for _ in range(30):  # bbb answers on the connection it has (or its reconnect)
-            if answered := await can(hub.request("agents.prompt.bbb.o.d", b"p", timeout=0.3)):
-                break
-        out["bbb_admitted_answers"] = answered
+        out["bbb_admitted_answers"] = False
+        # A request can fail immediately when there are no responders. Give
+        # the reload time to take effect, and wait for subscriptions to be
+        # replayed and flushed when admission forces the client to reconnect.
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(9):  # the original 30 attempts at 0.3 s each
+                if reconnect_on_admission:
+                    await agents["bbb"].back.wait()
+                while not out["bbb_admitted_answers"]:
+                    out["bbb_admitted_answers"] = await can(hub.request("agents.prompt.bbb.o.d", b"p", timeout=0.3))
+                    if not out["bbb_admitted_answers"]:
+                        await asyncio.sleep(0.05)
         out["bbb_reconnected"] = agents["bbb"].back.is_set()
         change("remove aaa")
         await asyncio.sleep(1)
@@ -263,7 +272,7 @@ def test_live_flag_on_and_off_grant_the_same_rights(tmp_path):
             if service:
                 await service.start()
                 await asyncio.sleep(0.5)
-            result = await probe(broker, seeds, change)
+            result = await probe(broker, seeds, change, reconnect_on_admission=callout is not None)
             if service:  # with the callout down agents cannot sign in; the hub and the nodes still can
                 await service.stop()
                 result["down"] = (await refused(broker.url, seeds["bbb"]), not await refused(broker.url, seeds["gateway"]),

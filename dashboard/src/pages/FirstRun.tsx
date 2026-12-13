@@ -21,7 +21,7 @@
 // Software settings persist through §12.41. Backup configuration stays in §12.12.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
+import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, slugifyBoxName, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
 import type { OneMind, components } from '@onemind/sdk';
 import { ApiError, type CatalogApp } from '../api/types';
 import type { BackupDestinationRecord, FirstRunSettings, FirstRunSettingsBody, FirstRunState } from '../api/client';
@@ -36,7 +36,7 @@ import { SetupBasemapHost } from './map/SetupBasemap';
 import { lookupPlace, phonePosition } from './map/places';
 import { saveHomePrefs } from '../data/brief';
 import { SPACE_KITS, fromKit, kitId } from '../shell/spaces/kits';
-import { MAX_SPACES, type SpacesDocument } from '../shell/spaces/model';
+import { MAX_SPACES, standalonePanelScreen, type SpacesDocument } from '../shell/spaces/model';
 
 export function toStarterApp(a: CatalogApp): StarterApp | undefined {
   const category = categorySlug(a.category);
@@ -84,12 +84,12 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
   return { status, id: site.id, name: site.name, address: site.address ?? null, ...(origin ? { location: { lat: origin.lat, lon: origin.lon } } : {}) };
 }
 
-/** The starter kits the first run offers, by stable ID. */
-export const FIRST_RUN_KITS = SPACE_KITS.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
+const starterKits = SPACE_KITS.filter((kit) => kit.panels?.every((tabs) => tabs.every(standalonePanelScreen)) ?? true);
+export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
 export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
-  const source = SPACE_KITS.find((k) => kitId(k) === kit);
+  const source = starterKits.find((k) => kitId(k) === kit);
   if (!source) throw new Error('That starter Space is not offered on this box.');
   if (doc.spaces.length >= MAX_SPACES) throw new Error(`You already have ${MAX_SPACES} Spaces, the most a person can keep.`);
   const space = { ...fromKit(source), place_id: placeId };
@@ -109,7 +109,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   const toast = useToast();
   const navigate = useNavigate();
   const apps = useMemo(() => (hub.apps.data ?? []).map(toStarterApp).filter((a): a is StarterApp => !!a), [hub.apps.data]);
-  const [loaded, setLoaded] = useState<{ settings: FirstRunSettings; destinations: BackupDestinationRecord[]; state: FirstRunState }>();
+  const [loaded, setLoaded] = useState<{ settings: FirstRunSettings; boxName: string; destinations: BackupDestinationRecord[]; state: FirstRunState }>();
   const previewed = useRef(new Map<string, string>());
   const landingRef = useRef('/');
   const zoneNotice = useRef<Promise<() => void> | undefined>(undefined);
@@ -120,8 +120,11 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
   useEffect(() => {
     let live = true;
     setError(undefined);
-    void Promise.all([api.onboardingSettings(), api.backupDestinations(), api.onboardingState()]).then(([settings, destinations, state]) => {
-      if (live) setLoaded({ settings, destinations, state });
+    void Promise.all([api.onboardingSettings(), api.backupDestinations(), api.onboardingState()]).then(async ([settings, destinations, state]) => {
+      if (!live) return;
+      const instance = settings.box_name === null ? await anon?.instanceName?.().catch(() => undefined) : undefined;
+      const boxName = settings.box_name ?? slugifyBoxName(instance?.name ?? '');
+      if (live) setLoaded({ settings, boxName, destinations, state });
     }).catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : 'Could not load settings.'); });
     void anon?.setupStatus?.().then((s) => { if (live) setHeadless(!s.screen); }, () => undefined);
     return () => { live = false; };
@@ -198,7 +201,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
           Set up a proven key for the backup kit
         </button>}
       previewPlan={previewPlan}
-      initial={{ boxName: loaded.settings.box_name ?? '', ownerName: account?.display_name ?? '', timeZone: loaded.settings.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
+      initial={{ boxName: loaded.boxName, ownerName: account?.display_name ?? '', timeZone: loaded.settings.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
         backup: { destination: loaded.settings.backup_choice, destinationId: loaded.settings.backup_destination_id ?? undefined, kitSaved: false } }}
       localAddress={window.location.hostname.endsWith('.local') ? window.location.hostname : undefined}
       backupDestinations={loaded.destinations}

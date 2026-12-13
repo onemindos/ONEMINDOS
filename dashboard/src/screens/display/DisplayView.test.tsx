@@ -13,7 +13,7 @@ const doc: SpacesDocument = {
   display_pins: { 'HDMI-A-1': 'office' },
   spaces: [
     { id: 'overview', name: 'Overview', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] },
-    { id: 'office', name: 'Office wall', place_id: null, kind: 'panels', layout: 'main-side', split: 0.65, wallpaper: 'dusk',
+    { id: 'office', name: 'Office wall', place_id: null, kind: 'panels', layout: 'main-side', split: 0.65, wallpaper: 'dusk', display_id: 'HDMI-A-2',
       slots: [{ active_tab: 1, tabs: ['work', 'activity'] }, { active_tab: 0, tabs: ['missing-panel'] }] },
   ],
 };
@@ -36,6 +36,15 @@ function stubHub(read: () => SpacesDocument | number = () => doc) {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it('does not render a Space when the display is only a saved layout hint', async () => {
+  const spaces = stubHub();
+  renderApp({ token: 'owner-demo', route: '/display/HDMI-A-2?kiosk=1', mock: false });
+  expect(await screen.findByText('No Space is pinned to this display.')).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Office wall' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Display settings' })).toBeNull();
+  expect(spaces.mock.calls).toEqual([['GET', 'Bearer owner-demo']]);
 });
 
 it('renders the display’s Space and saved tabs without altering the active Space', async () => {

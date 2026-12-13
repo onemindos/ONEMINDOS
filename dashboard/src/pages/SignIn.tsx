@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Password-first sign-in, owner setup at the box, and accepting a family invite (D-034).
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { BrandMark, Button, WallpaperSurface, wallpaperLayers, DEFAULT_APPEARANCE } from '@onemind/ui';
 import type { components } from '@onemind/sdk';
 import type { WiringApi } from '../api/wiring';
@@ -62,9 +62,25 @@ function useSetupStatus(api: WiringApi, enabled = true) {
   return status;
 }
 
+function usernameFromName(name: string): string {
+  return name.normalize('NFKD').toLowerCase().replace(/\p{Mark}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 32);
+}
+
 function ownerUsername(name: string): string {
-  const candidate = name.normalize('NFKD').toLowerCase().replace(/\p{Mark}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 32);
+  const candidate = usernameFromName(name);
   return candidate.length >= 2 ? candidate : 'owner';
+}
+
+// Onboarding pass 2026-12-08: setup asks for "Your name" and makes the username from it (ownerUsername), so an owner
+// who later types that name ("Lab Owner") at sign-in was refused. A typed value that cannot be a username (the
+// gateway's rule: a-z first, then a-z 0-9 . _ -, 2 to 32 characters) is turned into one the same way; a real
+// username goes through as typed.
+const USERNAME = /^[a-z][a-z0-9._-]{1,31}$/;
+export function signInUsername(typed: string): string {
+  const name = typed.trim();
+  if (USERNAME.test(name.toLowerCase())) return name;
+  const made = usernameFromName(name);
+  return made.length >= 2 ? made : name;
 }
 
 function initialView(): View {
@@ -99,6 +115,14 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   const legacySetup = !anon.setupAtBox || (setupStatus != null && !setupStatus.screen);
   const setupAvailable = setupStatus?.state === 'unclaimed' || (!anon.setupStatus && !lockedBox);
   const recoveryAvailable = !!anon.recoveryOptions && setupStatus?.screen && setupStatus.state === 'ready';
+  // A box nobody owns yet opens on "Set up this box", not on a sign-in form no one can pass (onboarding pass
+  // 2026-12-08). Once: "Back to sign in" stays where the person put it.
+  const openedSetup = useRef(false);
+  useEffect(() => {
+    if (openedSetup.current || lockedBox || setupStatus?.state !== 'unclaimed' || !setupStatus.screen || !anon.setupAtBox) return;
+    openedSetup.current = true;
+    setView((v) => (v === 'signin' ? 'setup' : v));
+  }, [anon.setupAtBox, lockedBox, setupStatus]);
   useEffect(() => {
     if (!lockedBox && hashCode()) {
       const clean = new URL(window.location.href);
@@ -153,7 +177,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   const onAccount = (e: FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return fail('username', t('signin.account.empty'));
-    void run('username', async () => finish(await anon.loginPassword({ username: username.trim(), password, ...(totp.trim() ? { totp: totp.trim() } : {}) })), (er) => {
+    void run('username', async () => finish(await anon.loginPassword({ username: signInUsername(username), password, ...(totp.trim() ? { totp: totp.trim() } : {}) })), (er) => {
       if (er.reason === 'remote_factor_required' || er.reason === 'totp_required' || er.reason === 'totp_invalid' || er.code === 'rate_limited') return er.message;
       return er.code === 'unauthenticated' ? t('signin.account.bad') : er.message;
     });
@@ -245,6 +269,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
             {/* D-034: passkeys are optional; the password form comes first and the passkey is the other choice. */}
             {passkeyOk && <p className="dash-signin-or" aria-hidden="true"><span>{t('signin.or')}</span></p>}
             {passkeyOk && <Button onClick={onPasskey} disabled={busy}>{t('signin.passkey')}</Button>}
+            {alert}
             <details className="dash-signin-more" open={!passkeyOk || undefined}>
               <summary>{t('signin.more')}</summary>
               <form onSubmit={onToken} noValidate className="dash-signin-form">
@@ -256,7 +281,6 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
               </form>
               {!lockedBox && <p className="om-hint">{t('signin.expiry')}</p>}
             </details>
-            {alert}
             {lockedBox ? <Button variant="ghost" onClick={onReturnToLock}>{t('lock.return')}</Button> : <p className="dash-signin-links">
               {setupAvailable && <button type="button" className="om-link" onClick={() => go('setup')}>
                 {t('signin.firstTime')}
