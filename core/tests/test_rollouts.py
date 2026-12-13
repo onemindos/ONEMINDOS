@@ -230,13 +230,17 @@ def test_worker_follows_the_auto_hub_only_within_the_owner_window(fleet):
     def report(node_id, **details):
         beat = hb(node_id, version=NEW if node_id == hub_id else OLD, state="committed")
         beat["update"].update(details)
-        if node_id != hub_id and node_id != "n3":
+        if node_id not in (hub_id, "n1"):
             beat["k3s"] = {"present": True, "role": "agent", "ready": True}
         assert registry.ingest(f"onemind.node.{node_id}.status", json.dumps(beat).encode())
 
     c.clock.now = datetime(2026, 11, 20, 1, 59, 55).astimezone()
+    for node_id, role, state in (("n1", "worker", "joined"), ("n2", "worker", "joined"),
+                                 ("n3", "leaf", "joined"), ("n4", "worker", "joining")):
+        c.svc.fabric.upsert_node(node_id=node_id, role=role, hostname=f"box-{node_id}", state=state,
+                                 nats_pubkey="test", request_id=f"test-{node_id}", created_at=c.clock.now)
     report(hub_id, policy="auto", window="02:00-05:00", settings_source="owner")
-    for worker in ("n1", "n3"):
+    for worker in ("n1", "n3", "n4", "n5"):
         report(worker, available_version=NEW)
     report("n2", available_version=NEW, policy="off", settings_source="owner")
     c.svc.tick()

@@ -39,6 +39,7 @@ from .backups.jobs import load_or_create_job_key, sign_job_v2
 from .backups.settings import BackupsSettings
 from .errors import ApiError
 from .executors import ExecResult
+from .fabric import FabricRepository
 from .fabric_policy import EpochError, job_epoch
 from .ledger import Base, iso, utc
 from .store import FeatureSchema, SqlRepository
@@ -175,6 +176,7 @@ class RolloutService:
     def __init__(self, gw):
         self.gw = gw
         self.repo = RolloutRepository(gw.db)
+        self.fabric = FabricRepository(gw.db)
         self._lock = threading.RLock()
         self._key = None
         self._auto_offer_minute = None
@@ -310,11 +312,11 @@ class RolloutService:
             return
         ttl = timedelta(seconds=min(window, AUTO_OFFER_TTL.total_seconds()))
         self._auto_offer_minute = minute
+        workers = {node["node_id"] for node in self.fabric.nodes()
+                   if node["role"] == "worker" and node["state"] == "joined"}
         for node in self.gw.registry.list():
             update = _update(node) or {}
-            k3s = node.get("k3s") or {}
-            if (node["node_id"] == hub["node_id"] or node.get("status") != "online"
-                    or not isinstance(k3s, dict) or k3s.get("role") != "agent"
+            if (node["node_id"] not in workers or node.get("status") != "online"
                     or update.get("channel") != channel or update.get("available_version") != version
                     or update.get("current_version") == version
                     or (update.get("settings_source") == "owner" and update.get("policy") != "auto")):
