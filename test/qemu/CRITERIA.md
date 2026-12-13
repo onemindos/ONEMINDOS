@@ -110,3 +110,22 @@ T1, T2, T3, T4, T5, T8, T10, T10r, T11, T4v and T5v keep their text; "grubenv sh
 - **What no longer runs, and so has no verdict:** every line above that names `vm-do` (section 3 item 6, TC1, the per-board verdicts of sections 3 and 5, the T4d rule of section 7 for `vm-do`), all of `CRITERIA-CLOUD.md` (C0–C6), and the `arm64-efi` verdict as a condition of a release. They are kept as written and apply again, unchanged, on the day such a board is tested again.
 - **Coverage this removes, said plainly:** the nightly T0–T10 and the security nightly's T0–T5 on a GRUB-route Debian image (`vm-do` was the only GRUB-route board with a battery), TC1 (cloud-init first boot), the cloud tests C0–C6, and T0–T1 on `arm64-efi` before a release. The GRUB route itself stays under test through the boot menu lock on GRUB-route fixtures in every image run and the nightly Ubuntu leg (T0–T5, GRUB-route fixtures on `x86_64-efi`).
 - **Follow-up, not part of this note:** a nightly Debian battery on GRUB-route `x86_64-efi` fixtures (`route: grub`), to put T6–T10 back on the GRUB route without a tier 2 board.
+
+## 9. Amendment 2026-12-13: a bounded start for K3s on a trial boot (T12)
+
+**Pre-registered before the gate or T12 changes.** Serves the A/B commit gate (brief 30 B5)
+and issue #2374. A real K3s offline import can take longer than the original 300 s
+before the kubelet will answer. The K3s trial now has an absolute 900 s deadline. Its
+300 s fresh-health budget starts when the API and kubelet first pass G1 and G2 and
+ends by the absolute deadline. Leaf trials keep the existing deadline. The committed
+slot's report-only watch and every T1–T11 verdict and freshness check stay as written.
+
+On an isolated x86_64-efi VM, use the normal version 1 disk and correctly signed
+version 2 bundle. On the trial boot only, a QEMU-provided systemd drop-in defers K3s
+startup for 310 seconds. After install, give the guest no commands until the gate
+decides. **T12 passes** when the health gate observes K3s startup after the old 300 s
+deadline, then records three consecutive full passes and marks B/version 2 good
+before the 900 s ceiling. The pre-install data marker must match and another boot
+must report B/version 2 as committed. An earlier decision, a late commit, a reboot
+to A, or a health gate that passes without all three checks fails T12. Existing T4
+and T5 still require rollback with `image-bad` when the API or kubelet never starts.
