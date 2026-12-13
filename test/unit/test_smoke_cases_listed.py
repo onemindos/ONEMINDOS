@@ -54,6 +54,8 @@ EXEMPT = {
     "F67": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
     # F68 (section 49) is the same: recorded only by f68() and desktop_firstboot(), on the --desktop run after F44.
     "F68": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F80 (section 54) is the same: recorded only by f80() and desktop_firstboot(), on the --desktop run after F68.
+    "F80": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -210,7 +212,7 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68"}), ["F16r", "FB1"])
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F80"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":

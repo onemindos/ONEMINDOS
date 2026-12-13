@@ -410,7 +410,7 @@ jobs:
   # Encrypted /data (E1-E4, test/qemu/CRITERIA-DATAENC.md): a software TPM boots a luks2 image. Manual only
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
-  # The PC desktop on the box's own display (F36, F44, F67, F68; CRITERIA-FIRSTBOOT.md sections 32, 41, 49, 50).
+  # The PC desktop on the box's own display (F36, F44, F67, F68, F80; CRITERIA-FIRSTBOOT.md sections 32, 41, 49, 50, 54).
   # Live bug #1849 (2026-12-08): the signed release booted to a sign-in prompt on every PC because nothing in CI ran
   # `make firstboot FDESKTOP=1`; test/unit/test_smoke_cases_listed.py listed these cases as desktop-only, never run.
   # This job is that run: its own VM with a QEMU display, its own work dir (out/firstboot-desktop-x86_64-efi), no case
@@ -452,7 +452,7 @@ jobs:
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       # Not blocking until its first green run (no workflow ever booted the desktop leg before #1849, so an old red
       # here must not hold the merge queue); each red criterion gets its own issue, then continue-on-error goes.
-      - name: The desktop on the box's display (F36, F44, F67, F68)
+      - name: The desktop on the box's display (F36, F44, F67, F68, F80)
         continue-on-error: true
         run: make firstboot BOARD=x86_64-efi FDESKTOP=1 FUPTO=F4 TOOLS=onemind-tools:ci
       - name: Summary and trimmed log

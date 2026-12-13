@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67, F68 and F80 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2504,15 +2504,22 @@ def screenshot_size(image):
     return width, height
 
 
-def f36(vm, work):
+def f36(vm, work, bus=None):
     socket_path = os.path.abspath(os.path.join(work, "f36.qmp"))
     image = os.path.abspath(os.path.join(work, "f36-desktop.ppm"))
     for path in (socket_path, image):
         if os.path.lexists(path):
             os.unlink(path)
-    vm.extra_args.extend(("-device", "virtio-vga", "-qmp", f"unix:{socket_path},server=on,wait=off"))
+    # Two heads for F80 (section 54): head 0 is the one QMP's screendump shows; head 1 is plugged in over D-Bus.
+    vm.extra_args.extend(("-device", "virtio-vga,max_outputs=2" if bus else "virtio-vga",
+                          "-qmp", f"unix:{socket_path},server=on,wait=off") + (bus.qemu_args() if bus else ()))
     vm.mark("F36 PC display: greetd launches the OneMind Desktop")
     vm.start()
+    if bus:
+        try:
+            bus.ui_info(1, 1920, 1080)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            vm.mark(f"F80 setup: head 1 not plugged in: {exc}")   # F80 (a) then fails; F36 judges head 0 alone
     vm.expect(CONFIGURED, 900)
     vm.shell_ready()
     command = ("s=$SECONDS; until pgrep -u onemind-kiosk -f "
@@ -2628,9 +2635,219 @@ def f68(vm):
     record("F68", all(checks.values()), f"checks={checks} facts={got}")
 
 
-def desktop_firstboot(vm, args, env):
+# F80 (CRITERIA-FIRSTBOOT.md section 54): the box's main screen with two displays. The whole --desktop run gives the
+# VM a two-head virtio-vga and QEMU's D-Bus display on a private bus that this harness starts, so it can plug head 0
+# out and back in (org.qemu.Display1.Console.SetUIInfo). F80 runs right after F68 on the same boot.
+class DisplayBus:
+    """A private D-Bus message bus for QEMU's `-display dbus` (no session bus of the host is used)."""
+
+    def __init__(self, work):
+        self.path = os.path.abspath(os.path.join(work, "f80.bus"))
+        self.proc = None
+
+    @property
+    def address(self):
+        return f"unix:path={self.path}"
+
+    def start(self):
+        if os.path.lexists(self.path):
+            os.unlink(self.path)
+        self.proc = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={self.address}"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        end = time.time() + 10
+        while not os.path.exists(self.path):
+            if time.time() > end or self.proc.poll() is not None:
+                raise RuntimeError("the private D-Bus bus for QEMU's display did not start")
+            time.sleep(0.1)
+
+    def qemu_args(self):
+        return ("-display", f"dbus,addr={self.address}")
+
+    def ui_info(self, head, width, height, tries=30):
+        """Tell QEMU head `head` now shows width x height; 0 x 0 unplugs it (virtio_gpu_ui_info)."""
+        cmd = ["gdbus", "call", "--session", "--dest", "org.qemu", "--object-path", f"/org/qemu/Display1/Console_{head}",
+               "--method", "org.qemu.Display1.Console.SetUIInfo", "0", "0", "0", "0", str(width), str(height)]
+        env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=self.address)
+        err = ""
+        for _ in range(tries):
+            p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
+            if p.returncode == 0:
+                return
+            err = (p.stderr or p.stdout).strip()[-300:]
+            time.sleep(1)
+        raise RuntimeError(f"QEMU refused SetUIInfo on head {head}: {err}")
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+# Reads, as root: the outputs as the screen user sees them, main.json, logind's LidClosed and the dashboard's pid.
+F80_LOOK = r"""
+for rt in /run/onemind-kiosk /run/user/$(id -u onemind-kiosk); do
+  s=$(ls -1 "$rt" 2>/dev/null | grep -E '^wayland-[0-9]+$' | head -n1); [ -n "$s" ] && break
+done
+echo "OUT=$(runuser -u onemind-kiosk -- env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$s" wlr-randr --json 2>/dev/null | tr -d '\n')"
+echo "MAIN=$(tr -d '\n' < /run/onemind-display/main.json 2>/dev/null)"
+echo "LID=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed 2>/dev/null)"
+echo "DASH=$(pgrep -u onemind-kiosk -o -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/')"
+"""
+
+# A laptop lid for a VM that has none: a uinput switch device with SW_LID, which udev tags power-switch and logind
+# reads. Closed until /run/f80-lid-open exists, then open until /run/f80-lid-done exists (or 120 s), then removed.
+F80_LID_PY = r"""
+import fcntl, os, struct, time
+UI_SET_EVBIT, UI_SET_SWBIT, UI_DEV_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY = 0x40045564, 0x4004556d, 0x405c5503, 0x5501, 0x5502
+EV_SYN, EV_SW, SW_LID = 0, 5, 0
+fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+fcntl.ioctl(fd, UI_SET_EVBIT, EV_SW)
+fcntl.ioctl(fd, UI_SET_SWBIT, SW_LID)
+fcntl.ioctl(fd, UI_DEV_SETUP, struct.pack("HHHH80sI", 0x06, 0x0f80, 0x0001, 1, b"OneMind F80 lid", 0))
+fcntl.ioctl(fd, UI_DEV_CREATE)
+def lid(v):
+    os.write(fd, struct.pack("llHHi", 0, 0, EV_SW, SW_LID, v) + struct.pack("llHHi", 0, 0, EV_SYN, 0, 0))
+time.sleep(1)
+lid(1)
+end = time.time() + 120
+while not os.path.exists("/run/f80-lid-open") and time.time() < end:
+    time.sleep(0.2)
+lid(0)
+while not os.path.exists("/run/f80-lid-done") and time.time() < end:
+    time.sleep(0.2)
+fcntl.ioctl(fd, UI_DEV_DESTROY)
+os.close(fd)
+"""
+
+# The owner picks a main screen: GET the setting, PUT it back with main_screen changed (argv[1] the owner token,
+# argv[2] the pick or "null"). Prints only the status code.
+F80_PICK_PY = r"""
+import json, sys, urllib.error, urllib.request
+GW, TOKEN, PICK = "http://127.0.0.1:8080", sys.argv[1], (None if sys.argv[2] == "null" else sys.argv[2])
+def call(method, body=None):
+    req = urllib.request.Request(GW + "/v1/system/display", method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"})
     try:
-        f36(vm, args.work)
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as e:
+        return e.code, None
+st, now = call("GET")
+if st != 200:
+    print("PICK=%s" % st); sys.exit()
+keep = ("blank_after_minutes", "lock_after_minutes", "brightness_percent", "outputs")
+print("PICK=%s" % call("PUT", dict({k: now.get(k) for k in keep if k in now}, main_screen=PICK))[0])
+"""
+
+
+def f80_look(out):
+    """The F80_LOOK lines as facts (a pure function: test/unit tests it): {name: (enabled, x, y, width)}, main.json,
+    LidClosed ("true"/"false"/None) and the dashboard's pid."""
+    got = dict(re.findall(r"^(OUT|MAIN|LID|DASH)=(.*?)\s*$", out, re.M))
+    heads = {}
+    try:
+        for o in json.loads(got.get("OUT") or "[]"):
+            mode = next((m for m in o.get("modes") or [] if m.get("current")), {})
+            pos = o.get("position") or {}
+            heads[o["name"]] = (o.get("enabled") is True, pos.get("x"), pos.get("y"), mode.get("width"))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        heads = {}
+    try:
+        main = json.loads(got.get("MAIN") or "null")
+    except ValueError:
+        main = None
+    lid = re.fullmatch(r"b (true|false)", got.get("LID", ""))
+    return {"heads": heads, "main": main if isinstance(main, dict) else {}, "lid": lid.group(1) if lid else None,
+            "dash": got.get("DASH") or None}
+
+
+def f80_first_boot(f):
+    h = f["heads"]
+    v1, v2 = h.get("Virtual-1"), h.get("Virtual-2")
+    return bool(v1 and v2 and v1[0] and v2[0] and v1[1:3] == (0, 0) and v1[3] and v2[1:3] == (v1[3], 0)
+                and f["main"].get("connector") == "Virtual-1" and f["main"].get("kiosk") is False)
+
+
+def f80_unplugged(f):
+    h = f["heads"]
+    v1, v2 = h.get("Virtual-1"), h.get("Virtual-2")
+    return bool((v1 is None or not v1[0]) and v2 and v2[0] and v2[1:3] == (0, 0) and f["main"].get("connector") == "Virtual-2")
+
+
+def f80_main_is(name):
+    def judge(f):
+        h = f["heads"]
+        both = all(h.get(n) and h[n][0] for n in ("Virtual-1", "Virtual-2"))
+        return bool(both and h[name][1:3] == (0, 0) and f["main"].get("connector") == name)
+    return judge
+
+
+def f80_lid(closed):
+    def judge(f):
+        if f["main"].get("lid_closed") is not closed:
+            return False
+        if not closed:
+            return True
+        return f["lid"] == "true" and all(f["heads"].get(n) and f["heads"][n][0] for n in ("Virtual-1", "Virtual-2"))
+    return judge
+
+
+def f80(vm, bus, token):
+    vm.mark("F80 the main screen with two displays: first boot, unplug, plug back, the lid, the owner's choice")
+    script = base64.b64encode(F80_LOOK.strip().encode()).decode()
+    seen = {}
+
+    def until(key, judge, timeout):
+        end, facts = time.time() + timeout, {}
+        while True:
+            _, out = vm.run(f"echo {script} | base64 -d | bash", 60)
+            facts = f80_look(out)
+            if judge(facts) or time.time() > end:
+                seen[key] = facts
+                return judge(facts)
+            time.sleep(1)
+
+    checks = {}
+    dash = f80_look(vm.run(f"echo {script} | base64 -d | bash", 60)[1])["dash"]
+    checks["a_first_boot"] = until("a", f80_first_boot, 60)
+    bus.ui_info(0, 0, 0)
+    checks["b_unplug_main"] = until("b", f80_unplugged, 15)
+    bus.ui_info(0, 1920, 1080)
+    checks["c_plug_back"] = until("c", f80_main_is("Virtual-1"), 15)
+    lid = base64.b64encode(F80_LID_PY.strip().encode()).decode()
+    vm.run("rm -f /run/f80-lid-open /run/f80-lid-done; modprobe uinput 2>/dev/null; "
+           f"echo {lid} | base64 -d > /run/f80-lid.py; ({PY} -I /run/f80-lid.py >/run/f80-lid.log 2>&1 &) ; echo started", 30)
+    closed = until("d_closed", f80_lid(True), 15)
+    vm.run("touch /run/f80-lid-open", 30)
+    opened = until("d_open", f80_lid(False), 15)
+    _, lidlog = vm.run("touch /run/f80-lid-done; sleep 2; tr -d '\\n' < /run/f80-lid.log | tail -c 300; rm -f /run/f80-lid.py", 30)
+    checks["d_lid"] = closed and opened
+    pick = base64.b64encode(F80_PICK_PY.strip().encode()).decode()
+    put = []
+    for name in ("Virtual-2", "null"):
+        _, out = vm.run(f"echo {pick} | base64 -d > /run/f80-pick.py; {PY} -I /run/f80-pick.py '{token}' {name}; "
+                        "rm -f /run/f80-pick.py", 120)
+        put.append((re.findall(r"^PICK=(\d+)", out, re.M) or ["none"])[-1])
+        want = "Virtual-2" if name != "null" else "Virtual-1"
+        checks[f"e_pick_{name}"] = put[-1] == "200" and until(f"e_{name}", f80_main_is(want), 15)
+    checks["f_same_dashboard"] = bool(dash) and seen.get("e_null", {}).get("dash") == dash
+    summary = {k: {"heads": v["heads"], "main": v["main"].get("connector"), "lid": v["lid"],
+                   "lid_closed": v["main"].get("lid_closed")} for k, v in seen.items()}
+    record("F80", all(checks.values()), f"checks={checks} put={put} dash={dash} seen={summary} lid_log={lidlog[-200:]!r}")
+
+
+def desktop_firstboot(vm, args, env):
+    bus = DisplayBus(args.work)
+    try:
+        bus.start()
+    except (OSError, RuntimeError) as exc:
+        record("F80", False, f"no display bus: {exc}")
+        bus = None
+    try:
+        f36(vm, args.work, bus)
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
     try:
@@ -2643,12 +2860,20 @@ def desktop_firstboot(vm, args, env):
         record("F67", False, str(exc))
     try:
         f68(vm)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
+    try:
+        if bus:
+            toks = TOKEN.findall(vm.since(0))
+            f80(vm, bus, toks[0] if toks else "")
+        vm.poweroff()
+    except (TimeoutError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        record("F80", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
+        if bus:
+            bus.stop()
         vm.logf.close()
         if args.results:
             with open(args.results, "w") as results:
@@ -3227,7 +3452,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68, F80)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
