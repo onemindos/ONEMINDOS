@@ -369,6 +369,23 @@ class MainScreen(unittest.TestCase):
                           calls)
             self.assertFalse(any("--mode" in c or "--transform" in c for c in calls))
 
+    def test_a_saved_layout_for_the_monitor_only_still_follows_the_lid(self):
+        """Issue #1952 (611b9eda on #2339): a layout saved only for the external monitor (its resolution, say) never
+        matches in kanshi while the closed panel is still connected, so it must not stop the lid rule: the closed
+        panel still goes off and the monitor is the main screen at 0,0."""
+        import json
+        with tempfile.TemporaryDirectory() as conf, tempfile.TemporaryDirectory() as state:
+            with open(os.path.join(conf, "kanshi.conf"), "w") as f:
+                f.write('profile onemind-0 {\n    output "Dell Inc. DELL P2419H ABC123" enable mode 1920x1080 '
+                        'transform normal\n}\n')
+            calls, run = self.fake("b true\n", json.dumps([
+                {"name": "HDMI-A-1", "enabled": True, "make": "Dell Inc.", "model": "DELL P2419H", "serial": "ABC123"},
+                {"name": "eDP-1", "enabled": True}]))
+            with unittest.mock.patch("sys.stderr"):
+                self.assertEqual(disp.follow_screens({}, conf, run=run, state=state), "HDMI-A-1")
+            self.assertIn(["/usr/bin/wlr-randr", "--output", "HDMI-A-1", "--pos", "0,0", "--output", "eDP-1", "--off"],
+                          calls)
+
     def test_arrange_waits_for_an_output_and_never_fails_the_session(self):
         import json
         found = iter([None, None, ("/run/user/965", "wayland-0")])
