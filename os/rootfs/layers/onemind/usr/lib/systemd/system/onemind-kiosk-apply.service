@@ -5,4 +5,4 @@ Description=OneMind: apply the kiosk switch to the box's own screen
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl restart onemind-screen.service onemind-kiosk.service
+ExecStart=/usr/bin/systemctl restart onemind-screen.service onemind-kiosk.service onemind-worker-screen.service

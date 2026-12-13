@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Issue #2347: the screen of a worker or leaf box. onemind-worker-screen serves it on loopback :8080 (a worker runs
+     no gateway) and answers /status.json with the box's name, address and live state from the same facts as the text
+     screen. This page asks for it every 2 seconds and shows it; it sends nothing and has no buttons: everything the
+     owner does happens on the hub's dashboard. Text is set with textContent only, never as HTML. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OneMind</title>
+<style>
+  :root { color-scheme: dark; --teal: #5fc4cb; --amber: #e0b25c; --red: #e07a6f; }
+  html, body { margin: 0; height: 100%; background: #0d0e10; color: #cdcdd0; cursor: default; user-select: none;
+               font-family: system-ui, "Noto Sans", "DejaVu Sans", sans-serif; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+         padding: 0 6vw; box-sizing: border-box; }
+  .brand { font-size: 15px; letter-spacing: 0.24em; text-transform: uppercase; color: #8b8c91; }
+  h1 { margin: 0; font-size: clamp(34px, 4.4vw, 56px); font-weight: 600; color: #ffffff; text-align: center; }
+  .role { font-size: 18px; color: #8b8c91; text-align: center; }
+  .state { display: flex; align-items: center; gap: 12px; font-size: clamp(22px, 2.4vw, 30px); color: #ffffff; }
+  .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--amber); flex: none; }
+  .connected .dot { background: var(--teal); }
+  .unreachable .dot { background: var(--red); }
+  .joining .dot, .starting .dot { animation: pulse 1.6s ease-in-out infinite; }
+  .code { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: clamp(48px, 7vw, 96px); font-weight: 600;
+          letter-spacing: 0.08em; color: #ffffff; border: 2px solid #24373b; border-radius: 14px; padding: 8px 32px; }
+  .code[hidden] { display: none; }
+  .facts { display: grid; grid-template-columns: auto auto; gap: 6px 22px; font-size: 18px; }
+  .facts dt { color: #8b8c91; text-align: right; }
+  .facts dd { margin: 0; color: #e8e8ea; }
+  ol { margin: 6px 0 0; padding-left: 1.4em; font-size: 19px; line-height: 1.6; max-width: 40em; }
+  .stale { font-size: 14px; color: #8b8c91; min-height: 1.2em; }
+  @keyframes pulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
+</style>
+</head>
+<body>
+<main id="screen" class="starting">
+  <div class="brand">OneMind</div>
+  <h1 id="name">This box</h1>
+  <div class="role" id="role">&nbsp;</div>
+  <div class="state" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="title">Reading this box's state</span></div>
+  <div class="code" id="code" hidden></div>
+  <dl class="facts">
+    <dt>Address</dt><dd id="address">waiting for the network</dd>
+    <dt>Hub</dt><dd id="hub">not joined yet</dd>
+  </dl>
+  <ol id="steps"></ol>
+  <div class="stale" id="stale">&nbsp;</div>
+</main>
+<script>
+"use strict";
+(function () {
+  var STATES = { joining: 1, connected: 1, unreachable: 1, starting: 1 };
+  var ROLES = { worker: "A worker of a OneMind hub", leaf: "A leaf of a OneMind hub" };
+  var last = 0;
+  function text(id, value) { document.getElementById(id).textContent = value; }
+  function show(s) {
+    var state = STATES.hasOwnProperty(s.state) ? s.state : "starting";
+    document.getElementById("screen").className = state;
+    text("name", String(s.name || "This box"));
+    text("role", ROLES[s.role] || "");
+    text("title", String(s.title || ""));
+    var code = document.getElementById("code");
+    code.hidden = !(state === "joining" && s.match_code);
+    code.textContent = code.hidden ? "" : String(s.match_code);
+    text("address", s.address ? String(s.address) : "waiting for the network");
+    text("hub", s.hub ? String(s.hub) : (state === "joining" || state === "starting" ? "not joined yet" : "address unknown"));
+    var steps = document.getElementById("steps");
+    while (steps.firstChild) steps.removeChild(steps.firstChild);
+    (Array.isArray(s.steps) ? s.steps : []).slice(0, 6).forEach(function (line) {
+      var li = document.createElement("li");
+      li.textContent = String(line);
+      steps.appendChild(li);
+    });
+    last = Date.now();
+    text("stale", " ");
+  }
+  function ask() {
+    fetch("/status.json", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error(String(r.status));
+      return r.json();
+    }).then(show, function () {
+      if (last && Date.now() - last > 10000) {
+        text("stale", "This screen lost its local status; it keeps trying.");
+      }
+    }).then(function () { setTimeout(ask, 2000); });
+  }
+  ask();
+})();
+</script>
+</body>
+</html>

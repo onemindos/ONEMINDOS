@@ -28,6 +28,20 @@ URL = f"http://127.0.0.1:{PORT}/"
 # (core/onemind_core/screenpeer.py). A key registered on this screen is bound to "localhost": a key registered from a
 # phone at https://<box>.local is a different registration (WebAuthn scopes keys per name); one YubiKey can hold both.
 KIOSK_URL = f"http://localhost:{PORT}/?kiosk=1"
+# Issue #2347: a worker or leaf has no gateway; onemind-worker-screen serves its screen page on the same loopback
+# address, in the single-window kiosk (never the hub's desktop, whose lock only the gateway can open).
+ROLE_FILE = "/data/onemind/etc/role"   # written by first boot, 0644 in a 0711 folder
+SCREEN_ROLES = ("worker", "leaf")
+
+
+def box_role(path=ROLE_FILE):
+    """The role first boot gave this box ("hub", "worker", "leaf"), or None before it has one."""
+    try:
+        with open(path, encoding="ascii") as f:
+            role = f.read(16).strip()
+    except (OSError, ValueError):
+        return None
+    return role if role in ("hub", *SCREEN_ROLES) else None
 RUNTIME = "/run/onemind-kiosk"
 PROFILE = RUNTIME + "/profile"
 # The owner's keyboard layout (P-11), the file onemind-console-keyboard also reads: /etc/default/keyboard format.

@@ -59,6 +59,39 @@ class Desktop(unittest.TestCase):
                 self.assertEqual(main(), 0)
             self.assertEqual(list(Path(runtime).iterdir()), [])
 
+    def test_a_worker_or_leaf_gets_the_one_window_worker_screen_not_the_hubs_desktop(self):
+        # Issue #2347: a worker has no gateway, so the desktop's lock could never open; its screen is the worker page
+        # in cage, from onemind-worker-screen on the same loopback address.
+        main = self.launcher["main"]
+        for role, want in (("worker", "/usr/bin/cage"), ("leaf", "/usr/bin/cage"), ("hub", "/usr/bin/labwc"),
+                           (None, "/usr/bin/labwc")):
+            with tempfile.TemporaryDirectory() as runtime:
+                seen = []
+
+                def launch(argv, *, env, check):
+                    seen.append(argv)
+                    return type("ProcessResult", (), {"returncode": 0})()
+
+                with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                      patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                      patch.dict(main.__globals__, box_role=lambda r=role: r,
+                                 wait_for_gateway=lambda *a, **k: True),
+                      patch("os.geteuid", return_value=965),
+                      patch("subprocess.run", side_effect=launch)):
+                    self.assertEqual(main(), 0)
+                self.assertEqual(seen[0][0], want, role)
+                if want == "/usr/bin/cage":
+                    self.assertIn("http://localhost:8080/?kiosk=1", seen[0])
+
+    def test_the_role_comes_only_from_first_boots_file(self):
+        box_role = self.launcher["box_role"]
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "role"
+            self.assertIsNone(box_role(str(f)))
+            for text, want in (("worker\n", "worker"), ("leaf", "leaf"), ("hub\n", "hub"), ("root\n", None), ("", None)):
+                f.write_text(text)
+                self.assertEqual(box_role(str(f)), want, text)
+
     # Live bug #1849, found in the x86 lab on the signed release (2026-12-08): three settings each sent every PC's
     # screen to the greeter (or to a blocked page) and no CI leg ran the desktop check (F36 needs FDESKTOP=1).
     def test_greetd_can_load_pam_systemd_because_its_locked_memory_is_not_capped(self):

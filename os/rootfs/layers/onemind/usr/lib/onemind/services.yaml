@@ -83,6 +83,8 @@ services:
      description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
   - {unit: onemind-kiosk.service, name: Kiosk dashboard, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-gateway.service],
      description: "Shows the OneMind desktop full screen on a monitor plugged into the box, in place of the status screen. On by default on boxes made for a monitor; the owner can turn it off."}
+  - {unit: onemind-worker-screen.service, name: Worker screen, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-firstboot.service],
+     description: "On a worker or leaf box, shows its name, address and link to the hub on its own monitor, with the match code to compare while it waits to join. Loopback only; skipped on a hub."}
   - {unit: onemind-display.service, name: Screen settings, docs: docs/leap/core/IMAGES.md, restartable: true, risk: low, depends_on: [onemind-kiosk.service],
      description: "Applies the owner's screen settings on a box with its own monitor: when it blanks and wakes, the brightness and the monitor layouts. Skipped on a box without a screen."}
   - {unit: onemind-kiosk-apply.service, name: Kiosk switch, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
