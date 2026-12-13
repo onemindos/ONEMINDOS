@@ -1,4 +1,4 @@
-# Latitude PXE installer lab
+# x86 PXE installer lab
 
 This procedure reproduces the CT 100 lab wrapper from [#2315](https://github.com/onemindos/ONEMINDOS/issues/2315). It uses the optical installer built in [#2242](https://github.com/onemindos/ONEMINDOS/pull/2242) as the HTTP payload. The PXE overlay is staged separately from the shipping installer pipeline.
 
@@ -31,18 +31,19 @@ The payload source was `fbcae4e831d2015ba46c8d34ebc24efe447eda1b` with drafts #2
 
 ## Rebuild the lab wrapper
 
-Run on a Debian 13 x86-64 lab builder with `busybox-static`, `cpio`, `gzip`, `coreutils`, `systemd-ukify`, `systemd-boot-efi`, and `sbsigntool`. Use the checksum-pinned ISO above. Mount it read-only and set `ISO_ROOT` to its mount point. Set `INSTALLER_ISO` to the same ISO file, `PXE_HTTP_URL` to the URL serving that file on the lab LAN, and `PXE_OUT` to an empty output directory.
+Run on a Debian 13 x86-64 lab builder with `busybox-static`, `cpio`, `gzip`, `coreutils`, `initramfs-tools-core`, the base initramfs's decompressor, `systemd-ukify`, `systemd-boot-efi`, and `sbsigntool`. Mount the installer ISO read-only and set `ISO_ROOT` to its mount point. Set `INSTALLER_ISO` to the same ISO file, `ISO_SHA256` to the verified ISO checksum, `PXE_HTTP_URL` to the URL serving that file on the lab LAN, and `PXE_OUT` to an empty output directory.
 
-Use the base initramfs from that ISO. It contains Debian initramfs-tools and the `e1000e` (I219), `igc`, `loop`, and `isofs` kernel modules, with empty local-top and local-bottom phases. The overlay supplies an `ORDER` file for each phase. Debian [sources those dispatchers](https://manpages.debian.org/trixie/initramfs-tools-core/initramfs-tools.7.en.html) to run the fetch before mounting root and report the hand-off after the ISO is mounted. A static executable named `busybox` dispatches the download, checksum and read-only loop operations.
+Use the base initramfs from that ISO. The wrapper checks for the Realtek PHY and Ethernet modules (`realtek`, `libphy`, and `r8169`), Intel modules (`e1000e` and `igc`), and `rtl_nic` firmware. The installer recipe includes Debian's `firmware-realtek`. For the older checksum-pinned ISO above, extract a verified Debian `firmware-realtek` package with `dpkg-deb -x` and pass its `usr/lib/firmware/rtl_nic` directory as the optional seventh argument. The overlay supplies an `ORDER` file for each phase. Debian [sources those dispatchers](https://manpages.debian.org/trixie/initramfs-tools-core/initramfs-tools.7.en.html) to run the fetch before mounting root and report the hand-off after the ISO is mounted.
+
+The hook prefers `BOOTIF=01-aa-bb-cc-dd-ee-ff` and also accepts `pxe_mac=aa:bb:cc:dd:ee:ff`. Without a boot MAC it raises the supported wired links and selects the first with carrier. The selected interface supplies the DHCP lease.
 
 From the repository root, build the combined initramfs and sign a unified kernel image (UKI) with the existing lab signer. Set `LAB_SIGNING_KEY` and `LAB_SIGNING_CERT` to the owner-controlled local rehearsal signing inputs. Keep signing inputs outside the checkout and use only the public certificate in the disposable guest's Secure Boot trust store.
 
 ```bash
-iso_sha=226b63837b64f4b102ebc081d69da05251111084d13ca683e62cd0973b886c83
-cmdline='root=/dev/loop0 rootfstype=iso9660 ro rootwait ip=:::::eth0:dhcp net.ifnames=0 biosdevname=0 console=ttyS0,115200n8 console=tty0 loglevel=6 nomodeset systemd.show_status=1'
+cmdline='root=/dev/loop0 rootfstype=iso9660 ro rootwait console=ttyS0,115200n8 console=tty0 loglevel=6 nomodeset systemd.show_status=1'
 
 bash lab-kits/LT-X86-05540/build-pxe-initramfs.sh \
-  "$ISO_ROOT/boot/initrd.img" /usr/bin/busybox "$INSTALLER_ISO" "$iso_sha" \
+  "$ISO_ROOT/boot/initrd.img" /usr/bin/busybox "$INSTALLER_ISO" "$ISO_SHA256" \
   "$PXE_HTTP_URL" "$PXE_OUT/initrd.img"
 
 PYTHONPATH=os/assemble python3 -c 'import sys; import uki; uki.build_unsigned_uki(*sys.argv[1:])' \

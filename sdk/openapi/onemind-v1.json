@@ -11274,6 +11274,28 @@
         "title": "DestinationBody",
         "type": "object"
       },
+      "DevLayer": {
+        "description": "GET /v1/instance/dev-layer: whether lab dev code (scripts/lab-dev.sh) runs on this box, readable before sign-in.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "active",
+          "parts"
+        ],
+        "title": "DevLayer",
+        "type": "object"
+      },
       "Device": {
         "additionalProperties": false,
         "properties": {
@@ -66671,6 +66693,27 @@
           }
         },
         "summary": "Instance",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/dev-layer": {
+      "get": {
+        "operationId": "instance.dev_layer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevLayer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Instance Dev Layer",
         "tags": [
           "instance"
         ]

@@ -5,6 +5,10 @@
 # boot-open lifts it only while no account has a password yet (the first owner is made on this screen).
 /usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }
 /usr/lib/onemind/onemind-display boot-open &
+# Issue #2347: put the main screen at 0,0 (a closed lid's panel off) before the bar, the dashboard or any app opens,
+# so the dashboard and its setup code start on the main screen and the pointer with them. The lock above covers every
+# screen already; this never stops the session.
+/usr/lib/onemind/onemind-display arrange || true
 # The user manager starts the portals, gvfs and the desktop's apps (onemind-desktop browser|terminal|files): give it
 # this session's display and desktop name (labwc does this too; repeated here so the file chooser never misses it).
 /usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS ONEMIND_SCREEN_READY || true

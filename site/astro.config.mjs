@@ -15,6 +15,8 @@ export default defineConfig({
   site: process.env.SITE_URL || undefined,
   base: process.env.BASE_PATH || undefined,
   trailingSlash: 'always',
+  // Pages show screenshots that live with the code they picture (docs/design, mobile/docs).
+  vite: { server: { fs: { allow: ['..'] } } },
   integrations: [
     starlight({
       title: brand.name,
@@ -27,9 +29,10 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       lastUpdated: false,
-      customCss: ['./src/styles/brand.generated.css', './src/styles/theme.css'],
+      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', '@fontsource-variable/archivo/wdth.css', './src/styles/brand.generated.css', './src/styles/theme.css'],
       components: {
         PageTitle: './src/components/PageTitle.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
       },
       sidebar: [
         {
