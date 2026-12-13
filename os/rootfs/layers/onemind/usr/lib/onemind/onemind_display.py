@@ -23,15 +23,21 @@ nobody could unlock it then). A gateway that does not answer keeps the lock; the
 
 Issue #1952, a laptop with its lid closed: the compositor keeps the closed panel on (wlroots does not read the lid), so
 the desktop spans a panel nobody can see and new windows, the dashboard and its setup code first, open on it (labwc
-places a window on the output under the pointer, which starts on the panel). `follow_lid` asks logind (LidClosed) every
-poll: while the lid is closed and another monitor is on, it turns the built-in panel (eDP, LVDS or DSI) off with
-wlr-randr, which moves its windows to that monitor; when the lid opens, or the last other monitor goes, it turns back
-on only the panels it turned off. Monitor layouts the owner saved (kanshi profiles) are left alone.
+places a window on the output under the pointer, which starts at 0,0 on the panel).
+
+Issue #2347, the main screen (docs/learning/box-screen-design.md): `follow_screens` runs every poll, and `arrange` once
+before the session's first window. It asks logind for LidClosed, picks the main screen (the owner's choice in
+main-screen, an external monitor while the lid is closed, the built-in panel, the first output) and with one wlr-randr
+call puts it at 0,0, so the pointer and every new window start there. In the desktop the other screens stay on to its
+right and a closed lid's panel goes off (back on when the lid opens; one the owner turned off stays off). In the kiosk
+only the main screen is on, because cage stretches its window over every screen. kanshi still applies the owner's saved
+modes and rotations: it re-applies a profile only when the set of connected screens changes (kanshi 1.5.1
+match_and_apply), so the two do not fight.
 
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, json, os, signal, subprocess, sys, time, urllib.error, urllib.request
+import glob, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.request
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -176,11 +182,16 @@ def boot_lock(env, run=subprocess.run, is_configured=configured):
     return 0
 
 
-def own_swaylocks(proc="/proc", uid=None):
-    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise)."""
+def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
+    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise), or of the
+    program `name`."""
     uid = os.getuid() if uid is None else uid
     pids = []
-    for entry in os.listdir(proc):
+    try:
+        entries = os.listdir(proc)
+    except OSError:
+        return pids
+    for entry in entries:
         if not entry.isdigit():
             continue
         try:
@@ -189,7 +200,7 @@ def own_swaylocks(proc="/proc", uid=None):
             owner = os.stat(os.path.join(proc, entry)).st_uid
         except OSError:
             continue
-        if comm == "swaylock" and owner == uid:
+        if comm == name and owner == uid:
             pids.append(int(entry))
     return pids
 
@@ -269,47 +280,237 @@ def lid_closed(run=subprocess.run):
     return {"true": True, "false": False}.get(answer[1]) if answer[:1] == ["b"] and len(answer) == 2 else None
 
 
-def lid_plan(closed, outputs, turned_off):
-    """(panel, on) changes for the lid state and the monitors (`wlr-randr --json`): while the lid is closed and another
-    monitor is on, the built-in panels go off; otherwise only the panels this program turned off come back on."""
-    panels = {o["name"]: bool(o.get("enabled")) for o in outputs if str(o.get("name", "")).startswith(BUILT_IN)}
-    others_on = any(o.get("enabled") for o in outputs if o.get("name") and o["name"] not in panels)
-    if closed and others_on:
-        return [(name, False) for name, enabled in sorted(panels.items()) if enabled]
-    return [(name, True) for name in sorted(turned_off) if name in panels and not panels[name]]
+# Issue #2347, the box's screen design (docs/learning/box-screen-design.md): the dashboard, its setup code, the claim
+# card and sign-in open on one main screen. First match wins: the owner's choice when connected (a closed lid's panel
+# never counts while another screen is there), an external monitor while the lid is closed, the built-in panel, the
+# first output in connector order. The rule follows GNOME mutter's find_primary_monitor and KWin's lid-closed setup.
+MAIN_SCREEN = "main-screen"                 # the owner's choice, written by the gateway: a monitor id or a connector
+MAIN_NOW = f"{STATE}/main.json"             # the main screen now, for the gateway
+SCREENS_OFF = f"{STATE}/screens-off.json"   # the outputs this program turned off, per compositor
+_ODD = re.compile(r"[^A-Za-z0-9._,/() +-]")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
+_CHOICE = re.compile(r"^[A-Za-z0-9._,/() +-]{1,120}$")
 
 
-def follow_lid(env, turned_off, conf=CONF, run=subprocess.run):
-    """One poll of the lid (issue #1952). turned_off is the set of panels this program switched off; updated here."""
-    if has_rule(f"{conf}/kanshi.conf", "profile"):
-        return                                   # the owner's saved monitor layouts decide
-    closed = lid_closed(run)
-    if closed is None or (not closed and not turned_off):
-        return
+def _clean(v, limit=120):
+    return _ODD.sub("", v)[:limit].strip() if isinstance(v, str) else ""
+
+
+def monitor_id(o):
+    """What the gateway lists as the monitor's id (core/onemind_core/display.py monitors()): make, model and serial,
+    or the connector name when the monitor reports none. The owner's choice is matched on it, like kanshi matches."""
+    ident = " ".join(x for x in (_clean(o.get("make")), _clean(o.get("model")), _clean(o.get("serial"))) if x)
+    return ident if _CHOICE.match(ident) else o.get("name")
+
+
+def builtin(o):
+    return str(o.get("name", "")).startswith(BUILT_IN)
+
+
+def connector_order(name):
+    """HDMI-A-2 before HDMI-A-10: the numbers in a connector name compare as numbers."""
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"([0-9]+)", name) if p]
+
+
+def heads(outputs):
+    """The outputs `wlr-randr --json` lists, with a sane name, in connector order."""
+    found = [o for o in outputs if isinstance(o, dict) and isinstance(o.get("name"), str) and _NAME.match(o["name"])]
+    return sorted(found, key=lambda o: connector_order(o["name"]))
+
+
+def choice(conf=CONF, read=_read):
+    """The owner's main screen (one line in main-screen), or None for automatic or a file that is missing or odd."""
+    try:
+        line = (read(f"{conf}/{MAIN_SCREEN}").splitlines() or [""])[0].strip()
+    except OSError:
+        return None
+    return line if _CHOICE.match(line) else None
+
+
+def main_screen(outputs, closed, chosen=None, ours=frozenset()):
+    """The connector of the main screen, or None when no output is connected. A screen the owner turned off (off, and
+    not by this program) is skipped unless nothing else is left: the box never ends up with no screen on."""
+    hs = [o for o in heads(outputs) if o.get("enabled") or o["name"] in ours] or heads(outputs)
+    externals = [o for o in hs if not builtin(o)]
+    usable = [o for o in hs if not (closed and externals and builtin(o))]
+    if chosen:
+        for o in usable:
+            if chosen in (monitor_id(o), o["name"]):
+                return o["name"]
+    if closed and externals:
+        return externals[0]["name"]
+    panels = [o for o in hs if builtin(o)]
+    return (panels or hs or [{"name": None}])[0]["name"]
+
+
+def logical_size(o):
+    """(width, height) the output takes on the layout: its current mode (else the preferred, else the first), turned
+    by its rotation and divided by its scale."""
+    modes = [m for m in o.get("modes") or [] if isinstance(m, dict)]
+    mode = next((m for m in modes if m.get("current")), None) or next((m for m in modes if m.get("preferred")), None) \
+        or (modes[:1] or [{}])[0]
+    w, h = mode.get("width"), mode.get("height")
+    if not all(isinstance(x, int) and not isinstance(x, bool) and 0 < x < 100000 for x in (w, h)):
+        w, h = 1920, 1080
+    if str(o.get("transform", "normal")).endswith(("90", "270")):
+        w, h = h, w
+    scale = o.get("scale")
+    scale = scale if isinstance(scale, (int, float)) and not isinstance(scale, bool) and 0.25 <= scale <= 10 else 1
+    return max(1, round(w / scale)), max(1, round(h / scale))
+
+
+def screen_plan(outputs, main, closed, ours, kiosk, previous=None):
+    """(wlr-randr arguments, outputs this program keeps off). One wlr-randr call applies every change together.
+
+    Desktop (labwc): the main screen on at 0,0, the other screens that are on to its right in connector order; a closed
+    lid's panel off while another screen is connected (issue #1952); a panel this program turned off comes back when
+    the lid opens. An output the owner turned off stays off. Kiosk (cage sizes its one window to the whole layout): only
+    the main screen is on.
+
+    Moving the dashboard (issue #2347): labwc 0.8.3 keeps a window on its output and has no command to move one, but it
+    moves the windows of an output that goes away to the nearest one left (src/view.c, view_adjust_for_layout_change).
+    When the main screen changes while the `previous` main screen is still on (the owner picked another one, or the
+    chosen monitor came back), the previous one is turned off in the same call that puts the new one at 0,0, so its
+    windows, the dashboard first, land on the new main screen; it is one of `ours`, so the next poll turns it back on
+    to the right."""
+    hs = heads(outputs)
+    if main is None or main not in {o["name"] for o in hs}:
+        return [], set(ours)
+    on = {o["name"]: bool(o.get("enabled")) for o in hs}
+    externals = any(not builtin(o) for o in hs)
+    if kiosk:
+        want = {n: n == main for n in on}
+    else:
+        want = {n: on[n] or n in ours for n in on}
+        for o in hs:
+            if closed and externals and builtin(o):
+                want[o["name"]] = False
+        if previous and previous != main and on.get(previous) and want.get(previous):
+            want[previous] = False   # one poll off: labwc moves its windows to the main screen at 0,0
+        want[main] = True
+    keep_off = {n for n in on if not want[n] and (on[n] or n in ours)}
+    args, x = [], 0
+    for o in sorted(hs, key=lambda o: o["name"] != main):   # stable: the main screen first, then connector order
+        n = o["name"]
+        if not want[n]:
+            if on[n]:
+                args += ["--output", n, "--off"]
+            continue
+        pos = o.get("position") if isinstance(o.get("position"), dict) else {}
+        if not on[n]:
+            args += ["--output", n, "--on", "--pos", f"{x},0"]
+        elif (pos.get("x"), pos.get("y")) != (x, 0):
+            args += ["--output", n, "--pos", f"{x},0"]
+        x += logical_size(o)[0]
+    return args, keep_off
+
+
+def compositor_key(env, stat=os.stat):
+    """Tells one compositor run from the next: the Wayland socket's path and inode (a new compositor makes a new one)."""
+    path = os.path.join(env.get("XDG_RUNTIME_DIR", ""), env.get("WAYLAND_DISPLAY", ""))
+    try:
+        return f"{path}:{stat(path).st_ino}"
+    except OSError:
+        return path
+
+
+def load_off(key, path=SCREENS_OFF, read=_read):
+    """The outputs this program turned off in this compositor run; empty for another run or an unreadable file."""
+    try:
+        doc = json.loads(read(path))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(doc, dict) or doc.get("compositor") != key or not isinstance(doc.get("off"), list):
+        return set()
+    return {n for n in doc["off"] if isinstance(n, str) and _NAME.match(n)}
+
+
+def previous_main(key, path=MAIN_NOW, read=_read):
+    """The main screen of the last step in this compositor run, or None (another run, or no file yet)."""
+    try:
+        doc = json.loads(read(path))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("compositor") != key:
+        return None
+    name = doc.get("connector")
+    return name if isinstance(name, str) and _NAME.match(name) else None
+
+
+def _write(path, text):
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except OSError:
+        pass   # no state folder (the display service is not running): the next poll starts from what it sees
+
+
+def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE, stat=os.stat):
+    """One step of the main-screen rule (issue #2347): ask logind for the lid, read the outputs, put the main screen
+    at 0,0 (kiosk: alone) and publish it. Returns the main screen's connector, or None."""
     try:
         r = run([BIN["wlr-randr"], "--json"], env=env, capture_output=True, text=True, timeout=10, check=False)
         outputs = json.loads(r.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return
+        return None
     if not isinstance(outputs, list):
-        return
-    for name, on in lid_plan(closed, [o for o in outputs if isinstance(o, dict)], turned_off):
+        return None
+    closed = lid_closed(run) is True
+    off_file, key = f"{state}/screens-off.json", compositor_key(env, stat)
+    ours = load_off(key, off_file)
+    main = main_screen(outputs, closed, choice(conf), ours)
+    args, keep_off = screen_plan(outputs, main, closed, ours, kiosk, previous_main(key, f"{state}/main.json"))
+    if args:
         try:
-            done = run([BIN["wlr-randr"], "--output", name, "--on" if on else "--off"], env=env,
-                       capture_output=True, timeout=10, check=False).returncode == 0
+            r = run([BIN["wlr-randr"], *args], env=env, capture_output=True, text=True, timeout=10, check=False)
+            done = r.returncode == 0
         except (OSError, subprocess.SubprocessError):
             done = False
-        if done:
-            (turned_off.discard if on else turned_off.add)(name)
-            print(f"display: lid {'open' if not closed else 'closed'}: built-in panel {name} turned "
-                  f"{'on' if on else 'off'}", file=sys.stderr, flush=True)
+        if not done:
+            return main
+        print(f"display: main screen {main} (lid {'closed' if closed else 'open'}{', kiosk' if kiosk else ''}): "
+              f"wlr-randr {' '.join(args)}", file=sys.stderr, flush=True)
+    if keep_off != ours:
+        _write(off_file, json.dumps({"compositor": key, "off": sorted(keep_off)}) + "\n")
+    hs = {o["name"]: o for o in heads(outputs)}
+    _write(f"{state}/main.json", json.dumps({"connector": main, "id": monitor_id(hs[main]) if main in hs else None,
+                                              "lid_closed": closed, "kiosk": kiosk, "compositor": key}) + "\n")
+    return main
 
 
-def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None, lid=None):
-    """Follow the settings until stopped. rounds limits the loop for tests; lid replaces follow_lid in them."""
-    children, last, seen, n = [], object(), None, 0
-    lid = lid or (lambda env, turned_off: follow_lid(env, turned_off, conf))
-    turned_off = set()   # built-in panels switched off for a closed lid (issue #1952)
+def is_kiosk(env, find=lambda: own_swaylocks(name="cage")):
+    """True when the compositor is cage (one window, stretched over every screen): onemind-kiosk.service's, in its own
+    runtime directory, or the desktop session's kiosk mode (onemind-desktop kiosk), which runs cage as this user."""
+    return env.get("XDG_RUNTIME_DIR") == RUNTIMES[0] or bool(find())
+
+
+def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=0.5, base=None):
+    """`onemind-display arrange`: run once in the session before its first window (labwc's autostart, the kiosk), so
+    the dashboard opens on the main screen. Inside a session it uses that session's display; waits up to tries x pause
+    seconds for the compositor to list an output. Always 0: a screen that cannot be arranged must still start."""
+    base = os.environ if base is None else base
+    own = (base["XDG_RUNTIME_DIR"], base["WAYLAND_DISPLAY"]) if base.get("XDG_RUNTIME_DIR") and base.get(
+        "WAYLAND_DISPLAY") else None
+    for n in range(tries):
+        found = own or find()
+        if found is not None:
+            env = dict(base, XDG_RUNTIME_DIR=found[0], WAYLAND_DISPLAY=found[1])
+            if follow_screens(env, run=run, kiosk=is_kiosk(env)) is not None:
+                return 0
+        if n + 1 < tries:
+            sleep(pause)
+    print("display: no output to arrange; the session starts as it is", file=sys.stderr)
+    return 0
+
+
+def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None,
+          screens=None):
+    """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
+    follow_screens in them."""
+    children, last, seen, n, main = [], object(), None, 0, object()
+    screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env)))
     asked = lock_requested(conf)  # a request from before this service started is not a new one
     try:
         while rounds is None or n < rounds:
@@ -317,21 +518,23 @@ def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.ru
             sock = find()
             if sock is None:
                 stop(children), children.clear()
-                turned_off.clear()  # a new compositor starts with every panel on
-                last = object()  # the compositor went away: start over when it comes back
+                last = main = object()  # the compositor went away: start over when it comes back
             else:
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
                 sig = signature(conf)
+                now_main = screens(env)   # issue #2347: every poll, so a plugged or unplugged screen follows the rule
                 if sock != seen or sig != last or any(c.poll() is not None for c in children):
                     stop(children)
                     children.clear()
-                    seen, last = sock, sig
+                    seen, last, main = sock, sig, now_main
                     publish(env)
                     running, once = commands(conf)
                     for argv in once:
                         run(argv, env=env, check=False, timeout=10)
                     children.extend(spawn(argv, env=env) for argv in running)
-                lid(env, turned_off)
+                elif now_main != main:
+                    main = now_main
+                    publish(env)          # the gateway's monitor list follows a plug, an unplug or a new main screen
                 now = lock_requested(conf)
                 if now != asked:
                     asked = now
@@ -357,13 +560,15 @@ def main(argv):
         return lock(dict(os.environ, XDG_RUNTIME_DIR=found[0], WAYLAND_DISPLAY=found[1]))
     if argv == ["unlock"]:
         return unlock()
+    if argv == ["arrange"]:
+        return arrange()
     if argv == ["boot-lock"]:
         return boot_lock(dict(os.environ))
     if argv == ["boot-open"]:
         boot_open()
         return 0
     if argv:
-        print("usage: onemind-display [shot PATH | lock | unlock | boot-lock | boot-open]", file=sys.stderr)
+        print("usage: onemind-display [shot PATH | lock | unlock | arrange | boot-lock | boot-open]", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children
     serve()
