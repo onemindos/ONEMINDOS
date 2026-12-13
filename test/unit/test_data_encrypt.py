@@ -1000,13 +1000,44 @@ class RecoveryKit(unittest.TestCase):
                     self.assertNotIn(secret, repr(runner.lines()))
 
 
+class HeaderDisk(FakeRunner):
+    """A LUKS2 header as luksDump --dump-json-metadata shows it: enrolling a recovery key takes the lowest free slot,
+    --wipe-slot removes slots, token import records the handoff token."""
+    def __init__(self, slots=("0", "1"), handoff=None, **kw):
+        super().__init__(**kw)
+        self.slots, self.tokens = set(slots), {"0": {"type": "systemd-tpm2", "keyslots": ["1"]}}
+        if handoff is not None:
+            self.tokens["31"] = {"type": "onemind-kit-handoff", "keyslots": [], "onemind_slots": list(handoff)}
+
+    def __call__(self, cmd, input=None, check=True):
+        r = super().__call__(cmd, input=input, check=check)
+        line = " ".join(cmd)
+        if "--dump-json-metadata" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(
+                {"keyslots": {k: {"type": "luks2"} for k in self.slots}, "tokens": self.tokens}), stderr="")
+        if r.returncode == 0 and "--recovery-key" in line:
+            self.slots.add(next(str(i) for i in range(32) if str(i) not in self.slots))
+        if r.returncode == 0 and "--wipe-slot=" in line:
+            self.slots -= set(line.split("--wipe-slot=")[1].split()[0].split(","))
+        if r.returncode == 0 and cmd[:3] == ["cryptsetup", "token", "import"]:
+            self.tokens[cmd[cmd.index("--token-id") + 1]] = json.loads(input)
+        return r
+
+
 class KitHandoff(unittest.TestCase):
     """#2341: a hub restarted before its first owner finished setup gets the disk recovery key for the kit back."""
+    ENROLL = "systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key /dev/nvme0n1p7"
+    RESTART = "systemctl --no-block restart onemind-gateway.service"
 
-    def handoff(self, setup="pending", disk=None, key_text=None, tpm=True, runner=None):
+    def handoff(self, setup="pending", disk=None, key_text=None, tpm=True, runner=None, serves=True):
         disk = {"state": "encrypted", "unlock": "tpm2", "tpm2": True} if disk is None else disk
-        runner = runner or FakeRunner()
+        runner = runner or HeaderDisk()
+        answers = list(setup) if isinstance(setup, (list, tuple)) else [setup, setup]
         asked = []
+
+        def state_of(**kw):
+            asked.append(kw)
+            return answers.pop(0) if answers else None
         actual_exists = os.path.exists
         with tempfile.TemporaryDirectory() as d:
             key, state = Path(d) / "data-recovery-key", Path(d) / "data-crypt.json"
@@ -1019,23 +1050,61 @@ class KitHandoff(unittest.TestCase):
                                    else actual_exists(p)), \
                  mock.patch.object(de, "luks_member", return_value="/dev/nvme0n1p7"), \
                  mock.patch("builtins.print") as printed:
-                self.assertEqual(de.kit_handoff(runner=runner, state_of=lambda: asked.append(1) or setup), 0)
+                self.assertEqual(de.kit_handoff(runner=runner, state_of=state_of, serves=lambda: serves), 0)
             made = key.read_text() if key.exists() else None
             mode = key.stat().st_mode & 0o777 if key.exists() else None
         return runner, made, mode, asked, repr(printed.call_args_list)
 
+    def changes(self, runner):
+        return [l for l in runner.lines() if "--dump-json-metadata" not in l]
+
     def test_unfinished_setup_gets_a_new_key_from_the_tpm_and_the_gateway_restarts(self):
         for setup in ("unclaimed", "pending"):
             with self.subTest(setup=setup):
-                runner, made, mode, _, logged = self.handoff(setup=setup)
-                self.assertEqual(runner.lines(), [
-                    "systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key /dev/nvme0n1p7",
-                    "systemctl --no-block restart onemind-gateway.service"])
+                runner, made, mode, asked, logged = self.handoff(setup=setup)
+                self.assertEqual(self.changes(runner), [
+                    self.ENROLL, "cryptsetup token import --token-id 31 --token-replace /dev/nvme0n1p7", self.RESTART])
                 self.assertEqual(made, RECOVERY + "\n")
                 self.assertEqual(mode, 0o600)
+                self.assertEqual(runner.tokens["31"], {"type": "onemind-kit-handoff", "keyslots": [], "onemind_slots": ["2"]})
+                self.assertEqual(asked, [{}, {"wait": 0}])      # asked again, without waiting, after the key was made
                 # the key goes to the RAM file only: never a command line, stdin or the journal
                 self.assertNotIn(RECOVERY, repr(runner.calls))
                 self.assertNotIn(RECOVERY, logged)
+
+    def test_restarts_before_setup_keep_one_handoff_slot_and_the_first_boot_slot(self):
+        runner = HeaderDisk(slots=("0", "1"))
+        for _ in range(40):                     # more restarts than LUKS2 has slots
+            self.handoff(runner=runner)
+        # first-boot recovery 0 and TPM 1 stay; of the handoff slots only the latest is left (it alternates 2, 3)
+        latest = runner.tokens["31"]["onemind_slots"]
+        self.assertEqual(latest, ["3"])
+        self.assertEqual(runner.slots, {"0", "1", "3"})
+        wipes = [l for l in runner.lines() if "--wipe-slot=" in l]
+        self.assertEqual(len(wipes), 39)
+        self.assertTrue(all(l == "systemd-cryptenroll --unlock-tpm2-device=auto --wipe-slot=2 /dev/nvme0n1p7"
+                            or l == "systemd-cryptenroll --unlock-tpm2-device=auto --wipe-slot=3 /dev/nvme0n1p7"
+                            for l in wipes), wipes)
+        self.assertFalse(any("--wipe-slot=0" in l or "--wipe-slot=1" in l for l in wipes))
+
+    def test_a_handoff_slot_the_header_no_longer_has_is_not_wiped(self):
+        runner, made, _, _, _ = self.handoff(runner=HeaderDisk(slots=("0", "1"), handoff=["7"]))
+        self.assertFalse(any("--wipe-slot=" in l for l in runner.lines()))
+        self.assertEqual(made, RECOVERY + "\n")
+
+    def test_setup_finishing_meanwhile_wipes_the_new_slot_and_hands_off_nothing(self):
+        for second in ("ready", None):
+            with self.subTest(second=second):
+                runner, made, _, _, logged = self.handoff(setup=["pending", second])
+                self.assertEqual(self.changes(runner), [
+                    self.ENROLL, "systemd-cryptenroll --unlock-tpm2-device=auto --wipe-slot=2 /dev/nvme0n1p7"])
+                self.assertIsNone(made)
+                self.assertEqual(runner.slots, {"0", "1"})
+                self.assertNotIn("31", runner.tokens)
+
+    def test_an_answer_not_from_the_gateway_makes_nothing(self):
+        runner, made, _, _, _ = self.handoff(serves=False)
+        self.assertEqual((self.changes(runner), made), ([], None))
 
     def test_after_setup_or_without_an_answer_nothing_changes(self):
         for setup in ("ready", None):
@@ -1043,7 +1112,7 @@ class KitHandoff(unittest.TestCase):
                 runner, made, _, asked, _ = self.handoff(setup=setup)
                 self.assertEqual(runner.calls, [])
                 self.assertIsNone(made)
-                self.assertEqual(asked, [1])
+                self.assertEqual(asked, [{}])
 
     def test_the_first_boot_handoff_is_left_alone(self):
         runner, made, _, asked, _ = self.handoff(key_text=RECOVERY + "\n")
@@ -1066,12 +1135,45 @@ class KitHandoff(unittest.TestCase):
                 self.assertEqual((runner.calls, made, asked), ([], None, []))
 
     def test_a_refused_enrollment_hands_off_nothing(self):
-        runner, made, _, _, _ = self.handoff(runner=FakeRunner(fail="systemd-cryptenroll"))
-        self.assertEqual(runner.lines(), ["systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key /dev/nvme0n1p7"])
+        runner, made, _, _, _ = self.handoff(runner=HeaderDisk(fail="systemd-cryptenroll"))
+        self.assertEqual(self.changes(runner), [self.ENROLL])
         self.assertIsNone(made)
-        runner, made, _, _, _ = self.handoff(runner=FakeRunner(enroll_out="no key here"))
-        self.assertNotIn("systemctl --no-block restart onemind-gateway.service", runner.lines())
+        runner, made, _, _, _ = self.handoff(runner=HeaderDisk(enroll_out="no key here"))
+        self.assertNotIn(self.RESTART, runner.lines())
         self.assertIsNone(made)
+
+    def test_an_unreadable_header_makes_nothing(self):
+        runner, made, _, _, _ = self.handoff(runner=FakeRunner())   # luksDump prints nothing
+        self.assertEqual((self.changes(runner), made), ([], None))
+
+    def test_the_unit_entry_point_logs_a_crash_and_succeeds(self):
+        def boom():
+            raise RuntimeError("header went away " + RECOVERY[:3])
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(de.kit_handoff_main(boom), 0)
+        self.assertIn("kit handoff failed (RuntimeError)", repr(printed.call_args_list))
+        with mock.patch("builtins.print"):
+            self.assertEqual(de.kit_handoff_main(lambda: 0), 0)
+
+    def test_gateway_serves_checks_the_listener_belongs_to_the_gateway(self):
+        tcp = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+               "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000   998        0 4242\n"
+               "   1: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000   998        0 5151\n")
+
+        def show(pid):
+            return lambda cmd, input=None, check=True: subprocess.CompletedProcess(cmd, 0, stdout=f"{pid}\n", stderr="")
+        with tempfile.TemporaryDirectory() as proc:
+            os.makedirs(f"{proc}/net")
+            Path(proc, "net", "tcp").write_text(tcp)
+            os.makedirs(f"{proc}/77/fd")
+            os.symlink("socket:[4242]", f"{proc}/77/fd/5")
+            os.makedirs(f"{proc}/88/fd")
+            os.symlink("socket:[5151]", f"{proc}/88/fd/5")
+            self.assertTrue(de.gateway_serves(runner=show(77), proc=proc))
+            self.assertFalse(de.gateway_serves(runner=show(88), proc=proc))   # another process holds :8080's twin
+            self.assertFalse(de.gateway_serves(runner=show(0), proc=proc))    # the gateway is not running
+            self.assertFalse(de.gateway_serves(runner=show("x"), proc=proc))
+            self.assertFalse(de.gateway_serves(runner=show(99), proc=proc))   # no such process
 
     def test_setup_state_reads_the_gateway_and_waits_for_it(self):
         class Reply:
@@ -1111,6 +1213,8 @@ class KitHandoff(unittest.TestCase):
         units = Path(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system")
         u = (units / "onemind-data-kit-handoff.service").read_text()
         self.assertRegex(u, r"(?m)^ExecStart=-/usr/lib/onemind/data-encrypt kit-handoff$")
+        # libcryptsetup encrypts the new keyslot through the kernel crypto API (AF_ALG): without it enrolment fails
+        self.assertRegex(u, r"(?m)^RestrictAddressFamilies=.*\bAF_ALG\b")
         self.assertRegex(u, r"(?m)^After=onemind-gateway\.service onemind-data-encrypt\.service$")
         self.assertRegex(u, r"(?m)^RemainAfterExit=yes$")          # the restart it causes does not run it again
         self.assertIn("ConditionPathExists=/data/onemind/etc/gateway.env", u)

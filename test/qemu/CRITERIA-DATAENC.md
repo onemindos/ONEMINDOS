@@ -60,3 +60,16 @@ Written before the re-seal change to `data_encrypt.py` and `dataenc.py` was boot
 - "Marker" is `/data/onemind/e-marker` (32 random bytes) written in ES1, as in §1.
 - Timeouts (wall clock): the Secure Boot line 600 s; the key line and each unlock line 900 s; each gate line as in E1.
 - **Not covered (listed, not hidden):** re-sealing the TPM after Secure Boot is turned on later on an installed box (Lane S part S-G), the signed PCR 11 policy (part S-H), Microsoft's keys enrolled next to OneMind's (a Microsoft-signed live stick would then boot; PCR 7 then records which certificate verified it, UNVERIFIED here), and a real TPM.
+
+## 7. Amendment 2026-12-12 (#2341, PR #2346 review): K1–K2, the setup kit's disk key after a restart before setup
+
+**Written before K1–K2 or `data-encrypt kit-handoff` had booted anywhere.** E1–E9 and ES1–ES3 are unchanged. Why: the first boot keeps the recovery key in RAM only, for the setup kit. Before #2346 a restart before the first owner finished setup lost it, and setup stopped at `disk_recovery_key_missing` (seen on the Latitude 5540 lab hub, 2026-12-12). `onemind-data-kit-handoff.service` now asks the TPM for a new recovery key while the gateway says setup is unclaimed or pending.
+
+**Starting state.** A fresh copy of the `DATA_FS=luks2` fixtures (blank data partition), a NoCloud seed with `onemind: {role: hub}` (as F1), and its own software TPM ("swtpm kit"). Harness: `dataenc.py --only kit`. K0 is the first boot: it is not a verdict; it records the E1-style key and the number of LUKS2 keyslots. If the gateway is not active after K0, K1 and K2 are **BLOCKED** with that reason, never PASS. Nobody claims the box in any boot.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| K1 | Restart before setup, same TPM | Nobody types. `data disk unlocked (tpm2)`; the gate commits. Within 480 s of the shell being ready, `onemind-data-kit-handoff` has logged a `kit handoff:` line. Then: `/run/onemind/data-recovery-key` holds a key of eight groups of eight modhex letters, different from K0's key, mode 600, that opens the raw LUKS2 partition (`cryptsetup open --test-passphrase`). K0's key still opens it. The header lists one `onemind-kit-handoff` token and exactly one keyslot more than after K0. `GET /v1/auth/setup/status` says `unclaimed` or `pending`; the gateway is active. The new key is in neither this boot's journal nor its serial output | Any item missing; K0's key refused; no new key, or the new key does not open the disk; more than one extra slot; the key in the journal or on the serial console |
+| K2 | Restart again before setup | Every K1 clause, with a key different from both K0's and K1's, **and still exactly one keyslot more than after K0** (the K1 handoff slot was wiped once the K2 slot existed) | Any K1 FAIL item, or the slot count grew past K0 + 1 |
+
+- **Not covered (listed, not hidden):** a real TPM and the Dell (the hardware check is the next Latitude reinstall); downloading the kit and finishing setup with the new key over the API (core unit tests cover the kit and finish routes); the race in which setup finishes while the key is made, and an answer from something other than the gateway on port 8080 (unit tests in `test/unit/test_data_encrypt.py` only).

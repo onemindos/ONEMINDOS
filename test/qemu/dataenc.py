@@ -576,6 +576,83 @@ def reset_tests(a, logf):
     return ok1 and ok2
 
 
+HANDOFF_LINE = r"ONEMIND-DATA-CRYPT: kit handoff: setup is not finished"
+# K1/K2 (CRITERIA-DATAENC.md section 7, #2341): what the guest says about the handoff key without printing it.
+# The key is fed to cryptsetup from the RAM file; E1's key is fed from the harness, as E3 already types it.
+RAW_DEV = "dev=$(cryptsetup status onemind-data | sed -n 's/^ *device: *//p'); "   # the LUKS2 partition itself
+KIT_CMD = (RAW_DEV + "f=/run/onemind/data-recovery-key; "
+           "echo GW=$(systemctl is-active onemind-gateway.service); "
+           "echo SETUP=$(curl -s http://127.0.0.1:8080/v1/auth/setup/status | grep -o '\"state\": *\"[a-z]*\"' | grep -o '[a-z]*\"$' | tr -d '\"'); "
+           "echo MODE=$(stat -c %a $f 2>&1); "
+           "echo OPENS=$(tr -d '\\n' < $f | cryptsetup open --test-passphrase --key-file - $dev && echo yes || echo no); "
+           "echo SLOTS=$(cryptsetup luksDump $dev | grep -cE '^  [0-9]+: luks2'); "
+           "echo TOKEN=$(cryptsetup luksDump $dev | grep -c onemind-kit-handoff); "
+           "k=$(cat $f 2>/dev/null); echo JOURNALKEY=$([ -n \"$k\" ] && journalctl -b --no-pager | grep -cF \"$k\" || echo nokey)")
+
+
+def kit_case(a, logf):
+    """K1 and K2 (CRITERIA-DATAENC.md section 7, #2341): a hub restarted before its first owner finished setup gets a
+    new disk recovery key for the setup kit, the first boot's key keeps working, and restarts never add up slots."""
+    tpm = Tpm(a.work, "tpm-kit")
+    vm, w = fresh_vm(a, logf, "kit")
+    vm.failfast = False
+    seed_dir = os.path.join(w, "seed")
+    os.makedirs(seed_dir, exist_ok=True)
+    open(os.path.join(seed_dir, "meta-data"), "w").write("instance-id: onemind-kit\nlocal-hostname: onemind\n")
+    open(os.path.join(seed_dir, "user-data"), "w").write("#cloud-config\nonemind:\n  role: hub\n")
+    subprocess.run(["mkfs.fat", "-n", "CIDATA", "-C", os.path.join(w, "seed.img"), "2048"], check=True,
+                   stdout=subprocess.DEVNULL)
+    subprocess.run(["mcopy", "-i", os.path.join(w, "seed.img"), os.path.join(seed_dir, "meta-data"),
+                    os.path.join(seed_dir, "user-data"), "::/"], check=True)
+    g = lambda o, k: o.get(k, "")
+    try:
+        _kit_legs(vm, tpm, g)
+    except (TimeoutError, RuntimeError) as e:
+        record("K-HARNESS", False, f"aborted: {e}")
+    finally:
+        if vm.proc and vm.proc.poll() is None:
+            vm.kill()
+        tpm.stop()
+
+
+def _kit_legs(vm, tpm, g):
+    vm.mark("K0 first boot as an unclaimed hub (swtpm kit)")
+    boot(vm, tpm, "K0 boot")
+    vm.expect(KEY_MADE, 900)
+    vm.wait_gate(); vm.shell_ready()
+    first = read_key(vm)
+    slots0 = guest_vals(vm, KIT_CMD, 600)
+    power_off(vm)
+    if g(slots0, "GW") != "active":
+        record("K1", "BLOCKED", f"the gateway is not running on this fixture (gateway={g(slots0, 'GW')})")
+        record("K2", "BLOCKED", "needs K1")
+        return
+    seen = []
+    for tid in ("K1", "K2"):
+        vm.mark(f"{tid} restart before setup (swtpm kit)")
+        boot(vm, tpm, f"{tid} boot")
+        seg = vm.here()
+        vm.expect(r"ONEMIND-DATA-CRYPT: data disk unlocked \(tpm2\)", 900)
+        vm.wait_gate(); vm.shell_ready()
+        vm.run("s=$SECONDS; until journalctl -b --no-pager -u onemind-data-kit-handoff | grep -q 'kit handoff:' "
+               "|| [ $((SECONDS - s)) -ge 480 ]; do sleep 5; done", 540)
+        key = read_key(vm)
+        o = guest_vals(vm, KIT_CMD, 600)
+        first_opens = guest_vals(vm, RAW_DEV + f"printf %s '{first}' | cryptsetup open --test-passphrase --key-file - "
+                                     "$dev && echo FIRST=yes || echo FIRST=no").get("FIRST")
+        s = vm.since(seg)
+        ok = (bool(key) and key != first and key not in seen and g(o, "MODE") == "600" and g(o, "OPENS") == "yes"
+              and first_opens == "yes" and g(o, "TOKEN") == "1" and g(o, "JOURNALKEY") == "0"
+              and g(o, "SETUP") in ("unclaimed", "pending") and g(o, "GW") == "active"
+              and g(o, "SLOTS") == str(int(g(slots0, "SLOTS") or 0) + 1) and not key_on_serial(s, key))
+        record(tid, ok, f"new_key={bool(key) and key != first} differs_from_earlier={key not in seen} mode={g(o, 'MODE')} "
+               f"opens_disk={g(o, 'OPENS')} first_key_opens={first_opens} handoff_token={g(o, 'TOKEN')} "
+               f"slots={g(slots0, 'SLOTS')}->{g(o, 'SLOTS')} key_in_journal={g(o, 'JOURNALKEY')} "
+               f"setup={g(o, 'SETUP')} gateway={g(o, 'GW')} key_on_serial={key_on_serial(s, key)}")
+        seen.append(key)
+        power_off(vm)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--board", required=True, choices=["x86_64-efi", "vm"])
@@ -583,9 +660,17 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--log", required=True)
     ap.add_argument("--results")
-    ap.add_argument("--only", choices=["reset", "grow"],
+    ap.add_argument("--only", choices=["reset", "grow", "kit"],
                     help="run only the factory-reset tests R1 and R2, or only F46 (the disk grows), as a quick re-run")
     a = ap.parse_args()
+    if a.only == "kit":
+        logf = open(a.log, "w")
+        kit_case(a, logf)
+        logf.close()
+        if a.results:
+            json.dump({"criteria": "test/qemu/CRITERIA-DATAENC.md section 7 (K1, K2)", "results": RESULTS},
+                      open(a.results, "w"), indent=2)
+        return 0 if RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
     if a.only in ("reset", "grow"):
         logf = open(a.log, "w")
         ok = reset_tests(a, logf) if a.only == "reset" else f45(a, logf)
@@ -805,6 +890,7 @@ def main():
     rc = rc if f45(a, logf) else 1
     rc = rc if reset_tests(a, logf) else 1
     rc = rc if es_tests(a, logf) else 1
+    kit_case(a, logf)                    # K1-K2 (section 7): judged by the all-PASS check below
     tpm1.stop(); tpm2.stop()
     total = (time.time() - t0) / 60
     print("\nSUMMARY (total %.0f min, accel=%s)" % (total, env["accel"]))
@@ -812,7 +898,7 @@ def main():
         print(" | ".join((r["test"], r["verdict"], r["detail"])))
     logf.close()
     if a.results:
-        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md (E1-E4, E9, ES1-ES3), CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md, CRITERIA-FIRSTBOOT.md section 43 (F46)",
+        json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-DATAENC.md (E1-E4, E9, ES1-ES3, K1-K2), CRITERIA-DATABTRFS.md, CRITERIA-DATARESET.md, CRITERIA-FIRSTBOOT.md section 43 (F46)",
                    "results": RESULTS}, open(a.results, "w"), indent=2)
     return 0 if rc == 0 and RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
 

@@ -109,6 +109,10 @@ ESP_PROBE = RUN + "/esp-probe"
 # kit_handoff asks the gateway (local HTTP, the same address the box screen uses) whether setup is finished.
 SETUP_STATUS_URL = "http://127.0.0.1:8080/v1/auth/setup/status"
 SETUP_STATUS_WAIT_S = 300
+# The header token where kit_handoff records the slot numbers it made (no secrets), so the next one can wipe them.
+HANDOFF_TOKEN_ID = 31
+HANDOFF_TOKEN_TYPE = "onemind-kit-handoff"
+PROC = "/proc"
 
 
 def console_devices():
@@ -545,7 +549,69 @@ def setup_state(url=SETUP_STATUS_URL, wait=SETUP_STATUS_WAIT_S, opener=None, sle
         sleep(3)
 
 
-def kit_handoff(runner=run, state_of=setup_state):
+def gateway_serves(port=8080, runner=run, proc=PROC):
+    """True when the TCP listener on `port` belongs to onemind-gateway.service's main process (#2341 review): the
+    "setup is not finished" answer must come from the gateway, not from whatever else bound the port first."""
+    r = runner(["systemctl", "show", "--property=MainPID", "--value", "onemind-gateway.service"], check=False)
+    try:
+        pid = int((r.stdout or "").strip())
+    except ValueError:
+        return False
+    if pid <= 0:
+        return False
+    inodes = set()
+    for table in ("tcp", "tcp6"):
+        try:
+            with open(f"{proc}/net/{table}") as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            cols = row.split()
+            # local_address is HEXIP:HEXPORT, st 0A is LISTEN, the inode is the tenth column
+            if len(cols) > 9 and cols[3] == "0A" and cols[1].rsplit(":", 1)[-1] == f"{port:04X}":
+                inodes.add(cols[9])
+    try:
+        fds = os.listdir(f"{proc}/{pid}/fd")
+    except OSError:
+        return False
+    for fd in fds:
+        try:
+            link = os.readlink(f"{proc}/{pid}/fd/{fd}")
+        except OSError:
+            continue
+        if link.startswith("socket:[") and link[8:-1] in inodes:
+            return True
+    return False
+
+
+def header(node, runner=run):
+    """The LUKS2 header's JSON metadata (no secrets: slot numbers, token types), or None."""
+    r = runner(["cryptsetup", "luksDump", "--dump-json-metadata", node], check=False)
+    try:
+        meta = json.loads(r.stdout) if r.returncode == 0 else None
+    except (ValueError, TypeError):
+        meta = None
+    return meta if isinstance(meta, dict) else None
+
+
+def handoff_slots(meta):
+    """The keyslots earlier kit handoffs made, as recorded in the header's OneMind handoff token (strings)."""
+    tok = (meta.get("tokens") or {}).get(str(HANDOFF_TOKEN_ID)) if isinstance(meta, dict) else None
+    if not isinstance(tok, dict) or tok.get("type") != HANDOFF_TOKEN_TYPE:
+        return []
+    return [str(x) for x in tok.get("onemind_slots", []) if str(x).isdigit()]
+
+
+def wipe_slots(node, slots, runner=run):
+    """Remove keyslots with the TPM as the unlock (the slots are recovery keys nobody saved). True when it worked."""
+    if not slots:
+        return True
+    return runner(["systemd-cryptenroll", "--unlock-tpm2-device=auto", "--wipe-slot=" + ",".join(sorted(slots, key=int)),
+                   node], check=False).returncode == 0
+
+
+def kit_handoff(runner=run, state_of=setup_state, serves=gateway_serves):
     """`data-encrypt kit-handoff` (onemind-data-kit-handoff.service, #2341): the first boot keeps the disk's recovery
     key in RAM only, for the recovery kit the first owner saves during setup. A restart before that (a power cut, a
     reset) lost it, and the kit step then refused with disk_recovery_key_missing until someone ran `recover-kit` as
@@ -553,9 +619,14 @@ def kit_handoff(runner=run, state_of=setup_state):
 
     So on a hub whose TPM unlocked the disk, while the gateway says no owner has finished setup, ask the TPM for a NEW
     recovery key (what `recover-kit` does at the console), keep it in RAM like the first boot does and restart the
-    gateway so it gets the handoff. The setup kit then carries a key that opens the disk. Existing slots are left as
-    they are: a key written down from the first boot's screen still works. Once setup has finished nothing is done,
-    so the owner's saved kit stays the only key the box hands out. Always returns 0: nothing here may fail the boot."""
+    gateway so it gets the handoff. The setup kit then carries a key that opens the disk. Once setup has finished
+    nothing is done, so the owner's saved kit stays the only key the box hands out. Always returns 0.
+
+    Key slots (#2346 review): the first boot's slot is never touched (a key written down from its screen keeps
+    working). Each slot this makes is recorded, by number only, in the header's OneMind handoff token, and the
+    previous handoff slot is wiped once the new one exists, so restarts before setup never fill the header (LUKS2
+    holds 32 slots, and a later TPM re-seal needs a free one). The status is asked again after the new key is made:
+    if setup finished meanwhile, the new slot is wiped and nothing is handed off."""
     try:
         with open(RECOVERY_FILE) as f:
             if f.read().strip():
@@ -576,20 +647,52 @@ def kit_handoff(runner=run, state_of=setup_state):
         if state is None:
             log("kit handoff: the gateway did not say whether setup is finished; not making a new disk key")
         return 0
+    if not serves():
+        log("kit handoff: the setup status did not come from the gateway's own listener; not making a new disk key")
+        return 0
     node = luks_member()
     if node is None:
+        return 0
+    before = header(node, runner)
+    if before is None:
+        log("kit handoff: could not read the data disk header; not making a new disk key")
         return 0
     result = runner(["systemd-cryptenroll", "--unlock-tpm2-device=auto", "--recovery-key", node], check=False)
     key = parse_recovery_key(result.stdout) if result.returncode == 0 else None
     if key is None:
         log("kit handoff: the TPM did not make a new disk recovery key; the setup kit asks for recover-kit")
         return 0
+    after = header(node, runner) or {}
+    made = sorted(set((after.get("keyslots") or {})) - set((before.get("keyslots") or {})), key=int)
+    if state_of(wait=0) not in ("unclaimed", "pending") or not serves():
+        key = None
+        wiped = wipe_slots(node, made, runner) if len(made) == 1 else False
+        log("kit handoff: setup finished while the new disk key was made; it was " + ("wiped" if wiped else
+            "not handed off (its slot could not be wiped)"))
+        return 0
+    old = [x for x in handoff_slots(before) if x in (after.get("keyslots") or {}) and x not in made]
+    if len(made) == 1:
+        runner(["cryptsetup", "token", "import", "--token-id", str(HANDOFF_TOKEN_ID), "--token-replace", node],
+               input=json.dumps({"type": HANDOFF_TOKEN_TYPE, "keyslots": [], "onemind_slots": made}), check=False)
+        if old and not wipe_slots(node, old, runner):
+            log("kit handoff: the previous unsaved setup key slot could not be wiped; it stays")
+    else:
+        log("kit handoff: could not tell which slot the new key went to; earlier slots are left as they are")
     keep_recovery_key(key)
     key = None
     log("kit handoff: setup is not finished and the restart lost the disk key; a new recovery key was made for the "
         "setup kit (kept in RAM only); restarting the gateway so it gets it")
     runner(["systemctl", "--no-block", "restart", "onemind-gateway.service"], check=False)
     return 0
+
+
+def kit_handoff_main(handoff=kit_handoff):
+    """The unit's entry point: whatever goes wrong is logged and the unit still succeeds (a boot helper)."""
+    try:
+        return handoff()
+    except Exception as exc:  # noqa: BLE001
+        log(f"kit handoff failed ({type(exc).__name__}): {str(exc)[:300]}")
+        return 0
 
 
 def plan(has_tpm, opted_in, firmware_tpm=False):
@@ -944,11 +1047,7 @@ if __name__ == "__main__":
         except (OSError, EOFError, KeyboardInterrupt):
             sys.exit("could not re-seal the TPM")
     if sys.argv[1:] == ["kit-handoff"]:
-        try:
-            sys.exit(kit_handoff())
-        except Exception as exc:  # noqa: BLE001 (a boot helper: report, never fail the unit)
-            log(f"kit handoff failed ({type(exc).__name__}): {str(exc)[:300]}")
-            sys.exit(0)
+        sys.exit(kit_handoff_main())
     if sys.argv[1:]:
         sys.exit("usage: data-encrypt [recover-kit | reseal | kit-handoff]")
     sys.exit(safe_main())

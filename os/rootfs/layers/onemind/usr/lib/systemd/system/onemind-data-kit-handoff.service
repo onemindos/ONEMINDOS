@@ -19,7 +19,8 @@ TimeoutStartSec=420
 ExecStart=-/usr/lib/onemind/data-encrypt kit-handoff
 # Root, because systemd-cryptenroll writes a key slot into the LUKS2 header of the data partition and asks the TPM.
 # It needs the block device, /dev/tpmrm0, the device-mapper ioctls (CAP_SYS_ADMIN), locked key memory (CAP_IPC_LOCK),
-# /run/onemind for the RAM handoff, the gateway on loopback and systemd on D-Bus to restart it. Nothing else.
+# /run/onemind for the RAM handoff, the gateway on loopback (and /proc to check that the listener is the gateway's)
+# and systemd on D-Bus to restart it. Nothing else.
 NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_IPC_LOCK
 ProtectSystem=strict
@@ -39,6 +40,7 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes
 SystemCallArchitectures=native
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# AF_ALG: libcryptsetup encrypts keyslot material through the kernel crypto API (the #2346 review).
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_ALG
 IPAddressDeny=any
 IPAddressAllow=localhost
