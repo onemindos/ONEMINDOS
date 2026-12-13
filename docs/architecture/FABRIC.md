@@ -34,6 +34,8 @@ Phase 1 has **exactly one hub**. A second hub is the HA phase (§9), not a role 
 
 **Role changes** (worker ↔ leaf) are an action (`node.set_role`) that runs drain first. Hub ↔ worker is not offered in phase 1; moving the hub is "restore the box onto another machine" (BACKUPS.md §7.3).
 
+**The standard since 2026-12-12 ([D-047](../DECISIONS.md), [MACHINE-ROLES.md](MACHINE-ROLES.md)):** the job is chosen after install (every box comes up unassigned and offers Start a new OneMind or Join one), and it changes without erasing: worker ↔ leaf as above, leave and rejoin (for example after the hub was reinstalled), and later a worker promoted to hub, which gets its own design first (#2362). Until that design lands, the sentence above about moving the hub stands.
+
 ## 3. Identity and keys
 
 **Node id:** unchanged from contract §1 (sha256 of `/etc/machine-id`, first 12 hex characters). It is a name, not a credential. Cloned disks share a machine-id. So a join with an id that already belongs to another node's key is refused (`409 conflict`, reason `duplicate_node_id`), and a repair tells the owner to regenerate the machine-id (`systemd-machine-id-setup` after deleting `/etc/machine-id`).
