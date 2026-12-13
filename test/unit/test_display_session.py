@@ -196,6 +196,14 @@ class MainScreen(unittest.TestCase):
         self.assertEqual(main(everything, True, "BOE 0x0BCA"), "DP-2")
         self.assertEqual(main([self.PANEL], True, "BOE 0x0BCA"), "eDP-1")
 
+    def test_twin_monitors_without_serials_are_known_by_their_connectors(self):
+        twin = {"make": "Red Hat, Inc.", "model": "QEMU Monitor", "enabled": True}
+        outs = [{"name": "Virtual-1", **twin}, {"name": "Virtual-2", **twin}, self.HDMI]
+        self.assertEqual([disp.monitor_id(o, outs) for o in outs], ["Virtual-1", "Virtual-2", "Dell Inc. P2422H 7XK0T93"])
+        self.assertEqual(disp.monitor_id(outs[0]), "Red Hat, Inc. QEMU Monitor")      # alone, by make and model
+        self.assertEqual(disp.main_screen(outs, False, chosen="Virtual-2"), "Virtual-2")
+        self.assertEqual(disp.main_screen(outs[:2], False, chosen="Red Hat, Inc. QEMU Monitor"), "Virtual-1")  # stale pick: first in order
+
     def test_monitor_ids_match_what_the_gateway_lists(self):
         self.assertEqual(disp.monitor_id(self.HDMI), "Dell Inc. P2422H 7XK0T93")
         self.assertEqual(disp.monitor_id({"name": "HDMI-A-2"}), "HDMI-A-2")

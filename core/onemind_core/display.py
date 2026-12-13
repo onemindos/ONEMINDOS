@@ -144,7 +144,10 @@ def monitors(path: Path) -> list[Monitor] | None:
         out.append(Monitor(id=ident if OUTPUT_RE.match(ident) else connector, connector=connector,
                            name=_clean(head.get("description")) or None, enabled=head.get("enabled") is not False,
                            rotation=t if t in ("normal", "90", "180", "270") else None, modes=modes[:200]))
-    return out
+    # Two monitors of one model without serial numbers report the same make and model: each is then known by its
+    # connector, so the owner can tell them apart (onemind_display.monitor_id does the same).
+    shared = {m.id for m in out if m.id != m.connector and sum(1 for n in out if n.id == m.id) > 1}
+    return [m.model_copy(update={"id": m.connector}) if m.id in shared else m for m in out]
 
 
 def main_now(path: Path) -> str | None:

@@ -296,11 +296,18 @@ def _clean(v, limit=120):
     return _ODD.sub("", v)[:limit].strip() if isinstance(v, str) else ""
 
 
-def monitor_id(o):
-    """What the gateway lists as the monitor's id (core/onemind_core/display.py monitors()): make, model and serial,
-    or the connector name when the monitor reports none. The owner's choice is matched on it, like kanshi matches."""
+def _ident(o):
     ident = " ".join(x for x in (_clean(o.get("make")), _clean(o.get("model")), _clean(o.get("serial"))) if x)
-    return ident if _CHOICE.match(ident) else o.get("name")
+    return ident if _CHOICE.match(ident) else None
+
+
+def monitor_id(o, outputs=()):
+    """What the gateway lists as the monitor's id (core/onemind_core/display.py monitors()): make, model and serial,
+    or the connector name when the monitor reports none or when another connected monitor reports the same (two
+    monitors of one model without serial numbers). The owner's choice is matched on it, like kanshi matches."""
+    ident = _ident(o)
+    twins = [h for h in heads(outputs) if h.get("name") != o.get("name") and _ident(h) == ident]
+    return o.get("name") if ident is None or twins else ident
 
 
 def builtin(o):
@@ -335,7 +342,7 @@ def main_screen(outputs, closed, chosen=None, ours=frozenset()):
     usable = [o for o in hs if not (closed and externals and builtin(o))]
     if chosen:
         for o in usable:
-            if chosen in (monitor_id(o), o["name"]):
+            if chosen in (monitor_id(o, outputs), o["name"]):
                 return o["name"]
     if closed and externals:
         return externals[0]["name"]
@@ -475,7 +482,7 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
     if keep_off != ours:
         _write(off_file, json.dumps({"compositor": key, "off": sorted(keep_off)}) + "\n")
     hs = {o["name"]: o for o in heads(outputs)}
-    _write(f"{state}/main.json", json.dumps({"connector": main, "id": monitor_id(hs[main]) if main in hs else None,
+    _write(f"{state}/main.json", json.dumps({"connector": main, "id": monitor_id(hs[main], outputs) if main in hs else None,
                                               "lid_closed": closed, "kiosk": kiosk, "compositor": key}) + "\n")
     return main
 
