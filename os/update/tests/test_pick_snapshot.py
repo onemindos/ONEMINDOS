@@ -119,5 +119,65 @@ class Pick(unittest.TestCase):
                 ps.apply("latest", d)
 
 
+class HttpGetRetries(unittest.TestCase):
+    """Release run 48203517473 (2026-12-08): snapshot.debian.org cut the 2 MB /mr/timestamp/ answer short twice
+    (http.client.IncompleteRead) and the decide job failed. A dropped download is retried; an HTTP status is not."""
+
+    class Resp:
+        def __init__(self, body=None, exc=None):
+            self.body, self.exc = body, exc
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            if self.exc:
+                raise self.exc
+            return self.body
+
+    def get(self, answers):
+        import http.client, urllib.error
+        calls, sleeps = [], []
+
+        def opener(req, timeout=0):
+            calls.append(req.full_url)
+            a = answers[len(calls) - 1]
+            if isinstance(a, urllib.error.HTTPError):
+                raise a
+            return a
+
+        try:
+            out = ps.http_get("https://snapshot.debian.org/mr/timestamp/", opener=opener, sleep=sleeps.append)
+        except Exception as exc:  # noqa: BLE001
+            out = exc
+        return out, calls, sleeps
+
+    def test_a_short_read_is_retried_and_the_full_answer_returned(self):
+        import http.client
+        cut = self.Resp(exc=http.client.IncompleteRead(b"x" * 10, 90))
+        out, calls, sleeps = self.get([cut, cut, self.Resp(body=b"full")])
+        self.assertEqual(out, b"full")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(sleeps, list(ps.HTTP_BACKOFF_S[:2]))
+
+    def test_it_gives_up_after_the_last_try_with_the_real_error(self):
+        import http.client
+        cut = self.Resp(exc=http.client.IncompleteRead(b"x", 9))
+        out, calls, sleeps = self.get([cut] * ps.HTTP_TRIES)
+        self.assertIsInstance(out, http.client.IncompleteRead)
+        self.assertEqual(len(calls), ps.HTTP_TRIES)
+        self.assertEqual(len(sleeps), ps.HTTP_TRIES - 1)
+
+    def test_an_http_status_is_an_answer_and_is_not_retried(self):
+        import urllib.error
+        nf = urllib.error.HTTPError("u", 404, "Not Found", None, None)
+        out, calls, sleeps = self.get([nf, self.Resp(body=b"never")])
+        self.assertIsInstance(out, urllib.error.HTTPError)
+        self.assertEqual((len(calls), sleeps), (1, []))
+
+
 if __name__ == "__main__":
     unittest.main()

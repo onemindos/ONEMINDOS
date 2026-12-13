@@ -21,7 +21,7 @@ A security rebuild therefore means "move the pinned timestamp forward", as a rev
 
   python3 -I os/update/pick-snapshot.py pick --report out/check-x86_64-efi.json --out pick.json
 """
-import argparse, importlib.util, json, lzma, os, re, sys, urllib.request
+import argparse, http.client, importlib.util, json, lzma, os, re, sys, time, urllib.error, urllib.request
 
 _spec = importlib.util.spec_from_file_location(
     "check_security", os.path.join(os.path.dirname(os.path.abspath(__file__)), "check-security.py"))
@@ -34,10 +34,29 @@ SUITES = (("debian", "trixie"), ("debian", "trixie-updates"), ("debian-security"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def http_get(url, timeout=300):
+HTTP_TRIES = 5
+HTTP_BACKOFF_S = (2, 5, 15, 30)
+
+
+def http_get(url, timeout=300, opener=urllib.request.urlopen, sleep=time.sleep):
+    """GET with retries. snapshot.debian.org sometimes cuts a large answer short (the 2 MB /mr/timestamp/ JSON
+    arrived as 303 KB and 622 KB: release run 48203517473, 2026-12-08) or resets the connection; a dropped
+    download is retried with a growing pause. An HTTP error status (404 for a snapshot that is not served) is an
+    answer, not a dropped download, and is raised at once: servable() depends on it."""
     req = urllib.request.Request(url, headers={"User-Agent": "onemind-os-build"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:     # follows snapshot's /file/ redirects
-        return r.read()
+    for attempt in range(1, HTTP_TRIES + 1):
+        try:
+            with opener(req, timeout=timeout) as r:     # follows snapshot's /file/ redirects
+                return r.read()
+        except urllib.error.HTTPError:
+            raise
+        except (http.client.IncompleteRead, http.client.RemoteDisconnected, ConnectionError, TimeoutError,
+                urllib.error.URLError) as exc:
+            if attempt == HTTP_TRIES:
+                raise
+            pause = HTTP_BACKOFF_S[min(attempt, len(HTTP_BACKOFF_S)) - 1]
+            print(f"pick-snapshot: {url}: {exc!r}; try {attempt} of {HTTP_TRIES}, again in {pause} s", file=sys.stderr)
+            sleep(pause)
 
 
 def latest_timestamp(ts_json, archives=("debian", "debian-security")):
