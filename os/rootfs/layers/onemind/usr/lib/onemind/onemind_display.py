@@ -359,13 +359,20 @@ def logical_size(o):
     return max(1, round(w / scale)), max(1, round(h / scale))
 
 
-def screen_plan(outputs, main, closed, ours, kiosk):
+def screen_plan(outputs, main, closed, ours, kiosk, previous=None):
     """(wlr-randr arguments, outputs this program keeps off). One wlr-randr call applies every change together.
 
     Desktop (labwc): the main screen on at 0,0, the other screens that are on to its right in connector order; a closed
     lid's panel off while another screen is connected (issue #1952); a panel this program turned off comes back when
     the lid opens. An output the owner turned off stays off. Kiosk (cage sizes its one window to the whole layout): only
-    the main screen is on."""
+    the main screen is on.
+
+    Moving the dashboard (issue #2347): labwc 0.8.3 keeps a window on its output and has no command to move one, but it
+    moves the windows of an output that goes away to the nearest one left (src/view.c, view_adjust_for_layout_change).
+    When the main screen changes while the `previous` main screen is still on (the owner picked another one, or the
+    chosen monitor came back), the previous one is turned off in the same call that puts the new one at 0,0, so its
+    windows, the dashboard first, land on the new main screen; it is one of `ours`, so the next poll turns it back on
+    to the right."""
     hs = heads(outputs)
     if main is None or main not in {o["name"] for o in hs}:
         return [], set(ours)
@@ -378,6 +385,8 @@ def screen_plan(outputs, main, closed, ours, kiosk):
         for o in hs:
             if closed and externals and builtin(o):
                 want[o["name"]] = False
+        if previous and previous != main and on.get(previous) and want.get(previous):
+            want[previous] = False   # one poll off: labwc moves its windows to the main screen at 0,0
         want[main] = True
     keep_off = {n for n in on if not want[n] and (on[n] or n in ours)}
     args, x = [], 0
@@ -416,6 +425,18 @@ def load_off(key, path=SCREENS_OFF, read=_read):
     return {n for n in doc["off"] if isinstance(n, str) and _NAME.match(n)}
 
 
+def previous_main(key, path=MAIN_NOW, read=_read):
+    """The main screen of the last step in this compositor run, or None (another run, or no file yet)."""
+    try:
+        doc = json.loads(read(path))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("compositor") != key:
+        return None
+    name = doc.get("connector")
+    return name if isinstance(name, str) and _NAME.match(name) else None
+
+
 def _write(path, text):
     try:
         tmp = path + ".tmp"
@@ -440,7 +461,7 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
     off_file, key = f"{state}/screens-off.json", compositor_key(env, stat)
     ours = load_off(key, off_file)
     main = main_screen(outputs, closed, choice(conf), ours)
-    args, keep_off = screen_plan(outputs, main, closed, ours, kiosk)
+    args, keep_off = screen_plan(outputs, main, closed, ours, kiosk, previous_main(key, f"{state}/main.json"))
     if args:
         try:
             r = run([BIN["wlr-randr"], *args], env=env, capture_output=True, text=True, timeout=10, check=False)
@@ -455,7 +476,7 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
         _write(off_file, json.dumps({"compositor": key, "off": sorted(keep_off)}) + "\n")
     hs = {o["name"]: o for o in heads(outputs)}
     _write(f"{state}/main.json", json.dumps({"connector": main, "id": monitor_id(hs[main]) if main in hs else None,
-                                              "lid_closed": closed, "kiosk": kiosk}) + "\n")
+                                              "lid_closed": closed, "kiosk": kiosk, "compositor": key}) + "\n")
     return main
 
 

@@ -251,6 +251,36 @@ class MainScreen(unittest.TestCase):
         self.assertEqual(disp.screen_plan(arrived, main, True, set(), kiosk=False),
                          (["--output", "HDMI-A-1", "--pos", "0,0", "--output", "eDP-1", "--off"], {"eDP-1"}))
 
+    def test_a_new_main_screen_takes_the_dashboard_with_it(self):
+        """labwc keeps a window on its output; it moves the windows of an output that goes away. The previous main
+        screen is off for one poll, in the same call that puts the new one at 0,0, then comes back to its right."""
+        placed = [{**self.PANEL, "position": {"x": 0, "y": 0}}, {**self.HDMI, "position": {"x": 1920, "y": 0}}]
+        args, off = disp.screen_plan(placed, "HDMI-A-1", False, set(), False, previous="eDP-1")
+        self.assertEqual(args, ["--output", "HDMI-A-1", "--pos", "0,0", "--output", "eDP-1", "--off"])
+        self.assertEqual(off, {"eDP-1"})
+        moved = [{**self.PANEL, "enabled": False}, {**self.HDMI, "position": {"x": 0, "y": 0}}]
+        self.assertEqual(disp.screen_plan(moved, "HDMI-A-1", False, off, False, previous="HDMI-A-1"),
+                         (["--output", "eDP-1", "--on", "--pos", "2560,0"], set()))
+        # No hop: the same main screen, no previous one, a previous one that is gone or off, or the kiosk.
+        for previous in (None, "HDMI-A-1", "DP-9"):
+            self.assertNotIn("--off", disp.screen_plan(placed, "HDMI-A-1", False, set(), False, previous)[0], previous)
+        self.assertNotIn("--off", disp.screen_plan(moved, "HDMI-A-1", False, set(), False, "eDP-1")[0])
+        args, _ = disp.screen_plan(placed, "HDMI-A-1", False, set(), True, previous="eDP-1")
+        self.assertEqual(args, ["--output", "HDMI-A-1", "--pos", "0,0", "--output", "eDP-1", "--off"])
+
+    def test_the_previous_main_screen_is_read_for_this_compositor_only(self):
+        import json
+        with tempfile.TemporaryDirectory() as state:
+            path = os.path.join(state, "main.json")
+            self.assertIsNone(disp.previous_main("k", path))
+            with open(path, "w") as f:
+                json.dump({"connector": "HDMI-A-1", "compositor": "k"}, f)
+            self.assertEqual(disp.previous_main("k", path), "HDMI-A-1")
+            self.assertIsNone(disp.previous_main("other", path))
+            with open(path, "w") as f:
+                json.dump({"connector": "../x", "compositor": "k"}, f)
+            self.assertIsNone(disp.previous_main("k", path))
+
     def test_the_owners_choice_file(self):
         with tempfile.TemporaryDirectory() as conf:
             self.assertIsNone(disp.choice(conf))
@@ -286,16 +316,24 @@ class MainScreen(unittest.TestCase):
                                          "--output", "eDP-1", "--off"])
             with open(os.path.join(state, "main.json")) as f:
                 self.assertEqual(json.load(f), {"connector": "HDMI-A-1", "id": "HDMI-A-1", "lid_closed": True,
-                                                "kiosk": False})
+                                                "kiosk": False, "compositor": "/run/user/965/wayland-0:42"})
             self.assertEqual(disp.load_off("/run/user/965/wayland-0:42", os.path.join(state, "screens-off.json")),
                              {"eDP-1"})
-            # The lid opens: the panel this program turned off comes back, and the file forgets it.
+            # The lid opens: the panel this program turned off comes back as the main screen, and the monitor (the
+            # main screen until now) is off for one poll, so labwc moves the dashboard onto the panel at 0,0.
             calls, run = self.fake("b false\n", json.dumps([{**hdmi, "position": {"x": 0, "y": 0}},
                                                             {"name": "eDP-1", "enabled": False}]))
             with unittest.mock.patch("sys.stderr"):
                 self.assertEqual(disp.follow_screens(env, conf, run=run, state=state, stat=stat), "eDP-1")
             self.assertEqual(calls[-1], ["/usr/bin/wlr-randr", "--output", "eDP-1", "--on", "--pos", "0,0",
-                                         "--output", "HDMI-A-1", "--pos", "1920,0"])
+                                         "--output", "HDMI-A-1", "--off"])
+            self.assertEqual(disp.load_off("/run/user/965/wayland-0:42", os.path.join(state, "screens-off.json")),
+                             {"HDMI-A-1"})
+            # The next poll turns the monitor back on to the right of the panel and forgets it.
+            calls, run = self.fake("b false\n", json.dumps([{**panel_on}, {"name": "HDMI-A-1", "enabled": False}]))
+            with unittest.mock.patch("sys.stderr"):
+                self.assertEqual(disp.follow_screens(env, conf, run=run, state=state, stat=stat), "eDP-1")
+            self.assertEqual(calls[-1], ["/usr/bin/wlr-randr", "--output", "HDMI-A-1", "--on", "--pos", "1920,0"])
             self.assertEqual(disp.load_off("/run/user/965/wayland-0:42", os.path.join(state, "screens-off.json")), set())
             # A new compositor (a new socket inode) starts from nothing: a stale record never turns a screen on.
             calls, run = self.fake("b true\n", json.dumps([hdmi, panel_on]))
@@ -307,6 +345,7 @@ class MainScreen(unittest.TestCase):
             calls, run = self.fake("b true\n", json.dumps([hdmi, panel_on]), ok=False)
             disp.follow_screens(env, conf, run=run, state=state, stat=stat)
             self.assertFalse(os.path.exists(os.path.join(state, "screens-off.json")))
+            os.remove(os.path.join(state, "main.json"))   # no main screen before: nothing to move
             calls, run = self.fake("b false\n", json.dumps([panel_on, hdmi]))
             disp.follow_screens(env, conf, run=run, state=state, stat=stat)
             self.assertEqual([c for c in calls if c[0] == "/usr/bin/wlr-randr" and c[1:] != ["--json"]], [])
