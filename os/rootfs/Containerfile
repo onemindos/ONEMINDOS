@@ -427,7 +427,12 @@ RUN set -eu; \
     rmdir /media && ln -s /run/media /media; \
     for t in fwupdmgr sensors ras-mc-ctl udisksctl; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done; \
     if [ "${TARGETARCH}" = amd64 ]; then command -v thermald >/dev/null || { echo "missing thermald"; exit 1; }; fi; \
-    systemctl disable rpcbind.service rpcbind.socket nfs-client.target nfs-blkmap.service >/dev/null 2>&1; \
+    # Keep nfs-common's units off, but only those this leg ships: Ubuntu 26.04's nfs-common has no nfs-blkmap.service, \
+    # and disabling a missing unit fails the build under set -e. A unit that exists and cannot be disabled still fails it, loudly. \
+    for u in rpcbind.service rpcbind.socket nfs-client.target nfs-blkmap.service; do \
+      [ -e "/usr/lib/systemd/system/$u" ] || continue; \
+      systemctl disable "$u" >/dev/null; \
+    done; \
     if [ "${LEG}" = debian ]; then \
       systemd-sysusers /usr/lib/sysusers.d/onemind-pim-dav.conf; \
       getent passwd onemind-pim-dav >/dev/null; getent group onemind-pim-dav >/dev/null; \
