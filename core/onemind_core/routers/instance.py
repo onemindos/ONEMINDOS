@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
@@ -23,19 +25,38 @@ ORDER = 100
 # the /run drop-ins that load it are gone too. The parts lab-dev.sh knows, by folder name.
 LAB_DEV_DIR = Path("/data/onemind/dev")
 LAB_DEV_PARTS = {"core": "gateway", "bin": "daemon", "dashboard": "dashboard"}
+# Written by `lab-dev.sh unlock` next to the sudo rule it adds under /run, removed by `lab-dev.sh lock`; /run is memory.
+LAB_UNLOCK_STATE = Path("/run/onemind/lab-unlock.json")
+
+
+def lab_unlocked_until(state: Path | None = None, now: datetime | None = None) -> str | None:
+    """The end of the lab unlock (UTC, RFC 3339) while it lasts, else None. sudo enforces the same end itself
+    (NOTAFTER in the rule), so a past or unreadable value only means: say nothing."""
+    state = LAB_UNLOCK_STATE if state is None else state
+    try:
+        if state.is_symlink() or state.stat().st_size > 4096:
+            return None
+        until = json.loads(state.read_text()).get("until")
+        end = datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    if end <= (now or datetime.now(timezone.utc)):
+        return None
+    return end.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def dev_layer(root: Path | None = None) -> dict:
     """{active, parts}: active when the lab dev folder exists; parts names the dev code in it (gateway, daemon,
     dashboard). Only these fixed words leave the box, never a path, version or file name."""
     root = LAB_DEV_DIR if root is None else root
+    unlocked = lab_unlocked_until()
     try:
         if not root.is_dir() or root.is_symlink():
-            return {"active": False, "parts": []}
+            return {"active": False, "parts": [], "unlocked_until": unlocked}
         parts = [label for name, label in LAB_DEV_PARTS.items() if (root / name).is_dir()]
     except OSError:
-        return {"active": False, "parts": []}
-    return {"active": True, "parts": parts}
+        return {"active": False, "parts": [], "unlocked_until": unlocked}
+    return {"active": True, "parts": parts, "unlocked_until": unlocked}
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
