@@ -155,8 +155,9 @@ def problems(change: DisplayChange, connected: list[Monitor] | None) -> list[str
 
 def swayidle_conf(change: DisplayChange) -> str:
     head = "# Written by the OneMind gateway from settings.json (I17). Do not edit.\n"
-    lock = (f"timeout {change.lock_after_minutes * 60} '{LOCK_COMMAND}'\n" if change.lock_after_minutes
-            else "# The owner chose never to lock the screen.\n")
+    # Issue #2384: a screen that locks when idle also locks before the box sleeps (logind's PrepareForSleep).
+    lock = (f"timeout {change.lock_after_minutes * 60} '{LOCK_COMMAND}'\nbefore-sleep '{LOCK_COMMAND}'\n"
+            if change.lock_after_minutes else "# The owner chose never to lock the screen.\n")
     if change.blank_after_minutes == 0:
         return head + lock + "# The owner chose never to blank the screen.\n"
     return head + lock + f"timeout {change.blank_after_minutes * 60} 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n"

@@ -615,3 +615,113 @@ class ScreenLock(unittest.TestCase):
                       rd("os/rootfs/layers/desktop-pc/usr/lib/tmpfiles.d/onemind-desktop.conf").splitlines())
         self.assertIn("-/data/onemind/screen-downloads", rd(Image.UNIT + "onemind-gateway.service"))
         self.assertIn("/data/onemind/screen-downloads/{,**} rw,", rd("os/rootfs/layers/onemind/etc/apparmor.d/onemind-gateway"))
+
+
+class SessionLoop(unittest.TestCase):
+    """Issue #2384 (found on the Latitude 5540, build 0.1.20261213082627): an owner's remote lock wrote lock-request but
+    no swaylock came, and no swayidle ran. onemind-display.service has ProtectHome=yes, which hides /run/user, where the
+    greetd desktop's Wayland socket lives, so the service never saw that compositor. The desktop runs the loop itself."""
+
+    UNIT = "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-display.service"
+    AUTOSTART = "os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/autostart"
+    DEFAULT = "os/rootfs/layers/onemind/usr/share/onemind/display/swayidle.conf"
+
+    def test_the_cause_the_service_cannot_see_the_desktops_socket(self):
+        # The sandbox stays as it is; the desktop's socket is under /run/user, which ProtectHome=yes makes inaccessible.
+        self.assertIn("ProtectHome=yes", rd(self.UNIT).splitlines())
+        self.assertTrue(disp.RUNTIMES[1].startswith("/run/user/"))
+
+    def test_the_desktop_starts_its_own_loop_right_after_the_start_up_lock(self):
+        lines = [l for l in rd(self.AUTOSTART).splitlines() if l and not l.startswith("#")]
+        first = [i for i, l in enumerate(lines) if l.startswith("/usr/lib/onemind/onemind-display boot-lock ")]
+        loop = [i for i, l in enumerate(lines) if l == "/usr/lib/onemind/onemind-display session &"]
+        bar = [i for i, l in enumerate(lines) if l.startswith("/usr/bin/waybar ")]
+        self.assertEqual((len(first), len(loop), len(bar)), (1, 1, 1))
+        self.assertLess(first[0], loop[0])
+        self.assertLess(loop[0], bar[0])
+
+    def test_the_session_loop_serves_only_its_own_socket_and_ends_with_it(self):
+        with tempfile.TemporaryDirectory() as run:
+            env = {"XDG_RUNTIME_DIR": run, "WAYLAND_DISPLAY": "wayland-1"}
+            self.assertIsNone(disp.own_session(env))                          # no socket yet
+            open(os.path.join(run, "wayland-1"), "w").close()
+            self.assertEqual(disp.own_session(env), (run, "wayland-1"))
+            self.assertIsNone(disp.own_session({**env, "WAYLAND_DISPLAY": "../x/wayland-1"}))
+            self.assertIsNone(disp.own_session({"WAYLAND_DISPLAY": "wayland-1"}))
+            got = {}
+            code = disp.session(env, serve=lambda **kw: got.update(kw))
+            self.assertEqual(code, 0)
+            self.assertEqual(got["find"](), (run, "wayland-1"))
+            self.assertEqual((got["idle_default"], got["until_gone"]), (disp.DEFAULT_IDLE, True))
+        with unittest.mock.patch("sys.stderr"):
+            self.assertEqual(disp.session({"WAYLAND_DISPLAY": "wayland-0"}, serve=lambda **kw: self.fail("ran")), 1)
+
+    def test_an_owners_remote_lock_reaches_the_session_and_the_loop_ends_with_the_compositor(self):
+        sock = ("/run/user/965", "wayland-0")
+        socks = iter([sock, sock, sock, None, sock])
+        marks = iter([None, None, (1, 1), (1, 1)])
+        spawned, seen = [], []
+        orig = (disp.signature, disp.publish, disp.lock_requested)
+        disp.signature, disp.publish = (lambda conf: 1), (lambda env: True)
+        disp.lock_requested = lambda conf: next(marks)
+        try:
+            with tempfile.TemporaryDirectory() as conf:
+                disp.serve(conf, sleep=lambda s: None,
+                           spawn=lambda argv, env: spawned.append((argv, env)) or FakeProc(argv),
+                           run=lambda *a, **k: None, find=lambda: seen.append(1) or next(socks), rounds=10,
+                           screens=lambda env: None, idle_default=os.path.join(ROOT, self.DEFAULT), until_gone=True,
+                           running=lambda: [])
+        finally:
+            disp.signature, disp.publish, disp.lock_requested = orig
+        argvs = [a for a, _ in spawned]
+        self.assertEqual(argvs[0], ["/usr/bin/swayidle", "-w", "-C", os.path.join(ROOT, self.DEFAULT)])
+        self.assertEqual(argvs[1:], [disp.SWAYLOCK])                       # the owner's lock, once
+        self.assertEqual((spawned[1][1]["XDG_RUNTIME_DIR"], spawned[1][1]["WAYLAND_DISPLAY"]), sock)
+        self.assertEqual(len(seen), 4)                                     # it ended when the socket went
+
+    def test_a_screen_that_is_already_locked_is_not_locked_twice(self):
+        marks = iter([None, (1, 1)])
+        spawned = []
+        orig = (disp.signature, disp.publish, disp.commands, disp.lock_requested)
+        disp.signature, disp.publish = (lambda conf: 1), (lambda env: True)
+        disp.commands, disp.lock_requested = (lambda conf: ([], [])), (lambda conf: next(marks))
+        try:
+            disp.serve("/c", sleep=lambda s: None, spawn=lambda argv, env: spawned.append(argv), run=None,
+                       find=lambda: ("/run/user/965", "wayland-0"), rounds=1, screens=lambda env: None,
+                       running=lambda: [77])
+        finally:
+            disp.signature, disp.publish, disp.commands, disp.lock_requested = orig
+        self.assertEqual(spawned, [])
+        ran = []
+        disp.lock({}, post=lambda p, b: (200, {"lock_screen": True}), run=lambda argv, **kw: ran.append(argv),
+                  running=lambda: [77])
+        self.assertEqual(ran, [])                                          # idle while locked: no second swaylock
+
+
+class IdleDefault(unittest.TestCase):
+    """Issue #2384: a box nobody changed locks after 10 minutes without input and before it sleeps."""
+
+    DEFAULT = os.path.join(ROOT, SessionLoop.DEFAULT)
+
+    def test_the_images_file_locks_after_ten_minutes_and_before_sleep_with_the_same_lock(self):
+        rules = [l for l in rd(SessionLoop.DEFAULT).splitlines() if l.strip() and not l.startswith("#")]
+        self.assertEqual(rules, ["timeout 600 '/usr/lib/onemind/onemind-display lock'",
+                                 "before-sleep '/usr/lib/onemind/onemind-display lock'"])
+        self.assertEqual(disp.DEFAULT_IDLE, "/usr/share/onemind/display/swayidle.conf")
+
+    def test_the_default_runs_until_the_owner_saves_and_a_saved_never_wins(self):
+        with tempfile.TemporaryDirectory() as conf:
+            running, _ = disp.commands(conf, idle_default=self.DEFAULT)
+            self.assertEqual(running, [["/usr/bin/swayidle", "-w", "-C", self.DEFAULT]])
+            self.assertEqual(disp.commands(conf), ([], []))                 # without a default: as before
+            with open(os.path.join(conf, "swayidle.conf"), "w") as f:
+                f.write("# The owner chose never to lock the screen.\n")
+            self.assertEqual(disp.commands(conf, idle_default=self.DEFAULT)[0], [])
+            with open(os.path.join(conf, "swayidle.conf"), "w") as f:
+                f.write("timeout 180 '/usr/lib/onemind/onemind-display lock'\n")
+            self.assertEqual(disp.commands(conf, idle_default=self.DEFAULT)[0],
+                             [["/usr/bin/swayidle", "-w", "-C", conf + "/swayidle.conf"]])
+
+    def test_a_missing_state_folder_does_not_stop_the_session(self):
+        run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
+        self.assertFalse(disp.publish({}, out="/nonexistent/onemind-display/outputs.json", run=run))
