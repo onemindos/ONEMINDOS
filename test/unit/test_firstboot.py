@@ -1217,6 +1217,85 @@ class Node(Box):
         self.assertEqual(calls, [])
         self.assertFalse(os.path.exists(self.p.join_code))
 
+    def joined(self):
+        """A worker whose join finished: what `onemind fabric join` writes, plus data that must survive a rejoin."""
+        self.configured()
+        with mock.patch.object(fb, "run_stream", lambda argv, env, on_line: 0):
+            fb.join(self.p)
+        self.put("data/onemind/etc/fabric.json", '{"hub": "old"}')
+        self.put("data/onemind/etc/identity/node.key", "OLD-KEY")
+        self.put("data/onemind/etc/nats/leaf.conf", "old leaf")
+        self.put("data/onemind/etc/nats-local/onemindd.nk", "old seed")
+        self.put("var/lib/tailscale/tailscaled.state", "old mesh")
+        self.put("data/onemind/files/notes.txt", "keep me")
+        self.started.clear()
+        open(self.p.console, "w").close()
+
+    def test_rejoin_sets_the_last_join_aside_and_joins_again(self):
+        # D-047, #2358: a worker whose hub was reinstalled joins the new hub without erasing.
+        self.joined()
+        new = JOIN.replace(CA_SHA, "cd" * 32)                       # the reinstalled hub has a new box CA
+        code = self.put("run/new-code", new + "\n")
+        self.assertEqual(fb.rejoin(self.p, code, "192.0.2.77", now=0), 0)
+        left = os.path.join(self.p.data, "firstboot", "left", "19700101T000000Z")
+        for name, text in (("fabric.json", '{"hub": "old"}'), ("identity/node.key", "OLD-KEY"),
+                           ("nats/leaf.conf", "old leaf"), ("nats-local/onemindd.nk", "old seed")):
+            self.assertEqual(self.read(os.path.join(left, name)), text, name)       # set aside, never deleted
+            self.assertFalse(os.path.exists(os.path.join(self.p.etc, name.split("/")[0])), name)
+        self.assertFalse(os.path.exists(self.p.ts_state))
+        self.assertEqual(self.read(self.p.ts_state + ".left-19700101T000000Z"), "old mesh")
+        self.assertEqual(self.read(os.path.join(self.p.files, "notes.txt")), "keep me")   # the owner's data stays
+        self.assertEqual(self.read(self.p.join_code), new + "\n")
+        self.assertEqual(self.mode(self.p.join_code), 0o600)
+        st = json.load(open(self.p.state))
+        self.assertEqual((st["role"], st["hub_addr"], st["rejoined"]), ("worker", "192.0.2.77", "19700101T000000Z"))
+        stops = [a for a in self.started if a[0] == "stop"]
+        self.assertEqual([a[1] for a in stops], list(fb.JOIN_UNITS_STOP))
+        self.assertEqual(self.started[-1], ("start", "--no-block", "onemind-fabric-join.service"))
+        self.assertIn("set aside", self.console())
+        self.assertNotIn(new, self.console() + self.out.getvalue())          # the code is never shown
+        # and the join service now runs the join again instead of saying "already joined"
+        calls = []
+        with mock.patch.object(fb, "run_stream", lambda argv, env, on_line: calls.append(argv) or 0):
+            self.assertEqual(fb.join(self.p), 0)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][calls[0].index("--hub-addr") + 1], "192.0.2.77")
+
+    def test_rejoin_refuses_and_changes_nothing(self):
+        self.joined()
+        before = sorted(os.listdir(self.p.etc))
+        bad = self.put("run/bad", "not a code\n")
+        leaf = self.put("run/leaf", JOIN.replace("role=worker", "role=leaf") + "\n")
+        good = self.put("run/good", JOIN + "\n")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(fb.rejoin(self.p, bad), 1)
+            self.assertEqual(fb.rejoin(self.p, leaf), 1)                   # worker <-> leaf is #2359, not a rejoin
+            self.assertEqual(fb.rejoin(self.p, good, "not-an-ip"), 1)
+            self.assertEqual(fb.rejoin(self.p, os.path.join(self.tmp.name, "missing")), 1)
+        self.assertIn("nothing was changed", err.getvalue())
+        self.assertEqual(sorted(os.listdir(self.p.etc)), before)
+        self.assertTrue(os.path.exists(self.p.ts_state))
+        self.assertEqual(self.started, [])
+        self.assertNotIn(JOIN, err.getvalue())
+
+    def test_only_a_worker_or_leaf_rejoins(self):
+        code = self.put("run/code", JOIN + "\n")
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(fb.rejoin(self.p, code), 2)                   # unassigned: join from the setup page
+        self.assertIn("not set up", err.getvalue())
+        self.put("data/onemind/firstboot/state.json", '{"role": "hub"}')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(fb.rejoin(self.p, code), 2)
+        self.assertIn("this box is hub", err.getvalue())
+        self.assertEqual(self.started, [])
+
+    def test_rejoin_from_the_command_line(self):
+        self.joined()
+        code = self.put("run/code", JOIN + "\n")
+        with mock.patch.object(fb, "rejoin", return_value=0) as r:
+            self.assertEqual(fb.main(["--root", self.tmp.name, "rejoin", "--code-file", code, "--hub-addr", " 192.0.2.5 "]), 0)
+        self.assertEqual(r.call_args.args[1:], (code, "192.0.2.5"))
+
     def test_hub_has_nothing_to_join(self):
         self.assertEqual(fb.join(self.p), 0)
 

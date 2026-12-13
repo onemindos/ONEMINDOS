@@ -2119,6 +2119,69 @@ def join(p: Paths) -> int:
     return 1
 
 
+# ------------------------------------------------------------------ worker, leaf: rejoin without erasing (D-047)
+# The simplest safe role change (#2358): a worker or leaf whose hub was reinstalled (a new box CA), or that must join
+# another hub, joins again with a new code and keeps everything else on /data. What the last join wrote is set
+# aside, never deleted, under /data/onemind/firstboot/left/<time>/, so the next join starts exactly as a first join
+# does. Worker <-> leaf (#2359) and promoting a worker to hub (#2362) are not done here.
+JOIN_UNITS_STOP = ("onemind-fabric-join.service", "onemind-nats-leaf.service", "tailscaled.service")
+
+
+def rejoin_paths(p: Paths) -> list[str]:
+    """What `onemind fabric join` wrote (internal/fabric/install.go): the identity, the NATS leaf, its local keys and
+    fabric.json. tailscaled's state is renamed in place (a bind mount; a rename across it would fail)."""
+    return [os.path.join(p.etc, n) for n in ("fabric.json", "identity", "nats", "nats-local")]
+
+
+def rejoin(p: Paths, code_file: str, hub_addr: str = "", now=None) -> int:
+    """`onemind-firstboot rejoin --code-file F [--hub-addr IP]`, as root on the box itself."""
+    if p.root == "/" and os.geteuid() != 0:
+        print("rejoin: run as root on the box", file=sys.stderr)
+        return 2
+    st = load_state(p)
+    if not st or st["role"] not in ("worker", "leaf"):
+        print("rejoin: only a worker or leaf rejoins (this box is "
+              f"{st['role'] if st else 'not set up'}; an unassigned box joins from its setup page)", file=sys.stderr)
+        return 2
+    try:
+        code = (_read(code_file) or "").strip()
+        t = parse_join_code(code)
+        if hub_addr:
+            if not _is_ip(hub_addr):
+                raise ConfigError("hub_addr: the hub's IP address, or leave it out")
+            hub_addr = str(ipaddress.ip_address(hub_addr))
+    except ConfigError as exc:
+        print(f"rejoin: {exc}; nothing was changed", file=sys.stderr)
+        return 1
+    if t["role"] and t["role"] != st["role"]:
+        print(f"rejoin: this code is for a {t['role']} and this box is a {st['role']}; make a {st['role']} code on the "
+              "hub (changing worker and leaf is a separate step); nothing was changed", file=sys.stderr)
+        return 1
+    for unit in JOIN_UNITS_STOP:
+        systemctl("stop", unit)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    left = os.path.join(p.data, "firstboot", "left", stamp)
+    os.makedirs(left, mode=0o700, exist_ok=True)
+    moved = []
+    for src in rejoin_paths(p):
+        if os.path.lexists(src):
+            os.rename(src, os.path.join(left, os.path.basename(src)))
+            moved.append(os.path.basename(src))
+    if os.path.lexists(p.ts_state):
+        os.rename(p.ts_state, f"{p.ts_state}.left-{stamp}")
+        moved.append("tailscaled.state")
+    write(p.join_code, code + "\n", 0o600)
+    if hub_addr:
+        st["hub_addr"] = hub_addr
+    st["rejoined"] = stamp
+    write(p.state, json.dumps(st, indent=2) + "\n", 0o644)
+    msg = (f"ONEMIND-FIRSTBOOT: rejoin: the last join was set aside in {left} ({', '.join(moved) or 'nothing'}); "
+           "joining again: approve this box on the hub's dashboard (Approvals) after checking the code")
+    log(msg); console(p, msg)
+    systemctl("start", "--no-block", "onemind-fabric-join.service")
+    return 0
+
+
 # ------------------------------------------------------------------ hub: k3s kubeconfig for the gateway
 # The gateway's Kubernetes identity (hardening H-03; final review 2, C-01): manifests/onemind-gateway.yaml,
 # the same rules as deploy/k8s/gateway-rbac.yaml. With ONEMIND_SANDBOX_GATEWAY_SA set, the executor binds
@@ -2211,6 +2274,9 @@ def main(argv=None) -> int:
                 "headscale-configtest": lambda _p: headscale_configtest()}
     for c in handlers:
         sp.add_parser(c)
+    r = sp.add_parser("rejoin", help="worker or leaf: join again with a new code, keeping the data (D-047)")
+    r.add_argument("--code-file", required=True, help="a file with the new onemind-join:v1?... code (0600)")
+    r.add_argument("--hub-addr", default="", help="the hub's LAN IPv4 address, if it is not found by name")
     c = sp.add_parser("configure")
     for k in KEYS:
         c.add_argument("--" + k.replace("_", "-"), required=k == "role")
@@ -2218,6 +2284,8 @@ def main(argv=None) -> int:
     p = Paths(a.root)
     if a.cmd in handlers:
         return handlers[a.cmd](p)
+    if a.cmd == "rejoin":
+        return rejoin(p, a.code_file, a.hub_addr.strip())
     if load_state(p):
         print("already configured", file=sys.stderr)
         return 2
