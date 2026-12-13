@@ -15,7 +15,8 @@ const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
 const fields = ['security','agriculture','homesteading','business','personal-optimization','education'];
-const pages = ['fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
+const features = ['gateway','onemap','approvals','desktop','market','backups','fabric','notifications','phone','ai','activity','updates'];
+const pages = ['features', ...features.map(id => 'features/' + id), 'fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
 test('every marketing page is built with one h1, the shared menu and a skip link', () => {
   for (const name of pages) {
@@ -24,7 +25,7 @@ test('every marketing page is built with one h1, the shared menu and a skip link
     assert.ok(html.includes('Skip to content'), `${name || 'home'}: skip link`);
     const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
     for (const slug of fields) assert.ok(menu.includes('/fields/' + slug + '/'), slug);
-    for (const group of ['Product','Fields','Resources','Connect']) assert.ok(menu.includes('>' + group + '</summary>'));
+    for (const group of ['Product','Features','Fields','Resources','Connect']) assert.ok(menu.includes('>' + group + '</summary>'));
     assert.ok(html.includes('aria-label="Mobile"') && html.includes('aria-controls="drawer"'));
     assert.ok(!/lorem ipsum/i.test(html));
   }
@@ -196,4 +197,23 @@ test('the field example stays available after reference material and forms', () 
     const html = page(route);
     assert.ok(html.includes('Continue exploring') && html.includes('class="signal '), route);
   }
+});
+
+test('all features have deep links, a visual, scoped status, and six field examples', () => {
+  const index = page('features').split('<main id="main">')[1].split('</main>')[0];
+  const menu = page('').split('aria-label="Main"')[1].split('</nav>')[0];
+  for (const id of features) {
+    const href = '/features/' + id + '/';
+    assert.ok(index.includes(href) && menu.includes(href), id);
+    const body = page('features/' + id).split('<main id="main">')[1].split('</main>')[0];
+    assert.match(body, /data-status="(works|building|planned)"/, id);
+    assert.match(body, /Design preview with demo data|class="signal /, id);
+    for (const slug of fields) assert.ok(body.includes('/fields/' + slug + '/#example'), id + '/' + slug);
+  }
+  for (const slug of fields) {
+    const body = page('fields/' + slug).split('aria-label="Features in this example"')[1].split('</nav>')[0];
+    assert.ok(features.filter(id => body.includes('/features/' + id + '/')).length >= 2, slug);
+  }
+  assert.match(page('features/onemap'), /positions from ATAK are planned/);
+  assert.match(page('features/phone'), /no app store release/);
 });

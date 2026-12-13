@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PRODUCT_NAME } from '../brand.mjs';
+import type { FeatureId } from './features';
 import type { State } from './status';
 import type { fieldColors } from './field-colors.mjs';
 
@@ -14,6 +15,7 @@ interface Field {
   headline: string;
   lead: string;
   example: string;
+  features: FeatureId[];
   steps: [string, State, string][];
   work: string;
   links: [string, string][];
@@ -30,6 +32,7 @@ export const fields: Field[] = [
     headline: 'Who needs to see this?',
     lead: 'After a storm, a neighborhood team needs to know which paths are still open. A map on a local computer gives everyone a starting point.',
     example: 'A footpath floods.',
+    features: ['onemap', 'gateway', 'approvals', 'ai'],
     steps: [
       ['OneMap', 'works', 'With a map pack installed, check local streets offline on the desktop.'],
       ['Team positions from ATAK', 'planned', 'Imagine seeing which volunteers are near the flooded path on OneMap.'],
@@ -47,6 +50,7 @@ export const fields: Field[] = [
     headline: 'What changed in the greenhouse?',
     lead: 'A grower in the house wants to know how quickly the greenhouse warmed up before deciding whether to open a vent.',
     example: 'The morning gets warmer.',
+    features: ['desktop', 'fabric', 'onemap', 'market'],
     steps: [
       ['A box by the plants', 'works', 'Join a second computer to your hub and check its last heartbeat on the desktop.'],
       ['Fabric between boxes', 'building', 'The mesh connects sites. Eventually a box could hold readings until the link returns.'],
@@ -63,6 +67,7 @@ export const fields: Field[] = [
     headline: 'Where is the spare part?',
     lead: 'A pump breaks. You need the spare part, the manual and a way to recover a missing copy.',
     example: 'Find the pump manual.',
+    features: ['market', 'backups', 'approvals'],
     steps: [
       ['Market catalog', 'works', 'Check trust cards for Homebox and Paperless-ngx before installing either app.'],
       ['Backup setup', 'works', 'Approve a destination, save the emergency kit and verify a snapshot.'],
@@ -80,6 +85,7 @@ export const fields: Field[] = [
     headline: 'Where does the work live?',
     lead: 'A small team wants to keep its documents on its own computer and make it clear who reviews each one.',
     example: 'A document needs a decision.',
+    features: ['desktop', 'market', 'approvals', 'phone'],
     steps: [
       ['Desktop and apps', 'works', 'Open the Market. Look up Paperless-ngx for archiving documents and Vikunja for review tasks.'],
       ['Install approval', 'works', 'Check the trust card and scan. Only an owner can approve an agent’s request.'],
@@ -97,6 +103,7 @@ export const fields: Field[] = [
     headline: 'What helped you focus?',
     lead: 'Try keeping a short journal of interruptions, then change one part of your morning and compare notes.',
     example: 'A quieter start to the day.',
+    features: ['market', 'notifications', 'phone'],
     steps: [
       ['Personal apps', 'works', 'Look up Memos for private notes and Vikunja for a short task list.'],
       ['Notifications', 'building', 'Set quiet hours while working. Phone push delivery is still in development.'],
@@ -114,6 +121,7 @@ export const fields: Field[] = [
     headline: 'Who gave the app permission?',
     lead: 'Follow one request from an AI assistant to a human decision. Then look for the record that tells you what happened.',
     example: 'An agent asks to install ntfy.',
+    features: ['market', 'ai', 'gateway', 'approvals', 'activity'],
     steps: [
       ['Read a trust card', 'works', 'Find ntfy in the Market. Does the latest scan allow installation?'],
       ['Try the approval demo', 'works', 'Deny, reset and approve. Compare the results. This browser exercise installs nothing.'],

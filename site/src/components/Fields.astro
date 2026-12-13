@@ -27,7 +27,6 @@ const base = import.meta.env.BASE_URL;
   const preview = document.querySelector<HTMLImageElement>('.field-index img')!;
   for(const link of document.querySelectorAll<HTMLAnchorElement>('a[data-field]')) {
     link.onfocus = link.onmouseenter = () => {
-      preview.parentElement!.style.setProperty('--preview-accent', `var(--field-${link.dataset.field})`);
       preview.src = import.meta.env.BASE_URL + 'scenes/' + link.dataset.field + '.webp';
     };
   }
@@ -36,7 +35,7 @@ const base = import.meta.env.BASE_URL;
   .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
   .heading a { display: inline-flex; align-items: center; min-height: 44px; }
   .field-index { display: grid; align-items: center; gap: clamp(1rem,4vw,4rem); margin-top: 1.5rem; }
-  .preview { display: grid; background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--preview-accent,var(--field-security)) 16%,transparent),transparent); }
+  .preview { display: grid; }
   nav a { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 1.25rem 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--field); font: 700 clamp(1.4rem,2.2vw,2.1rem)/1.1 var(--display); }
   nav a:hover, nav a:focus-visible { color: var(--text); }
   small { display: block; margin-top: .45rem; font: 400 1rem/1.45 var(--body); color: var(--soft); }

@@ -1,5 +1,6 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { features, featureIds } from '../data/features';
 import { fields } from '../data/fields';
 import { bookingUrl } from '../data/experience.mjs';
 const base = import.meta.env.BASE_URL;
@@ -15,6 +16,10 @@ const groups = [
     ['Inside the box', 'From one home to a village', '#box', cube],
     ['What works today', 'Follow progress on the build', '#works', 'M3 12l6 6L21 5'],
   ] },
+  { title: 'Features', picture: 'box', links: featureIds.map(id => {
+    const { name, short, icon } = features[id];
+    return [name, short, 'features/' + id + '/', icon];
+  }) },
   { title: 'Fields', picture: fields[0].slug, links: fields.map(f => [f.name, f.short, 'fields/' + f.slug + '/', f.icon]) },
   { title: 'Resources', picture: 'agriculture', links: [
     ['Docs', 'Get started with the developer build', 'docs/', book],
@@ -37,8 +42,13 @@ const href = (path: string) => path.startsWith('https:') ? path : base + path;
   {groups.map(({ title, picture, links }) => (
     <details name="group">
       <summary>{title}</summary>
-      <div class="flyout">
+      <div class:list={['flyout', { directory: title === 'Features' }]}>
         <div class="entries">
+          {title === 'Features' && (
+            <a class="overview" href={base + 'features/'} aria-current={Astro.url.pathname === base + 'features/' ? 'page' : undefined}>
+              All features
+            </a>
+          )}
           {title === 'Fields' && (
             <a class="overview" href={base + 'fields/'} aria-current={Astro.url.pathname === base + 'fields/' ? 'page' : undefined}>
               All fields
@@ -55,7 +65,7 @@ const href = (path: string) => path.startsWith('https:') ? path : base + path;
         </div>
         <div class="feature" aria-hidden="true">
           <img loading="lazy" width="880" height="680" src={base + 'scenes/' + picture + '.webp'} alt=""/>
-          <span>{links[0][0]}</span>
+          <span>{title === 'Features' ? 'Inside the box' : links[0][0]}</span>
         </div>
       </div>
     </details>
@@ -133,6 +143,16 @@ const href = (path: string) => path.startsWith('https:') ? path : base + path;
   .entries [data-scene]:is(:focus-visible,:hover,[aria-current]) { text-decoration: underline; text-underline-offset: .25em; }
   .entries small { display: block; font: 400 .85rem/1.55 var(--body); color: var(--soft); }
   .feature { display: grid; align-content: center; justify-items: center; background: var(--stone); border-radius: var(--radius); font: 700 1.6rem var(--display); }
+  @media (min-width:1041px) {
+    .directory { max-width: 61rem; grid-template-columns: minmax(0,2.5fr) minmax(0,1fr); }
+    .directory .entries { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 1.1rem; }
+    .directory .overview { grid-column: 1/-1; }
+    .directory .entries a { gap: .7rem; }
+    .directory .feature { text-align: center; font-size: 1.2rem; }
+  }
+  @media (min-width:1041px) and (max-width:1140px) {
+    .mega summary { padding-inline: .5rem; }
+  }
   .feature img { width: 100%; object-fit: contain; aspect-ratio: 22/17; }
   button { border: 1px solid var(--muted); border-radius: var(--pill); background: transparent; }
   button[hidden] { display: none; }

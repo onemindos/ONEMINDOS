@@ -97,11 +97,11 @@ h2.display { font-size: clamp(1.8rem, 3.5vw, 3rem); font-weight: 700; line-heigh
 .approval-actions { display: flex; gap: 0.6rem; }
 .approval-actions .btn { flex: 1; justify-content: center; min-height: 3.2rem; font-size: 1rem; }
 .approval-actions .btn-act { flex: 2; }
-.audit { list-style: none; margin: 0; padding: 0.85rem; background: var(--night); border: 1px solid var(--line); border-radius: 14px; font: 500 0.78rem/1.5 var(--body); display: grid; gap: 0.3rem; min-height: 8.6rem; align-content: start; }
+.audit { list-style: none; margin: 0; padding: 0.85rem 0; border-top: 1px solid var(--line); font: 500 0.78rem/1.5 var(--body); display: grid; gap: 0.3rem; min-height: 8.6rem; align-content: start; }
 .audit li { display: grid; grid-template-columns: 5.2em 6.2em 1fr; gap: 0.6rem; color: var(--soft); }
 .audit .h { color: var(--muted); }
 .audit li > :nth-child(2) { color: var(--accent); }
-.audit li.is-new { animation: line-in 320ms ease-out; }
+.audit li.is-new { animation: line-in var(--motion); }
 @keyframes line-in { from { opacity: 0.2; transform: translateY(4px); } }
 .approval-note { color: var(--muted); font-size: 0.85rem; }
 
