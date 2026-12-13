@@ -116,6 +116,30 @@ _R("POST,PATCH", r"/v1/users(/.*)?", ("users:admin",))
 _R("GET,HEAD", r"/v1/tokens", ("tokens:read", "tokens:self", "tokens:admin"))
 _R("POST,DELETE", r"/v1/tokens(/.*)?", ("tokens:self", "tokens:admin"))
 
+# Owner-only reads that used to fall back to `*` (not in this table), so only a full owner credential reached them.
+# Each handler already refuses everyone but the owner, so naming a read scope widens nothing: the only new caller
+# is an owner's own API token holding that read scope (the nightly lab walk's). Reads that return secrets or data
+# (backup trees and files, the emergency kit's challenge, box exports, the config export) and reads whose handler
+# also lets adults, agents or guests in stay on `*`; tests/test_owner_reads_scopes.py lists them.
+OWNER_READS: dict[str, str] = {
+    r"/v1/approval-policies": "actions:read",          # standing approvals (contract §12.6 actions:read)
+    r"/v1/stop": "actions:read",                       # Stop's live pauses
+    r"/v1/box/bundle/preview": "backups:read",         # layers and sizes of a recovery bundle; writes nothing
+    r"/v1/domains": "instance:read",                   # the box's own domains
+    r"/v1/onboarding/settings": "instance:read",       # box name, time zone, backup choice
+    r"/v1/onboarding/state": "instance:read",          # first-run completion; no recovery key
+    r"/v1/fabric/join-tickets": "fabric:read",         # join tickets (never their codes)
+    r"/v1/network": "monitoring:read",                 # interfaces, addresses, listening ports
+    r"/v1/network/firewall": "monitoring:read",        # what is open, explained
+    r"/v1/storage/devices": "monitoring:read",         # disks and their health
+    r"/v1/files/quotas": "monitoring:read",            # every person's storage use
+    r"/v1/files/wopi/editor": "apps:read",             # the Documents editor's origin and file types
+    r"/v1/mcp/overview": "tokens:read",                # agent credentials and the tools they reach
+    r"/v1/mcp/calls": "audit:read",                    # agents' tool calls, from the audit log
+}
+for _path, _scope in OWNER_READS.items():
+    _R("GET,HEAD", _path, (_scope,))
+
 
 def narrowed_mcp_access(method: str, path: str, granted: Iterable[str]) -> bool:
     """POST /mcp for a token narrowed to request types (actions:request:<type>): the route asks for the broad
