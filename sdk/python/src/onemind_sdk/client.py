@@ -39,7 +39,7 @@ class Client:
         self._expiry = core.ExpiryMemo()
         self._warned = False
         self._http = httpx.Client(base_url=self.base_url, timeout=timeout, transport=transport, verify=verify,
-                                  headers={"User-Agent": f"onemind-sdk-python/{core.VERSION}"})
+                                  headers={"User-Agent": f"onemind-sdk-python/{core.VERSION}", "OneMind-Errors": "2"})
         self.instance = _Instance(self)
         self.nodes = _Nodes(self)
         self.apps = _Apps(self)

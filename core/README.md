@@ -280,9 +280,9 @@ Point the hostname's DNS address records at the intended HTTPS ingress and confi
 - Dispatch runs synchronously inside the approve request (no transactional outbox yet, D-B9.5).
 
 ## v0 deviations (flagged for the contract owner)
-- A body that fails request validation gets HTTP 422 `{"error": "invalid_request"}` with the bad
-  fields named in `message` (contract §12.2, #2391).
-- A wrong method gets HTTP 405 `{"error": "not_found"}`.
+- A request that fails schema validation gets HTTP 422 with the bad fields named in `message`.
+  A wrong method gets HTTP 405. With `OneMind-Errors: 2` the codes are `invalid_request` and
+  `method_not_allowed` respectively. Other clients receive `conflict` and `not_found` (§12.2).
 - `401` responses carry `WWW-Authenticate: Bearer`.
 
 ## Known gaps

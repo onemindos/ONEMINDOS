@@ -5,7 +5,7 @@
 // sends as plain text and strips terminal control characters. The SDK client speaks JSON, so this one
 // text endpoint is read with fetch and the same bearer token and protocol header.
 import { useEffect, useId, useRef, useState } from 'react';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
+import { ERRORS_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 
 const PRIORITIES = [
@@ -51,7 +51,7 @@ export function LogViewer({ token }: { token: string }) {
   };
   const open = async (follow: boolean, signal: AbortSignal) => {
     const res = await fetch(window.location.origin + query(follow), {
-      headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }, signal, cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), [ERRORS_HEADER]: '2' }, signal, cache: 'no-store',
     });
     if (!res.ok) throw new Error(await failure(res));
     return res;

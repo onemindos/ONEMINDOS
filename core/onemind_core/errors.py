@@ -14,12 +14,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
 # The error codes this gateway sends under contract sections 3 and 12.2.
+ERRORS_HEADER = "OneMind-Errors"
 ERROR_CODES = {
     "permission_denied",
     "stale_precondition",
     "expired",
     "conflict",
     "invalid_request",
+    "method_not_allowed",
     "outcome_unknown",
     "not_found",
     "unauthenticated",
@@ -32,10 +34,13 @@ ERROR_CODES = {
 
 
 class ErrorBody(BaseModel):
-    """The section 3 error envelope, published in /openapi.json."""
+    """The section 3 error envelope. For HTTP 422 request validation and HTTP 405, clients can
+    send OneMind-Errors: 2 to receive invalid_request and method_not_allowed respectively.
+    Other clients receive conflict and not_found for those cases.
+    """
 
     error: Literal[
-        "permission_denied", "stale_precondition", "expired", "conflict", "invalid_request",
+        "permission_denied", "stale_precondition", "expired", "conflict", "invalid_request", "method_not_allowed",
         "outcome_unknown", "not_found", "unauthenticated",
         "rate_limited", "payload_too_large", "policy_refused", "unavailable",
         "upgrade_required",
@@ -57,7 +62,8 @@ _DESCRIPTIONS = {
     413: "Request body over its limit (payload_too_large)",
     415: "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)",
     428: "A precondition header is required (conflict)",
-    422: "Request failed validation (invalid_request for schema failures, with the bad fields in message)",
+    422: "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; "
+         "the message names the bad fields)",
     503: "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)",
     429: "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After",
 }
@@ -110,6 +116,15 @@ def error_response(
     return JSONResponse(status_code=status, content=body, headers=headers or None)
 
 
+def _negotiated_error(
+    request: Request, status: int, legacy: str, opted_in: str, message: str, *, reason: str | None = None,
+) -> JSONResponse:
+    code = opted_in if request.headers.get(ERRORS_HEADER) == "2" else legacy
+    response = error_response(status, code, message, reason=reason)
+    response.headers.add_vary_header(ERRORS_HEADER)
+    return response
+
+
 def install_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unexpected_error(_: Request, exc: Exception):
@@ -134,7 +149,8 @@ def install_handlers(app: FastAPI) -> None:
         # Hidden transport handlers (MCP GET/DELETE) still authenticate before their
         # own 405. Do not intercept a method with an explicit handler on this resource.
         if methods and request.method not in handled:
-            response = error_response(405, "not_found", "method not allowed on this resource")
+            response = _negotiated_error(request, 405, "not_found", "method_not_allowed",
+                                         "method not allowed on this resource")
             response.headers["Allow"] = ", ".join(sorted(methods))
             return response
         return await call_next(request)
@@ -165,14 +181,16 @@ def install_handlers(app: FastAPI) -> None:
                        if isinstance(err := (e.get("ctx") or {}).get("error"), SemanticValueError)), None)
         if reason is None and any(e.get("type") == "value_error" for e in exc.errors()):
             reason = "invalid_request"
-        return error_response(422, "invalid_request", f"request failed validation: {problems}"[:1000], reason=reason)
+        return _negotiated_error(request, 422, "conflict", "invalid_request",
+                                 f"request failed validation: {problems}"[:1000], reason=reason)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(request: Request, exc: StarletteHTTPException):
         if exc.status_code == 404:
             return error_response(404, "not_found", "no such resource")
         if exc.status_code == 405:
-            resp = error_response(405, "not_found", "method not allowed on this resource")
+            resp = _negotiated_error(request, 405, "not_found", "method_not_allowed",
+                                     "method not allowed on this resource")
             # RFC 9110 §15.5.6: a 405 must list the methods the resource supports (finding F-API-2,
             # api-fuzz.yml). Starlette's own Allow names only the first route for the path.
             if allow := allowed_methods(request) or (exc.headers or {}).get("Allow"):
@@ -180,14 +198,15 @@ def install_handlers(app: FastAPI) -> None:
             return resp
         if exc.status_code == 400:
             # Body decoding failures reported as 400 by FastAPI use the same 422 envelope (F-API-3).
-            return error_response(422, "invalid_request", f"request failed validation: {exc.detail}"[:1000])
+            return _negotiated_error(request, 422, "conflict", "invalid_request",
+                                     f"request failed validation: {exc.detail}"[:1000])
         code = {401: "unauthenticated", 403: "permission_denied"}.get(exc.status_code, "conflict")
         return error_response(exc.status_code, code, str(exc.detail))
 
     build = app.openapi
 
     def openapi() -> dict:
-        # A request that fails validation gets ErrorBody (422 `invalid_request`, above), never FastAPI's
+        # A request that fails validation gets ErrorBody (negotiated 422 code above), never FastAPI's
         # HTTPValidationError, so /openapi.json says so for routes that do not list 422 themselves.
         # Also keeps the HTTPValidationError `loc` union out of the generated SDK types.
         # Errors are always JSON, also on a route whose success is text (app logs): FastAPI files

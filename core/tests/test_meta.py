@@ -65,6 +65,7 @@ def test_openapi_documents_contract_statuses_and_error_body(client):
     paths = doc["paths"]
     create = paths["/v1/actions"]["post"]["responses"]
     assert {"200", "201", "401", "403", "404", "409", "422"} <= set(create)
+    assert "invalid_request with OneMind-Errors: 2, otherwise conflict" in create["422"]["description"]
     approve = paths["/v1/actions/{action_id}/approve"]["post"]["responses"]
     assert {"200", "401", "403", "404", "409"} <= set(approve)
     assert approve["403"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorBody")
@@ -75,7 +76,7 @@ def test_openapi_documents_contract_statuses_and_error_body(client):
         "permission_denied", "stale_precondition", "expired", "conflict",
         "outcome_unknown", "not_found", "unauthenticated",
         "rate_limited", "payload_too_large", "policy_refused", "unavailable",  # contract §12.2; §12.2: feature off or dependency down (backups, files storage, fabric joins); always with a reason
-        "upgrade_required", "invalid_request",
+        "upgrade_required", "invalid_request", "method_not_allowed",
     }
 
 
