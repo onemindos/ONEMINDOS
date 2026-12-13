@@ -85,10 +85,12 @@ One decision-maker, `onemind-display` (it already runs beside both compositors a
 
 - `main_screen(...)` is a pure function of the outputs (`wlr-randr --json`), logind's `LidClosed` and the owner's
   choice. Every case has a unit test.
-- Desktop (labwc): the main screen goes to `0,0`, the others to its right; a closed panel goes off (#2339). The
-  dashboard window gets a labwc window rule (`MoveToOutput`, `WarpCursor`,
-  [labwc-actions(5)](https://github.com/labwc/labwc/blob/0.8.3/docs/labwc-actions.5.scd)) for the main screen, so
-  it moves when the main screen changes.
+- Desktop (labwc): the main screen goes to `0,0`, the others to its right; a closed panel goes off (#2339).
+  labwc 0.8.3 keeps an open window on its output and has no command to move one (its window rules act only when a
+  window first opens, and its foreign-toplevel fullscreen request ignores the output). It does move the windows of an
+  output that goes away. So when the main screen changes while the old one is still on, `onemind-display` turns the
+  old one off for one poll, in the same call that puts the new one at `0,0`, and turns it back on to the right: the
+  dashboard lands on the new main screen.
 - Kiosk (cage): only the main screen is on, because cage would stretch the dashboard across all of them. When it
   goes, the next one by the rule is turned on.
 - labwc's autostart and the kiosk launcher run `onemind-display arrange` once before the first window, so the
