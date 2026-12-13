@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """The shipped trial gate with a deterministic monotonic clock and guest-only commands."""
 import os
 from pathlib import Path
