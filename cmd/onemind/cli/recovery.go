@@ -64,7 +64,7 @@ func (r kitReceipt) headers() map[string]string {
 // are shown once, so the page goes to a new 0600 file or stdout. Confirming it in Backups activates the
 // new console key.
 func recoveryKitCommand(a *App) *cobra.Command {
-	kit := &cobra.Command{Use: "kit", Short: "The printed emergency kit (GET/POST /v1/backups/kit)"}
+	kit := &cobra.Command{Use: "kit", Short: "The printed recovery kit (GET/POST /v1/backups/kit)"}
 	kit.AddCommand(&cobra.Command{
 		Use:   "status",
 		Short: "Whether a kit exists, its fingerprint, whether it holds the disk key, destinations it does not cover",

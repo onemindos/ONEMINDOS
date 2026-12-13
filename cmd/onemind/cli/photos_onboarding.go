@@ -163,7 +163,7 @@ func onboardingCommands(a *App) []*cobra.Command {
 					return "no"
 				}
 				return kv(w, [][2]string{{"set-up complete", yes(m["complete"])}, {"choices saved", yes(m["settings_saved"])}, {"backups on", yes(m["backups_enabled"])},
-					{"backup places", jnum(m["destinations"])}, {"emergency kit", dash(str(obj(m["kit"])["state"]))}})
+					{"backup places", jnum(m["destinations"])}, {"Recovery kit", dash(str(obj(m["kit"])["state"]))}})
 			})
 		},
 	})

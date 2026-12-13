@@ -123,8 +123,8 @@ export function RecoverySettingsScreen() {
     <Screen testID="settings-recovery">
       <H1>Recovery</H1>
       <P muted>Whether you could get back in and get your data back. The kit itself is made and printed on the dashboard.</P>
-      <H2>Emergency kit</H2>
-      <ReadGate read={kit} what="the emergency kit" owner>
+      <H2>Recovery kit</H2>
+      <ReadGate read={kit} what="the recovery kit" owner>
         {(d) => {
           const k = obj(d);
           const st = KIT[String(k.state)] ?? { label: 'Unknown', tone: 'warn' as const };
