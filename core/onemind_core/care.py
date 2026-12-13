@@ -101,7 +101,7 @@ def inventory(kube, installed):
     if absorb(kube._json(["get", CLUSTER_RESOURCES, "--all-namespaces", "-o", "json"]), True):
         inv.app_complete = inv.cluster_complete = True
     elif owned:
-        # The shipping service account can inspect app namespaces even when cluster-wide reads are denied.
+        # Older or restricted installs can still allow inventory within each app namespace.
         def namespace(ns):
             return kube._json(["get", APP_RESOURCES, "-n", ns, "-o", "json"])
         inv.app_complete = True

@@ -10,8 +10,8 @@
 # never-expiring token Secret of earlier images, and binds onemind-app-deployer in app namespaces
 # made before this change.
 #
-# Cluster-wide the gateway may only manage namespaces, create RoleBindings and bind
-# onemind-app-deployer; inside an app-<id> namespace it has onemind-app-deployer; a
+# Cluster-wide the gateway lists workloads for Care, manages namespaces, creates RoleBindings
+# and binds onemind-app-deployer. It receives that deployer role per app namespace. A
 # ValidatingAdmissionPolicy keeps every write it makes inside app-* (plus the scanner's
 # onemind-scan and node join tokens in kube-system).
 apiVersion: v1
@@ -40,6 +40,28 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata: {name: onemind-gateway-namespaces}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: onemind-gateway-namespaces}
+subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
+---
+# Care lists full workload objects to inspect owners, probes, volumes and images (FD-08, #2390).
+# Kubernetes has no RBAC permission for individual spec fields. Grant list only for the kinds Care reads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: onemind-gateway-care-inventory}
+rules:
+  - apiGroups: [""]
+    resources: [pods, persistentvolumeclaims]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, replicasets]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: onemind-gateway-care-inventory}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: onemind-gateway-care-inventory}
 subjects: [{kind: ServiceAccount, name: onemind-gateway, namespace: onemind-system}]
 ---
 # What the gateway may do inside one app-<id> namespace, granted per namespace by a RoleBinding
