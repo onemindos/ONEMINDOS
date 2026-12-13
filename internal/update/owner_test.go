@@ -190,3 +190,36 @@ func TestWriteOwnerTightensTheDirectoryAndLeavesNoTemp(t *testing.T) {
 		t.Fatalf("entries %v", ents)
 	}
 }
+
+func TestWorkerFollowsExactAuthorizedTarget(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=notify\nwindow=02:00-05:00\n")
+	f.add("vm", "0.1.1", true)
+	f.add("vm", "0.1.2", true)
+	f.publish(0)
+	until := f.eng.Now().Add(time.Minute)
+	ctx := context.Background()
+	if _, err := f.eng.Run(ctx, ModeCheck, false); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, f.calls)
+	if _, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelStable, until); err == nil {
+		t.Fatal("accepted another channel's offer")
+	}
+	if _, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, f.eng.Now()); err == nil {
+		t.Fatal("accepted an expired offer")
+	}
+	if err := WriteOwner(f.cfg, OwnerSettings{Policy: PolicyOff, Window: Window{Any: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, until); err != nil || res.Decision != DecideOff {
+		t.Fatalf("worker did not honor local opt-out: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls)
+	if err := os.Remove(OwnerPath(f.cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, until); err != nil || res.Decision != DecideInstall {
+		t.Fatalf("worker did not follow the authorized release: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+}

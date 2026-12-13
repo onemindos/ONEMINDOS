@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -218,5 +218,53 @@ def test_retry_republishes_the_same_signed_offer(fleet):
     c.svc.tick()
     assert c.sent == [c.sent[0], c.sent[0]]
     c.clock.advance(3600)
+    c.svc.tick()
+    assert len(c.sent) == 2
+
+
+def test_worker_follows_the_auto_hub_only_within_the_owner_window(fleet):
+    c = fleet
+    registry = c.svc.gw.registry
+    hub_id = c.svc.gw.settings.node_id
+
+    def report(node_id, **details):
+        beat = hb(node_id, version=NEW if node_id == hub_id else OLD, state="committed")
+        beat["update"].update(details)
+        if node_id != hub_id and node_id != "n3":
+            beat["k3s"] = {"present": True, "role": "agent", "ready": True}
+        assert registry.ingest(f"onemind.node.{node_id}.status", json.dumps(beat).encode())
+
+    c.clock.now = datetime(2026, 11, 20, 1, 59, 55).astimezone()
+    report(hub_id, policy="auto", window="02:00-05:00", settings_source="owner")
+    for worker in ("n1", "n3"):
+        report(worker, available_version=NEW)
+    report("n2", available_version=NEW, policy="off", settings_source="owner")
+    c.svc.tick()
+    assert c.sent == []
+
+    c.clock.advance(5)
+    report(hub_id, policy="notify", window="02:00-05:00", settings_source="owner")
+    c.svc.tick()
+    assert c.sent == []
+
+    report(hub_id, policy="auto", window="02:00-05:00", settings_source="owner")
+    c.svc.tick()
+    assert len(c.sent) == 1
+    subject, job = c.sent[0]
+    assert subject == job_subject("n1")
+    assert job["kind"] == "update.auto" and job["action_id"] is None
+    assert job["params"] == {"channel": "stable", "node_id": "n1", "version": NEW}
+    key = c.svc._key.public_key()
+    key.verify(base64.b64decode(job["sig"]), canonical({k: v for k, v in job.items() if k != "sig"}))
+    c.svc.tick()
+    assert len(c.sent) == 1
+
+    c.clock.now = datetime(2026, 11, 20, 4, 59, 57).astimezone()
+    report(hub_id, policy="auto", window="02:00-05:00", settings_source="owner")
+    report("n1", available_version=NEW)
+    c.svc.tick()
+    assert len(c.sent) == 2
+    assert datetime.fromisoformat(c.sent[-1][1]["expires_at"]) == c.clock.now + timedelta(seconds=3)
+    c.clock.advance(3)
     c.svc.tick()
     assert len(c.sent) == 2

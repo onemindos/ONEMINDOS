@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Prepare the local signed-update QEMU fixture
+RequiresMountsFor=/data
+
+[Service]
+Type=exec
+ExecStartPre=/usr/lib/onemind/test-update-auto
+ExecStart=/usr/bin/socat TCP-LISTEN:8000,bind=127.0.0.1,reuseaddr,fork TCP:10.0.2.100:8000

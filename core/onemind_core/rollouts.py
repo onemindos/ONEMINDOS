@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import secrets
 import threading
 from datetime import datetime, timedelta
@@ -61,10 +62,24 @@ def _update(node: dict) -> dict | None:
 TICK_S = 15.0
 OFFER_RETRY = timedelta(minutes=1)
 OFFER_TTL = timedelta(hours=1)
+AUTO_OFFER_TTL = timedelta(minutes=1)
 ACTIVE = ("running", "paused")
 DONE_STATES = ("committed", "idle")  # internal/update states once the new slot is the booted one
 FAIL_STATES = ("rolled_back", "error")
 REQUESTERS = frozenset({"person", "agent"})  # an agent may ask; approval stays owner-only
+
+
+def _auto_window_seconds(window: object, now: datetime) -> int:
+    """Remaining local minutes of the hub's approved maintenance window, in seconds."""
+    if window == "any":
+        return int(AUTO_OFFER_TTL.total_seconds())
+    if not isinstance(window, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]", window):
+        return 0
+    hour, minute, end_hour, end_minute = (int(part) for part in re.split(r"[:-]", window))
+    start, end = hour * 60 + minute, end_hour * 60 + end_minute
+    span = (end - start) % (24 * 60)
+    elapsed = (now.hour * 60 + now.minute - start) % (24 * 60)
+    return max(0, (span - elapsed) * 60 - now.second)
 
 
 def job_subject(node_id: str) -> str:
@@ -162,6 +177,7 @@ class RolloutService:
         self.repo = RolloutRepository(gw.db)
         self._lock = threading.RLock()
         self._key = None
+        self._auto_offer_minute = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -271,7 +287,42 @@ class RolloutService:
     def tick(self) -> dict | None:
         with self._lock:
             rid = self.repo.active_id()
-            return self._advance(rid) if rid else None
+            if rid:
+                return self._advance(rid)
+            self._follow_hub()
+            return None
+
+    def _follow_hub(self) -> None:
+        """Offer only the version already committed on the auto-enabled hub."""
+        now = self.gw.clock()
+        minute = now.replace(second=0, microsecond=0)
+        if minute == self._auto_offer_minute or not self.gw.bus.connected:
+            return
+        hub = self.gw.registry.get(self.gw.settings.node_id)
+        up = _update(hub or {}) or {}
+        channel = up.get("channel")
+        version = _text(up.get("current_version"), 64)
+        window = _auto_window_seconds(up.get("window"), now.astimezone())
+        if (not hub or hub.get("status") != "online" or up.get("policy") != "auto"
+                or up.get("settings_source") != "owner" or up.get("state") not in DONE_STATES
+                or channel not in ("security", "stable") or not version or not re.fullmatch(VERSION_RE, version)
+                or version.endswith("-dev") or not window):
+            return
+        ttl = timedelta(seconds=min(window, AUTO_OFFER_TTL.total_seconds()))
+        self._auto_offer_minute = minute
+        for node in self.gw.registry.list():
+            update = _update(node) or {}
+            k3s = node.get("k3s") or {}
+            if (node["node_id"] == hub["node_id"] or node.get("status") != "online"
+                    or not isinstance(k3s, dict) or k3s.get("role") != "agent"
+                    or update.get("channel") != channel or update.get("available_version") != version
+                    or update.get("current_version") == version
+                    or (update.get("settings_source") == "owner" and update.get("policy") != "auto")):
+                continue
+            node_id = node["node_id"]
+            identity = hashlib.sha256(f"auto:{node_id}:{version}:{minute.isoformat()}".encode()).hexdigest()[:26]
+            params = {"version": version, "channel": channel, "node_id": node_id}
+            self._publish_job(node_id, "update.auto", params, now, ttl, identity)
 
     def _advance(self, rid: str) -> dict | None:
         now = self.gw.clock()
@@ -346,6 +397,13 @@ class RolloutService:
 
     def _offer(self, node_id: str, version: str, rid: str, action_id: str, offered_at: str) -> bool:
         """Publish the signed update.apply job. False when NATS is down (the next pass retries)."""
+        identity = hashlib.sha256(f"{rid}:{node_id}:{offered_at}".encode()).hexdigest()[:26]
+        params = {"version": version, "rollout_id": rid, "node_id": node_id}
+        return self._publish_job(node_id, JOB_KIND, params, utc(datetime.fromisoformat(offered_at)),
+                                 OFFER_TTL, identity, action_id)
+
+    def _publish_job(self, node_id: str, kind: str, params: dict, now: datetime,
+                     ttl: timedelta, identity: str, action_id: str | None = None) -> bool:
         if not self.gw.bus.connected:
             return False
         if self._key is None:
@@ -354,8 +412,6 @@ class RolloutService:
             cfg = self.gw.settings.section(BackupsSettings)
             path = cfg.job_key_file or (self.gw.settings.audit_path.parent / "custodian" / "job.key")
             self._key = load_or_create_job_key(Path(path))
-        # A retry is the same signed offer, so even a reconnect or gateway restart cannot run it twice.
-        identity = hashlib.sha256(f"{rid}:{node_id}:{offered_at}".encode()).hexdigest()[:26]
         # The current policy epoch (D-029 N7): a machine refuses this offer once a newer stop or revoke
         # snapshot exists, so an offer made before "Stop" never runs after it.
         try:
@@ -364,9 +420,8 @@ class RolloutService:
             log.error("update offer to %s not signed: %s", node_id, exc)
             return False
         # onemind.job/v2 (D-029): addressed to this one machine, with the key id it pinned at join.
-        job = sign_job_v2(self._key, JOB_KIND, {"version": version, "rollout_id": rid, "node_id": node_id},
-                          utc(datetime.fromisoformat(offered_at)), node_id=node_id, action_id=action_id,
-                          ttl=OFFER_TTL, job_id=f"job_{identity}", policy_epoch=epoch)
+        job = sign_job_v2(self._key, kind, params, now, node_id=node_id, action_id=action_id,
+                          ttl=ttl, job_id=f"job_{identity}", policy_epoch=epoch)
         self.gw.bus.publish_threadsafe(job_subject(node_id), json.dumps(job).encode())
         return True
 

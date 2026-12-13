@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU, a signed update through the real update path (US0-US6). Criteria: test/qemu/CRITERIA-UPDATE-SIGNED.md
+"""OneMind QEMU, a signed update through the real update path (US0-US7). Criteria: test/qemu/CRITERIA-UPDATE-SIGNED.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver and firstboot.py's fixtures.
 
 The fixture disk (made with SIGNED=1) ships a throwaway TUF root at /usr/lib/onemind/tuf/security/root.json. This
@@ -187,6 +187,34 @@ def run_dev(vm, ch, summary, initial):
            f"excluded={'image-bad' in check}")
 
 
+def run_auto(vm, ch, good):
+    """US7: boot starts the real daemon; only the fixture provisions policy."""
+    ch.serve("C1")
+    vm.mark("US7 the boot-started updater waits, then installs and reboots by itself")
+    vm.start()
+    vm.expect(fb.CONFIGURED, 900)
+    vm.pos = 0
+    initial = vm.wait_gate()
+    vm.shell_ready()
+    _, out = vm.run(
+        "echo ENABLED=$(systemctl is-enabled onemind-update.path); "
+        "for attempt in $(seq 1 60); do "
+        "if grep -q 'outside maintenance window' /data/onemind/update/status.json 2>/dev/null; "
+        "then echo WAITED=yes; break; fi; sleep 1; done",
+        90,
+    )
+    waiting = val(out, "WAITED") == "yes"
+    unfetched = not ch.fetched()
+    assert initial == ("committed-boot", "A", "1") and val(out, "ENABLED") == "enabled"
+    assert waiting and unfetched, "US7 did not observe an automatic wait before the window"
+    gate = vm.wait_gate(timeout=APPLY_TIMEOUT)
+    vm.shell_ready()
+    b = box(vm)
+    record("US7", gate == ("mark-good", "B", "2") and b[:2] == ("B", "2") and good in ch.fetched(),
+           f"boot={initial} waited={waiting} before_window_unfetched={unfetched} "
+           f"bundle_fetched={good in ch.fetched()} gate={gate} booted={b}")
+
+
 def finish(vm, ch, a, summary, t0, env, blocked):
     try:
         vm.poweroff()
@@ -202,7 +230,7 @@ def finish(vm, ch, a, summary, t0, env, blocked):
         json.dump({"env": env, "minutes": round(total, 1), "criteria": "test/qemu/CRITERIA-UPDATE-SIGNED.md",
                    "channels": summary, "results": RESULTS}, open(a.results, "w"), indent=2)
     shutil.rmtree(os.path.join(a.work, "seed"), ignore_errors=True)
-    need = {"UD0", "UD1", "UD2"} if a.dev else {f"US{i}" for i in range(7)}
+    need = {"UD0", "UD1", "UD2"} if a.dev else {f"US{i}" for i in range(8)}
     got = {r["test"] for r in RESULTS if r["verdict"] == "PASS"}
     return 0 if need <= got and all(r["verdict"] == "PASS" for r in RESULTS) and blocked is None else 1
 
@@ -344,7 +372,14 @@ def main():
         record("US6", g6 == ("committed-boot", "B", "2") and rc6 == 0 and "decision: nothing" in out6
                and st6 not in ("pending_reboot", "trial", "rolled_back", ""),
                f"gate={g6} check_rc={rc6} nothing={'decision: nothing' in out6} state={st6}")
-    except (TimeoutError, RuntimeError) as e:
+        vm.poweroff()
+        auto_work = os.path.join(a.work, "auto")
+        fb.make_work(os.path.join(a.fixtures, "us", "auto"), auto_work)
+        vm = battery.VM(a.board, auto_work, logf, auto_work)
+        vm.nic_extra = f",guestfwd=tcp:{GUEST_FWD}:8000-cmd:python3 -I {HERE}/usrelay.py {ch.port}"
+        vm.failfast = True
+        run_auto(vm, ch, good)
+    except (AssertionError, TimeoutError, RuntimeError) as e:
         blocked = str(e)
         record("HARNESS", False, f"aborted: {e}")
     return finish(vm, ch, a, summary, t0, env, blocked)
