@@ -30,35 +30,8 @@ MAX_PAGE = 256 * 1024
 
 
 def status(info):
-    """The page's facts from onemind_screen.gather() output (a pure function: the tests call it), or None on a box
-    that is not a worker or leaf."""
-    role = info.get("role")
-    if role not in ROLES:
-        return None
-    out = {"role": role, "name": info.get("name") or info.get("host") or "this box",
-           "address": (info.get("addrs") or [None])[0], "hub": info.get("hub") if info.get("joined") else None}
-    if info.get("joined") and info.get("link_up"):
-        out.update(state="connected", title="Connected to the hub",
-                   steps=["Nothing to do here: this box works for its hub.",
-                          f"Manage it from the hub's dashboard{' at ' + out['hub'] if out['hub'] else ''}: Devices."])
-    elif info.get("joined"):
-        out.update(state="unreachable", title="The hub cannot be reached",
-                   steps=["Check this box's network cable or Wi-Fi, and that the hub is on.",
-                          "Nothing needs to be done again: the link comes back by itself within a minute of the "
-                          "network returning.",
-                          "If the hub moved to another network, open Devices on its dashboard."])
-    elif info.get("match_code"):
-        out.update(state="joining", title="Waiting for the owner's approval", match_code=info["match_code"],
-                   steps=["On the hub's dashboard, open Approvals.",
-                          f"Check that the request shows the same match code as this screen: {info['match_code']}.",
-                          "Approve it there. This screen then says Connected; nothing needs to be typed here."])
-    else:
-        out.update(state="starting", title="Getting ready to join the hub",
-                   steps=["This box is starting its request to join. The match code appears here in a moment.",
-                          "If nothing changes within a few minutes, check the network cable or Wi-Fi."])
-    if not out["address"]:
-        out["steps"] = ["This box has no network address yet: check the cable or Wi-Fi.", *out["steps"]]
-    return out
+    """The page's facts: the same card the text screen shows (onemind_screen.worker_card), so both use one wording."""
+    return screen.worker_card(info)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):

@@ -21,7 +21,7 @@
   .state { display: flex; align-items: center; gap: 12px; font-size: clamp(22px, 2.4vw, 30px); color: #ffffff; }
   .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--amber); flex: none; }
   .connected .dot { background: var(--teal); }
-  .unreachable .dot { background: var(--red); }
+  .unreachable .dot, .attention .dot { background: var(--red); }
   .joining .dot, .starting .dot { animation: pulse 1.6s ease-in-out infinite; }
   .code { font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: clamp(48px, 7vw, 96px); font-weight: 600;
           letter-spacing: 0.08em; color: #ffffff; border: 2px solid #24373b; border-radius: 14px; padding: 8px 32px; }
@@ -52,7 +52,7 @@
 <script>
 "use strict";
 (function () {
-  var STATES = { joining: 1, connected: 1, unreachable: 1, starting: 1 };
+  var STATES = { joining: 1, connected: 1, unreachable: 1, starting: 1, attention: 1 };
   var ROLES = { worker: "A worker of a OneMind hub", leaf: "A leaf of a OneMind hub" };
   var last = 0;
   function text(id, value) { document.getElementById(id).textContent = value; }
@@ -66,7 +66,7 @@
     code.hidden = !(state === "joining" && s.match_code);
     code.textContent = code.hidden ? "" : String(s.match_code);
     text("address", s.address ? String(s.address) : "waiting for the network");
-    text("hub", s.hub ? String(s.hub) : (state === "joining" || state === "starting" ? "not joined yet" : "address unknown"));
+    text("hub", s.hub ? String(s.hub) : (state === "connected" || state === "unreachable" ? "address unknown" : "not joined yet"));
     var steps = document.getElementById("steps");
     while (steps.firstChild) steps.removeChild(steps.firstChild);
     (Array.isArray(s.steps) ? s.steps : []).slice(0, 6).forEach(function (line) {

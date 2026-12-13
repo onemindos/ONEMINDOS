@@ -42,6 +42,23 @@ class Status(unittest.TestCase):
         self.assertEqual((s["state"], s["address"]), ("starting", None))
         self.assertIn("no network address", s["steps"][0])
 
+    def test_a_join_that_ended_without_approval_needs_attention_not_starting(self):
+        s = ws.status({**BASE, "join_ended": True})
+        self.assertEqual(s["state"], "attention")
+        self.assertIn("Restart this box", " ".join(s["steps"]))
+        self.assertEqual(ws.status({**BASE, "join_ended": True, "match_code": "7K-9QX2"})["state"], "joining")
+
+    def test_the_text_screen_says_the_same_as_the_page(self):
+        for facts in ({**BASE, "match_code": "7K-9QX2"}, {**BASE, "joined": True, "hub": "hub.local", "link_up": True},
+                      {**BASE, "joined": True, "link_up": False}, {**BASE, "join_ended": True}, BASE):
+            card = ws.status(facts)
+            head, lines, _ = ws.screen.view(facts)
+            self.assertEqual(head, card["title"].upper())
+            for step in card["steps"]:
+                self.assertTrue(any(step in line for line in lines), step)
+        _, safe = ws.screen.worker_view({**BASE, "match_code": "7K-9QX2"}, show_match=False)[:2]
+        self.assertFalse(any("7K-9QX2" in line for line in safe))     # the safe screen never shows the code
+
     def test_the_name_falls_back_to_the_host_and_a_hub_is_not_served(self):
         self.assertEqual(ws.status({**BASE, "name": None, "match_code": "7K-9QX2"})["name"], "onemind-xs5gzz")
         self.assertEqual(ws.status({**BASE, "role": "leaf"})["role"], "leaf")

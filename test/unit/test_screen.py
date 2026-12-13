@@ -254,15 +254,17 @@ class WorkerScreen(unittest.TestCase):
         self.assertNotIn("Match code", sc.render(self.gather()))
         self.write(self.paths.join_match_code, "K7-4QXZ\n")
         text = sc.render(self.gather())
-        for line in ("ONEMIND WORKER WAITING TO JOIN", "Workshop box", "192.0.2.10", "Match code: K7-4QXZ",
-                     "Approve this box in Approvals on the hub's dashboard."):
+        for line in ("WAITING FOR THE OWNER'S APPROVAL", "Box: Workshop box", "Job: Worker of a OneMind hub",
+                     "Hub: not joined yet", "Address: 192.0.2.10", "Match code: K7-4QXZ",
+                     "1. On the hub's dashboard, open Approvals."):
             self.assertIn(line, text)
 
     def test_joined_worker_with_link_up(self):
         self.role()
         self.joined()
         text = sc.render(self.gather((200, '{"leafnodes": 1, "leafs": [{"name": "hub", "rtt": "1ms"}]}')))
-        for line in ("ONEMIND WORKER JOINED", "Hub: hub.example.test", "Workshop box", "192.0.2.10", "Hub link: up"):
+        for line in ("CONNECTED TO THE HUB", "Hub: hub.example.test", "Box: Workshop box", "Address: 192.0.2.10",
+                     "Manage it from the hub's dashboard at hub.example.test: Devices."):
             self.assertIn(line, text)
 
     def test_joined_worker_with_link_down(self):
@@ -271,14 +273,16 @@ class WorkerScreen(unittest.TestCase):
         for probe in ((200, '{"leafnodes": 0}'), (None, ""), (200, "invalid response")):
             with self.subTest(probe=probe):
                 text = sc.render(self.gather(probe))
-                self.assertIn("ONEMIND WORKER JOINED", text)
-                self.assertIn("Hub link: down", text)
+                self.assertIn("THE HUB CANNOT BE REACHED", text)
+                self.assertIn("Hub: hub.example.test", text)
+                self.assertNotIn("CONNECTED", text)
 
     def test_joined_leaf(self):
         self.role("leaf")
         self.joined("leaf", hub="https://192.0.2.20/")
         text = sc.render(self.gather())
-        self.assertIn("ONEMIND LEAF JOINED", text)
+        self.assertIn("Job: Leaf of a OneMind hub", text)
+        self.assertIn("THE HUB CANNOT BE REACHED", text)
         self.assertIn("Hub: 192.0.2.20", text)
 
     def test_the_screen_omits_sensitive_join_data(self):
@@ -316,6 +320,26 @@ class WorkerScreen(unittest.TestCase):
                 with self.subTest(approved=approved):
                     self.assertEqual(sc.fb.join(self.paths), 1)
                     self.assertFalse(Path(self.paths.join_match_code).exists())
+
+    def test_a_join_that_ended_says_needs_attention_and_the_next_attempt_clears_it(self):
+        self.role()
+        ticket = "onemind-join:v1?code=7KQ4-M2XP-9D3F&ca=" + "a" * 64 + "&hub=https%3A%2F%2Fhub.example.test"
+        self.write(self.paths.join_code, ticket + "\n")
+        self.assertIn("GETTING READY TO JOIN THE HUB", sc.render(self.gather()))
+
+        def stream(argv, env, show):
+            self.assertFalse(Path(self.paths.join_ended).exists())     # an attempt in progress is not "ended"
+            return rc
+
+        with mock.patch.object(sc.fb, "run_stream", side_effect=stream), \
+                mock.patch.object(sc.fb, "log"), mock.patch.object(sc.fb, "console"):
+            rc = 1
+            self.assertEqual(sc.fb.join(self.paths), 1)
+            self.assertEqual(oct(Path(self.paths.join_ended).stat().st_mode & 0o777), "0o644")
+            self.assertIn("NEEDS ATTENTION: NOT JOINED YET", sc.render(self.gather()))
+            self.assertNotIn("STARTING", sc.render(self.gather()))
+            rc = 1
+            sc.fb.join(self.paths)                                         # stream asserts it was cleared first
 
     def test_unreadable_role_keeps_the_setup_screen(self):
         self.joined()
@@ -498,8 +522,8 @@ class SafeScreen(unittest.TestCase):
         text = sc.render_safe(info)
         self.assertIn("THE SCREEN COULD NOT START", text)
         self.assertIn("Hub: hub.example.test", text)
-        self.assertIn("Hub link: up", text)
-        self.assertIn("Open the hub's dashboard to manage this box.", text)
+        self.assertIn("CONNECTED TO THE HUB", text)
+        self.assertIn("Manage it from the hub's dashboard at hub.example.test: Devices.", text)
         self.assertEqual(self.fake.calls, [])
 
     def run_safe(self, args, wait, gather=None, stdin=None):

@@ -177,6 +177,9 @@ class Paths:
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
         self.join_match_code = j("run", "onemind-fabric-join", "match-code")
+        # #2347: the last join attempt ended without approval (0644 in the 0711 firstboot folder): the screens say
+        # the box needs attention instead of "starting". Removed when an attempt starts and when one succeeds.
+        self.join_ended = j("data", "onemind", "firstboot", "join-ended")
         self.console = j("dev", "console")
         self.dev = j("dev")
         self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
@@ -2125,6 +2128,8 @@ def join(p: Paths) -> int:
     log(msg); console(p, msg)
     env = dict(os.environ, ONEMIND_ETC_DIR=p.etc)
     match_code_file = pathlib.Path(p.join_match_code)
+    with suppress(OSError):
+        pathlib.Path(p.join_ended).unlink(missing_ok=True)
 
     def show(line: str) -> None:
         log("join: " + line)
@@ -2154,6 +2159,8 @@ def join(p: Paths) -> int:
            "/data/onemind/secrets/join-code (one line, mode 0600) and run `systemctl start onemind-fabric-join`, "
            "or reboot. Details: journalctl -u onemind-fabric-join")
     log(msg); console(p, msg)
+    with suppress(OSError):
+        write(p.join_ended, "the last request to join the hub ended without approval\n", 0o644)
     return 1
 
 

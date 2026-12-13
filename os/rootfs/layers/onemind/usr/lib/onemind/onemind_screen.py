@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
 
 PORT = 8080
+WORKER_ROLES = ("worker", "leaf")
 PHONE_PAIR = ("run", "onemind-phone-pair", "display.json")
 BOX_CODE = ("data", "onemind", "gateway", "box-code.json")  # written by the gateway (identity/presence.py)
 
@@ -135,8 +136,10 @@ def _worker_status(paths, role):
         with open(paths.join_match_code, encoding="ascii") as f:
             code = f.read(16).strip()
     except (OSError, ValueError):
-        return {}
-    return {"match_code": code} if re.fullmatch(fb.MATCH_CODE, code) else {}
+        code = ""
+    if re.fullmatch(fb.MATCH_CODE, code):
+        return {"match_code": code}
+    return {"join_ended": True} if os.path.exists(paths.join_ended) else {}
 
 
 def gather(root="/"):
@@ -184,17 +187,62 @@ def gather(root="/"):
             "ready": status == 200 and body.strip() != "setup"}
 
 
+def worker_card(info):
+    """A worker or leaf box's status card from gather()'s facts (a pure function: the tests call it), or None on a
+    box that is not one: the name, the job, the hub, the state in plain words and the next steps. The text screen and
+    the graphical worker screen (onemind_worker_screen.py) both show it, so they always say the same."""
+    role = info.get("role")
+    if role not in WORKER_ROLES:
+        return None
+    out = {"role": role, "name": info.get("name") or info.get("host") or "this box",
+           "address": (info.get("addrs") or [None])[0], "hub": info.get("hub") if info.get("joined") else None}
+    if info.get("joined") and info.get("link_up"):
+        out.update(state="connected", title="Connected to the hub",
+                   steps=["Nothing to do here: this box works for its hub.",
+                          f"Manage it from the hub's dashboard{' at ' + out['hub'] if out['hub'] else ''}: Devices."])
+    elif info.get("joined"):
+        out.update(state="unreachable", title="The hub cannot be reached",
+                   steps=["Check this box's network cable or Wi-Fi, and that the hub is on.",
+                          "Nothing needs to be done again: the link comes back by itself within a minute of the "
+                          "network returning.",
+                          "If the hub moved to another network, open Devices on its dashboard."])
+    elif info.get("match_code"):
+        out.update(state="joining", title="Waiting for the owner's approval", match_code=info["match_code"],
+                   steps=["On the hub's dashboard, open Approvals.",
+                          f"Check that the request shows the same match code as this screen: {info['match_code']}.",
+                          "Approve it there. This screen then says Connected; nothing needs to be typed here."])
+    elif info.get("join_ended"):
+        out.update(state="attention", title="Needs attention: not joined yet",
+                   steps=["The request to join the hub ended without approval (not approved in time, or the code "
+                          "expired).",
+                          "Restart this box to ask again, then approve it in the hub's Approvals within 20 minutes.",
+                          "If the hub says the code expired or was used, make a new one there (Add a device) and "
+                          "follow its steps for this box."])
+    else:
+        out.update(state="starting", title="Getting ready to join the hub",
+                   steps=["This box is starting its request to join. The match code appears here in a moment.",
+                          "If nothing changes within a few minutes, check the network cable or Wi-Fi."])
+    if not out["address"]:
+        out["steps"] = ["This box has no network address yet: check the cable or Wi-Fi.", *out["steps"]]
+    return out
+
+
+JOBS = {"worker": "Worker", "leaf": "Leaf"}
+
+
 def worker_view(info, show_match=True):
-    role = info["role"].upper()
-    lines = [f"Address: {info['addrs'][0]}" if info["addrs"] else "Waiting for a network address.", ""]
-    if info.get("joined"):
-        link = "up" if info.get("link_up") else "down"
-        return f"ONEMIND {role} JOINED", [*lines, f"Hub: {info.get('hub') or 'Address unavailable'}", f"Hub link: {link}"], None
-    code = info.get("match_code")
+    """(headline, lines, None): the status card as text. Without show_match (the safe screen) the match code and the
+    step that names it are left out."""
+    card = worker_card(info)
+    code = card.get("match_code")
+    hub = card["hub"] or ("address unknown" if card["state"] in ("connected", "unreachable") else "not joined yet")
+    lines = [f"Box: {card['name']}", f"Job: {JOBS[card['role']]} of a OneMind hub", f"Hub: {hub}",
+             f"Address: {card['address'] or 'waiting for a network address'}", ""]
     if show_match and code:
-        lines.append(f"Match code: {code}")
-    lines.append("Approve this box in Approvals on the hub's dashboard.")
-    return f"ONEMIND {role} WAITING TO JOIN", lines, None
+        lines += [f"Match code: {code}", ""]
+    steps = [s for s in card["steps"] if show_match or not code or code not in s]
+    lines += ["Next:", *(f"  {i}. {step}" for i, step in enumerate(steps, 1))]
+    return card["title"].upper(), lines, None
 
 
 def view(info):
@@ -279,9 +327,7 @@ def safe_view(info):
     host, addrs = info["host"], info["addrs"]
     if info.get("role") in ("worker", "leaf"):
         head, lines, _ = worker_view(info, show_match=False)
-        if info.get("joined"):
-            lines.extend(["", "Open the hub's dashboard to manage this box."])
-        return [f"Box: {info.get('name') or host}", "", head, *lines], None
+        return [head, "", *lines], None
     if info["setup_open"]:
         names = [f"http://{host}.local:{PORT}/", *(f"http://{a}:{PORT}/" for a in addrs)]
     else:
