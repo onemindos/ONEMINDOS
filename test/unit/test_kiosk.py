@@ -344,8 +344,12 @@ class NeverBlank(unittest.TestCase):
         self.assertNotIn("wait_for_gateway()", main)
         with open(os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "onemind", "onemind-desktop")) as f:
             desktop = f.read()
-        self.assertEqual(desktop.count("start_url(wait_for_gateway(tries=READY_TRIES))"), 2)   # dashboard and kiosk modes
-        self.assertNotIn("wait_for_gateway()", desktop)
+        # The desktop's kiosk mode (cage shows nothing until the browser opens) waits a few seconds; the desktop's
+        # dashboard window waits as before, because the wallpaper and the bar are already on the screen (and the battery's
+        # F36 finds the dashboard window by its address).
+        self.assertEqual(desktop.count("start_url(wait_for_gateway(tries=READY_TRIES))"), 1)
+        self.assertEqual(desktop.count("start_url(wait_for_gateway())"), 1)
+        self.assertEqual(desktop.count("wait_for_gateway("), 2)
 
 
 class Wait(unittest.TestCase):
