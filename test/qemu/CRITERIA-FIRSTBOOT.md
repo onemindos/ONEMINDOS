@@ -710,3 +710,7 @@ What F72 and F73 do not prove, stated up front: (1) the gateway's HTTP path that
 On the first-boot hub after F41, put a uniquely named, zero-replica Deployment with a tag-only image and no health probes in a test namespace outside the platform and app namespaces. No container needs to run or pull an image. As root, run `kubectl auth can-i --as=system:serviceaccount:onemind-system:onemind-gateway --all-namespaces`. The identity must be allowed to list Pods, PVCs, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs and CronJobs. It must be denied permission to list Secrets, read Pod logs across namespaces or patch Deployments across namespaces. The image and probe fields are part of the returned workload objects.
 
 An authenticated owner request to `GET /v1/care/checkup` must return 200 with the test Deployment named in the `probe`, `ownership` and `image` findings. Record the authorization decisions, those three states, and a count of Care inventory warnings from the gateway journal during the request. Zero warnings are required. Output omits credentials and workload specs. Remove the test namespace after the check.
+
+## 55. Amendment (2026-12-13): F74 verifies the gateway kubeconfig identity
+
+**Status:** PRE-REGISTERED before the identity assertion. F74 also reads the configured kubeconfig path from the running gateway process and uses that file as Unix user `onemind` to run `kubectl auth whoami`. Require the same ServiceAccount used for the impersonated checks. Print only the path and whether the identity matches.
