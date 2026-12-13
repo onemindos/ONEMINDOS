@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# Nightly read-only feature walk of the lab hub (test/lab-walk/README.md): every simple GET route of the
+# hub's OpenAPI spec plus a headless robot browser over every dashboard page, from the R530 lab side.
+# Each failure becomes one deduplicated issue (label lab-walk, project OMOS); SUMMARY.md is the artifact.
+#
+# TEMPLATE, not active: DevOps copies it to .github/workflows/lab-walk.yml in the PR that adds the runner,
+# together with a reviewed exception for its label in test/unit/test_kvm_runner_policy.py and
+# test_do_runner_policy.py (see test/lab-walk/README.md, "Schedule", option B).
+#
+# Inert until DevOps switches it on: the repository variable LAB_WALK must be 'on', and the job runs only
+# on a self-hosted runner with the dedicated label onemind-labwalk. That runner's host provides, in
+# the runner's own environment (never repository secrets): LAB_WALK_HUB_URL, LAB_WALK_CREDENTIAL_FILE
+# (root-only file), LAB_WALK_GITHUB_TOKEN_FILE, and optionally LAB_WALK_INSECURE_TLS,
+# LAB_WALK_SUMMARY_PATH, LAB_WALK_CHROMIUM.
+name: lab-walk
+on:
+  schedule:
+    - cron: "30 8 * * *"   # 3:30 AM New York time (EST), before the morning check
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lab-walk
+  cancel-in-progress: false
+jobs:
+  walk:
+    if: ${{ vars.LAB_WALK == 'on' }}
+    runs-on: [self-hosted, onemind-labwalk]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.22.3"   # deploy/pins.env NODE_VERSION
+      - name: Playwright from tests/e2e (pinned)
+        working-directory: tests/e2e
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if [ -z "${LAB_WALK_CHROMIUM:-}" ]; then npx playwright install chromium; fi
+      - name: Walk the lab hub (read-only)
+        run: python3 -I test/lab-walk/lab_walk.py --out "$RUNNER_TEMP/lab-walk"
+      - name: Morning summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/lab-walk/SUMMARY.md" ]; then cat "$RUNNER_TEMP/lab-walk/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: lab-walk
+          path: ${{ runner.temp }}/lab-walk
+          retention-days: 14
+          if-no-files-found: ignore

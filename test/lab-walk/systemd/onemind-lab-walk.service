@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# The nightly lab walk on a small R530 lab VM (test/lab-walk/README.md, "Schedule", option B).
+# DevOps installs this with the timer beside it; nothing here holds a secret.
+#  - /etc/onemind-lab-walk/hub-credential and /etc/onemind-lab-walk/github-token: root:root 0400.
+#    LoadCredential= hands them to the unprivileged service user, readable by it alone, under
+#    $CREDENTIALS_DIRECTORY, so the walker never runs as root and Chromium keeps its sandbox.
+#  - /etc/onemind-lab-walk/env: LAB_WALK_HUB_URL=..., optional LAB_WALK_INSECURE_TLS=1, LAB_WALK_CHROMIUM=...
+#  - /opt/onemind-lab-walk: a checkout of the repo with `cd tests/e2e && npm ci && npx playwright install chromium`.
+[Unit]
+Description=OneMind nightly read-only lab walk
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=onemind-lab-walk
+CacheDirectory=onemind-lab-walk
+Environment=HOME=/var/cache/onemind-lab-walk
+Environment=PLAYWRIGHT_BROWSERS_PATH=/var/cache/onemind-lab-walk/ms-playwright
+LoadCredential=hub:/etc/onemind-lab-walk/hub-credential
+LoadCredential=github:/etc/onemind-lab-walk/github-token
+EnvironmentFile=/etc/onemind-lab-walk/env
+Environment=LAB_WALK_CREDENTIAL_FILE=%d/hub
+Environment=LAB_WALK_GITHUB_TOKEN_FILE=%d/github
+Environment=LAB_WALK_SUMMARY_PATH=/var/lib/onemind-lab-walk/SUMMARY.md
+WorkingDirectory=/opt/onemind-lab-walk
+ExecStart=/usr/bin/python3 -I test/lab-walk/lab_walk.py --out /var/lib/onemind-lab-walk/latest
+# Exit 1 means the walk found failures (filed as issues), not that the walk broke.
+SuccessExitStatus=1
+TimeoutStartSec=60min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
