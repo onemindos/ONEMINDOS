@@ -1,12 +1,13 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // "Make it yours": every look pack the OS ships, drawn with the OS's own wallpaper generator.
 // Pressing one changes this whole website (handled by the script in LookMenu.astro).
 import { DEFAULT_LOOK, looks } from '../lib/looks';
 const base = import.meta.env.BASE_URL;
 ---
 
-<div class="looks" role="group" aria-label="Looks from OneMindOS">
+<div class="looks" role="group" aria-label={`Looks from ${PRODUCT_NAME}`}>
   {looks.map((l) => (
     <button type="button" class="look" data-look-set={l.id} data-look-theme={l.theme} data-look-label={l.name} aria-pressed={l.id === DEFAULT_LOOK ? 'true' : 'false'}>
       <span class="look-art" style={`background-color:${l.vars['--night'] ?? '#171717'}`}>

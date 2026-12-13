@@ -1,8 +1,10 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // W-1, W-3, W-5, W-8. Keep the product tour and all its deep links below the story.
 import { founder } from '../data/experience.mjs';
 import Box from '../components/Box.astro';
+import Fields from '../components/Fields.astro';
 import Growth from '../components/Growth';
 import WorkWithUs from '../components/WorkWithUs.astro';
 import '../styles/experience.css';
@@ -34,6 +36,7 @@ const phones = rows.find((r) => r.what === 'Phone apps')!;
 const chapters: [string, string][] = [
   ['box', 'The box'],
   ['approval', 'Your say'],
+  ['fields', 'Fields'],
   ['impact', 'Impact'],
   ['founder', 'Founder'],
   ['work', 'Work with us'],
@@ -55,13 +58,11 @@ const different: [string, string][] = [
   <section class="hero welcome">
     <Terrain />
     <div class="wrap">
-      <div class="hero-copy">
-        <p class="eyebrow"><span>OneMindOS</span><span>Open source · In development</span></p>
-        <h1 class="display">Bring your<br />cloud <em>home.</em></h1>
-        <p class="lede">Where do your family photos live? Who decides what AI can do with them?</p>
-        <p class="sub">OneMindOS turns a computer you own into a private cloud. Your apps run there. AI needs your permission to act.</p>
+      <div class="intro">
+        <h1 class="display">Bring your<br />cloud <span class="act">home.</span></h1>
+        <p class="lede">{PRODUCT_NAME} turns a computer you own into a private cloud for your photos, apps and AI.</p>
         <div class="actions">
-          <a class="btn btn-act" href="#box">Explore the box <span class="arr" aria-hidden="true">↓</span></a>
+          <a class="btn btn-act" data-explore href="#box">Explore the box</a>
           <a class="btn btn-line" href="#work">Work with us</a>
         </div>
       </div>
@@ -78,7 +79,6 @@ const different: [string, string][] = [
   <section class="sec" id="box" data-chapter>
     <div class="wrap">
       <div class="stack">
-        <p class="eyebrow">Inside the box</p>
         <h2 class="display">How far can one home reach?</h2>
       </div>
       <Growth client:visible />
@@ -88,15 +88,16 @@ const different: [string, string][] = [
   <section class="sec sec-stone" id="approval" data-chapter>
     <div class="wrap story-grid">
       <div class="stack">
-        <p class="eyebrow">Try a decision</p>
         <h2 class="display">AI can ask.<br/>Only you approve.</h2>
-        <p class="lede">An AI agent wants to install ntfy, a notification app, on your home computer. Would you let it?</p>
-        <p class="sub">Try both answers. The log shows what happens next. In OneMindOS, the gateway checks permission before a request can go through.</p>
-        <a href={`${base}docs/concepts/approvals-and-agents/`}>Read the approval rules →</a>
+        <p class="lede">An agent wants to install ntfy, a notification app. Would you let it?</p>
+        <p class="sub">Try both answers and check the log.</p>
+        <a href={`${base}docs/concepts/approvals-and-agents/`}>Read the approval rules</a>
       </div>
       <ApprovalDemo />
     </div>
   </section>
+
+  <Fields />
 
   <section class="sec reach" id="impact" data-chapter>
     <div class="wrap story-grid">
@@ -116,14 +117,13 @@ const different: [string, string][] = [
             </g>
           ))}
         </svg>
-        <p class="eyebrow">Our mission</p>
         <h2 class="display">A world where every community can run its own tools.</h2>
-        <a href="#work">Help build it →</a>
+        <a href="#work">Help build it</a>
       </div>
       <ol>
-        <li><h3>At home</h3><p>Start with a family photo. When you know where the original lives and how to restore a copy, you can teach someone else to do it too.</p></li>
-        <li><h3>In the neighborhood</h3><p>Imagine a community greenhouse. Growers could share readings and learn from each other while keeping family files separate.</p></li>
-        <li><h3>Around the world</h3><p>Another community can take the open-source code and the lessons, adapt them to local needs and pass on what works.</p></li>
+        <li><h3>At home</h3><p>Restore a family photo from your own backup. Show someone else how.</p></li>
+        <li><h3>In the neighborhood</h3><p>Growers could share greenhouse readings while keeping household files private.</p></li>
+        <li><h3>Around the world</h3><p>Communities can adapt the code and lessons, then pass on what works.</p></li>
       </ol>
     </div>
   </section>
@@ -142,17 +142,16 @@ const different: [string, string][] = [
             <svg viewBox="0 0 40 40" width="42" height="42" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               {i ? <path d="M9 6L32 20 9 34Z"/> : <><circle cx="20" cy="13" r="8"/><path d="M5 37a15 12 0 0 1 30 0"/></>}
             </svg>
-            {label}<small class="pending">Draft · Coming soon</small>
+            {label}<small class="pending">Draft, coming soon</small>
           </div>
         ))}
       </div>
       <div class="stack">
-        <p class="eyebrow">Founder of OneMind</p>
         <h2 class="display">Zeus Delacruz</h2>
         <blockquote>“A sovereign system should leave you with meaningful choices about your data and the tools you depend on.”</blockquote>
-        <p class="sub">Zeus founded OneMind to help people understand and run the systems they depend on. As he learned how to build OneMindOS, the lessons became part of the project. You can read all {lessons.length} alongside the code.</p>
+        <p class="sub">Zeus founded OneMind to teach people to run their own systems. He shares {lessons.length} lessons from building {PRODUCT_NAME}.</p>
         <div class="actions">
-          <a class="btn btn-line" href="https://zeusdelacruz.com">Meet Zeus ↗</a>
+          <a class="btn btn-line" href="https://zeusdelacruz.com">Meet Zeus</a>
           <a class="btn" href={`${base}learn/`}>Read the lessons</a>
         </div>
       </div>
@@ -163,7 +162,7 @@ const different: [string, string][] = [
 
   <details class="tour">
     <summary class="wrap">Explore the OS, check its progress and install it</summary>
-  <div class="facts" aria-label="OneMindOS in numbers">
+  <div class="facts" aria-label={`${PRODUCT_NAME} in numbers`}>
     <div class="wrap">
       <div><b>{working} of {rows.length}</b><span>parts of the system work today. The rest say so.</span></div>
       <div><b>{apps.length}</b><span>apps, each with a trust card you can read.</span></div>
@@ -181,12 +180,12 @@ const different: [string, string][] = [
       </div>
       <div class="stage">
         <div class="window">
-          <div class="window-bar"><i></i><i></i><i></i><span>home-hub · Home</span></div>
-          <Image class="only-night" src={homeShot} alt="The OneMindOS home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
-          <Image class="only-day" src={homeShotDay} alt="The OneMindOS home screen in a light look: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
+          <div class="window-bar"><i></i><i></i><i></i><span>home-hub / Home</span></div>
+          <Image class="only-night" src={homeShot} alt={`The ${PRODUCT_NAME} home screen: two requests waiting for approval, four machines, updates, backups and installed apps.`} widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
+          <Image class="only-day" src={homeShotDay} alt={`The ${PRODUCT_NAME} home screen in a light look: two requests waiting for approval, four machines, updates, backups and installed apps.`} widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
         </div>
-        <Image class="phone only-night" src={phoneShot} alt="The OneMindOS phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
-        <Image class="phone only-day" src={phoneShotDay} alt="The OneMindOS phone app in a light look: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
+        <Image class="phone only-night" src={phoneShot} alt={`The ${PRODUCT_NAME} phone app: a request to review, app tiles and live greenhouse readings.`} width={389} loading="lazy" />
+        <Image class="phone only-day" src={phoneShotDay} alt={`The ${PRODUCT_NAME} phone app in a light look: a request to review, app tiles and live greenhouse readings.`} width={389} loading="lazy" />
       </div>
       <p class="caption">
         Desktop: the design-system demo, with demo data (it says so in the top bar). Phone: the app's home screen.
@@ -202,7 +201,7 @@ const different: [string, string][] = [
         <p class="eyebrow"><span>Make it yours</span><span>{looks.length} looks</span></p>
         <h2 class="display">Pick a look. This whole site changes with it.</h2>
         <p class="sub">
-          Try the wallpaper patterns, light and dark modes and corner shapes from OneMindOS. The site keeps OneMind’s red, white and black palette.
+          Try the wallpaper patterns, light and dark modes and corner shapes from {PRODUCT_NAME}. The site keeps OneMind’s red, white and black palette.
         </p>
       </div>
       <Looks />
@@ -234,7 +233,7 @@ const different: [string, string][] = [
         <h2 class="display">We took apart more than twenty systems. Here is what we found nowhere else.</h2>
         <p class="sub">
           Home servers, NAS systems and edge operating systems, read at pinned commits before we wrote code.
-          {' '}<a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`}>The comparison is public, with sources.</a>
+          {' '}<a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`} style="white-space:nowrap">Compare systems</a>
         </p>
       </div>
       <ol class="diff">
@@ -250,7 +249,7 @@ const different: [string, string][] = [
         <h2 class="display">What works today.</h2>
         <p class="sub">
           A short honest list beats a long hopeful one. This board changes in the same pull request that changes a status.
-          {' '}<a href={`${base}docs/`}>The detailed list, with links to the code</a>
+          {' '}<a href={`${base}docs/`} style="white-space:nowrap">See the code</a>
         </p>
       </div>
       <div class="board">
@@ -292,14 +291,14 @@ const different: [string, string][] = [
       </div>
       <div class="stack" style="justify-items:stretch">
         <div class="term">
-          <div class="term-bar"><span>hub · Debian 13</span><button class="copy" type="button" data-copy={install}>Copy</button></div>
+          <div class="term-bar"><span>hub / Debian 13</span><button class="copy" type="button" data-copy={install}>Copy</button></div>
           <pre><code><span class="p">$ </span>git clone {REPO}.git
 <span class="p">$ </span>cd ONEMINDOS
 <span class="p">$ </span>sudo deploy/install.sh --role hub</code></pre>
         </div>
         <p class="warn">
           This is the <strong>developer install</strong>. It upgrades packages in place on a stock OS, so nothing can roll the OS back.
-          The OneMindOS image, with A/B updates and automatic rollback, is being built.
+          The {PRODUCT_NAME} image, with A/B updates and automatic rollback, is being built.
           {' '}<a href={`${base}downloads/`}>Downloads</a>
         </p>
       </div>

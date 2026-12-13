@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 import { useState } from 'react';
 import { DirectionAwareTabs } from './ui/direction-aware-tabs';
 import { Village } from './Village';
 
 const stages = [
   ['Home', 'Developer build', 'Start with a computer you own.',
-    'A mini PC can be the hub. OneMindOS runs your apps there, so your family photos can live on your own drive. Backups wait until you choose and approve a destination, like a USB drive.',
+    `${PRODUCT_NAME} runs your apps on a mini PC. You choose and approve where backups go.`,
     'Explore backups', 'docs/concepts/backups/'],
   ['Homestead', 'In development', 'Reach the greenhouse.',
     'Another computer can join the hub as a node. Imagine checking greenhouse readings from the house. The goal is to keep decisions close to the plants, even when the internet goes down.',
@@ -23,12 +24,19 @@ export default function Growth() {
       <p className="eyebrow">{status}</p>
       <h3>{title}</h3>
       <p className="sub">{text}</p>
-      <a href={import.meta.env.BASE_URL + path}>{link} →</a>
+      <a href={import.meta.env.BASE_URL + path}>{link}</a>
     </div>,
   }));
   return (
     <div className="story-grid">
-      <Village scale={stage}/>
+      <figure className="property">
+        <Village scale={stage}/>
+        <figcaption>{[
+          'Family photos can stay on your drive.',
+          'A second computer brings the greenhouse into your network.',
+          'A shared summary could travel between sites. Raw readings stay local.',
+        ][stage]}</figcaption>
+      </figure>
       <DirectionAwareTabs tabs={tabs} activeTab={stage} onChange={select}/>
       <noscript>{tabs.slice(1).map(t => <div key={t.label}><h3>{t.label}</h3>{t.content}</div>)}</noscript>
     </div>

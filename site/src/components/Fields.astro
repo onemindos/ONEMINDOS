@@ -1,0 +1,40 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { fields } from '../data/fields';
+import Scene from './Scene.astro';
+const base = import.meta.env.BASE_URL;
+---
+<section id="fields" data-chapter class="sec">
+  <div class="wrap">
+    <h2 class="display">Where would you start?</h2>
+    <div class="field-index">
+      <div class="preview"><Scene name="security" lazy /></div>
+      <nav aria-label="Fields">
+        {fields.map(f=>(
+          <a href={base + 'fields/' + f.slug + '/'} data-field={f.slug}>
+            <span>{f.name}<small>{f.short}</small></span>
+            <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg>
+          </a>
+        ))}
+      </nav>
+    </div>
+  </div>
+</section>
+<script>
+  const preview = document.querySelector<HTMLImageElement>('.field-index img')!;
+  for(const link of document.querySelectorAll<HTMLAnchorElement>('a[data-field]')) {
+    link.onfocus = link.onmouseenter = () => {
+      preview.src = import.meta.env.BASE_URL + 'scenes/' + link.dataset.field + '.webp';
+    };
+  }
+</script>
+<style>
+  .field-index { display: grid; align-items: center; gap: clamp(1rem,4vw,4rem); margin-top: 1.5rem; }
+  .preview { display: grid; background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--sea) 18%,transparent),transparent); }
+  nav a { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 1.25rem 0; border-top: 1px solid var(--line); text-decoration: none; color: var(--text); font: 540 clamp(1.4rem,2.2vw,2.1rem)/1.1 var(--display); }
+  nav a:hover, nav a:focus-visible { color: var(--accent); }
+  small { display: block; margin-top: .45rem; font: 400 1rem/1.45 var(--body); color: var(--soft); }
+  svg { flex: none; color: var(--sea); transition: transform var(--motion); }
+  a:is(:hover,:focus-visible) svg { transform: translateX(.3rem); }
+  @media(min-width: 800px) { .field-index { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); } }
+</style>

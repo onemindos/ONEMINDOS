@@ -1,7 +1,9 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // Community page. Forum choice: site/FORUM.md (GitHub Discussions now, self-hosted Discourse later).
 import { communityUrl } from '../data/experience.mjs';
+import Scene from '../components/Scene.astro';
 import Site from '../layouts/Site.astro';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
@@ -26,6 +28,7 @@ const base = import.meta.env.BASE_URL;
           <a class="btn btn-line" href={REPO}>Read the code</a>
         </div>
       </div>
+      <Scene name="homesteading"/>
     </div>
   </section>
 
@@ -47,7 +50,7 @@ const base = import.meta.env.BASE_URL;
       <p>
         Please do not put details in a public issue. GitHub's private vulnerability reporting is not switched on for the
         repository yet. Until it is, open an issue titled "Security report" with no details, and a maintainer will
-        arrange a private channel. See <a href={`${base}docs/concepts/security/`}>Security</a> for what OneMindOS protects
+        arrange a private channel. See <a href={`${base}docs/concepts/security/`}>Security</a> for what {PRODUCT_NAME} protects
         and what it does not protect yet.
       </p>
 

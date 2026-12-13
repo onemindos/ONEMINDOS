@@ -1,7 +1,9 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../../brand.mjs';
 // Apps catalog, generated at build time from apps/*/onemind.app.yaml (+ scan.json), so it can
 // never list an app the repository does not contain. Search and category filters run in the page.
+import Scene from '../../components/Scene.astro';
 import Site from '../../layouts/Site.astro';
 import { loadApps } from '../../lib/apps';
 
@@ -11,7 +13,7 @@ const categories = [...new Set(apps.map((a) => a.category))].sort();
 const count = (c: string) => apps.filter((a) => a.category === c).length;
 ---
 
-<Site title="Apps" description="Every app in the OneMindOS Market, generated from the manifests in the repository." current="apps">
+<Site title="Apps" description={`Every app in the ${PRODUCT_NAME} Market, generated from the manifests in the repository.`} current="apps">
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">
@@ -22,6 +24,7 @@ const count = (c: string) => apps.filter((a) => a.category === c).length;
           {' '}<a href={`${base}docs/concepts/apps-and-trust-cards/`}>How trust cards work</a>
         </p>
       </div>
+      <Scene name="business"/>
     </div>
   </section>
 

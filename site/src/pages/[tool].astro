@@ -1,5 +1,6 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 import { bookingUrl, contactZeus } from '../data/experience.mjs';
 import Site from '../layouts/Site.astro';
 import ZohoForm from '../components/ZohoForm.astro';
@@ -8,7 +9,7 @@ export function getStaticPaths() {
   const tools = [
     {
       tool: 'subscribe', title: 'Subscribe', headline: 'Join the list.',
-      description: 'Get notified when the first stable OneMindOS download is ready.',
+      description: `Get notified when the first stable ${PRODUCT_NAME} download is ready.`,
       form: 'Release notification form', status: 'Signup opens soon', fallback: 'Follow the build on the blog while the mailing list is being set up.',
       path: 'blog/', link: 'Read the blog',
       icon: 'M4 8h40v32H4z M4 9l20 16L44 9',
@@ -22,7 +23,7 @@ export function getStaticPaths() {
     },
     {
       tool: 'book-a-call', title: 'Book a call', headline: 'Book a call.',
-      description: 'Bring an idea for your home or community. Let’s talk about where OneMindOS could fit.',
+      description: `Bring an idea for your home or community. Let’s talk about where ${PRODUCT_NAME} could fit.`,
       form: 'Booking calendar', status: 'Booking opens soon', fallback: 'Paid consulting calls are with Zeus Delacruz, founder of OneMind.',
       path: contactZeus, link: 'Contact Zeus',
       icon: 'M5 9h38v34H5z M14 4v10 M34 4v10 M5 21h38 M17 32l5 5 10-11',

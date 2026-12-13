@@ -1,0 +1,10 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+interface Props { name: string; alt?: string; lazy?: boolean }
+const { name, alt = '', lazy = false } = Astro.props;
+---
+<img class="scene-picture" width="1100" height="850" loading={lazy ? 'lazy' : 'eager'}
+  src={import.meta.env.BASE_URL + 'scenes/' + name + '.webp'} alt={alt}/>
+<style>
+  .scene-picture { width: min(100%, 36rem); height: auto; justify-self: center; filter: drop-shadow(0 1.3rem 1.3rem var(--shadow)); }
+</style>

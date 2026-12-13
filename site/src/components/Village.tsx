@@ -43,11 +43,11 @@ const Cabin = memo(function Cabin({ glass = false }: { glass?: boolean }) {
 const Grove = memo(function Grove() {
   return <>{[[48,-48,1.2],[-58,-21,.8],[-56,9,1],[61,-19,.75],[57,43,.56]].map(([x,z,s]) =>
     <g key={x} transform={`translate(${project(x,0,z)}) scale(${s})`}>
-      {slab(2,2,0,15,['#4f4f4f','#424242','#585858'])}
+      {slab(2,2,0,15,['#444','#424242','#585858'])}
       {[0,14].map(y => <g key={y}>
-        {face('#5a5a5a',[-15,9+y,15],[15,9+y,15],[0,51+y,0])}
-        {face('#303030',[15,9+y,15],[15,9+y,-15],[0,51+y,0])}
-        {face('#858585',[-15,9+y,15],[-15,9+y,-15],[0,51+y,0])}
+        {face('#287375',[-15,9+y,15],[15,9+y,15],[0,51+y,0])}
+        {face('#195558',[15,9+y,15],[15,9+y,-15],[0,51+y,0])}
+        {face('#83b5af',[-15,9+y,15],[-15,9+y,-15],[0,51+y,0])}
       </g>)}
     </g>
   )}</>;
@@ -72,11 +72,13 @@ export function Village({ scale }: { scale: number }) {
               {face('#f8f8f8',[-9,0,43],[9,0,43],[9,0,78],[-9,0,78])}
               <Grove/>
               <Cabin glass={level === 1}/>
-              {level === 0 && <g transform={`translate(${project(-31,0,59)})`}>
+              <path className="local-flow" d={'M'+project(-31,8,59)+'L'+project(0,8,59)+'L'+project(0,8,43)}
+                stroke="#9a1118" strokeWidth="3" strokeDasharray="4 2" fill="none"/>
+              <g transform={`translate(${project(-31,0,59)})`}>
                 {slab(13,11,0,9,['#232323','#3b3b3b','#626262'])}
                 {slab(13,11,9,3,['#FF333A','#ED1C24','#fafafa'])}
                 {slab(13,11,12,5,['#3b3b3b','#282828','#676767'])}
-              </g>}
+              </g>
             </g>
           </g>
         ))}

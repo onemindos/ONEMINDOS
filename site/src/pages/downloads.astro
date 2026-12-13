@@ -1,5 +1,6 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // Signing and publication are separate. Signed testing builds stay off this page.
 import { isStable } from '../lib/stable.mjs';
 import Site from '../layouts/Site.astro';
@@ -13,7 +14,7 @@ const kinds: [string, string][] = [
   ['image', 'Disk images (PC, VM, Raspberry Pi, Jetson, ARM)'],
   ['installer', 'USB installer stick (x86_64)'],
   ['cloud', 'Cloud images (AWS, Google Cloud, Azure, Hetzner, Proxmox)'],
-  ['rauc-bundle', 'Update bundles (RAUC; for boxes that already run OneMindOS)'],
+  ['rauc-bundle', `Update bundles (RAUC; for boxes that already run ${PRODUCT_NAME})`],
   ['imager-list', 'Raspberry Pi Imager list'],
 ];
 const byKind = (r: any, k: string) => r.artefacts.filter((a: any) => (a.kind ?? 'image') === k);
@@ -26,14 +27,14 @@ const boards = [
 ];
 ---
 
-<Site title="Downloads" description={releases.length ? 'Signed OneMindOS downloads and verification instructions.' : 'OneMindOS downloads are coming soon. Get notified when the stable release is ready.'} current="downloads">
+<Site title="Downloads" description={releases.length ? `Signed ${PRODUCT_NAME} downloads and verification instructions.` : `${PRODUCT_NAME} downloads are coming soon. Get notified when the stable release is ready.`} current="downloads">
   {releases.length === 0 ? (
     <section class="hero release" id="releases">
       <div class="wrap">
         <div class="hero-copy">
-          <p class="eyebrow"><span>OneMindOS</span><span>Downloads</span></p>
+          <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Downloads</span></p>
           <h1 class="display">Coming <span class="act">soon.</span></h1>
-          <p class="lede">We’re building the first stable release of OneMindOS. Join the list to hear when it’s ready for your box.</p>
+          <p class="lede">We’re building the first stable release of {PRODUCT_NAME}. Join the list to hear when it’s ready for your box.</p>
           <div class="actions">
             <a class="btn btn-act" href={`${base}subscribe/`}>Get notified <span aria-hidden="true">→</span></a>
             <a class="btn btn-line" href={`${base}docs/`}>What works today</a>
@@ -58,7 +59,7 @@ const boards = [
           <div class="hero-copy">
             <p class="eyebrow"><span>Downloads</span><span>{releases.length} signed</span></p>
             <h1 class="display">Images you can <span class="act">check.</span></h1>
-            <p class="lede">OneMindOS only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
+            <p class="lede">{PRODUCT_NAME} only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
           </div>
         </div>
       </section>
@@ -68,7 +69,7 @@ const boards = [
           <h2 id="releases" style="margin-top:0">Releases</h2>
           {releases.map((r) => (
               <section class="prose">
-                <h3>OneMindOS {r.version}</h3>
+                <h3>{PRODUCT_NAME} {r.version}</h3>
                 {kinds.filter(([k]) => byKind(r, k).length > 0).map(([k, label]) => (
                   <>
                     <h3>{label}</h3>

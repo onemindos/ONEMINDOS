@@ -1,13 +1,13 @@
 ---
 title: Install
-description: Install OneMindOS with one script on Debian 13, a Raspberry Pi 5 or a DigitalOcean droplet, as a hub or as a node.
+description: Install PRODUCT_NAME with one script on Debian 13, a Raspberry Pi 5 or a DigitalOcean droplet, as a hub or as a node.
 status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 :::caution[Developer install, no OS rollback]
-`deploy/install.sh` installs OneMindOS **on top of** a normal operating system. That system keeps updating its packages in place, so if an update goes wrong, nothing can roll it back. This is the only way to install OneMindOS today, and it is meant for learning, labs and early adopters. The OneMindOS image, with A/B updates and automatic rollback, is being built.
+`deploy/install.sh` installs PRODUCT_NAME **on top of** a normal operating system. That system keeps updating its packages in place, so if an update goes wrong, nothing can roll it back. This is the only way to install PRODUCT_NAME today, and it is meant for learning, labs and early adopters. The PRODUCT_NAME image, with A/B updates and automatic rollback, is being built.
 :::
 
 You need **one hub** (the first machine; it runs the dashboard) and, if you like, more **nodes** that join it. No spare machine? [Try it on a Mac](../mac/) first.
@@ -82,7 +82,7 @@ The machine joins k3s as a worker (never as a second hub; it cannot see the hub'
 
 ## 5. Check everything
 
-`verify.sh` checks each part of OneMindOS against your hub and prints PASS, FAIL or SKIP for each. It needs only `bash`, `curl` and `python3`, so it also runs from a laptop:
+`verify.sh` checks each part of PRODUCT_NAME against your hub and prints PASS, FAIL or SKIP for each. It needs only `bash`, `curl` and `python3`, so it also runs from a laptop:
 
 ```sh
 read -rs ONEMIND_TOKEN && export ONEMIND_TOKEN   # paste the owner token; it stays out of your shell history
@@ -144,4 +144,4 @@ Use a dev kit with Jetson Linux (L4T) from NVIDIA. The script recognises it and 
 
 ## Security updates on a developer install
 
-Because there is no A/B rollback here, the script turns on Debian's own `unattended-upgrades` for security updates only, the method Debian documents, and `needrestart` to restart the services that use an updated library. The OneMindOS image will do better: it applies security updates when the image is built and ships them as signed A/B updates. See [Updates and rollback](../../concepts/updates-and-rollback/).
+Because there is no A/B rollback here, the script turns on Debian's own `unattended-upgrades` for security updates only, the method Debian documents, and `needrestart` to restart the services that use an updated library. The PRODUCT_NAME image will do better: it applies security updates when the image is built and ships them as signed A/B updates. See [Updates and rollback](../../concepts/updates-and-rollback/).

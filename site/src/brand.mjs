@@ -3,4 +3,6 @@
 // generator still serves the other products. Never hand-edit its output.
 import shared from './brand.generated.json' with { type: 'json' };
 
-export default { ...shared, name: 'OneMindOS', shortName: 'OneMind', themeColor: '#171717' };
+export const PRODUCT_NAME = 'OneMindOS';
+export const productCopy = (/** @type {string} */ value) => value.replaceAll('PRODUCT_NAME', PRODUCT_NAME);
+export default { ...shared, name: PRODUCT_NAME, shortName: 'OneMind', themeColor: '#171717' };

@@ -1,8 +1,10 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // The OS tour. Each part carries the same status as the board on the home page (src/data/status.ts).
 // Screens are from the design-system demo (docs/design/screens, demo data) and the first-run setup.
 import { Image } from 'astro:assets';
+import Scene from '../components/Scene.astro';
 import Site from '../layouts/Site.astro';
 import { loadApps } from '../lib/apps';
 import { statusRows, stateLabel, type State } from '../data/status';
@@ -62,14 +64,15 @@ const building: [string, string, string, string][] = [
 ];
 ---
 
-<Site title="The OS" description="A tour of OneMindOS: approvals, trust cards, many machines, updates that prove themselves, and what is still being built." current="os">
+<Site title="The OS" description={`A tour of ${PRODUCT_NAME}: approvals, trust cards, many machines, updates that prove themselves, and what is still being built.`} current="os">
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">
         <p class="eyebrow"><span>The OS</span><span>A tour</span></p>
         <h1 class="display">An operating system that waits for <span class="act">your yes.</span></h1>
-        <p class="lede">OneMindOS runs on the machines you own and makes them one private cloud. Here is what is in it, with each part marked as working today or still being built.</p>
+        <p class="lede">{PRODUCT_NAME} runs on the machines you own and makes them one private cloud. Here is what is in it, with each part marked as working today or still being built.</p>
       </div>
+      <Scene name="box"/>
     </div>
   </section>
 
@@ -101,7 +104,7 @@ const building: [string, string, string, string][] = [
         <p>The Android and iPhone app shows machines, apps, approvals and activity, and lets you decide from wherever you are. It is on main and you can build it yourself. There is no store release yet.</p>
         <a href={`${base}docs/guides/phone-app/`}>The phone app guide</a>
       </div>
-      <Image class="phone-solo" src={phone} alt="The OneMindOS phone app home screen with a request waiting for review." width={389} loading="lazy" />
+      <Image class="phone-solo" src={phone} alt={`The ${PRODUCT_NAME} phone app home screen with a request waiting for review.`} width={389} loading="lazy" />
     </div>
   </section>
 

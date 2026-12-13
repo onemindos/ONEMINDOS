@@ -1,8 +1,10 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // Learn: the numbered lessons in docs/learning/ (listed at build time by src/lib/lessons.ts),
 // the docs entry points and the newest blog posts.
 import { getCollection } from 'astro:content';
+import Scene from '../components/Scene.astro';
 import Site from '../layouts/Site.astro';
 import { loadLessons } from '../lib/lessons';
 
@@ -18,14 +20,15 @@ const paths: [string, string, string][] = [
 ];
 ---
 
-<Site title="Learn" description="Plain-English lessons on how an operating system is built, written while building OneMindOS." current="learn">
+<Site title="Learn" description={`Plain-English lessons on how an operating system is built, written while building ${PRODUCT_NAME}.`} current="learn">
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">
         <p class="eyebrow"><span>Learn</span><span>{lessons.length} lessons</span></p>
         <h1 class="display">Learn how an operating system <span class="act">is built.</span></h1>
-        <p class="lede">These lessons were written for the founder while he learned OS engineering by building OneMindOS. Each one defines its terms, links to the code it describes, and ends with questions to check yourself.</p>
+        <p class="lede">These lessons were written for the founder while he learned OS engineering by building {PRODUCT_NAME}. Each one defines its terms, links to the code it describes and ends with questions to check yourself.</p>
       </div>
+      <Scene name="learn"/>
     </div>
   </section>
 

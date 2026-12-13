@@ -6,7 +6,7 @@ status: mixed
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-A box that updates itself must be able to undo a bad update by itself. OneMindOS keeps **two copies of the OS** (slot A and slot B). An update is written to the copy you are not running. You reboot into it, and it is **kept only if the box proves it is healthy**. Otherwise the next boot returns to the old copy.
+A box that updates itself must be able to undo a bad update by itself. PRODUCT_NAME keeps **two copies of the OS** (slot A and slot B). An update is written to the copy you are not running. You reboot into it, and it is **kept only if the box proves it is healthy**. Otherwise the next boot returns to the old copy.
 
 ## The health gate <span class="om-tag om-tag--unknown">being built</span>
 
@@ -26,7 +26,7 @@ Updates are automatic **by a policy the owner set**:
 
 You can postpone, set the window, or turn automatic installs off. The EU Cyber Resilience Act asks for automatic security updates on by default, with an easy opt-out; this policy is built to meet that.
 
-On the box, `onemindd` checks the channel, verifies the signed metadata (**TUF**, The Update Framework), takes a backup snapshot first, installs into the other slot, reboots at a safe point, and records whether the update was **committed** or **rolled back**. This client is on `main` in [`internal/update/`](https://github.com/onemindos/ONEMINDOS/tree/main/internal/update); it has nothing to install until the OneMindOS image and a signed channel are published:
+On the box, `onemindd` checks the channel, verifies the signed metadata (**TUF**, The Update Framework), takes a backup snapshot first, installs into the other slot, reboots at a safe point, and records whether the update was **committed** or **rolled back**. This client is on `main` in [`internal/update/`](https://github.com/onemindos/ONEMINDOS/tree/main/internal/update); it has nothing to install until the PRODUCT_NAME image and a signed channel are published:
 
 ```sh
 onemind update status     # booted slot, channel, last result

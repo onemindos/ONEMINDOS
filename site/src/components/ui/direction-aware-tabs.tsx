@@ -26,7 +26,7 @@ export function DirectionAwareTabs({ tabs, activeTab, onChange }: Props) {
             }}>
             {activeTab === id && (
               <motion.span layoutId="scale-bubble" className="absolute inset-0 rounded-full bg-(--red)"
-                transition={calm ? { duration: 0 } : { type: 'spring', bounce: 0.19, duration: 0.4 }} />
+                transition={calm ? { duration: 0 } : { duration: 0.22, ease: 'easeOut' }} />
             )}
             <span className="relative">{label}</span>
           </button>
@@ -34,7 +34,7 @@ export function DirectionAwareTabs({ tabs, activeTab, onChange }: Props) {
       </div>
       <div aria-live="polite" aria-atomic="true">
         <motion.div key={activeTab} initial={calm || !direction ? false : { x: 20 * direction, opacity: 0 }}
-          animate={{ x: 0, opacity: 1 }} transition={{ duration: 0.25 }}>
+          animate={{ x: 0, opacity: 1 }} transition={{ duration: calm ? 0 : 0.22, ease: 'easeOut' }}>
           {tabs[activeTab].content}
         </motion.div>
       </div>

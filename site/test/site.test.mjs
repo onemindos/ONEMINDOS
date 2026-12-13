@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { PRODUCT_NAME } from '../src/brand.mjs';
 import { isStable } from '../src/lib/stable.mjs';
 import { embeds, founder, bookingUrl, communityUrl } from '../src/data/experience.mjs';
 
@@ -12,14 +13,18 @@ const site = path.resolve(import.meta.dirname, '..');
 const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
-const pages = ['', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
+const fields = ['security','agriculture','homesteading','business','personal-optimization'];
+const pages = [...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
 test('every marketing page is built with one h1, the shared menu and a skip link', () => {
   for (const name of pages) {
     const html = page(name);
     assert.equal(count(html, '<h1'), 1, `${name || 'home'}: one h1`);
     assert.ok(html.includes('Skip to content'), `${name || 'home'}: skip link`);
-    assert.equal(count(html.split('aria-label="Mobile"')[1].split('</nav>')[0], '<a '), 10, `${name || 'home'}: mobile menu links`);
+    const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
+    for (const slug of fields) assert.ok(menu.includes('/fields/' + slug + '/'), slug);
+    for (const group of ['Product','Fields','Resources','OneMind']) assert.ok(menu.includes('>' + group + '</summary>'));
+    assert.ok(html.includes('aria-label="Mobile"') && html.includes('aria-controls="drawer"'));
     assert.ok(!/lorem ipsum/i.test(html));
   }
 });
@@ -102,8 +107,8 @@ test('the home story distinguishes a developer build from the community vision w
 test('every built page uses the approved product name in copy and metadata', () => {
   for (const file of readdirSync(dist, { recursive: true }).filter(f => f.endsWith('.html'))) {
     const html = readFileSync(path.join(dist, file), 'utf8');
-    assert.doesNotMatch(html, /\bOne\s+Mind\b|\bOneMind\s+OS\b/i, file);
-    assert.match(html, /<title>[^<]*OneMindOS/, file);
+    assert.doesNotMatch(html.replaceAll(PRODUCT_NAME, ''), /\bOne\s*Mind\s*OS\b|\bOne\s+Mind\b|PRODUCT_NAME/, file);
+    assert.ok(html.match(/<title>([^<]+)/)?.[1].includes(PRODUCT_NAME), file);
   }
 });
 
@@ -128,4 +133,17 @@ test('founder media, community and Zoho handoffs follow the public config', () =
     }
   }
   for (const name of pages) assert.match(page(name), /href="[^"]*#work"/);
+});
+
+test('the box, both sites and each field remain discoverable without scripts', () => {
+  const home = page('');
+  assert.ok(home.includes('scenes/box.webp'));
+  for (const layer of ['Apps', 'AI', 'Approvals', 'Storage and backups']) assert.ok(home.includes('>' + layer + '</summary>'));
+  for (const slug of fields) {
+    const story = page('fields/' + slug);
+    assert.ok(story.includes('https://zeusdelacruz.com') && story.includes('https://onemindos.com'));
+    assert.ok(story.includes('scenes/' + slug + '.webp'));
+    assert.ok(story.includes('/contact/') && story.includes('Related resources'));
+  }
+  assert.match(page('fields/security'), /installation block/);
 });

@@ -4,7 +4,7 @@
 export const embeds = { subscribe: '', contact: '', 'book-a-call': '' };
 export const founder = { photo: '', video: '', captions: '' };
 export const communityUrl = ''; // https://community.onemindos.com when live
-export const bookingUrl = ''; // https://zeusdelacruz.com/book when live
+export const bookingUrl = 'https://zeusdelacruz.com/book';
 export const contactZeus = 'https://zeusdelacruz.com/contact/';
 
 for (const value of [...Object.values(embeds), ...Object.values(founder), communityUrl, bookingUrl, contactZeus]) {

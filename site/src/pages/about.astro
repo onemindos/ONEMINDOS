@@ -1,7 +1,9 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
 // About OneMind: the business and method, kept apart from the person (Zeus Delacruz) and the
-// software (OneMindOS). The founder's words are quoted from his own site's pages.
+// software. The founder's words are quoted from his own site's pages.
+import Scene from '../components/Scene.astro';
 import Site from '../layouts/Site.astro';
 import brand from '../brand.mjs';
 import { loadApps } from '../lib/apps';
@@ -13,7 +15,7 @@ const apps = loadApps();
 const lessons = loadLessons();
 ---
 
-<Site title="About OneMind" description="OneMind is the business and method behind OneMindOS. Education is its cornerstone." current="about">
+<Site title="About OneMind" description={`OneMind is the business and method behind ${PRODUCT_NAME}. Education is its cornerstone.`} current="about">
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">
@@ -21,6 +23,7 @@ const lessons = loadLessons();
         <h1 class="display">Understand your tools. <span class="act">Own what you build.</span></h1>
         <p class="lede">OneMind is a business and a method built around education and sovereign systems. The operating system is one part of that work. Helping people understand and operate it is the other.</p>
       </div>
+      <Scene name="closed"/>
     </div>
   </section>
 
@@ -34,7 +37,7 @@ const lessons = loadLessons();
         <div class="who">
           <span class="k">Person</span>
           <h3>Zeus Delacruz</h3>
-          <p>Technology founder and father of four. He writes about this work in his own voice on <a href="https://zeusdelacruz.com">zeusdelacruz.com</a>.</p>
+          <p>The founder of OneMind writes about this work in his own voice on <a href="https://zeusdelacruz.com">zeusdelacruz.com</a>.</p>
         </div>
         <div class="who">
           <span class="k">Business and method</span>

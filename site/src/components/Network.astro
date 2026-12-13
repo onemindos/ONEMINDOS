@@ -1,0 +1,20 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+const { footer = false } = Astro.props;
+---
+<nav class="network" aria-label={footer ? 'More from OneMind' : 'OneMind network'}>
+  <a href="https://zeusdelacruz.com">Zeus Delacruz</a>
+  <a href="https://onemindos.com" aria-current="true">{PRODUCT_NAME}</a>
+</nav>
+<style>
+  .network {
+    --graphite: #171717; --paper: #fff; --signal: #ff333a;
+    display: flex; align-items: stretch; gap: 1.6rem; background: var(--graphite);
+    padding-inline: max(1rem, (100% - 76rem) / 2);
+    font: 500 .8rem/1 'Inter Variable', system-ui, sans-serif;
+  }
+  .network a { display: flex; align-items: center; min-height: 2.35rem; color: var(--paper); text-decoration: none; border-bottom: 2px solid transparent; }
+  .network a:is([aria-current],:hover) { border-color: var(--signal); }
+  .network a:focus-visible { outline: 2px solid var(--paper); outline-offset: -2px; }
+</style>

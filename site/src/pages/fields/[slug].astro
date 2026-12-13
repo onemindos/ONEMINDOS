@@ -1,0 +1,89 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Site from '../../layouts/Site.astro';
+import { fields } from '../../data/fields';
+import { PRODUCT_NAME } from '../../brand.mjs';
+import Scene from '../../components/Scene.astro';
+
+export function getStaticPaths() {
+  return fields.map((field, i) => ({ params: { slug: field.slug }, props: { field, next: fields[(i+1)%fields.length] } }));
+}
+const { field, next } = Astro.props;
+const base = import.meta.env.BASE_URL;
+---
+<Site title={field.name} description={field.lead} current="fields">
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <a href={base + '#fields'}>All fields</a>
+        <h1 class="display">{field.name}</h1>
+        <p class="lede">{field.lead}</p>
+        <a class="btn btn-act" href="#example">{field.headline}</a>
+      </div>
+      <Scene name={field.slug}/>
+    </div>
+  </section>
+  <section class="sec sec-stone" id="example">
+    <div class="wrap field-steps">
+      <div class="stack">
+        <h2 class="display">{field.example}</h2>
+        <p class="sub">An example of how {PRODUCT_NAME} could fit.</p>
+      </div>
+      <ol>
+        {field.steps.map(([title, text])=>(
+          <li><h3>{title}</h3><p>{text}</p></li>
+        ))}
+      </ol>
+    </div>
+  </section>
+  <section class="sec">
+    <div class="wrap field-steps">
+      <Scene name="box" lazy alt="Concept illustration of the layers inside the box"/>
+      <div class="stack">
+        <h2 class="display">What we’re building</h2>
+        <p class="lede">{field.work}</p>
+        <p class="sub">{field.status}</p>
+        <nav aria-label="Related resources">
+          {field.links.map(([label,path])=><a href={base + path}>{label}</a>)}
+        </nav>
+      </div>
+    </div>
+  </section>
+  <section class="sec sec-stone">
+    <div class="wrap field-steps">
+      <div class="stack">
+        <h2 class="display">{field.ask}</h2>
+        <div class="actions">
+          <a class="btn btn-act" href={base + 'contact/'}>Talk to OneMind</a>
+          <a class="btn btn-line" href="https://zeusdelacruz.com">Meet the founder</a>
+        </div>
+      </div>
+      <a class="next" href={base + 'fields/' + next.slug + '/'}>
+        <Scene name={next.slug} lazy/>
+        <span>Next field<strong>{next.name}</strong></span>
+      </a>
+    </div>
+  </section>
+</Site>
+<style>
+  h1.display { font-size: clamp(2.2rem, 6.1vw, 5rem); }
+  .hero .wrap { padding-block: clamp(2rem,4vw,4rem); }
+  .hero .btn { line-height: 1.35; border-radius: 1.4rem; }
+  .field-steps { display: grid; gap: clamp(2rem,5vw,5rem); align-items: center; }
+  .stack { gap: 1.4rem; }
+  section { scroll-margin-top: 4.5rem; }
+  ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  li { padding: 1.5rem 0 1.5rem 3.3rem; border-top: 1px solid var(--line); position: relative; }
+  li::before { counter-increment: step; content: counter(step,decimal-leading-zero); position: absolute; left: 0; color: var(--sea); font: 500 1.2rem var(--mono); }
+  h3, strong { font: 550 1.65rem/1.1 var(--display); margin-bottom: .5rem; }
+  li p { color: var(--soft); }
+  nav { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; }
+  nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  .next { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1fr); gap: .8rem; align-items: center; color: var(--sea); text-decoration: none; }
+  strong { color: var(--text); display: block; margin: .4rem 0 0; overflow-wrap: anywhere; font-size: clamp(1.25rem,2.2vw,1.9rem); }
+  .next:hover strong { color: var(--accent); }
+  @media (min-width: 850px) {
+    .field-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #example .stack { position: sticky; top: 8rem; align-self: start; }
+  }
+</style>

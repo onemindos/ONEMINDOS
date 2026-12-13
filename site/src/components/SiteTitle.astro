@@ -19,6 +19,7 @@ const here = Astro.url.pathname;
 <Default />
 <nav class="om-topnav" aria-label="Site">
   {links.map(([slug, label]) => <a href={`${base}${slug}/`} aria-current={here.startsWith(`${base}${slug}/`) ? 'page' : undefined}>{label}</a>)}
+  <a href={`${base}#fields`}>Fields</a>
 </nav>
 
 <script>

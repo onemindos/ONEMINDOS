@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Blog index: every entry under src/content/docs/blog/, newest first.
 import { getCollection } from 'astro:content';
+import Related from '../../components/Related.astro';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import brand from '../../brand.mjs';
 
@@ -25,4 +26,5 @@ const posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && e.
       </article>
     ))
   }
+  <Related page="blog" />
 </StarlightPage>
