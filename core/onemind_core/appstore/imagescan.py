@@ -79,6 +79,12 @@ IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
 # not count it; a suppressed CVE id is still kept (vex_suppressed_cves) so a KEV CVE is never hidden.
 VEX_MAP, VEX_DIR = "onemind-vex", "/vex"
 CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
+# freshclam is tried at most this often per scan, with these pauses between tries (issue: e2e 409 scan_unavailable
+# "ClamAV signature update failed: ERROR: Initialization error!"). A run that failed for a moment (the CDN, the
+# network, the volume) gets another go before the approval is refused; a CDN cool-down (HTTP 429/403) or a run that
+# hit its deadline is not retried. Every failure still ends in ScanError: nothing unscanned runs.
+CLAM_SYNC_ATTEMPTS = 3
+CLAM_SYNC_BACKOFF_S = (20.0, 60.0)
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -88,8 +94,10 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CLAMSCAN = ('clamscan --stdout --recursive --infected --alert-exceeds-max=yes --database=' + CLAM_DIR
             + ' --tempdir=/tmp --max-filesize=4000M --max-scansize=4000M --max-files=1000000 "$1"; rc=$?; '
             + 'rm -rf ' + IMAGES_DIR + '/*; [ "$rc" -le 1 ] && exit 0; exit "$rc"')
-FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && printf "DatabaseDirectory ' + CLAM_DIR + '\\nDatabaseMirror database.clamav.net\\n"'
-             + ' > /tmp/freshclam.conf && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
+# A run that was killed leaves its download folder (tmp.<random>) behind on the volume: drop those first.
+FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && rm -rf ' + CLAM_DIR + '/tmp.* && printf "DatabaseDirectory ' + CLAM_DIR
+             + '\\nDatabaseMirror database.clamav.net\\n" > /tmp/freshclam.conf'
+             + ' && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
 
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
 # address literal sits in the source).
@@ -648,11 +656,7 @@ class KubeJobImageScanner:
                 if not ok:
                     raise ScanError(f"could not copy {short} to this box: {_last(out)}")
                 if self._clam_at is None or self._clock() - self._clam_at > CLAM_SYNC_EVERY_S:
-                    ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
-                                                    command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
-                    if not ok:
-                        raise ScanError(f"ClamAV signature update failed: {_last(out)}")
-                    self._clam_at = self._clock()
+                    self._clam_sync(ref)
                 ok, logs = self._offline(ref)
                 if not ok and _db_missing(logs["vuln"]) and not self._synced:
                     self._sync_locked()  # first use: the pinned Trivy database, then offline from then on
@@ -673,6 +677,26 @@ class KubeJobImageScanner:
             hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
             result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
         return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    def _clam_sync(self, ref: str) -> None:
+        """Fresh ClamAV signatures on the volume, or ScanError with freshclam's own reason (never a pass).
+
+        freshclam prints the cause first and its summary last ("ERROR: Initialization error!" says nothing), so
+        the error keeps every ERROR/WARNING line. A failed run is tried again after a pause, up to
+        CLAM_SYNC_ATTEMPTS, except when the CDN put this address on cool-down or the run hit its deadline."""
+        why, tries = "no output", 0
+        for tries in range(1, CLAM_SYNC_ATTEMPTS + 1):
+            ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
+                                            command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
+            if ok:
+                self._clam_at = self._clock()
+                return
+            why = freshclam_reason(out)
+            log.warning("ClamAV signature update failed (try %d of %d): %s", tries, CLAM_SYNC_ATTEMPTS, why)
+            if _clam_no_retry(out) or tries == CLAM_SYNC_ATTEMPTS:
+                break
+            self._sleep(CLAM_SYNC_BACKOFF_S[min(tries, len(CLAM_SYNC_BACKOFF_S)) - 1])
+        raise ScanError(f"ClamAV signature update failed ({tries} {'try' if tries == 1 else 'tries'}): {why}")
 
     def _provenance(self, ref: str, claim: prov.Claim, trusted_root: str | None) -> str:
         """verified | refused for a P1 claim; ScanError when the box cannot tell (never a pass)."""
@@ -744,6 +768,27 @@ def _db_missing(out: str) -> bool:
     low = (out or "").lower()
     # Narrow on purpose: a bad image reference ("manifest unknown") must not look like a missing database.
     return "skip-db-update" in low or "first run" in low or ("db" in low and "no such file" in low)
+
+
+# freshclam's own noise on every run: an older ClamAV than the newest release is not why a run failed.
+_FRESHCLAM_NOISE = ("installation is outdated", "local version:", "don't panic")
+
+
+def freshclam_reason(out: str | None) -> str:
+    """The ERROR and WARNING lines of a failed freshclam run, in order and once each (cause first, summary
+    last), or its last line when it printed none. At most 280 characters, cut at the end."""
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    said = [ln for ln in lines if ln.upper().startswith(("ERROR", "WARNING", "LIBCLAMAV ERROR"))
+            and not any(n in ln.lower() for n in _FRESHCLAM_NOISE)]
+    text = " | ".join(dict.fromkeys(said)) if said else _last(out)
+    return text if len(text) <= 280 else text[:277] + "..."
+
+
+def _clam_no_retry(out: str | None) -> bool:
+    """True when another freshclam run now cannot help: the CDN refused this address (429/403, cool-down)
+    or the run hit its deadline."""
+    low = (out or "").lower()
+    return "cool-down" in low or "error code 429" in low or "error code 403" in low or "did not finish within" in low
 
 
 def _last(text: str | None) -> str:
