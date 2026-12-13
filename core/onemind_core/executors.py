@@ -43,7 +43,7 @@ from .ca import MESH_DOMAIN
 from .hostgrants.kinds import NO_HOST, HostAllowance
 from .catalog import AppEntry
 from .lifecycle import AppCredentialGrant, ExecContext, plan_images, report_progress
-from .netconf import MeshSettings
+from .netconf import MeshSettings, interface_ipv4
 from .policy import (
     APP_ID,
     BROWSER_PROFILE_LABEL,
@@ -1086,26 +1086,13 @@ def _display(argv: Sequence[str], app: AppEntry) -> list[str]:
     return [a.replace(root, "$ONEMIND_APPS_DIR", 1) if a.startswith(root) else a for a in argv]
 
 
-def _ipv4_of(name: str) -> str | None:
-    """The IPv4 address of interface `name` (SIOCGIFADDR on an AF_INET socket: no netlink needed)."""
-    import fcntl
-    import struct
-
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        try:
-            raw = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))
-        except OSError:  # no IPv4 address on it
-            return None
-    return socket.inet_ntoa(raw[20:24])
-
-
 def _read(path: str) -> str:
     with open(path, encoding="ascii", errors="replace") as f:
         return f.read()
 
 
 def local_flannel_addresses(*, names: Callable[[], list[str]] | None = None,
-                            ipv4_of: Callable[[str], str | None] = _ipv4_of,
+                            ipv4_of: Callable[[str], str | None] = interface_ipv4,
                             inet6: Callable[[], str] = lambda: _read("/proc/net/if_inet6"),
                             ) -> Callable[[], list[str]]:
     """The addresses a pod on another node sees for traffic from this host (the hub).

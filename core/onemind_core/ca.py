@@ -33,7 +33,8 @@ import shutil
 import stat
 import subprocess
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -140,6 +141,7 @@ class BoxCA:
         self.clock = clock
         self._lan_addrs = lan_addrs
         self._lock = threading.Lock()
+        self._https_lock = threading.Lock()
         self._key: ec.EllipticCurvePrivateKey | None = None
         self._cert: x509.Certificate | None = None
 
@@ -394,20 +396,27 @@ class BoxCA:
         """The HTTPS listener's certificate. `lan_ips`: the box's LAN addresses now (the gateway passes them as it
         starts, first boot passes the one it found); the certificate is re-issued when they changed. None keeps the
         addresses the certificate already has, so a caller that does not know them never takes them away."""
-        if lan_ips is None:
-            ips = self.https_ips()
-        else:
-            lan_ips = tuple(lan_ips)
-            self.ensure(lan_ips)  # a CA made now permits these addresses' subnets
-            ips = self.lan_ips(lan_ips)
-            outside = [a for a in self.lan_ips_outside(lan_ips) if a not in ips]
-            if outside:
-                # The box moved to another network after its CA was made. The CA is never widened: the certificate
-                # leaves the address out, pinned clients keep reaching the box by name, and the join QR offers the
-                # name (fabric.join_addresses). Covering the new network takes a CA rotation (owner-approved).
-                log.warning("LAN address(es) %s are outside the box CA's subnets; serving by name only",
-                            ", ".join(outside))
-        return self.ensure_cert("https", self.https_names(), ip_addresses=self.lan_ips(ips))
+        with self.https_credentials(lan_ips) as cert:
+            return cert
+
+    @contextmanager
+    def https_credentials(self, lan_ips: Iterable[str] | None) -> Iterator[IssuedCert]:
+        """Keep the leaf and its key together while a TLS listener loads them or /v1/tls reads them."""
+        with self._https_lock:
+            if lan_ips is None:
+                ips = self.https_ips()
+            else:
+                lan_ips = tuple(lan_ips)
+                self.ensure(lan_ips)  # a CA made now permits these addresses' subnets
+                ips = self.lan_ips(lan_ips)
+                outside = [a for a in self.lan_ips_outside(lan_ips) if a not in ips]
+                if outside:
+                    # The box moved to another network after its CA was made. The CA is never widened: the certificate
+                    # leaves the address out, pinned clients keep reaching the box by name, and the join QR offers the
+                    # name (fabric.join_addresses). Covering the new network takes a CA rotation (owner-approved).
+                    log.warning("LAN address(es) %s are outside the box CA's subnets; serving by name only",
+                                ", ".join(outside))
+            yield self.ensure_cert("https", self.https_names(), ip_addresses=self.lan_ips(ips))
 
     def lan_ips_outside(self, candidates: Iterable[str]) -> tuple[str, ...]:
         """The private LAN IPv4 addresses among `candidates` that the CA's constraints do not cover (the box moved

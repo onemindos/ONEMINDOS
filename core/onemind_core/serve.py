@@ -25,14 +25,16 @@ import signal
 import socket
 import ssl
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import uvicorn
 
-from .ca import BoxCA
+from .ca import RENEW_BEFORE, BoxCA
 from .config import Settings
 from .domain_tls import SCOPE_DOMAIN_KEY
 from .domains import DomainService
+from .fabric import FabricService
 from .netconf import MeshSettings, NetSettings
 from .netpath import SCOPE_PATH_KEY, parse_networks
 
@@ -213,8 +215,7 @@ def pinned_path_app(app, path: str, *, peers=None, enabled=None):
 
 def https_cert(settings: Settings, net: NetSettings) -> tuple[str, str]:
     tls_dir = net.tls_dir or settings.audit_path.parent / "tls"
-    # The LAN addresses as the listener starts (#1719): the certificate is re-issued when they changed, and the join
-    # QR offers an address only when this certificate names it (fabric.FabricService.create_ticket).
+    # Use the current addresses for the initial handshake. The running listener follows later DHCP changes.
     cert = BoxCA(tls_dir, net.tls_box(tls_dir)).ensure_https_cert(lan_ips=net.lan_addrs())
     return str(cert.cert_path), str(cert.key_path)
 
@@ -259,6 +260,51 @@ def configure_public_domains(config: uvicorn.Config, domains: DomainService) -> 
     config.ssl.sni_callback = select_certificate
 
 
+def configure_live_box_tls(config: uvicorn.Config, fabric: FabricService) -> None:
+    """Install new box certificates for future handshakes on this listener, including clients without SNI."""
+    if not config.loaded:
+        config.load()
+    box = fabric.d.box_ca
+    active = (config.ssl, box.https_ips())
+    last_seen = None
+    expires = None
+    public_domain = config.ssl.sni_callback
+
+    def select_certificate(connection, hostname, default):
+        connection.context = active[0]
+        if public_domain is not None:
+            return public_domain(connection, hostname, default)
+        return None
+
+    def prepare(addresses: tuple[str, ...]) -> tuple[tuple[ssl.SSLContext, tuple[str, ...]], datetime]:
+        with box.https_credentials(addresses) as cert:
+            # Load a fresh context before publishing either its certificate or its addresses to clients.
+            context = uvicorn.config.create_ssl_context(
+                certfile=cert.cert_path, keyfile=cert.key_path, password=config.ssl_keyfile_password,
+                ssl_version=config.ssl_version, cert_reqs=config.ssl_cert_reqs, ca_certs=config.ssl_ca_certs,
+                ciphers=config.ssl_ciphers,
+            )
+            protocols = getattr(config.http_protocol_class, "alpn_protocols", None)
+            if protocols:
+                context.set_alpn_protocols(protocols)
+            return (context, box.https_ips()), cert.not_after
+
+    async def refresh():
+        nonlocal active, last_seen, expires
+        try:
+            addresses = await asyncio.to_thread(fabric.d.net.lan_addrs)
+            if addresses != last_seen or expires is None or expires - box.clock() <= RENEW_BEFORE:
+                active, expires = await asyncio.to_thread(prepare, addresses)
+                last_seen = addresses
+        except Exception:
+            log.exception("Could not refresh the box TLS certificate; retrying on the next address check")
+
+    config.ssl.sni_callback = select_certificate
+    fabric.served_https_ips = lambda: active[1]
+    config.timeout_notify = 10
+    config.callback_notify = refresh
+
+
 async def serve_all(app, settings: Settings) -> None:
     net = settings.section(NetSettings)
     certfile, keyfile = https_cert(settings, net)
@@ -270,6 +316,9 @@ async def serve_all(app, settings: Settings) -> None:
     domains = getattr(getattr(app, "state", None), "domains", None)
     if domains is not None and domains.certificates is not None:
         configure_public_domains(https_config, domains)
+    fabric = getattr(getattr(app, "state", None), "fabric", None)
+    if fabric is not None:
+        configure_live_box_tls(https_config, fabric)
     https = _Server(https_config)
     https_socks = [_bind(net.https_host, p) for p in ports]
     extra: list[tuple[_Server, list[socket.socket] | None]] = [(https, https_socks)]
