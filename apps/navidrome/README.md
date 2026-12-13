@@ -9,7 +9,7 @@
 |---|---|
 | Version | 0.64.2 (upstream release `v0.64.2`, published 2026-09-24) |
 | Licence | `GPL-3.0`, Market class **L2** (licence gate, scan of 2026-12-13) |
-| Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | media |
 | GitHub | <https://github.com/navidrome/navidrome> |

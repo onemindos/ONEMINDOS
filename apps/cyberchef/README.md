@@ -9,7 +9,7 @@ The Cyber Swiss Army Knife: encode, decode, encrypt, compress and analyse data i
 |---|---|
 | Version | 11.6.0 (upstream release `v11.6.0`, published 2026-11-20) |
 | Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-13) |
-| Tier | `blocked` (set by CI: sdk/tools/app-gate) |
+| Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
 | GitHub | <https://github.com/gchq/CyberChef> |
