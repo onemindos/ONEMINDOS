@@ -47,6 +47,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -123,6 +124,7 @@ LAN_WAIT_S = 60          # how long `mesh` waits for a LAN IPv4 address (a slow 
 # network-online.target, so without the wait a lease a few seconds late left the CA with no LAN subnet for life.
 CA_LAN_WAIT_S = 60
 JOIN_TIMEOUT = "20m"      # how long `onemind fabric join` waits for the owner's approval
+MATCH_CODE = r"[0-9A-HJKMNP-TV-Z]{2}-[0-9A-HJKMNP-TV-Z]{4}"  # core/onemind_core/fabric.py
 
 
 class ConfigError(ValueError):
@@ -173,6 +175,7 @@ class Paths:
         self.cloud_userdata = j("var", "lib", "cloud", "instance", "user-data.txt")
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
+        self.join_match_code = j("run", "onemind-fabric-join", "match-code")
         self.console = j("dev", "console")
         self.dev = j("dev")
         self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
@@ -2100,12 +2103,26 @@ def join(p: Paths) -> int:
            f"after checking that the code below matches, within {JOIN_TIMEOUT}")
     log(msg); console(p, msg)
     env = dict(os.environ, ONEMIND_ETC_DIR=p.etc)
+    match_code_file = pathlib.Path(p.join_match_code)
 
     def show(line: str) -> None:
         log("join: " + line)
         console(p, "ONEMIND-JOIN: " + line)
+        # Publish only the CLI's public comparison code to the box's status screen.
+        match = re.fullmatch(rf"Code        ({MATCH_CODE})   <- check this matches the card on your phone", line)
+        try:
+            if match:
+                write(p.join_match_code, match[1] + "\n", 0o644)
+            elif line == "Approved.":
+                match_code_file.unlink(missing_ok=True)
+        except OSError:
+            pass  # Optional display state must never stop the join.
 
-    rc = run_stream(argv, env, show)
+    try:
+        rc = run_stream(argv, env, show)
+    finally:
+        with suppress(OSError):
+            match_code_file.unlink(missing_ok=True)
     if rc == 0:
         os.remove(p.join_code)
         msg = "ONEMIND-FIRSTBOOT: joined the hub"

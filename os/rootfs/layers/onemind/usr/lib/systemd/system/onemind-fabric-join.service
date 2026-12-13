@@ -16,6 +16,8 @@ ConditionPathExists=!/data/onemind/etc/fabric.json
 
 [Service]
 Type=oneshot
+# systemd removes the screen's match code when this attempt ends, even on timeout.
+RuntimeDirectory=onemind-fabric-join
 # As deploy/install.sh runs it: the join sets the mode of every secret it writes (0600) itself, and
 # directories such as identity/ stay readable as on an install.sh box.
 UMask=0022
