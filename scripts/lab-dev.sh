@@ -105,7 +105,7 @@ while [ $# -gt 0 ]; do
     --core) DO_CORE=1 ;;
     --go) DO_GO=1 ;;
     --dashboard) DO_DASH=1 ;;
-    --image) [ "$CMD" = app ] && [ $# -ge 2 ] || usage; IMAGES+=("$2"); shift ;;
+    --image) if [ "$CMD" != app ] || [ $# -lt 2 ]; then usage; fi; IMAGES+=("$2"); shift ;;
     --dry-run) DRY=1 ;;
     --yes) YES=1 ;;
     *) usage ;;
@@ -122,14 +122,14 @@ for u in $GO_UNITS; do
 done
 APP_NAME=''
 if [ "$CMD" = app ]; then
-  [ -d "$APP_DIR" ] && [ ! -L "$APP_DIR" ] || die "$APP_DIR is not an app folder"
+  if [ ! -d "$APP_DIR" ] || [ -L "$APP_DIR" ]; then die "$APP_DIR is not an app folder"; fi
   APP_DIR=$(cd "$APP_DIR" && pwd)
   APP_NAME=$(basename "$APP_DIR")
   [[ "$APP_NAME" =~ ^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$ ]] || die "$APP_NAME is not an app id (apps/<id>)"
   [ -f "$APP_DIR/onemind.app.yaml" ] || die "$APP_DIR has no onemind.app.yaml"
   [ -z "$(find "$APP_DIR" ! -type f ! -type d -print -quit)" ] || die "$APP_DIR holds a link or special file; push plain files only"
   for img in ${IMAGES[@]+"${IMAGES[@]}"}; do
-    [ -f "$img" ] && [ ! -L "$img" ] || die "--image $img is not a plain file (make one with: docker save -o FILE.tar IMAGE)"
+    if [ ! -f "$img" ] || [ -L "$img" ]; then die "--image $img is not a plain file (make one with: docker save -o FILE.tar IMAGE)"; fi
   done
 fi
 
