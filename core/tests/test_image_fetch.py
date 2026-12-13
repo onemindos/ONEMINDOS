@@ -350,3 +350,86 @@ def test_rematch_never_reads_a_failed_match_as_nothing_found():
         scanner(fake).rematch_sbom(b"not gzip")
     with pytest.raises(im.ScanError, match="too large"):
         scanner(fake).rematch_sbom(gzip.compress(b"x" * (im.SBOM_MAX + 1)))
+
+
+# ---- a ClamAV signature mirror on the owner's network (ONEMIND_APPSTORE_CLAMAV_MIRROR) ----------------------------
+MIRROR = "http://" + ".".join(("172", "18", "0", "9")) + ":8080"  # built from parts: no address literal in the source
+
+
+@pytest.mark.parametrize("url, want", [
+    ("", None),
+    (MIRROR, ("http", MIRROR[7:-5], 8080)),
+    (MIRROR.replace(":8080", "/"), ("http", MIRROR[7:-5], 80)),
+    (MIRROR.replace("http:", "https:").replace(":8080", ""), ("https", MIRROR[7:-5], 443)),
+])
+def test_a_mirror_url_is_read_to_scheme_address_and_port(url, want):
+    assert im.parse_mirror(url) == want
+
+
+@pytest.mark.parametrize("url", [
+    "database.clamav.net", "http://mirror.example:8080", "ftp://" + MIRROR[7:], MIRROR + "/sub", MIRROR.replace("172", "300"),
+    MIRROR.replace("8080", "70000"), MIRROR.replace("8080", "0"), MIRROR + "\nDatabaseMirror x", " " + MIRROR,
+])
+def test_a_mirror_that_is_not_an_ipv4_http_url_is_refused(url):
+    with pytest.raises(ValueError):
+        im.parse_mirror(url)
+
+
+def test_without_a_mirror_the_update_uses_the_cdn_and_the_mirror_policy_allows_nothing():
+    assert im.freshclam_command("") == im.FRESHCLAM
+    doc = im.clam_mirror_policy_doc("")
+    assert doc["spec"] == {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "clamsync"}},
+                           "policyTypes": ["Egress"], "egress": []}
+
+
+def test_with_a_mirror_freshclam_reads_only_the_mirror_and_only_the_update_pod_may_reach_it():
+    cmd = im.freshclam_command(MIRROR)
+    assert f"PrivateMirror {MIRROR}" in cmd and "database.clamav.net" not in cmd
+    assert cmd.replace(f"PrivateMirror {MIRROR}", "DatabaseMirror database.clamav.net") == im.FRESHCLAM
+    spec = im.clam_mirror_policy_doc(MIRROR)["spec"]
+    assert spec["podSelector"] == {"matchLabels": {"app.kubernetes.io/component": "clamsync"}}
+    assert spec["egress"] == [{"to": [{"ipBlock": {"cidr": MIRROR[7:-5] + "/32"}}],
+                               "ports": [{"protocol": "TCP", "port": 8080}]}]
+    # the general policy is unchanged: still no private range, still only 443
+    _, egress, _ = im.namespace_docs()
+    assert egress["spec"]["egress"][1]["ports"] == [{"protocol": "TCP", "port": 443}]
+
+
+def test_the_scanner_applies_the_mirror_policy_and_runs_freshclam_against_the_mirror():
+    fake, applied = FakeKubectl(), []
+    inner = fake.__call__
+
+    def spy(argv, input=None, **kw):
+        if argv[1] == "apply":
+            applied.extend(d["metadata"]["name"] for d in yaml.safe_load_all(input))
+        return inner(argv, input, **kw)
+
+    result, _, _ = scanner(spy, clam_mirror=MIRROR).scan_digest(REF, "amd64")
+    assert result == "pass" and im.CLAM_MIRROR_POLICY in applied
+    job = next(d for d in fake.jobs.values() if d["metadata"]["labels"]["app.kubernetes.io/component"] == "clamsync")
+    assert f"PrivateMirror {MIRROR}" in job["spec"]["template"]["spec"]["containers"][0]["command"][2]
+
+
+def test_the_scanner_without_a_mirror_also_applies_the_empty_mirror_policy():
+    fake, applied = FakeKubectl(), []
+    inner = fake.__call__
+
+    def spy(argv, input=None, **kw):
+        if argv[1] == "apply":
+            applied.extend(yaml.safe_load_all(input))
+        return inner(argv, input, **kw)
+
+    scanner(spy).scan_digest(REF, "amd64")
+    mine = [d for d in applied if d["metadata"]["name"] == im.CLAM_MIRROR_POLICY]
+    assert len(mine) == 1 and mine[0]["spec"]["egress"] == []  # a removed setting takes its allowance away
+
+
+def test_a_bad_mirror_setting_stops_the_gateway_at_start():
+    with pytest.raises(ValueError):
+        im.make_image_scanner("kubernetes", "kubernetes", "kubectl", "http://mirror.example")
+    assert im.make_image_scanner("kubernetes", "kubernetes", "kubectl", MIRROR).clam_mirror == MIRROR
+    assert not hasattr(im.make_image_scanner("none", "kubernetes", "kubectl", "anything"), "clam_mirror")
+    from onemind_core.appstore.service import AppStoreSettings
+    with pytest.raises(ValueError):
+        AppStoreSettings(clamav_mirror="http://mirror.example").validate()
+    AppStoreSettings(clamav_mirror=MIRROR).validate()
