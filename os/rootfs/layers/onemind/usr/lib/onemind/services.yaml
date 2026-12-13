@@ -108,6 +108,8 @@ services:
   # ---- the data disk ----
   - {unit: onemind-data-encrypt.service, name: Data disk encryption, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,
      depends_on: [], description: "Encrypts the data partition on the first boot and unlocks it on every boot after."}
+  - {unit: onemind-data-kit-handoff.service, name: Setup kit disk key, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,
+     depends_on: [onemind-data-encrypt.service, onemind-gateway.service], description: "If the box restarted before its first owner finished setup, makes a new disk recovery key with the TPM for the setup kit. Does nothing once setup is finished."}
   - {unit: onemind-data-repart.service, name: Data partition grow, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
      description: "Grows the data partition into the free space behind it with systemd-repart, before it is unlocked or mounted, so all of an enlarged disk is usable."}
   - {unit: onemind-data-extend.service, name: Data disk fit, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],

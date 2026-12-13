@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-if [[ $# != 6 ]]; then
-    echo "Usage: $0 BASE_INITRD STATIC_BUSYBOX INSTALLER_ISO SHA256 HTTP_URL OUTPUT_INITRD" >&2
+if [[ $# != 6 && $# != 7 ]]; then
+    echo "Usage: $0 BASE_INITRD STATIC_BUSYBOX INSTALLER_ISO SHA256 HTTP_URL OUTPUT_INITRD [RTL_NIC_FIRMWARE_DIR]" >&2
     exit 2
 fi
 base_initrd=$1
@@ -30,6 +30,27 @@ local_top=$overlay/scripts/local-top
 local_bottom=$overlay/scripts/local-bottom
 install -d "$local_top" "$local_bottom" "$overlay/usr/lib/onemind-netboot"
 install -m 0755 "$busybox" "$overlay/usr/lib/onemind-netboot/busybox"
+
+lsinitramfs "$base_initrd" > "$work/base-files"
+for module in realtek r8169 libphy e1000e igc; do
+    if ! grep -Eq "/$module\.ko(\.(xz|zst|gz))?$" "$work/base-files"; then
+        echo "Base initramfs is missing $module.ko; use the matching Debian installer initramfs." >&2
+        exit 1
+    fi
+done
+if [[ $# = 7 ]]; then
+    # Allow a pinned lab ISO built before firmware-realtek was added.
+    firmware=("$7"/*.fw)
+    install -d "$overlay/usr/lib/firmware/rtl_nic"
+    install -m 0644 "${firmware[@]}" "$overlay/usr/lib/firmware/rtl_nic/"
+elif ! grep -Eq '/firmware/rtl_nic/[^/]+\.fw(\.(xz|zst|gz))?$' "$work/base-files"; then
+    echo 'Base initramfs is missing rtl_nic firmware; supply RTL_NIC_FIRMWARE_DIR.' >&2
+    exit 1
+fi
+
+# udev may autoload r8169 before local-top executes.
+install -d "$overlay/etc/modprobe.d"
+printf '%s\n' 'softdep r8169 pre: realtek' > "$overlay/etc/modprobe.d/onemind-netboot.conf"
 
 # The lab ISO has neither dispatcher. Debian sources ORDER in each phase.
 printf '%s\n' '/scripts/local-top/onemind-lab-netboot "$@"' > "$local_top/ORDER"
@@ -70,18 +91,66 @@ if [ "${1:-}" = mounted ]; then
     exit 0
 fi
 
-# These Debian kernel modules are already in the lab ISO initramfs. Confirm
-# the interface has actually bound, since loading a module alone proves little.
+# Load the Realtek PHY driver before probing the Realtek PCI NIC.
+modprobe realtek || :
+modprobe r8169 || :
 modprobe e1000e || :
 modprobe igc || :
 udevadm settle --timeout=15 || :
-iface=eth0
-driver_link=$(readlink "/sys/class/net/$iface/device/driver") || driver_link=
-driver=${driver_link##*/}
-case "$driver" in
-    e1000e|igc) milestone "NIC driver bound: $driver" ;;
-    *) fail "NIC driver bind: no e1000e or igc on $iface" ;;
-esac
+
+# BOOTIF uses PXELINUX's 01-aa-bb-cc-dd-ee-ff format. A loader can also
+# supply pxe_mac=aa:bb:cc:dd:ee:ff.
+bootif=
+pxe_mac=
+set -f
+read -r cmdline < /proc/cmdline || :
+for arg in $cmdline; do
+    case "$arg" in
+        BOOTIF=*) bootif=${arg#BOOTIF=} ;;
+        pxe_mac=*) pxe_mac=${arg#pxe_mac=} ;;
+    esac
+done
+set +f
+boot_mac=${bootif:-$pxe_mac}
+boot_mac=$(printf '%s' "${boot_mac#01-}" | "$bb" tr 'A-F-' 'a-f:')
+
+select_nic() {
+    for nic in /sys/class/net/*; do
+        driver_link=$(readlink "$nic/device/driver") || continue
+        driver=${driver_link##*/}
+        case "$driver" in
+            r8169|e1000e|igc) ;;
+            *) continue ;;
+        esac
+        if [ -n "$boot_mac" ]; then
+            read -r mac < "$nic/address" || continue
+            [ "$mac" = "$boot_mac" ] || continue
+        else
+            read -r carrier 2>/dev/null < "$nic/carrier" || continue
+            [ "$carrier" = 1 ] || continue
+        fi
+        iface=${nic##*/}
+        return 0
+    done
+    return 1
+}
+
+# Carrier becomes readable only after the interface is administratively up.
+if [ -z "$boot_mac" ]; then
+    for nic in /sys/class/net/*; do
+        driver_link=$(readlink "$nic/device/driver") || continue
+        case "${driver_link##*/}" in
+            r8169|e1000e|igc) "$bb" ip link set dev "${nic##*/}" up || : ;;
+        esac
+    done
+fi
+remaining=15
+until select_nic; do
+    [ "$remaining" -gt 0 ] || fail 'NIC driver bind: no supported NIC matches the boot MAC or has carrier'
+    remaining=$((remaining - 1))
+    sleep 1
+done
+milestone "NIC driver bound: $driver"
 milestone "interface selected: $iface"
 IP=":::::$iface:dhcp"
 milestone 'requesting DHCP lease'

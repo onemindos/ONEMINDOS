@@ -12,9 +12,15 @@ browser until it ends, and the dashboard locks it after an idle time it will not
 (the URL's kiosk=1 marker). With no monitor connected, or if the compositor (cage) or a
 browser is not in the image, the launcher shows the text screen (onemind_screen.py) instead, so the kiosk never
 leaves a blank monitor; a monitor plugged in later is picked up within a few seconds.
+
+Issue #2347 (the all-in-one showed Chromium's "localhost" error page at first boot: the launcher waited 60 s for the
+gateway, then opened it once, and nothing reloaded it): the launcher waits a few seconds at most. If the gateway has not
+answered by then, the browser opens the "OneMind is starting" page shipped in the image, which asks /healthz every second
+for as long as it takes and then opens the dashboard. cage stretches its one window over every screen;
+onemind-display.service keeps only the main screen on (onemind_display.py, follow_screens).
 Run by onemind-kiosk.service.
 """
-import glob, os, re, shutil, subprocess, sys, time, urllib.request
+import glob, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
 PORT = 8080
 FLAG = "/data/onemind/kiosk/enabled"
@@ -28,6 +34,11 @@ URL = f"http://127.0.0.1:{PORT}/"
 # (core/onemind_core/screenpeer.py). A key registered on this screen is bound to "localhost": a key registered from a
 # phone at https://<box>.local is a different registration (WebAuthn scopes keys per name); one YubiKey can hold both.
 KIOSK_URL = f"http://localhost:{PORT}/?kiosk=1"
+# Issue #2347: the page shown while the gateway starts. A file in the image, so it needs no server; the kiosk's
+# Chromium policy allows exactly this file (chromium-kiosk/onemind-kiosk.json). It opens only a path on the gateway.
+STARTING_PAGE = "/usr/share/onemind/screen/starting.html"
+STARTING_URL = "file://" + STARTING_PAGE + "?next=" + urllib.parse.quote(KIOSK_URL.split(f":{PORT}", 1)[1], safe="")
+READY_TRIES = 5   # seconds the launcher waits before it shows the starting page instead
 # Issue #2347: a worker or leaf has no gateway; onemind-worker-screen serves its screen page on the same loopback
 # address, in the single-window kiosk (never the hub's desktop, whose lock only the gateway can open).
 ROLE_FILE = "/data/onemind/etc/role"   # written by first boot, 0644 in a 0711 folder
@@ -42,6 +53,8 @@ def box_role(path=ROLE_FILE):
     except (OSError, ValueError):
         return None
     return role if role in ("hub", *SCREEN_ROLES) else None
+
+
 RUNTIME = "/run/onemind-kiosk"
 PROFILE = RUNTIME + "/profile"
 # The owner's keyboard layout (P-11), the file onemind-console-keyboard also reads: /etc/default/keyboard format.
@@ -135,7 +148,7 @@ def drm_env(base, root="/"):
     return {"WLR_DRM_DEVICES": ":".join(cards)} if cards else {}
 
 
-def plan(which=shutil.which):
+def plan(which=shutil.which, url=KIOSK_URL):
     """The command to run: cage around a browser, or None when either is missing (then the text screen runs)."""
     cage = which("cage")
     if not cage:
@@ -143,8 +156,13 @@ def plan(which=shutil.which):
     for name, flags in BROWSERS:
         path = which(name)
         if path:
-            return [cage, "--", path, *flags, KIOSK_URL]
+            return [cage, "--", path, *flags, url]
     return None
+
+
+def start_url(ready):
+    """The dashboard when the gateway answered, else the starting page that opens it once it does (issue #2347)."""
+    return KIOSK_URL if ready else STARTING_URL
 
 
 def environment(base):
@@ -157,9 +175,10 @@ def environment(base):
 
 
 def wait_for_gateway(url=URL + "healthz", tries=60, pause=1.0, fetch=None, sleep=time.sleep):
-    """The gateway unit is Type=simple, so it can still be starting when this unit runs, and Firefox does not
-    reload an error page. Wait (up to tries x pause seconds) until /healthz answers; True when it did.
-    Before setup the wizard answers it on loopback, so first boot opens the setup page."""
+    """The gateway unit is Type=simple, so it can still be starting when this unit runs, and no browser reloads an
+    error page by itself. Wait (up to tries x pause seconds) until /healthz answers; True when it did. Before setup the
+    wizard answers it on loopback, so first boot opens the setup page. The screens wait only READY_TRIES seconds and
+    then show the starting page (issue #2347)."""
     fetch = fetch or (lambda u: urllib.request.urlopen(u, timeout=2).status)
     for _ in range(tries):
         try:
@@ -208,7 +227,7 @@ def main():
     if not monitor_connected():
         print(NO_MONITOR, file=sys.stderr, flush=True)
         return text_screen_until_monitor(screen)
-    wait_for_gateway()
+    argv = plan(url=start_url(wait_for_gateway(tries=READY_TRIES)))
     os.environ.update(keyboard_env())
     env = environment(os.environ)
     env.update(drm_env(env))

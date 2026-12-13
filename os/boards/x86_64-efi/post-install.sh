@@ -21,6 +21,8 @@ systemctl disable greetd.service >/dev/null
 systemctl enable greetd.service >/dev/null
 test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
 /usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
+# The bar's SVG icons need gdk-pixbuf's SVG loader (librsvg2-common); without it Waybar draws none (#2340).
+grep -q 'image/svg+xml' /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache
 # The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F44 checks the same on a booted box).
 test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
 test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
