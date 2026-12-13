@@ -209,6 +209,18 @@ def test_only_a_connected_monitor_can_become_the_main_screen(settings, clock, tm
     assert put(c, main_screen=LG).status_code == 200
 
 
+def test_twin_monitors_without_serials_are_told_apart_by_their_connectors(settings, clock, tmp_path):
+    # Two monitors of one model and no serial (QEMU's two heads, two office screens) report the same make and model:
+    # each is listed by its connector, so the owner's pick names one screen, not whichever comes first.
+    twin = {"make": "Red Hat, Inc.", "model": "QEMU Monitor", "serial": "", "enabled": True, "modes": []}
+    c = main_box(settings, clock, tmp_path)
+    (tmp_path / "outputs.json").write_text(json.dumps([PANEL[0], {"name": "Virtual-1", **twin}, {"name": "Virtual-2", **twin}]))
+    body = c.get("/v1/system/display", headers=OWNER).json()
+    assert [(m["id"], m["connector"]) for m in body["monitors"]] == [(DELL, "eDP-1"), ("Virtual-1", "Virtual-1"), ("Virtual-2", "Virtual-2")]
+    assert put(c, main_screen="Virtual-2").status_code == 200
+    assert (tmp_path / "display" / "main-screen").read_text() == "Virtual-2\n"
+
+
 def test_the_main_screen_now_comes_only_from_a_sane_session_file(tmp_path):
     f = tmp_path / "main.json"
     assert display.main_now(f) is None
