@@ -129,3 +129,23 @@ before the 900 s ceiling. The pre-install data marker must match and another boo
 must report B/version 2 as committed. An earlier decision, a late commit, a reboot
 to A, or a health gate that passes without all three checks fails T12. Existing T4
 and T5 still require rollback with `image-bad` when the API or kubelet never starts.
+
+## 10. Amendment 2026-12-13: T10r on the signed-UKI route goes through the owner's rollback (T10g, T10m)
+
+**Pre-registered before the harness change runs.** Serves the A/B commit gate (brief 30 B5) and the light
+anti-downgrade check of Lane S part S-E (`CRITERIA-SECUREBOOT.md` section 7, SE3 and SE4). Since that check
+landed (b14d47020, 2026-12-02), the nightly's T10r on `x86_64-efi` failed every night: T10 commits the naive
+bundle (version 7), and the gate then rightly refuses `good` (version 2) with `fail G9: version 2 is older than
+the committed floor 7 and no rollback was requested` (nightly runs 48632430108, 48874427096, 49018084480). The
+refusal is the behaviour SE3 asks for; T10r's text predates it. On the signed-UKI route T10r therefore runs in
+three steps. On the GRUB route (no anti-downgrade check) T10r runs as written in section 2, unchanged.
+
+| ID | Check | PASS if | FAIL if |
+|---|---|---|---|
+| T10g | Downgrade refused at boot (the boot proof SB10 of `CRITERIA-SECUREBOOT.md`) | Installing `good` (version 2) from the naive-committed slot with no `/data/onemind/rollback-requested` ends the trial with `mark-bad` on the other slot, version 2, the gate's line names `fail G9: version 2 is older than the committed floor <naive version>`, the next boot is `committed-boot` on the naive slot and version, and `/data/onemind/uki-floor` reads the naive version before and after | It commits version 2, fails for another reason, does not return to the naive slot, or the floor changes |
+| T10r | Recovery | The owner's approved rollback is written first, as `internal/host/rollback.go` writes it (`/data/onemind/rollback-requested`, one line `<RFC3339 UTC> version=2`, written to a `.tmp` file, synced and renamed). Then section 2's text applies unchanged: installing `good` commits `mark-good` on the other slot, version 2 | Does not commit |
+| T10m | The rollback is used once | After T10r's commit, `/data/onemind/rollback-requested` is gone and `/data/onemind/uki-floor` reads `2` | The marker stays, or the floor is not 2 |
+
+No other test changes. T10g adds one `image-bad` line for version 2 to `bad-releases`; TD1–TD3 compare that file
+before and after their own boots, so their verdicts do not change. Cost: one more install and two more boots in the
+nightly (about 4 minutes).
