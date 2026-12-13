@@ -118,6 +118,21 @@ rule above:
 
 A worker has no gateway, so a small read-only page on loopback serves this screen from the same state #1865 reads.
 
+How it is built (stacked on #1865):
+
+- `onemind-worker-screen.service` runs only on a worker or leaf (an `ExecCondition` reads first boot's role), as a
+  throwaway system user with no capabilities, reachable from loopback only. It answers on `127.0.0.1:8080`, the
+  address a hub's gateway uses, so the screen's browser opens `http://localhost:8080/?kiosk=1` on every box and finds
+  the right page. It serves three paths: `/` (the page), `/status.json` (the facts) and `/healthz`; anything else is
+  refused, and so is any other host name (a guard against DNS rebinding).
+- The page (`/usr/share/onemind/screen/worker.html`) asks `/status.json` every 2 seconds and sets every value as
+  text, never as HTML. The state comes from the text screen's own `gather()`, so both screens always agree.
+- On a PC, the launcher gives a worker the one-window kiosk (cage), never the hub's desktop: the desktop locks at
+  boot and only a gateway can unlock it.
+- When it is on (decision D-048, 2026-12-12): a worker with the compositor gets the screen flag when it joins, and a
+  worker joined before gets it once on the next update, so the all-in-one shows the new screen without a reinstall.
+  `onemind kiosk disable` on the box turns it off for good.
+
 ## How it is tested
 
 - Unit tests for every rule, every arrangement, hotplug sequences, the saved choice and every worker state.
