@@ -75,7 +75,7 @@ UKI_CHECK=${ONEMIND_UKI_CHECK:-/usr/lib/onemind/onemind-uki-check}
 uki_check() { [ -x "$UKI_CHECK" ] || return 0; "$UKI_CHECK" check; }
 uki_record() { [ -x "$UKI_CHECK" ] && "$UKI_CHECK" record; return 0; }
 commit() { # mark-good booted; never fail silently (LAB-rauc finding 4)
-  local e u deadline=${1:-}
+  local e u deadline=${trial_commit_deadline:-}
   if ! u=$(uki_check); then log "COMMIT-REFUSED G9 anti-downgrade: $u"; return 1; fi
   if [ -n "$deadline" ] && [ "$(uptime_seconds)" -ge "$deadline" ]; then return 1; fi
   if e=$(rauc status mark-good booted 2>&1); then uki_record; return 0; fi
@@ -140,21 +140,19 @@ trial)
       [ "$now" -lt "$deadline" ] || break
       # K3s imports its air-gap archives before kubelet starts. Only a pass or G3-G6
       # proves that both G1 (API) and G2 (fresh local kubelet) passed this round.
-      if [ "$kubelet_ready" = 0 ] && ! leaf_box; then
-        case $r in
-          ok\ *|fail\ G[3-6]:*)
-            kubelet_ready=1
-            health_deadline=$((now + TIMEOUT))
-            [ "$health_deadline" -le "$ceiling" ] || health_deadline=$ceiling
-            deadline=$health_deadline
-            log "K3S-READY after $((now - t0))s; trial deadline $((deadline - t0))s"
-            ;;
-        esac
+      if [ "$kubelet_ready" = 0 ] && ! leaf_box &&
+        [[ $result == ok\ * || $result == fail\ G[3-6]:* ]]; then
+        kubelet_ready=1
+        health_deadline=$((now + TIMEOUT))
+        [ "$health_deadline" -le "$ceiling" ] || health_deadline=$ceiling
+        deadline=$health_deadline
+        log "K3S-READY after $((now - t0))s; trial deadline $((deadline - t0))s"
       fi
       if [ "$status" = 0 ]; then
         ok=$((ok + 1)); log "CHECK pass $ok/$STABLE at $((now - t0))s: $r"
         if [ "$ok" -ge "$STABLE" ]; then
-          if commit "$deadline"; then
+          trial_commit_deadline=$deadline
+          if commit; then
             decided=$(uptime_seconds)
             clear_pending
             apps=$(KUBECONFIG=/run/k3s/k3s.yaml timeout --kill-after=1 5 /usr/local/bin/k3s kubectl --request-timeout=5s -n apps get pods --no-headers 2>/dev/null | awk '{printf "%s %s %s; ", $1, $2, $3}')
