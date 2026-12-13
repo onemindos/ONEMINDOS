@@ -392,3 +392,63 @@ class F66F67NativeApps(unittest.TestCase):
     def test_f66_runs_after_f47_with_the_token(self):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
         self.assertLess(src.index("; f47(vm, token)\n"), src.index("\n        f66(vm, token)"))
+
+
+class F6SecretsEncryption(unittest.TestCase):
+    """F6 (CRITERIA-FIRSTBOOT.md sections 4 and 54, #2395): the verdict read from canned guest output."""
+    ENABLED = ("Encryption Status: Enabled\nCurrent Rotation Stage: start\nServer Encryption Hashes: All hashes match\n\n"
+               "Active  Key Type  Name\n------  --------  ----\n *      AES-CBC   aescbckey")
+    ERROR = "time=\"2026-12-13T05:22:09Z\" level=fatal msg=\"see server log for details: missing annotation on node onemind-v1g5wz\""
+    DISABLED = "Encryption Status: Disabled\nCurrent Rotation Stage: start\nServer Encryption Hashes: All hashes match"
+
+    def setUp(self):
+        self.fb = load_firstboot()
+        self.fb.RESULTS.clear()
+
+    @staticmethod
+    def out(status, enabled, tries="1", **over):
+        import base64
+        facts = {"CREATE_RC": "0", "READBACK": "yes", "DBSIZE": "1245184", "PLAIN": "0", "ENVELOPE": "9", "DELETE_RC": "0", **over}
+        # The console first echoes the command (it names every marker), then prints the real lines.
+        echo = "end=$(( $(date +%s) + 120 )); ... echo SEC_TRIES=$n; echo SEC_ENABLED=$(printf ...); echo SEC_B64=$(printf ...)\n"
+        return (echo + f"SEC_TRIES={tries}\nSEC_ENABLED={enabled}\nSEC_B64={base64.b64encode(status.encode()).decode()}\n"
+                + "".join(f"{k}={v}\n" for k, v in facts.items()))
+
+    def test_encryption_working_passes_and_reports_the_raw_status(self):
+        ok, detail = self.fb.f6_judge(self.out(self.ENABLED, "yes", tries="4"))
+        self.assertTrue(ok, detail)
+        self.assertIn("Server Encryption Hashes: All hashes match", detail)
+        self.assertIn("status_tries=4", detail)
+
+    def test_encryption_really_off_fails(self):
+        # The guest waited the whole 120 s: Disabled never becomes Enabled. Even with the datastore evidence clean.
+        ok, detail = self.fb.f6_judge(self.out(self.DISABLED, "no", tries="45"))
+        self.assertFalse(ok)
+        self.assertIn("Encryption Status: Disabled", detail)
+
+    def test_status_still_erroring_at_the_deadline_fails(self):
+        ok, detail = self.fb.f6_judge(self.out(self.ERROR, "no", tries="45"))
+        self.assertFalse(ok)
+        self.assertIn("missing annotation", detail)
+
+    def test_guest_and_status_text_must_agree(self):
+        self.assertFalse(self.fb.f6_judge(self.out(self.DISABLED, "yes"))[0])   # a guest yes without the Enabled line
+        self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "no"))[0])
+        cut = self.out(self.ENABLED, "yes").replace("SEC_B64=", "SEC_B64=@@")   # a mangled status line
+        self.assertFalse(self.fb.f6_judge(cut)[0])
+
+    def test_each_datastore_failure_is_caught(self):
+        for key, value in {"CREATE_RC": "1", "READBACK": "no", "DBSIZE": "0", "PLAIN": "1", "ENVELOPE": "0",
+                           "DELETE_RC": "1"}.items():
+            self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "yes", **{key: value}))[0], key)
+
+    def test_missing_output_fails(self):
+        self.assertFalse(self.fb.f6_judge("")[0])
+        self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "yes").replace("SEC_ENABLED=yes\n", ""))[0])
+
+    def test_f6_records_through_the_judge_and_waits_boundedly(self):
+        quiet(self.fb.f6, FakeVM(self.out(self.ENABLED, "yes")))
+        self.assertEqual((self.fb.RESULTS[-1]["test"], self.fb.RESULTS[-1]["verdict"]), ("F6", "PASS"))
+        self.assertEqual(self.fb.F6_WAIT_S, 120)   # CRITERIA-FIRSTBOOT.md section 54
+        src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
+        self.assertIn("timeout 20 k3s secrets-encrypt status --data-dir /data/k3s", src)
