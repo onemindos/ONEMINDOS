@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Lab dev layer (docs/learning/lab-live-loop.md): run this checkout's gateway (core/) and node daemon / CLI (Go) on a
-# LAB box in seconds, without building an image. Nothing here is ever installed on a box image.
+# Lab dev layer (docs/learning/lab-live-loop.md): run this checkout's gateway (core/), node daemon / CLI (Go) and
+# dashboard on a LAB box in seconds, without building an image. Nothing here is ever installed on a box image.
 #
 #   scripts/lab-dev.sh status <host>                       what runs there now (read only)
-#   scripts/lab-dev.sh sync   <host> [--core] [--go] [--dry-run] [--yes]
-#                                                          no part named = both parts
+#   scripts/lab-dev.sh sync   <host> [--core] [--go] [--dashboard] [--dry-run] [--yes]
+#                                                          no part named = --core and --go
 #   scripts/lab-dev.sh undo   <host> [--dry-run] [--yes]   back to the image's own code
 #
 # HARD SAFETY. This script changes a box only when BOTH are true, and it never creates either one itself:
@@ -25,6 +25,10 @@
 #            ONEMIND_LAB_GO_UNITS (default onemindd) a drop-in bind-mounting that binary over /usr/bin/onemindd inside
 #            that unit only (the ExecStart path, and so the AppArmor rules for it, stay the image's).
 #            The CLI is run from /data/onemind/dev/bin/onemind; the image's /usr/bin/onemind is untouched.
+#   dashboard: a fresh `npm run build` of dashboard/ (or the dist folder in ONEMIND_LAB_DASHBOARD_DIST) ->
+#            /data/onemind/dev/dashboard (root-owned, 0644 files, 0755 folders, no links), bind-mounted read-only over
+#            /usr/lib/onemind/dashboard inside onemind-gateway only (same drop-in as the gateway part), so the gateway
+#            serves it at the image's own path. The box screen shows it at its next page load.
 #   Drop-ins live in /run, so a reboot always returns to the image's code; `undo` does it without a reboot.
 #
 # Settings (environment; nothing about a real box is kept in the repo):
@@ -32,6 +36,7 @@
 #   ONEMIND_LAB_SSH_KEY   SSH private key file (default: your ssh config)
 #   ONEMIND_LAB_HOSTS_FILE  the allow-list file (default above)
 #   ONEMIND_LAB_GO_UNITS  units that run onemindd from the dev binary (default "onemindd")
+#   ONEMIND_LAB_DASHBOARD_DIST  push this already built dashboard dist folder instead of building one
 #
 # sudo on the box: the image gives admin password sudo (os/rootfs/layers/onemind/etc/sudoers.d/admin). Run from a
 # terminal, this script asks once for that password, with echo off, and keeps it only in this process's memory. It
@@ -59,18 +64,19 @@ usage() { sed -n '6,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 CMD=$1 HOST=$2
 shift 2
-DO_CORE=0 DO_GO=0 DRY=0 YES=0
+DO_CORE=0 DO_GO=0 DO_DASH=0 DRY=0 YES=0
 for a in "$@"; do
   case "$a" in
     --core) DO_CORE=1 ;;
     --go) DO_GO=1 ;;
+    --dashboard) DO_DASH=1 ;;
     --dry-run) DRY=1 ;;
     --yes) YES=1 ;;
     *) usage ;;
   esac
 done
 case "$CMD" in sync|status|undo) ;; *) usage ;; esac
-[ "$CMD" = sync ] && [ $DO_CORE -eq 0 ] && [ $DO_GO -eq 0 ] && DO_CORE=1 DO_GO=1
+[ "$CMD" = sync ] && [ $DO_CORE -eq 0 ] && [ $DO_GO -eq 0 ] && [ $DO_DASH -eq 0 ] && DO_CORE=1 DO_GO=1
 
 # A host name or address only: no option, user, path or shell characters reach ssh.
 [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || refuse "'$HOST' is not a plain host name or address"
@@ -114,6 +120,19 @@ wait_healthz() {
   return 4
 }
 "
+
+# The gateway's one drop-in, from what is in $DEV now: the gateway code (PYTHONPATH) and the dashboard (bind mount).
+# Sent only with the scripts that change the box (never with the read-only preflight).
+GATEWAY_DROPIN_FN="write_gateway_dropin() {
+  install -d -m 0755 $RUNDIR/$GATEWAY.service.d
+  {
+    echo '# Written by scripts/lab-dev.sh sync (lab ring only). Removed by lab-dev.sh undo and by any reboot.'
+    echo '[Service]'
+    if [ -d $DEV/core ]; then echo 'Environment=PYTHONPATH=$DEV/core'; fi
+    if [ -d $DEV/dashboard ]; then echo 'BindReadOnlyPaths=$DEV/dashboard:/usr/lib/onemind/dashboard'; fi
+  } > $RUNDIR/$GATEWAY.service.d/$DROPIN.tmp
+  mv $RUNDIR/$GATEWAY.service.d/$DROPIN.tmp $RUNDIR/$GATEWAY.service.d/$DROPIN
+}"
 
 # The admin password for sudo on the box, asked once (see the header). Empty: passwordless sudo only.
 SUDO_PW=''
@@ -191,7 +210,9 @@ if [ "$CMD" = sync ] && [ $DO_GO -eq 1 ]; then
     *) die "unknown box architecture '$(field arch)'" ;;
   esac
 fi
-[ "$CMD" = sync ] && [ $DO_CORE -eq 1 ] && [ "$(field gateway_unit)" != yes ] && die "$HOST has no $GATEWAY.service (not a hub?)"
+if [ "$CMD" = sync ] && { [ $DO_CORE -eq 1 ] || [ $DO_DASH -eq 1 ]; } && [ "$(field gateway_unit)" != yes ]; then
+  die "$HOST has no $GATEWAY.service (not a hub?)"
+fi
 
 echo "Lab box $HOST: allow-listed in $HOSTS_FILE, lab-ring marker present."
 echo "This will change, as root on $HOST:"
@@ -207,6 +228,15 @@ if [ "$CMD" = sync ]; then
       echo "  - write $RUNDIR/$u.service.d/$DROPIN: BindReadOnlyPaths=$DEV/bin/onemindd:/usr/bin/onemindd; restart $u.service"
     done
     echo "  - the dev CLI is $DEV/bin/onemind (the image's /usr/bin/onemind is untouched)"
+  fi
+  if [ $DO_DASH -eq 1 ]; then
+    if [ -n "${ONEMIND_LAB_DASHBOARD_DIST:-}" ]; then
+      echo "  - replace $DEV/dashboard with the built dashboard in $ONEMIND_LAB_DASHBOARD_DIST"
+    else
+      echo "  - build dashboard/ (npm run build, $SHA) and replace $DEV/dashboard with it"
+    fi
+    echo "  - write $RUNDIR/$GATEWAY.service.d/$DROPIN: BindReadOnlyPaths=$DEV/dashboard:/usr/lib/onemind/dashboard"
+    echo "  - restart $GATEWAY.service and wait for /healthz; the box screen shows the new build at its next page load"
   fi
 else
   echo "  - remove every $RUNDIR/*.service.d/$DROPIN, restart those units on the image's own code"
@@ -247,6 +277,7 @@ if [ $DO_CORE -eq 1 ]; then
   echo "== gateway: copying core/onemind_core"
   COPYFILE_DISABLE=1 tar -C "$ROOT/core" -czf - --exclude '__pycache__' --exclude '*.pyc' onemind_core | remote "# lab-dev:install-core
 need_marker
+$GATEWAY_DROPIN_FN
 new=$DEV/core.new
 rm -rf \"\$new\"
 install -d -m 0755 $DEV \"\$new\"
@@ -260,10 +291,7 @@ rm -rf $DEV/core.old
 if [ -d $DEV/core ]; then mv $DEV/core $DEV/core.old; fi
 mv \"\$new\" $DEV/core
 rm -rf $DEV/core.old
-install -d -m 0755 $RUNDIR/$GATEWAY.service.d
-printf '%s\n' '# Written by scripts/lab-dev.sh sync (lab ring only). Removed by lab-dev.sh undo and by any reboot.' \\
-  '[Service]' 'Environment=PYTHONPATH=$DEV/core' > $RUNDIR/$GATEWAY.service.d/$DROPIN.tmp
-mv $RUNDIR/$GATEWAY.service.d/$DROPIN.tmp $RUNDIR/$GATEWAY.service.d/$DROPIN
+write_gateway_dropin
 systemctl daemon-reload
 systemctl restart $GATEWAY.service
 echo 'gateway restarted from $DEV/core ($SHA)'
@@ -311,5 +339,43 @@ for u in $GO_UNITS; do
 done
 echo 'dev CLI: $DEV/bin/onemind'
 exit \$rc" || die "Go sync failed on $HOST (see above). Back to the image's code: scripts/lab-dev.sh undo $HOST --yes"
+fi
+# ---- sync: dashboard ---------------------------------------------------------------------------------------------------
+if [ $DO_DASH -eq 1 ]; then
+  dist=${ONEMIND_LAB_DASHBOARD_DIST:-}
+  if [ -z "$dist" ]; then
+    echo "== dashboard: building dashboard/ (npm run build)"
+    command -v npm >/dev/null || die "npm is not installed (brew install node@22)"
+    (cd "$ROOT/dashboard" && npm run build) \
+      || die "npm run build failed in dashboard/ (a fresh clone first needs: cd dashboard && npm ci, and make -C sdk gen-code)"
+    dist=$ROOT/dashboard/dist
+  fi
+  if [ ! -d "$dist" ] || [ -L "$dist" ]; then die "$dist is not a dashboard build folder"; fi
+  [ -f "$dist/index.html" ] || die "$dist has no index.html (not a dashboard build)"
+  [ -z "$(find "$dist" ! -type f ! -type d -print -quit)" ] || die "$dist holds a link or special file; push plain files only"
+  echo "== dashboard: copying $dist"
+  COPYFILE_DISABLE=1 tar -C "$dist" -czf - . | remote "# lab-dev:install-dashboard
+need_marker
+$GATEWAY_DROPIN_FN
+new=$DEV/dashboard.new
+rm -rf \"\$new\"
+install -d -m 0755 $DEV \"\$new\"
+tar -xzf - -C \"\$new\" --no-same-owner --no-same-permissions --warning=no-unknown-keyword
+find \"\$new\" -name '._*' -delete
+[ -f \"\$new/index.html\" ] || { echo 'the copy has no index.html'; exit 5; }
+[ -z \"\$(find \"\$new\" ! -type f ! -type d -print -quit)\" ] || { echo 'the copy holds a link or special file'; exit 5; }
+chown -R root:root \"\$new\"
+find \"\$new\" -type d -exec chmod 0755 {} +
+find \"\$new\" -type f -exec chmod 0644 {} +
+rm -rf $DEV/dashboard.old
+if [ -d $DEV/dashboard ]; then mv $DEV/dashboard $DEV/dashboard.old; fi
+mv \"\$new\" $DEV/dashboard
+rm -rf $DEV/dashboard.old
+write_gateway_dropin
+systemctl daemon-reload
+systemctl restart $GATEWAY.service
+echo 'gateway restarted serving the dashboard from $DEV/dashboard ($SHA)'
+wait_healthz" || die "dashboard sync failed on $HOST (see above). Back to the image's code: scripts/lab-dev.sh undo $HOST --yes"
+  echo "The box screen loads the new dashboard at its next page load (sign out and in, or reload the page)."
 fi
 echo "Done. Status: scripts/lab-dev.sh status $HOST"

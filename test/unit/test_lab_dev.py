@@ -272,6 +272,73 @@ class LabDev(unittest.TestCase):
             if f.is_file() and self.log not in f.parents:
                 self.assertNotIn(pw.encode(), f.read_bytes(), f"password stored in {f}")
 
+    # ---- sync --dashboard -------------------------------------------------------------------------------------------
+    def built_dist(self):
+        dist = self.tmp / "dist"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<!doctype html><title>OneMind</title>" + "x" * 2000)
+        (dist / "assets" / "app.js").write_text("console.log(1)\n" * 200)
+        return dist
+
+    def test_dashboard_sync_pushes_a_build_and_bind_mounts_it_in_the_gateway_only(self):
+        dist = self.built_dist()
+        r = self.run_script("sync", "192.0.2.10", "--dashboard", "--yes", extra={"ONEMIND_LAB_DASHBOARD_DIST": str(dist)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("BindReadOnlyPaths=/data/onemind/dev/dashboard:/usr/lib/onemind/dashboard", r.stdout)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, "preflight, then one dashboard install; no core or Go push")
+        install = calls[1].read_text()
+        body = install.split("# lab-dev:install-dashboard", 1)[1].splitlines()
+        self.assertEqual(body[1], "need_marker")
+        for needle in ("write_gateway_dropin", "systemctl restart onemind-gateway.service", "wait_healthz",
+                       "chown -R root:root", "-type f -exec chmod 0644", "-type d -exec chmod 0755",
+                       "! -type f ! -type d"):
+            self.assertIn(needle, install)
+        self.assertNotIn("/etc/systemd", install)
+        stdin = (self.log / "call-1.stdin").read_bytes()
+        self.assertEqual(stdin[:3], b"\n\x1f\x8b", "the (empty) password line, then the gzip of the build")
+
+    def test_dashboard_without_index_or_with_a_link_is_refused_before_any_change(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        linked = self.built_dist()
+        (linked / "assets" / "evil").symlink_to("/etc/shadow")
+        for dist, needle in ((empty, "no index.html"), (linked, "link or special file"), (self.tmp / "nope", "not a dashboard build")):
+            for p in self.log.iterdir():
+                p.unlink()
+            r = self.run_script("sync", "192.0.2.10", "--dashboard", "--yes", extra={"ONEMIND_LAB_DASHBOARD_DIST": str(dist)})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(needle, r.stderr)
+            self.assertEqual(len(self.calls()), 1, "only the read-only preflight may run")
+
+    def test_default_sync_does_not_push_the_dashboard(self):
+        r = self.run_script("sync", "192.0.2.10", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("dashboard", r.stdout)
+        self.assertIn("PYTHONPATH", r.stdout)
+
+    def test_the_gateway_drop_in_keeps_both_dev_parts(self):
+        """write_gateway_dropin, as sent to the box, run for real with its paths moved into a temp folder."""
+        r = self.run_script("sync", "192.0.2.10", "--core", "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        script = self.calls()[1].read_text()
+        fn = script[script.index("write_gateway_dropin() {"):]
+        fn = fn[:fn.index("\n}\n") + 3]
+        run, dev = self.tmp / "run", self.tmp / "dev"
+        fn = fn.replace("/run/systemd/system", str(run)).replace("/data/onemind/dev", str(dev))
+        dropin = run / "onemind-gateway.service.d" / "90-onemind-lab-dev.conf"
+        def compose():
+            r = subprocess.run(["bash", "-euc", fn + "\nwrite_gateway_dropin"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return [l for l in dropin.read_text().splitlines() if not l.startswith("#")]
+        (dev / "core").mkdir(parents=True)
+        self.assertEqual(compose(), ["[Service]", f"Environment=PYTHONPATH={dev}/core"])
+        (dev / "dashboard").mkdir()
+        self.assertEqual(compose(), ["[Service]", f"Environment=PYTHONPATH={dev}/core",
+                                     f"BindReadOnlyPaths={dev}/dashboard:/usr/lib/onemind/dashboard"])
+        (dev / "core").rmdir()
+        self.assertEqual(compose(), ["[Service]", f"BindReadOnlyPaths={dev}/dashboard:/usr/lib/onemind/dashboard"])
+
 
 FAKE_SUDO = r'''#!/usr/bin/env python3
 # A stand-in for sudo on the box: reads a password the way sudo -S does (one byte at a time from fd 0, up to the
