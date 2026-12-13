@@ -57,6 +57,17 @@ class StagedRolloutWorkflow(unittest.TestCase):
         self.assertEqual(decide["env"]["ROLLOUT_PERCENT"], tuf["env"]["ROLLOUT_PERCENT"])
         self.assertNotIn("secrets.", yaml.dump(decide))
 
+    def test_a_rebuild_allocates_a_version_from_immutable_security_tags(self):
+        pick = step(self.jobs["decide"], "Pick the snapshot")["run"]
+        order = [pick.index(text) for text in (
+            'apply --snapshot "$snap"', 'rebuild=false', 'if [ "$rebuild" = true ]',
+            'git ls-remote --refs --tags origin "refs/tags/os-$CHANNEL-*"',
+            'version "${ver_args[@]}"', 'echo "version=$ver"',
+        )]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("ver_args=(--security-tags decide/security-tags.txt)", pick)
+        self.assertEqual(self.jobs["decide"]["outputs"]["version"], "${{ steps.pick.outputs.version }}")
+
     def test_a_rollout_change_builds_nothing(self):
         self.assertIn("!inputs.rollout_version", self.jobs["check"]["if"])   # check gates rauc-keys, decide and build
         self.assertIn("inputs.rollout_version != ''", self.jobs["timestamp"]["if"])

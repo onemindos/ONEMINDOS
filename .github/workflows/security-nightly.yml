@@ -239,9 +239,16 @@ jobs:
           snap=$(python3 -I -c 'import json;print(json.load(open("decide/pick.json"))["snapshot"])')
           useful=$(python3 -I -c 'import json;print(str(json.load(open("decide/pick.json"))["rebuild_useful"]).lower())')
           python3 -I os/update/pick-snapshot.py apply --snapshot "$snap"
-          ver=$(python3 -I os/update/pick-snapshot.py version)
           git diff > decide/snapshot.patch
           rebuild=false; { [ "$useful" = true ] || [ "$FORCE" = true ]; } && rebuild=true
+          ver_args=()
+          if [ "$rebuild" = true ]; then
+            # The workflow serializes the channel's writers. Even a tag left by an interrupted publish
+            # reserves its version, so a rebuild cannot reuse it or replace its signed bytes.
+            git ls-remote --refs --tags origin "refs/tags/os-$CHANNEL-*" > decide/security-tags.txt
+            ver_args=(--security-tags decide/security-tags.txt)
+          fi
+          ver=$(python3 -I os/update/pick-snapshot.py version "${ver_args[@]}")
           { echo "snapshot=$snap"; echo "version=$ver"; echo "rebuild=$rebuild"; } >> "$GITHUB_OUTPUT"
           { echo "### Security check"; echo; echo "snapshot \`$cur\` -> \`$snap\`, version \`$ver\`, rebuild: **$rebuild**"; echo;
             echo '```json'; python3 -I -c 'import json;r=json.load(open("decide/pick.json"));print(json.dumps({k:r[k] for k in ("new_fixes","not_picked_by_build","missing","rebuild_useful")},indent=1))'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
