@@ -4,8 +4,8 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
-// Name, description and logo come from brand/brand.json via scripts/brand-sync.py.
-import brand from './src/brand.generated.json' with { type: 'json' };
+// Share the website's product spelling with Starlight.
+import brand from './src/brand.mjs';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
 // Site root with one leading and one trailing slash, whether BASE_PATH is unset, '/x' or '/x/'.

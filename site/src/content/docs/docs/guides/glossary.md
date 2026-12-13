@@ -5,7 +5,7 @@ description: Every OneMind word in plain English, from action to TUF.
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-- **A/B slots**: Two copies of the operating system on one disk. An update goes to the copy that is not running, so the working copy is always there to go back to. Part of the OneMind image (coming soon).
+- **A/B slots**: Two copies of the operating system on one disk. An update goes to the copy that is not running, so the working copy is always there to go back to. Part of the OneMindOS image (coming soon).
 
 - **Access token**: The long random string you sign in with today. The hub stores only a fingerprint (hash) of it. Accounts with passkeys are coming.
 
@@ -15,7 +15,7 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Agent principal**: The identity an app gets when it declares one in its manifest, named `agent:<app-id>`. Created when you approve the install, deleted when you remove the app.
 
-- **App**: A program OneMind runs for you, from the Market. Each runs in its own namespace, `app-<id>`.
+- **App**: A program OneMindOS runs for you, from the Market. Each runs in its own namespace, `app-<id>`.
 
 - **Approval**: An owner's yes to an action. Only a person with the owner role can approve or deny.
 
@@ -35,7 +35,7 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Dashboard**: The web screens of your OneMind: Home, Nodes, Market and Approvals, at `http://<hub-address>:8080`.
 
-- **Developer install**: OneMind installed on top of a normal Debian system with `deploy/install.sh`. Quick, but nothing can roll back a bad OS update. The only way to install today.
+- **Developer install**: OneMindOS installed on top of a normal Debian system with `deploy/install.sh`. Quick, but nothing can roll back a bad OS update. The only way to install today.
 
 - **Executor**: The one part of the gateway that changes the outside world, and only after approval. `kubernetes` really installs apps; `noop` pretends, for practice and tests.
 
@@ -43,7 +43,7 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Gateway**: The core program on the hub. It serves the dashboard and the API, keeps the list of requests, enforces "only an owner approves", writes the audit log and runs the executor.
 
-- **Health gate**: On the OneMind image, the check after an update that keeps the new system only if k3s and the core services work. Otherwise the box goes back to the old copy.
+- **Health gate**: On the OneMindOS image, the check after an update that keeps the new system only if k3s and the core services work. Otherwise the box goes back to the old copy.
 
 - **Heartbeat**: The short report every machine sends to the hub every 10 seconds: board, OS, memory, disk, k3s state. It never contains serial numbers, network addresses or user names.
 
@@ -79,15 +79,15 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Online, stale, offline**: A machine's status: it reported in the last 30 seconds (online), not for 30 seconds (stale), or not for 120 seconds (offline). Stale and offline cards show the last report, marked as not live.
 
-- **Outcome unknown**: The executor could not confirm whether a change happened. OneMind never retries by itself; a person decides.
+- **Outcome unknown**: The executor could not confirm whether a change happened. OneMindOS never retries by itself; a person decides.
 
 - **Owner**: The person who may approve. On a developer install, whoever has the owner token printed at install.
 
 - **Principal**: Whoever is calling the hub, with an id, a kind (person or agent) and a role (owner, adult, guest or agent).
 
-- **RAUC**: The open-source tool that installs updates into the A/B slots on the OneMind image.
+- **RAUC**: The open-source tool that installs updates into the A/B slots on the OneMindOS image.
 
-- **restic**: The open-source backup program OneMind will use. Its format is documented, so you can restore without OneMind.
+- **restic**: The open-source backup program OneMindOS will use. Its format is documented, so you can restore without OneMindOS.
 
 - **Scan record**: The security report of an app, `apps/<id>/scan.json`: licence, vulnerabilities, malware, secrets, signature and a test install. An app installs only with a passing record newer than 7 days.
 
@@ -97,6 +97,6 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Trust card**: The licence, tier and last scan shown next to every app's Install button.
 
-- **TUF (The Update Framework)**: A standard for signed update indexes. The OneMind image trusts an update only if its index is signed by keys it already knows.
+- **TUF (The Update Framework)**: A standard for signed update indexes. The OneMindOS image trusts an update only if its index is signed by keys it already knows.
 
 - **Verified (tier)**: An app that passed every check.

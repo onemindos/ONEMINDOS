@@ -1,6 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // Community page. Forum choice: site/FORUM.md (GitHub Discussions now, self-hosted Discourse later).
+import { communityUrl } from '../data/experience.mjs';
 import Site from '../layouts/Site.astro';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
@@ -13,7 +14,13 @@ const base = import.meta.env.BASE_URL;
       <div class="hero-copy">
         <p class="eyebrow"><span>Community</span><span>Built in the open</span></p>
         <h1 class="display">Ask, report, <span class="act">build with us.</span></h1>
-        <p class="lede">OneMind is early and built in the open. Today everything happens on GitHub. A forum comes when there are enough of us to need one, and we plan to run it on OneMind itself.</p>
+        {communityUrl ?
+          <a class="btn btn-act" href={communityUrl}>Join the community ↗</a> :
+          <div class="stack">
+            <span class="pending">Community forum coming soon</span>
+            <p class="lede">For now, ask questions and report bugs on GitHub.</p>
+          </div>
+        }
         <div class="actions">
           <a class="btn btn-act" href={`${REPO}/issues`}>Open an issue <span class="arr" aria-hidden="true">→</span></a>
           <a class="btn btn-line" href={REPO}>Read the code</a>
@@ -40,7 +47,7 @@ const base = import.meta.env.BASE_URL;
       <p>
         Please do not put details in a public issue. GitHub's private vulnerability reporting is not switched on for the
         repository yet. Until it is, open an issue titled "Security report" with no details, and a maintainer will
-        arrange a private channel. See <a href={`${base}docs/concepts/security/`}>Security</a> for what OneMind protects
+        arrange a private channel. See <a href={`${base}docs/concepts/security/`}>Security</a> for what OneMindOS protects
         and what it does not protect yet.
       </p>
 

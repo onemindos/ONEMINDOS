@@ -6,7 +6,7 @@ status: mixed
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-OneMind has one rule that everything else follows: **AI never acts without a human yes.** The rule lives in the gateway's code, not in a prompt, so it holds even when a model is confused or tricked. Prompt injection cannot be reliably prevented today, which is why the brake has to sit in the OS and not in the AI client.
+OneMindOS has one rule that everything else follows: **AI never acts without a human yes.** The rule lives in the gateway's code, not in a prompt, so it holds even when a model is confused or tricked. Prompt injection cannot be reliably prevented today, which is why the brake has to sit in the OS and not in the AI client.
 
 ## Actions <span class="om-tag om-tag--ok">works today</span>
 

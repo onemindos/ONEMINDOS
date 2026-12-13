@@ -39,7 +39,7 @@ The app tiles link to the app's port on the hub, but on `main` today apps are re
 
 Open **Nodes** (the page is called **Machines**). Each card shows the machine's name, its board (for example *Raspberry Pi 5* or *DigitalOcean droplet*), whether it is the hub, its OS and kernel, k3s state, boot slot ("no A/B (developer install)" on a developer install), processor, free memory and disk, an NVIDIA GPU if it has one, and its Secure Boot and TPM state.
 
-A machine that stops reporting turns **stale** after 30 seconds and **offline** after 120 seconds. Its card gets a dashed border and says its values are **the last report, not live**, with when it was last seen. OneMind never shows old numbers as if they were current.
+A machine that stops reporting turns **stale** after 30 seconds and **offline** after 120 seconds. Its card gets a dashed border and says its values are **the last report, not live**, with when it was last seen. OneMindOS never shows old numbers as if they were current.
 
 From a terminal:
 
@@ -52,7 +52,7 @@ onemind nodes --hub http://<hub-address>:8080       # every machine the hub know
 ## 4. Install your first app
 
 1. Open **Market** and pick an app whose **Install** button is active, for example **ntfy**, a notification server. A greyed-out button has its reason written under it ([why an app can be blocked](../../guides/apps/#why-an-app-can-be-blocked)).
-2. Press **Install**. Nothing is installed yet: OneMind writes a **request** with the exact app, valid for 1 hour, and takes you to **Approvals**.
+2. Press **Install**. Nothing is installed yet: OneMindOS writes a **request** with the exact app, valid for 1 hour, and takes you to **Approvals**.
 3. Read the card: who asked (you, a person), the action type `app.install`, when it expires, and the **exact parameters**.
 4. Press **Approve**. The request moves through `accepted` and `dispatched` to `succeeded`, and the app is installed in its own area, `app-ntfy`.
 

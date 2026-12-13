@@ -1,6 +1,6 @@
 ---
 title: Build an integration
-description: For hardware makers, vendors and tinkerers. How a robot, drone, camera or sensor joins OneMind through the one door, and how to prove it with the conformance suite.
+description: For hardware makers, vendors and tinkerers. How a robot, drone, camera or sensor joins OneMindOS through the one door, and how to prove it with the conformance suite.
 status: in-review
 ---
 

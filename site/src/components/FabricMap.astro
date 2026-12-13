@@ -1,6 +1,6 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Illustration: how machines join one OneMind. Solid lines are what works today (machines in one
+// Illustration: how machines join one private cloud. Solid lines are what works today (machines in one
 // cluster reporting to one hub); dashed lines are on main but not finished (the phone app is
 // build-it-yourself, the link between sites is still being built). Statuses match src/data/status.ts.
 const rings = (cx: number, cy: number, n: number, seed: number) =>
@@ -18,7 +18,7 @@ const rings = (cx: number, cy: number, n: number, seed: number) =>
 
 <figure class="fabric">
   <div class="fabric-map"><svg viewBox="0 0 1200 600" role="img" aria-labelledby="fabric-title fabric-desc">
-    <title id="fabric-title">Machines joined into one OneMind</title>
+    <title id="fabric-title">Machines joined into one private cloud</title>
     <desc id="fabric-desc">A hub in the middle. A Raspberry Pi and a cloud machine are joined to it with solid lines: this works today. A phone and a second site are joined with dashed lines: these are being built.</desc>
     <g class="fabric-rings" aria-hidden="true">
       {rings(470, 300, 9, 0.4).map((d) => <path d={d} />)}

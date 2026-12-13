@@ -20,3 +20,12 @@ const here = Astro.url.pathname;
 <nav class="om-topnav" aria-label="Site">
   {links.map(([slug, label]) => <a href={`${base}${slug}/`} aria-current={here.startsWith(`${base}${slug}/`) ? 'page' : undefined}>{label}</a>)}
 </nav>
+
+<script>
+  import '../scripts/scroll-focus';
+  // Starlight displays a platform-specific keyboard shortcut inside Search.
+  // Include the visible keys in the accessible name for voice commands.
+  const search = document.querySelector<HTMLButtonElement>('button[data-open-modal]');
+  const keys = search?.querySelector('kbd')?.textContent;
+  if (search && keys) search.setAttribute('aria-label', `${search.getAttribute('aria-label')} ${keys}`);
+</script>

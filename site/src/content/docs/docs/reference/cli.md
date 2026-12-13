@@ -49,7 +49,7 @@ onemind update check
 onemind update apply
 ```
 
-The commands are on `main`. They report and install OneMind image updates, so on a developer install there is nothing for them to do.
+The commands are on `main`. They report and install OneMindOS image updates, so on a developer install there is nothing for them to do.
 
 See [Updates and rollback](../../concepts/updates-and-rollback/).
 

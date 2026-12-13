@@ -3,7 +3,7 @@
 // Blog index: every entry under src/content/docs/blog/, newest first.
 import { getCollection } from 'astro:content';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import brand from '../../brand.generated.json';
+import brand from '../../brand.mjs';
 
 const base = import.meta.env.BASE_URL;
 const posts = (await getCollection('docs', (e) => e.id.startsWith('blog/') && e.data.date))

@@ -1,6 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // W-1, W-3, W-5, W-8. Keep the product tour and all its deep links below the story.
+import { founder } from '../data/experience.mjs';
 import Box from '../components/Box.astro';
 import Growth from '../components/Growth';
 import WorkWithUs from '../components/WorkWithUs.astro';
@@ -44,7 +45,7 @@ const different: [string, string][] = [
   ['Approval in the OS', 'Agents get their own identity and an MCP tool to request actions. There is no approve tool for them at all.'],
   ['Updates that prove themselves', 'A new OS copy is kept only after k3s and the core services report healthy with fresh signals. Otherwise it rolls back by itself.'],
   ['A trust card on every app', 'Licence read from upstream, images pinned by digest, Trivy and ClamAV results. The gateway refuses apps without a fresh passing scan.'],
-  ['Many machines, one OneMind', 'A mini PC, a Pi and a cloud VM join one k3s cluster and report to one hub. Phones are windows into it.'],
+  ['Many machines, one private cloud', 'A mini PC, a Pi and a cloud VM join one k3s cluster and report to one hub. Phones are windows into it.'],
   ['Headless first', 'Everything the dashboard does is a documented API call, so scripts, the CLI and agents follow the same rules.'],
   ['Yours to leave', 'Apache-2.0, standard Kubernetes manifests, plain restic backups. You can walk away with everything.'],
 ];
@@ -55,10 +56,10 @@ const different: [string, string][] = [
     <Terrain />
     <div class="wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span>OneMind OS</span><span>Open source · In development</span></p>
+        <p class="eyebrow"><span>OneMindOS</span><span>Open source · In development</span></p>
         <h1 class="display">Bring your<br />cloud <em>home.</em></h1>
         <p class="lede">Where do your family photos live? Who decides what AI can do with them?</p>
-        <p class="sub">OneMind OS turns a computer you own into a private cloud. Your apps run there. AI needs your permission to act.</p>
+        <p class="sub">OneMindOS turns a computer you own into a private cloud. Your apps run there. AI needs your permission to act.</p>
         <div class="actions">
           <a class="btn btn-act" href="#box">Explore the box <span class="arr" aria-hidden="true">↓</span></a>
           <a class="btn btn-line" href="#work">Work with us</a>
@@ -90,7 +91,7 @@ const different: [string, string][] = [
         <p class="eyebrow">Try a decision</p>
         <h2 class="display">AI can ask.<br/>Only you approve.</h2>
         <p class="lede">An AI agent wants to install ntfy, a notification app, on your home computer. Would you let it?</p>
-        <p class="sub">Try both answers. The log shows what happens next. In OneMind OS, the gateway checks permission before a request can go through.</p>
+        <p class="sub">Try both answers. The log shows what happens next. In OneMindOS, the gateway checks permission before a request can go through.</p>
         <a href={`${base}docs/concepts/approvals-and-agents/`}>Read the approval rules →</a>
       </div>
       <ApprovalDemo />
@@ -131,11 +132,17 @@ const different: [string, string][] = [
     <div class="wrap story-grid">
       <div class="media-slots">
         {['Founder photo', 'Founder video'].map((label, i) => (
-          <div>
+          !i && founder.photo ? <img loading="lazy" src={founder.photo} alt="Zeus Delacruz, founder of OneMind" /> :
+          i && founder.video ? (
+            <video controls preload="none" aria-label="Zeus Delacruz on founding OneMind">
+              <source src={founder.video} />
+              {founder.captions && <track kind="captions" src={founder.captions} srclang="en" label="English" />}
+            </video>
+          ) : <div>
             <svg viewBox="0 0 40 40" width="42" height="42" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               {i ? <path d="M9 6L32 20 9 34Z"/> : <><circle cx="20" cy="13" r="8"/><path d="M5 37a15 12 0 0 1 30 0"/></>}
             </svg>
-            {label}<small>[DRAFT: Zeus to confirm]</small>
+            {label}<small class="pending">Draft · Coming soon</small>
           </div>
         ))}
       </div>
@@ -143,7 +150,7 @@ const different: [string, string][] = [
         <p class="eyebrow">Founder of OneMind</p>
         <h2 class="display">Zeus Delacruz</h2>
         <blockquote>“A sovereign system should leave you with meaningful choices about your data and the tools you depend on.”</blockquote>
-        <p class="sub">Zeus founded OneMind to help people understand and run the systems they depend on. As he learned how to build OneMind OS, the lessons became part of the project. You can read all {lessons.length} alongside the code.</p>
+        <p class="sub">Zeus founded OneMind to help people understand and run the systems they depend on. As he learned how to build OneMindOS, the lessons became part of the project. You can read all {lessons.length} alongside the code.</p>
         <div class="actions">
           <a class="btn btn-line" href="https://zeusdelacruz.com">Meet Zeus ↗</a>
           <a class="btn" href={`${base}learn/`}>Read the lessons</a>
@@ -156,7 +163,7 @@ const different: [string, string][] = [
 
   <details class="tour">
     <summary class="wrap">Explore the OS, check its progress and install it</summary>
-  <div class="facts" aria-label="OneMind OS in numbers">
+  <div class="facts" aria-label="OneMindOS in numbers">
     <div class="wrap">
       <div><b>{working} of {rows.length}</b><span>parts of the system work today. The rest say so.</span></div>
       <div><b>{apps.length}</b><span>apps, each with a trust card you can read.</span></div>
@@ -175,11 +182,11 @@ const different: [string, string][] = [
       <div class="stage">
         <div class="window">
           <div class="window-bar"><i></i><i></i><i></i><span>home-hub · Home</span></div>
-          <Image class="only-night" src={homeShot} alt="The OneMind home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
-          <Image class="only-day" src={homeShotDay} alt="The OneMind home screen in a light look: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
+          <Image class="only-night" src={homeShot} alt="The OneMindOS home screen: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
+          <Image class="only-day" src={homeShotDay} alt="The OneMindOS home screen in a light look: two requests waiting for approval, four machines, updates, backups and installed apps." widths={[720, 1280]} sizes="(max-width: 1200px) 100vw, 1100px" loading="lazy" />
         </div>
-        <Image class="phone only-night" src={phoneShot} alt="The OneMind phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
-        <Image class="phone only-day" src={phoneShotDay} alt="The OneMind phone app in a light look: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
+        <Image class="phone only-night" src={phoneShot} alt="The OneMindOS phone app: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
+        <Image class="phone only-day" src={phoneShotDay} alt="The OneMindOS phone app in a light look: a request to review, app tiles and live greenhouse readings." width={389} loading="lazy" />
       </div>
       <p class="caption">
         Desktop: the design-system demo, with demo data (it says so in the top bar). Phone: the app's home screen.
@@ -195,8 +202,7 @@ const different: [string, string][] = [
         <p class="eyebrow"><span>Make it yours</span><span>{looks.length} looks</span></p>
         <h2 class="display">Pick a look. This whole site changes with it.</h2>
         <p class="sub">
-          These are the look packs OneMind OS ships: a wallpaper, a highlight colour, light or dark, and the shape of the corners.
-          Every wallpaper is drawn by code in the OS, so there is no stock art here. Buttons stay red in all of them, because red only ever means "act".
+          Try the wallpaper patterns, light and dark modes and corner shapes from OneMindOS. The site keeps OneMind’s red, white and black palette.
         </p>
       </div>
       <Looks />
@@ -210,7 +216,7 @@ const different: [string, string][] = [
     <div class="wrap">
       <div class="sec-head">
         <p class="eyebrow"><span>Your machines</span></p>
-        <h2 class="display">Many machines. One OneMind.</h2>
+        <h2 class="display">Many machines. One private cloud.</h2>
         <p class="sub">The first machine becomes the hub. A mini PC, a Raspberry Pi and a cloud machine join it with one token and report to it every ten seconds. Your phone is a window into the hub.</p>
       </div>
       <FabricMap />
@@ -293,7 +299,7 @@ const different: [string, string][] = [
         </div>
         <p class="warn">
           This is the <strong>developer install</strong>. It upgrades packages in place on a stock OS, so nothing can roll the OS back.
-          The OneMind image, with A/B updates and automatic rollback, is being built.
+          The OneMindOS image, with A/B updates and automatic rollback, is being built.
           {' '}<a href={`${base}downloads/`}>Downloads</a>
         </p>
       </div>

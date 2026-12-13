@@ -6,9 +6,10 @@ import '@fontsource-variable/archivo/wdth.css';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/jetbrains-mono';
 import '../styles/site.css';
-import brand from '../brand.generated.json';
+import brand from '../brand.mjs';
 import logo from '../assets/brand/onemind-mark-on-dark.svg';
 import logoDay from '../assets/brand/onemind-mark-color.svg';
+import { bookingUrl } from '../data/experience.mjs';
 import LookMenu from '../components/LookMenu.astro';
 import { DEFAULT_LOOK, looks, looksCss } from '../lib/looks';
 
@@ -47,7 +48,7 @@ const early = `(function(){try{var t=${JSON.stringify(themes)},k=localStorage.ge
     <meta property="og:site_name" content={brand.name} />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
-    <meta name="theme-color" content="#0b0f13" />
+    <meta name="theme-color" content={brand.themeColor} />
     <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
     <style is:inline set:html={looksCss()} />
     <script is:inline set:html={early} />
@@ -79,6 +80,9 @@ const early = `(function(){try{var t=${JSON.stringify(themes)},k=localStorage.ge
     </header>
 
     <main id="main"><slot /></main>
+    <script>
+      import '../scripts/scroll-focus';
+    </script>
 
     <footer class="site-footer">
       <div class="wrap">
@@ -110,6 +114,9 @@ const early = `(function(){try{var t=${JSON.stringify(themes)},k=localStorage.ge
             <ul>
               <li><a href={`${base}about/`}>About OneMind</a></li>
               <li><a href={`${base}community/`}>Community</a></li>
+              <li><a href={`${base}subscribe/`}>Subscribe</a></li>
+              <li><a href={`${base}contact/`}>Contact</a></li>
+              <li><a href={bookingUrl || `${base}book-a-call/`}>Book a call</a></li>
               <li><a href={REPO}>Source on GitHub</a></li>
             </ul>
           </div>

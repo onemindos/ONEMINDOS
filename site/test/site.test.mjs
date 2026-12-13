@@ -5,12 +5,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { isStable } from '../src/lib/stable.mjs';
+import { embeds, founder, bookingUrl, communityUrl } from '../src/data/experience.mjs';
 
 const site = path.resolve(import.meta.dirname, '..');
 const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
-const pages = ['', 'os', 'apps', 'learn', 'about', 'downloads', 'community'];
+const pages = ['', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
 test('every marketing page is built with one h1, the shared menu and a skip link', () => {
   for (const name of pages) {
@@ -27,7 +29,7 @@ test('the looks are the theme packs of the OS, each with its wallpaper file', ()
   const html = page('');
   assert.ok(packs >= 2, 'packs found in ui/src/customize/packs.ts');
   assert.equal(count(html, 'class="look"'), packs, 'one tile per pack');
-  assert.equal(count(html.split('class="lookmenu-list"')[1].split('</div>')[0], 'data-look-set='), packs, 'one menu entry per pack');
+  assert.equal(count(html.split('class="lookmenu-list')[1].split('</div>')[0], 'data-look-set='), packs, 'one menu entry per pack');
   const files = new Set([...html.matchAll(/wallpapers\/([a-z]+-(?:dark|light)\.svg)/g)].map((m) => m[1]));
   assert.ok(files.size >= 2);
   for (const file of files) assert.ok(readFileSync(path.join(dist, 'wallpapers', file), 'utf8').startsWith('<svg'), file);
@@ -62,10 +64,23 @@ test('app and lesson counts come from the repository', () => {
   assert.equal(count(page('learn').split('The track')[1].split('</ol>')[0], '<li'), lessons.length);
 });
 
+test('only a stable version qualifies even if a prerelease has a valid signature', () => {
+  for (const version of ['0.1.0-alpha', '0.2.0-rc.1', 'nightly', '']) {
+    assert.equal(isStable({ signed: true, version }), false);
+  }
+  assert.equal(isStable({ version: '1.0.0', prerelease: true }), false);
+  assert.equal(isStable({ version: '1.0.0', draft: true }), false);
+  assert.equal(isStable({ version: '1.0.0' }), true);
+});
+
 test('no download is offered while there is no signed stable release', () => {
-  const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter((r) => r.signed === true);
+  const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter((r) => r.signed === true && isStable(r));
   const html = page('downloads');
-  if (releases.length === 0) assert.ok(html.includes('No stable release yet') && !html.includes('/releases/download/'));
+  if (releases.length === 0) {
+    assert.match(html, /Coming <span[^>]*>soon/);
+    assert.match(html, /href="[^"]*subscribe\/">Get notified/);
+    assert.doesNotMatch(html, /\/releases|alpha|pre-release|SHA256SUMS/i);
+  }
   else assert.ok(html.includes('/releases/download/'));
 });
 
@@ -84,15 +99,33 @@ test('the home story distinguishes a developer build from the community vision w
   assert.match(html, /href="[^"]*docs\/concepts\/backups\/"/);
 });
 
-test('founder media and Zoho handoffs remain explicit drafts until configured', () => {
+test('every built page uses the approved product name in copy and metadata', () => {
+  for (const file of readdirSync(dist, { recursive: true }).filter(f => f.endsWith('.html'))) {
+    const html = readFileSync(path.join(dist, file), 'utf8');
+    assert.doesNotMatch(html, /\bOne\s+Mind\b|\bOneMind\s+OS\b/i, file);
+    assert.match(html, /<title>[^<]*OneMindOS/, file);
+  }
+});
+
+test('founder media, community and Zoho handoffs follow the public config', () => {
   const story = page('').split('id="founder"')[1].split('<details class="tour"')[0];
   assert.match(story, /Zeus Delacruz/);
   assert.match(story, /href="https:\/\/zeusdelacruz.com"/);
-  for (const label of ['Founder photo', 'Founder video', 'Join the list', 'Book a call']) {
-    assert.ok(story.includes(label));
+  for (const [key, label] of [['photo', 'Founder photo'], ['video', 'Founder video']]) {
+    assert.equal(story.includes(label), !founder[key]);
   }
-  assert.ok(count(story, '[DRAFT: Zeus to confirm]') >= 4);
-  assert.doesNotMatch(story, /<(img|video|iframe|form|input)\b/);
-  assert.match(story, /href="[^"]*community\/"/);
+  assert.equal(story.includes('Forum coming soon'), !communityUrl);
+  assert.ok(story.includes(bookingUrl || 'book-a-call/'));
+  for (const [tool, url] of Object.entries(embeds)) {
+    const html = page(tool);
+    assert.equal(html.includes('<iframe'), Boolean(url), tool);
+    if (tool === 'book-a-call') {
+      assert.equal(html.includes('Booking opens soon'), !url && !bookingUrl);
+      assert.doesNotMatch(html, /\$\d+/);
+      if (!url) assert.match(html, /Contact Zeus/);
+    } else {
+      assert.equal(html.includes('Signup opens soon'), !url);
+    }
+  }
   for (const name of pages) assert.match(page(name), /href="[^"]*#work"/);
 });

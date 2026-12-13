@@ -1,17 +1,12 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// W-5. Supply public Zoho Forms permalinks only after founder approval.
-// Empty slots collect no data and load no third-party scripts.
-import ZohoForm from './ZohoForm.astro';
-interface Props {
-  listUrl?: string;
-  callUrl?: string;
-  communityUrl?: string;
-}
-const { listUrl, callUrl, communityUrl } = Astro.props;
+import { communityUrl, bookingUrl, embeds } from '../data/experience.mjs';
 const base = import.meta.env.BASE_URL;
 const links = [
-  ['Community', communityUrl || base + 'community/'],
+  ['Join the list', base + 'subscribe/', !embeds.subscribe ? 'Signup opens soon' : ''],
+  ['Contact', base + 'contact/', !embeds.contact ? 'Signup opens soon' : ''],
+  ['Book a call', bookingUrl || base + 'book-a-call/', !bookingUrl && !embeds['book-a-call'] ? 'Booking opens soon' : ''],
+  ['Community', communityUrl || base + 'community/', !communityUrl ? 'Forum coming soon' : ''],
   ['Learning resources', base + 'learn/'],
   ['zeusdelacruz.com', 'https://zeusdelacruz.com'],
 ];
@@ -24,10 +19,13 @@ const links = [
       <p class="lede">What would you put on your own box? Bring a question, test a build on a spare computer or help someone else get started.</p>
     </div>
     <div class="work-links">
-      <ZohoForm label="Join the list" publicUrl={listUrl} />
-      <ZohoForm label="Book a call" publicUrl={callUrl} />
-      {links.map(([label, url]) => <a href={url}>{label}<span aria-hidden="true">↗</span></a>)}
-      {!communityUrl && <p>community.onemindos.com [DRAFT: Zeus to confirm]</p>}
+      {links.map(([label, url, status]) => (
+        <a href={url}>
+          {label}
+          {status && <small class="pending">{status}</small>}
+          <span aria-hidden="true">{url.startsWith('https:') ? '↗' : '→'}</span>
+        </a>
+      ))}
     </div>
   </div>
 </section>

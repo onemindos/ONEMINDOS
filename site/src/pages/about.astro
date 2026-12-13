@@ -1,9 +1,9 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // About OneMind: the business and method, kept apart from the person (Zeus Delacruz) and the
-// software (OneMind OS). The founder's words are quoted from his own site's pages.
+// software (OneMindOS). The founder's words are quoted from his own site's pages.
 import Site from '../layouts/Site.astro';
-import brand from '../brand.generated.json';
+import brand from '../brand.mjs';
 import { loadApps } from '../lib/apps';
 import { loadLessons } from '../lib/lessons';
 
@@ -13,7 +13,7 @@ const apps = loadApps();
 const lessons = loadLessons();
 ---
 
-<Site title="About OneMind" description="OneMind is the business and method behind OneMind OS. Education is its cornerstone." current="about">
+<Site title="About OneMind" description="OneMind is the business and method behind OneMindOS. Education is its cornerstone." current="about">
   <section class="hero page-hero">
     <div class="wrap">
       <div class="hero-copy">

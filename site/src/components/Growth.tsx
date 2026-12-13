@@ -5,7 +5,7 @@ import { Village } from './Village';
 
 const stages = [
   ['Home', 'Developer build', 'Start with a computer you own.',
-    'A mini PC can be the hub. OneMind OS runs your apps there, so your family photos can live on your own drive. Backups wait until you choose and approve a destination, like a USB drive.',
+    'A mini PC can be the hub. OneMindOS runs your apps there, so your family photos can live on your own drive. Backups wait until you choose and approve a destination, like a USB drive.',
     'Explore backups', 'docs/concepts/backups/'],
   ['Homestead', 'In development', 'Reach the greenhouse.',
     'Another computer can join the hub as a node. Imagine checking greenhouse readings from the house. The goal is to keep decisions close to the plants, even when the internet goes down.',

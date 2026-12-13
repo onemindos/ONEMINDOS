@@ -1,12 +1,12 @@
 ---
 title: Fabric (many nodes)
-description: How several machines become one OneMind, today and next.
+description: How several machines form one private cloud, today and next.
 status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-OneMind treats every machine you own as a **node** of one system. A mini PC, a Raspberry Pi 5, a GPU box and a cloud VM can all run apps, and the hub sees them all. Phones are **windows** into the system, not nodes.
+OneMindOS treats every machine you own as a **node** of one system. A mini PC, a Raspberry Pi 5, a GPU box and a cloud VM can all run apps, and the hub sees them all. Phones are **windows** into the system, not nodes.
 
 ## Today <span class="om-tag om-tag--ok">works today</span>
 
