@@ -45,10 +45,18 @@ def step(steps, prefix):
 class HeavyJobsStartWithTheSmoke(unittest.TestCase):
     def test_heavy_jobs_need_only_the_scope(self):
         jobs = load("image.yml")["jobs"]
-        for name in ("battery", "battery-secureboot", "installer"):
+        # Besides the scope, a heavy job may wait only for the build-once job whose build it boots (BUILD ONCE,
+        # test/qemu/CRITERIA.md section 11): that build replaced the same build inside the job, it is not the smoke.
+        for name, build in (("battery", "build-fixtures"), ("battery-secureboot", "build-secureboot-image"),
+                            ("installer", "build-rootfs")):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
-            self.assertEqual(needs, ["scope"], name)
+            self.assertEqual(needs, ["scope", build], name)
+        for name in ("build-fixtures", "build-fixtures-grub", "build-secureboot-image"):
+            needs = jobs[name]["needs"]
+            needs = [needs] if isinstance(needs, str) else needs
+            self.assertEqual(sorted(needs), sorted(["build-rootfs"] + (["scope"] if name == "build-secureboot-image" else [])), name)
+        self.assertNotIn("needs", jobs["build-rootfs"])
         # Nothing may wait for the smoke: it would put the 95-minute serial step back. The one exception is the
         # smoke's own aggregate check (smoke-gate, check name `smoke`, test/unit/test_smoke_legs.py): it waits for
         # the smoke legs by design and nothing waits for it.
@@ -76,7 +84,8 @@ class BatteryLegs(unittest.TestCase):
         # every x86_64-efi battery, so the leg runs whenever the battery does (scope has no `sb` output here). Since
         # the legs come from the scope job (2026-12-04) each job also skips when the dispatch input `only` leaves its
         # matrix empty; the shared part of the condition is still the same.
-        base = "${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true'"
+        # !cancelled() (BUILD ONCE): a failed build job makes the legs fail at their checksum step, not skip.
+        base = "${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true'"
         self.assertEqual(sb["if"], base + " && needs.scope.outputs.secureboot != '[]' }}")
         self.assertEqual(self.jobs["battery"]["if"], base + " && needs.scope.outputs.battery != '[]' }}")
         self.assertIn("needs.scope.outputs.os == 'true'", sb["if"])
@@ -106,7 +115,11 @@ class BatteryLegs(unittest.TestCase):
             self.assertIn(part, check)
         self.assertIn("exit 1", check)
         want = {
-            "Fixtures": "inputs.part != 'secureboot'",
+            # With built_once empty (nightly, security-nightly, dispatch) exactly the old condition holds.
+            "Fixtures": "inputs.part != 'secureboot' && inputs.built_once == ''",
+            "Build rootfs": "inputs.built_once == ''",
+            "Built-once fixtures": "inputs.part != 'secureboot' && inputs.built_once != ''",
+            "Secure Boot test image as built once": "inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''",
             "First boot into OneMind": "inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')",
             # Since the Secure Boot legs (2026-12-04): only when this leg owns SB cases; empty `cases` = always, as before.
             "Secure Boot and signed UKI": "inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') "
@@ -127,6 +140,21 @@ class BatteryLegs(unittest.TestCase):
         }
         for prefix, cond in want.items():
             self.assertEqual(step(steps, prefix)["if"], cond, prefix)
+        # BUILD ONCE (test/qemu/CRITERIA.md section 11): off by default, refused outside the recipe it was built with,
+        # and used only after the checksum the caller passed matched.
+        self.assertEqual(on["workflow_call"]["inputs"]["built_once"]["default"], "")
+        self.assertNotIn("built_once", on["workflow_dispatch"]["inputs"])
+        self.assertIn('"x86_64-efi/debian/T5//"', check)
+        self.assertIn('[ "$PART" = all ]', check)
+        self.assertEqual(step(steps, "Built-once fixtures")["run"],
+                         'sh test/qemu/built-once.sh unpack built-once/fixtures-uki.tar "$SHA"')
+        self.assertEqual(step(steps, "Built-once fixtures")["env"], {"SHA": "${{ inputs.built_once }}"})
+        self.assertEqual(step(steps, "Secure Boot test image as built once")["run"],
+                         'sh test/qemu/built-once.sh unpack built-once/secureboot-image.tar "$SHA"')
+        dl = [s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+        self.assertEqual([(s["with"]["name"], s["if"]) for s in dl],
+                         [("built-once-fixtures-uki", want["Built-once fixtures"]),
+                          ("built-once-secureboot-image", want["Secure Boot test image as built once"])])
         # Same commands and the same pass/fail rules as before the split, Lane S's on this branch: SB1-SB9 and U1-U5
         # block (PR #1607, rv9 T1; test_check_release_runs pins it too), the rescue system (RS1-RS5) is non-blocking
         # until its first green run.

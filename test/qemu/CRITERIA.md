@@ -149,3 +149,36 @@ three steps. On the GRUB route (no anti-downgrade check) T10r runs as written in
 No other test changes. T10g adds one `image-bad` line for version 2 to `bad-releases`; TD1–TD3 compare that file
 before and after their own boots, so their verdicts do not change. Cost: one more install and two more boots in the
 nightly (about 4 minutes).
+
+## 11. Amendment 2026-12-13: build once, check before use (CI provenance of the rootfs, fixtures and Secure Boot image)
+
+**Pre-registered before the first CI run that uses it. No criterion changes.** Every test ID, every PASS/FAIL text,
+every harness, timeout and gate in this file and in `CRITERIA-FIRSTBOOT.md`, `-ROLLBACK.md`, `-BOOTLOCK.md`,
+`-FIREWALL.md`, `-SECUREBOOT.md`, `-UKIFLOWS.md` and `-RESCUE.md` stay as written. What changes is only where the disks
+the tests boot are built, in `image.yml` (pull requests, pushes and the nightly image run):
+
+- **Before:** each leg built its own rootfs tar (11 times a run), the same signed-UKI-route fixtures (`make fixtures
+  BOARD=x86_64-efi UPTO=T5`, 5 times), the GRUB-route fixtures and the Secure Boot test image (`make
+  secureboot-image`, 3 times). On the R530 runner pool these parallel builds took 50 to 75 minutes each.
+- **Now:** the jobs `build-rootfs`, `build-fixtures`, `build-fixtures-grub` and `build-secureboot-image` run those
+  exact commands once per run. Each publishes its result as a one-day artifact (packed with `tar --sparse`) and its
+  SHA-256 as a job output. Every leg downloads the build it boots, and `test/qemu/built-once.sh` refuses to go on
+  unless (1) the archive has exactly the SHA-256 the build job published (the checksum reaches the leg through
+  GitHub, not next to the bytes) and (2) the unpacked set matches its own `SHA256SUMS`. Then the leg runs its
+  unchanged test steps. The `make` targets already skip the build when the disk exists.
+- **T0** is checked once, in `build-fixtures` (or `build-fixtures-grub`). Its `t0.json` travels inside the checked
+  set, and `run-tests.py` reads it exactly as before. The battery `tests` leg still uploads it.
+- **Throwaway keys: one set per run instead of one per leg.** `mkfixtures.sh` and `secureboot-image.sh` make fresh
+  throwaway keys on every build, so today's legs were never byte-identical to each other either. No check can pass
+  with a shared set that would fail with per-leg keys. Every leg boots its own copy of the disk in its own VM, with
+  its own firmware variables, and no test compares keys across legs. Each check compares the box only with the keys
+  of the build it booted: signed versus wrong key (T2, T3), the db certificate in its own firmware (SB1 to SB9) and the
+  dev CA on its own disk. Those relations are the same in one build whether one leg or five use it.
+- **Unchanged:** `battery.yml` with `built_once` empty (its default) runs every step exactly as before, so
+  `nightly.yml`, `security-nightly.yml` and battery dispatches are unchanged. The tier 3 boards of a full dispatch,
+  `dataenc` and the installer stick's own image (its throwaway CA must match its bundles) still build in their job.
+- **The proof stays a unit test:** `test/qemu/smoke_legs.py check` (via `test/unit/test_smoke_legs.py`) accepts a
+  fetched prerequisite only when the leg checks the SHA-256 its build job published, after downloading that very
+  artifact. The build job must run the leg's former command exactly once, check the rootfs it builds on, and publish
+  the checksum and the one-day artifact. `test/unit/test_built_once.py` proves the script refuses a wrong checksum,
+  a changed file in the set and an archive with a second top folder.

@@ -190,8 +190,13 @@ class FixturesAndCi(unittest.TestCase):
         names = [s.split("\n", 1)[0] for s in steps]
         lock = next(i for i, n in enumerate(names) if n.startswith("Boot menu lock"))
         before = steps[lock - 1]
-        self.assertIn("make fixtures BOARD=x86_64-efi", before)
-        self.assertIn("SECUREBOOT=0", before)
+        # BUILD ONCE (CRITERIA.md section 11): the step before it unpacks the GRUB-route set build-fixtures-grub made,
+        # checked by SHA-256; that job makes the set with SECUREBOOT=0.
+        self.assertIn('sh test/qemu/built-once.sh unpack built-once/fixtures-grub.tar "$SHA"', before)
+        self.assertIn("needs.build-fixtures-grub.outputs.sha256", before)
+        grub_job = wf.split("\n  build-fixtures-grub:\n", 1)[1].split("\n  build-secureboot-image:\n", 1)[0]
+        self.assertIn("run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci", grub_job)
+        self.assertIn("built-once.sh pack fx-x86_64-efi built-once/fixtures-grub.tar", grub_job)
         # The UKI-route boot tests run before that, on the board's default (UKI-route) fixtures.
         for later in steps[lock + 1:]:
             for t in ("make firstboot", "make rollback", "make powercut"):

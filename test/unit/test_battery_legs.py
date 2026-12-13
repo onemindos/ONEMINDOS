@@ -193,11 +193,14 @@ class Workflows(unittest.TestCase):
         sb = self.jobs["battery-secureboot"]
         self.assertEqual(sb["uses"], "./.github/workflows/battery.yml")
         self.assertEqual(sb["with"], {"board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "secureboot",
-                                      "secureboot": True, "cases": "${{ matrix.cases }}", "shard": "${{ matrix.shard }}"})
+                                      "secureboot": True, "cases": "${{ matrix.cases }}", "shard": "${{ matrix.shard }}",
+                                      # BUILD ONCE (test/qemu/CRITERIA.md section 11): the image its build job made,
+                                      # never an empty value (that would mean "build your own").
+                                      "built_once": "${{ needs.build-secureboot-image.outputs.sha256 || 'missing' }}"})
         self.assertIs(sb["strategy"]["fail-fast"], False)
         self.assertEqual(sb["strategy"]["matrix"], {"include": "${{ fromJSON(needs.scope.outputs.secureboot) }}"})
         self.assertEqual(sb["name"], "battery-leg (secureboot, ${{ matrix.shard }}/${{ matrix.of }})")
-        self.assertEqual(sb["needs"], "scope")
+        self.assertEqual(sb["needs"], ["scope", "build-secureboot-image"])
         self.assertNotIn("secrets", sb)
 
     def test_legs_use_the_same_kvm_runner_selection(self):

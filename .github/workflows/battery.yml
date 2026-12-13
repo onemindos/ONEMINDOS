@@ -17,6 +17,9 @@
 # `shard` names the leg (concurrency group and artifact name), so the legs of one part never cancel each other.
 # Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
 # fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
+# `built_once` (image.yml only, 2026-12-13, test/qemu/CRITERIA.md section 11): the leg downloads the fixtures or the
+# Secure Boot test image image.yml built once for the run, checks the SHA-256 passed here, and skips its own rootfs
+# and fixture build; every test step is unchanged. Empty (the default): everything above, exactly as before.
 name: battery
 on:
   workflow_call:
@@ -35,6 +38,11 @@ on:
       part: {type: string, default: all}
       cases: {type: string, default: ''}
       shard: {type: string, default: ''}
+      # image.yml only (BUILD ONCE, test/qemu/CRITERIA.md section 11): the SHA-256 of the fixture set (parts boot and
+      # tests) or of the Secure Boot test image (part secureboot) that image.yml built once in this run. Set: the leg
+      # downloads that build, checks it, and skips its own rootfs and fixture build. Empty (the default, and every
+      # nightly, security-nightly and dispatch run): every step exactly as before.
+      built_once: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -68,6 +76,12 @@ jobs:
         env:
           PART: ${{ inputs.part }}
           BATTERY_RUNNER: ${{ inputs.runner }}
+          BUILT_ONCE: ${{ inputs.built_once }}
+          BOARD: ${{ inputs.board }}
+          LEG: ${{ inputs.leg }}
+          UPTO: ${{ inputs.upto }}
+          ROUTE: ${{ inputs.route }}
+          SNAPSHOT: ${{ inputs.snapshot }}
         run: |
           case "$BATTERY_RUNNER" in
             ubuntu-24.04|ubuntu-24.04-arm) ;;
@@ -77,6 +91,13 @@ jobs:
             all|boot|secureboot|tests) echo "battery part: $PART" ;;
             *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
           esac
+          # A build made once fits only the recipe it was made with: x86_64-efi, debian, to T5, the default route, no
+          # snapshot, and a leg (never part all).
+          if [ -n "$BUILT_ONCE" ]; then
+            if [ "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT" != "x86_64-efi/debian/T5//" ] || [ "$PART" = all ]; then
+              echo "::error::built_once is only for the x86_64-efi debian T5 legs (got $BOARD/$LEG/$UPTO/route '$ROUTE'/snapshot '$SNAPSHOT', part $PART)"; exit 1
+            fi
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # Which Secure Boot steps this leg runs, and the --only each harness gets. Unknown ids or a split UKI-route
       # chain fail the job here, before any build. Empty `cases`: all three steps, no --only (exactly as before).
@@ -109,6 +130,7 @@ jobs:
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Build rootfs (${{ inputs.leg }}, ${{ inputs.board }})
+        if: inputs.built_once == ''
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-${{ inputs.leg }}-${{ inputs.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
@@ -119,8 +141,20 @@ jobs:
           sh os/rootfs/buildx-cache.sh tools-${{ inputs.runner }} -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
+      # With built_once: the fixtures image.yml's build-fixtures made with this very line (its T0 checks in t0.json,
+      # which run-tests.py reads), checked against the SHA-256 it published.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.part != 'secureboot' && inputs.built_once != ''
+        with:
+          name: built-once-fixtures-uki
+          path: built-once
+      - name: Built-once fixtures (T0 build checks)
+        if: inputs.part != 'secureboot' && inputs.built_once != ''
+        env:
+          SHA: ${{ inputs.built_once }}
+        run: sh test/qemu/built-once.sh unpack built-once/fixtures-uki.tar "$SHA"
       - name: Fixtures (T0 build checks)
-        if: inputs.part != 'secureboot'
+        if: inputs.part != 'secureboot' && inputs.built_once == ''
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
@@ -152,6 +186,18 @@ jobs:
       # built from the rootfs tar, never the fixtures, so they are that leg's tests and block there exactly as in `all`.
       # In a leg (`cases` set) this step runs only the SB cases the leg owns (secureboot.py --only; every SB case boots
       # its own fresh disk copy with its own firmware variables, so the cases share no state).
+      # With built_once: the Secure Boot test image image.yml's build-secureboot-image made once (`make
+      # secureboot-image`, the build the three make targets below would otherwise run first), checked against its SHA-256.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''
+        with:
+          name: built-once-secureboot-image
+          path: built-once
+      - name: Secure Boot test image as built once
+        if: inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''
+        env:
+          SHA: ${{ inputs.built_once }}
+        run: sh test/qemu/built-once.sh unpack built-once/secureboot-image.tar "$SHA"
       - name: Secure Boot and signed UKI (SB1-SB9)
         id: sbtest
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb == 'true'
