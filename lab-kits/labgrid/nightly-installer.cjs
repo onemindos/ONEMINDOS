@@ -78,9 +78,32 @@ async function startNetworkBoot(page, device) {
   await watchBoot(page, 12000);
   await page.evaluate(id => {
     if (currentNode?._id !== id) throw new Error("Wrong device");
-    meshserver.send({ action: "poweraction", nodeids: [id], actiontype: 316 });
+    meshserver.send({ action: "poweraction", nodeids: [id], actiontype: 310 });
   }, device);
-  console.error("Requested one AMT PXE boot for the Latitude");
+  console.error("Reset the Latitude for its NIC-first boot order");
+}
+
+async function confirmPxeStopped(page, menu) {
+  let received = "";
+  let timer;
+  let onData;
+  const confirmation = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("PXE cleanup was not confirmed")), 40000);
+    onData = chunk => {
+      received += chunk.toString("utf8");
+      if (!received.includes("\n")) return;
+      if (received.trim() === "PXE_STOPPED") resolve();
+      else reject(new Error("Unexpected controller response"));
+    };
+    process.stdin.on("data", onData);
+  });
+  try {
+    await Promise.all([confirmation, screenEvidence(page, "disk-menu", menu.png, menu.selected)]);
+  } finally {
+    clearTimeout(timer);
+    process.stdin.off("data", onData);
+  }
+  console.error("PXE is stopped; the next reboot will use the internal drive");
 }
 
 async function install(page, device, menuOnly) {
@@ -112,7 +135,7 @@ async function install(page, device, menuOnly) {
       ? { png: started.png, selected: started.selected.menu }
       : await screenUntil(page, label, matchMenu, 42 * 60_000, { poll: 4000 });
   }
-  await screenEvidence(page, "disk-menu", menu.png, menu.selected);
+  await confirmPxeStopped(page, menu);
   console.error("Verified the expected installer version and Latitude NVMe at the disk menu");
   if (menuOnly) return;
 
@@ -144,7 +167,7 @@ async function install(page, device, menuOnly) {
   const finish = await screenUntil(page, "verified installation completion", rows => rows.find(
     row => finishLine.test(row.text)), 20 * 60_000);
   await screenEvidence(page, "finish", finish.png, finish.selected);
-  await watchBoot(page, 45000);
+  await watchBoot(page, 120000);
 }
 
 module.exports = { install };

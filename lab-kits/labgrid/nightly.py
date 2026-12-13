@@ -30,7 +30,7 @@ def run(args, *, timeout=30, **options):
     return subprocess.run(args, check=True, timeout=timeout, **options)
 
 
-def save_installer_events(stream, output):
+def save_installer_events(stream, controller, output):
     names = set()
     markers = 0
     blocked = None
@@ -50,6 +50,12 @@ def save_installer_events(stream, output):
                 raise ValueError("Invalid installer screenshot")
             (output / f"{name}.png").write_bytes(png)
             names.add(name)
+            if name == "disk-menu":
+                # The installer ISO is already in RAM. With PXE stopped, its
+                # automatic reboot can fall through to the internal NVMe.
+                run([CONTROL, "pxe-stop"])
+                controller.write(b"PXE_STOPPED\n")
+                controller.flush()
             if name == "boot-blocked":
                 blocked = event["reason"]
                 print(f"Latitude boot needs Zeus ({blocked}). Screenshot: {output / 'boot-blocked.png'}",
@@ -58,7 +64,7 @@ def save_installer_events(stream, output):
 
 
 def wait_for_hub(url):
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + 300
     trust = ssl._create_unverified_context()
     while time.monotonic() < deadline:
         try:
@@ -68,14 +74,14 @@ def wait_for_hub(url):
         except (OSError, urllib.error.URLError, ValueError):
             pass
         time.sleep(3)
-    raise TimeoutError("Latitude did not return healthy after install")
+    raise TimeoutError("Latitude did not reach healthy OneMind within the five-minute fall-through budget")
 
 
 def run_installer(output, command):
     with subprocess.Popen([CONTROL, command], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as installer:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            captured = pool.submit(save_installer_events, installer.stdout, output)
+            captured = pool.submit(save_installer_events, installer.stdout, installer.stdin, output)
             try:
                 result = captured.result(timeout=65 * 60)
                 installer.wait(timeout=10)
