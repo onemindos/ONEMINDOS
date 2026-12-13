@@ -93,8 +93,18 @@ def may_write_self(granted: Iterable[str]) -> bool:
     return any(s == ALL or (s == base_of(s) and not is_read_scope(s)) for s in granted)
 
 
-# Write methods that carry reads: JSON-RPC on POST /mcp, where the catalogue checks each tool's exact scope.
-READS_OVER_POST = frozenset({("POST", "/mcp")})
+# Write methods a token without a write scope may still call, each checked per call by its handler:
+# - reads carried over POST: JSON-RPC on POST /mcp (the catalogue checks each tool's exact scope) and a plugin tool
+#   call (a read tool needs apps:read, a mutating one the exact actions:request:plugin.invoke grant and an owner
+#   approval; routers/plugin_tools.py);
+# - signing out: revoking one of the token's own person's sign-ins only ever takes access away (the handler
+#   answers 404 for anyone else's session).
+_HANDLER_CHECKED = (("POST", re.compile(r"/mcp\Z")), ("POST", re.compile(r"/v1/plugins/[^/]+/tools/[^/]+\Z")),
+                    ("DELETE", re.compile(r"/v1/auth/sessions/[^/]+\Z")))
+
+
+def handler_checked_write(method: str, path: str) -> bool:
+    return any(method == m and rx.match(path) for m, rx in _HANDLER_CHECKED)
 
 
 def token_may_write(method: str, path: str, granted: Iterable[str], required: tuple[str, ...] | None) -> bool:
@@ -107,7 +117,7 @@ def token_may_write(method: str, path: str, granted: Iterable[str], required: tu
     plus some broad write scope (may_write_self). A person's own session is not an API token and is not limited
     by this: it carries the role's scopes, which the route table already checked.
     """
-    if (method, path) in READS_OVER_POST:
+    if handler_checked_write(method, path):
         return True
     granted = set(granted)
     if ALL in granted:

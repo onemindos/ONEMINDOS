@@ -373,7 +373,13 @@ class IdentityService:
                 and not sc.token_may_write(request.method, request.url.path, ctx.scopes, required)):
             # An API token without a write scope never writes, also where the route names no scope (the handler
             # checks the person) or only a read scope. Sessions (ctx.session) are the person's own: unchanged.
-            raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="read_only_token")
+            # On a self-service route the caller is told to use their own sign-in (session_required), as the
+            # credential routes already say; the audit names the missing write scope either way.
+            if required is None:
+                raise self.deny(ctx.principal, f"{request.method} {request.url.path}", tell=True,
+                                reason="session_required", write_scope="missing")
+            raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="read_only_token",
+                            write_scope="missing")
         ctx.step_up_grant = (request.headers.get(STEP_UP_HEADER) or "")[:128] or None
         request.state.identity = ctx
         return ctx.principal

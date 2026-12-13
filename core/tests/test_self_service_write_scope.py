@@ -48,7 +48,7 @@ def self_service_writes(app) -> list[tuple[str, str]]:
         for method in sorted((getattr(route, "methods", None) or set()) - SAFE_METHODS):
             path = concrete(route.path)
             need = sc.required_scopes(method, path)
-            if (method, path) not in sc.READS_OVER_POST and (need is None or any(map(sc.is_read_scope, need))):
+            if not sc.handler_checked_write(method, path) and (need is None or any(map(sc.is_read_scope, need))):
                 out.append((method, path))
     return out
 
@@ -96,6 +96,8 @@ def test_no_write_route_opens_for_a_read_only_token(idc):
     for route in idc.app.routes:
         for method in sorted((getattr(route, "methods", None) or set()) - SAFE_METHODS):
             path = concrete(route.path)
+            if sc.handler_checked_write(method, path):
+                continue  # checked per call by its handler (MCP tools, plugin read tools, signing out): see below
             if outsider.request(method, path, json={}).status_code not in (401, 403):
                 continue  # open to anyone (sign-in, setup, rescue): not something the token adds
             if outsider.request(method, path, json={}, headers=bearer(token)).status_code not in (401, 403):
@@ -122,7 +124,7 @@ def test_every_self_service_write_family_refuses_a_read_only_token_and_audits_it
             continue  # the route takes its own credential (invite, contact proof, WOPI token), never an API token
         assert denied_for_scope(r), f"{method} {path}: {r.status_code} {r.text[:200]}"
     reasons = [e for e in audit_events(settings) if e["event"] == "authz.denied"
-               and e["data"]["payload"].get("reason") == "read_only_token"]
+               and e["data"]["payload"].get("write_scope") == "missing"]
     assert {family(e["data"]["payload"]["attempted"].split(" ", 1)[1]) for e in reasons} >= {
         "/v1/me/map-scenes", "/v1/notifications/read-all", "/v1/auth/screen", "/v1/me", "/v1/auth/app-session"}
 
@@ -178,6 +180,21 @@ def test_a_read_only_token_still_reads_self_service(idc):
     outsider = anon(idc)
     assert outsider.get("/v1/me", headers=bearer(token)).status_code == 200
     assert outsider.get("/v1/me/map-scenes", headers=bearer(token)).status_code == 200
+
+
+def test_the_handler_checked_writes_are_exactly_these_three(idc):
+    """The only write-method routes a read-only token still enters, each checking every call itself."""
+    entered = sorted({f"{m} {r.path}" for r in idc.app.routes
+                      for m in (getattr(r, "methods", None) or set()) - SAFE_METHODS
+                      if sc.handler_checked_write(m, concrete(r.path))})
+    assert entered == ["DELETE /v1/auth/sessions/{session_id}", "POST /mcp",
+                       "POST /v1/plugins/{plugin_id}/tools/{tool_name}"]
+
+
+def test_self_service_refusal_tells_the_caller_to_sign_in(idc):
+    setup_owner(idc)
+    r = anon(idc).patch("/v1/me", json={"display_name": "x"}, headers=bearer(mint(idc, READ_ONLY)))
+    assert r.status_code == 403 and r.json()["reason"] == "session_required", r.text
 
 
 # ---- the person's own sessions keep working --------------------------------------------------------------
