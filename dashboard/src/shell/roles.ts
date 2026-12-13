@@ -20,6 +20,10 @@ export const OWNER_SCREENS: ReadonlySet<string> = new Set(['network']);
 
 export type View = 'pro' | 'simple' | 'unknown';
 
+export function canOpenProScreen(view: View): boolean {
+  return view === 'pro';
+}
+
 export function viewFor(role: string | null | undefined): View {
   if (role === undefined) return 'unknown';
   return role !== null && PRO_ROLES.has(role) ? 'pro' : 'simple';
@@ -55,7 +59,7 @@ export function showsNav(id: string, view: View, role?: string | null): boolean 
   // role is not known yet in the 'unknown' view, so nothing is offered until it is.
   if (id === 'approvals' && (view === 'unknown' || cannotDecide(role))) return false;
   if (OWNER_SCREENS.has(id) && role !== 'owner') return false;
-  return !PRO_SCREENS.has(id) || view === 'pro';
+  return !PRO_SCREENS.has(id) || canOpenProScreen(view);
 }
 
 /** Wait before retrying a failed GET /v1/me: 1 s, 2 s, 4 s, then every 30 s. */

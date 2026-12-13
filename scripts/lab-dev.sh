@@ -28,10 +28,17 @@
 #   Drop-ins live in /run, so a reboot always returns to the image's code; `undo` does it without a reboot.
 #
 # Settings (environment; nothing about a real box is kept in the repo):
-#   ONEMIND_LAB_USER      SSH user (default admin; it needs sudo without a password)
+#   ONEMIND_LAB_USER      SSH user (default admin; it needs sudo on the box)
 #   ONEMIND_LAB_SSH_KEY   SSH private key file (default: your ssh config)
 #   ONEMIND_LAB_HOSTS_FILE  the allow-list file (default above)
 #   ONEMIND_LAB_GO_UNITS  units that run onemindd from the dev binary (default "onemindd")
+#
+# sudo on the box: the image gives admin password sudo (os/rootfs/layers/onemind/etc/sudoers.d/admin). Run from a
+# terminal, this script asks once for that password, with echo off, and keeps it only in this process's memory. It
+# never stores, logs, echoes or puts it on a command line: it travels as the first line of the SSH session's stdin
+# (encrypted by SSH) and the box hands it to `sudo -S` through a pipe from the shell's own printf. Press Enter
+# without typing for a box whose admin has passwordless sudo. Without a terminal (an AI agent) nothing is asked and
+# only passwordless sudo works, so an agent can never type the password for the person.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -108,13 +115,35 @@ wait_healthz() {
 }
 "
 
-# remote SCRIPT: run SCRIPT as root on the box (sudo -n: fail instead of asking for a password). The script travels
-# base64-encoded inside the command, so this script's stdin stays free for a tarball.
+# The admin password for sudo on the box, asked once (see the header). Empty: passwordless sudo only.
+SUDO_PW=''
+if [ -t 0 ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+  printf 'sudo password for %s on %s (asked once, kept in memory only; Enter if it has passwordless sudo): ' \
+    "$LAB_USER" "$HOST" >/dev/tty
+  IFS= read -rs SUDO_PW </dev/tty || SUDO_PW=''
+  printf '\n' >/dev/tty
+fi
+
+# What the box's login shell runs (read by test/unit/test_lab_dev.py). It reads the password line first, byte by
+# byte, so the rest of stdin (a tarball) stays for the root script. Passwordless sudo: used as it is. Otherwise the
+# password is checked once on its own pipe (so a wrong one never eats the tarball as retries), then handed to
+# `sudo -k -S` (-k: always read it, never a cached ticket) ahead of the rest of stdin. The password appears only in
+# the shell variable p and in printf's output, never in a process argument list.
+# shellcheck disable=SC2016 # expanded on the box, not here
+REMOTE_SUDO='IFS= read -r p || p=""
+s=$(printf %s @B64@ | base64 -d)
+if sudo -n true 2>/dev/null; then unset p; sudo -n bash -c "$s" lab-dev; exit $?; fi
+[ -n "$p" ] || { unset p; echo "lab-dev: sudo on this box needs the admin password: run scripts/lab-dev.sh from a terminal and type it when asked" >&2; exit 9; }
+printf "%s\n" "$p" | sudo -S -p "" -v 2>/dev/null || { unset p; echo "lab-dev: sudo refused the password (nothing changed)" >&2; exit 9; }
+{ printf "%s\n" "$p"; unset p; cat; } | sudo -k -S -p "" bash -c "$s" lab-dev'
+
+# remote SCRIPT: run SCRIPT as root on the box. The script travels base64-encoded inside the command; this script's
+# stdin carries the sudo password line and then whatever the caller pipes in (a tarball, or nothing).
 remote() {
   local b64
   b64=$(printf '%s\n%s\n' "$REMOTE_LIB" "$1" | base64 | tr -d '\n')
-  # shellcheck disable=SC2029 # on purpose: $b64 is expanded here, the $(...) around it on the box
-  ssh "${SSH_OPTS[@]}" "$LAB_USER@$HOST" "sudo -n bash -c \"\$(printf %s $b64 | base64 -d)\" lab-dev"
+  # shellcheck disable=SC2029 # on purpose: $b64 is filled in here; the rest of the command runs on the box
+  { printf '%s\n' "$SUDO_PW"; cat; } | ssh "${SSH_OPTS[@]}" "$LAB_USER@$HOST" "${REMOTE_SUDO//@B64@/$b64}"
 }
 
 # ---- safety 2: the lab-ring marker, read from the box -------------------------------------------------------------
@@ -132,7 +161,7 @@ for u in $GATEWAY $GO_UNITS; do
   echo \"unit=\$u active=\$(systemctl is-active \$u.service 2>/dev/null || true) code=\$d\"
 done
 if [ -d $DEV ]; then echo devdir=\$(du -sh $DEV | cut -f1); else echo devdir=none; fi" \
-    </dev/null || die "could not run the check on $HOST over SSH as $LAB_USER (key, network, or sudo needs a password)"
+    </dev/null || die "could not run the check on $HOST over SSH as $LAB_USER (key, network, or sudo: see above)"
 }
 
 PRE=$(preflight) || exit $?

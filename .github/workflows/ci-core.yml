@@ -25,11 +25,7 @@ jobs:
   # runners were the bottleneck; 20 since 2026-12-03, was 4 on main and 6 on the core train); pushes to main and manual runs run all 26.
   plan:
     if: ${{ !github.event.pull_request.draft }}
-    # CI-13 (#299): arm64-safe, no secrets, no Docker. Local Mac runner when LOCAL_RUNNER=on and the event is
-    # trusted (never a fork PR); otherwise GitHub-hosted. docs/learning/self-hosted-runner.md
-    # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
-    # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
-    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
@@ -59,20 +55,13 @@ jobs:
   # (PYTEST_ARGS; core/Makefile passes it to pytest, which it did not do before 2026-11-25).
   # Each xdist worker gets its own PostgreSQL database; real-NATS tests share one worker.
   # Together the jobs run exactly the tests the old single job ran.
-  # CI-13 (#299): one job per backend. The SQLite shards need no service containers, so they may run
-  # on the Mac's local runner (arm64, no Docker); the PostgreSQL shards need postgres and nats
-  # containers: they run on runners with Docker (merge-queue pool in the queue, onemind-kvm elsewhere) or GitHub-hosted.
+  # The SQLite shards need no service containers. The PostgreSQL shards run Postgres and NATS in Docker.
   # The check names keep the form test (<backend> <k>/<n>); main requires only merge-gate, never a shard name.
   test:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.run_sqlite == 'true'
-    # Local Mac runner when LOCAL_RUNNER=on and the event is trusted (never a fork PR); otherwise
-    # GitHub-hosted. docs/learning/self-hosted-runner.md
-    # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
-    # Stays off the droplets (CI speed-up 2, PR 1667): a SQLite shard reached 66% in 30 min on a 4 vCPU / 8 GB droplet
-    # against 10 to 16 min GitHub-hosted, so it would time out; the PostgreSQL shards (more, smaller) do run there.
-    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-do"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30   # a safety net for a hang: a shard takes 10 to 16 min on 4 cores (CI-03 target: under 20).
                           # It was raised to 60 (founder 2026-11-23) while the shards ran on one core by mistake.
     strategy:
@@ -139,10 +128,8 @@ jobs:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.run_postgresql == 'true'
-    # Merge queue first (MQ_RUNNER, merge_group only): these shards are the longest job of a queue entry, so they take the
-    # merge-queue pool, which pull requests can never select, instead of waiting behind PR image and battery jobs on
-    # onemind-kvm. The pool's runners must have Docker for the service containers (scripts/ci-runner/README.md).
-    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    # PostgreSQL shards require Docker for their service containers.
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 20 min on the droplets (20 shards, scripts/ci-core-matrix.py)
     strategy:
       fail-fast: false
@@ -160,7 +147,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
-      # Tools GitHub's image has and our onemind-kvm template lacks; a no-op on hosted runners.
+      # Tools GitHub's image has and our R530 runner image lacks; a no-op on hosted runners.
       - name: Install the tools the hosted image preinstalls
         if: runner.environment == 'self-hosted'
         run: |
@@ -222,7 +209,7 @@ jobs:
 
   image:
     if: ${{ !github.event.pull_request.draft && github.event_name != 'merge_group' }} # built on ready PRs
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0

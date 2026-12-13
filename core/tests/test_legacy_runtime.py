@@ -2,7 +2,9 @@
 import json
 from copy import deepcopy
 from datetime import UTC, datetime
+from uuid import UUID
 
+import anyio
 import pytest
 
 from conftest import ADULT, AGENT, OWNER, action_body, make_client
@@ -77,6 +79,79 @@ def test_attention_reads_real_approvals_and_saves_private_idempotent_turn(legacy
     reads = [row["data"]["source"] for row in map(json.loads, audit.splitlines()) if row["event"] == "legacy.read"]
     assert {"conversation", "approvals", "alerts"} <= set(reads)
     assert body["prompt"] not in audit and "Local answer." not in audit
+
+
+def test_saved_chat_cannot_be_shared_or_opened_by_another_person(legacy):
+    client, _ = legacy
+    conversation = events(turn(client, {"prompt": "Private question"}))[-1]["conversation_id"]
+    url = f"{RECORDS}/{conversation}"
+    opened = client.get(url, headers=OWNER)
+    assert opened.headers["Cache-Control"] == "no-store"
+    record = opened.json()
+    update = {key: record[key] for key in ("kind", "title", "body", "version")}
+    assert client.put(url, headers=OWNER, json={**update, "shared_roles": ["adult"]}).status_code == 422
+
+    # A pre-existing box could have shared a chat and removed its tag through the generic editor.
+    builtin = client.app.state.builtin_apps
+    path = builtin.records.path(builtin.registry["legacy"], UUID(conversation))
+    original = json.loads(path.read_text())[0]
+    path.write_text(json.dumps([original, {**original, "tags": [], "shared_roles": ["adult"], "version": 2}]))
+    assert client.get(url, headers=OWNER).status_code == 200
+    assert client.get(url, headers=ADULT).status_code == 404
+    assert client.get(url + "/history", headers=ADULT).status_code == 404
+    assert client.get(RECORDS, headers=ADULT).json() == []
+
+    notes = client.post(RECORDS, headers={**OWNER, "Idempotency-Key": "manual"}, json={
+        "kind": "conversation", "title": "Shared notes", "body": "Minutes", "shared_roles": ["adult"],
+    })
+    assert notes.status_code == 201
+    assert client.get(f"{RECORDS}/{notes.json()['id']}", headers=ADULT).status_code == 200
+
+
+def test_disconnecting_mid_reply_closes_the_model_and_releases_the_turn(legacy):
+    client, model = legacy
+
+    async def disconnect():
+        partial = anyio.Event()
+        closed = anyio.Event()
+        body_sent = False
+
+        async def model_stream(*_):
+            try:
+                yield {"content": "Partial reply"}
+                await anyio.sleep_forever()
+            finally:
+                closed.set()
+
+        async def receive():
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": b'{"prompt":"Question"}', "more_body": False}
+            await partial.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message.get("body") and json.loads(message["body"])["type"] == "text":
+                partial.set()
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": TURNS, "query_string": b"", "root_path": "",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in {
+                **OWNER, "Content-Type": "application/json", "Idempotency-Key": "stop"}.items()],
+            "client": ("testclient", 50000), "server": ("testserver", 80), "state": {},
+        }
+        client.app.state.legacy.model.stream = model_stream
+        with anyio.fail_after(3):
+            await client.app(scope, receive, send)
+        assert partial.is_set() and closed.is_set()
+
+    stream = model.stream
+    client.portal.call(disconnect)
+    model.stream = stream
+    assert client.get(RECORDS, headers=OWNER).json() == []
+    assert events(turn(client, {"prompt": "Question"}, key="stop"))[-1]["type"] == "done"
 
 
 def test_place_context_only_sends_rows_for_the_selected_place(legacy):

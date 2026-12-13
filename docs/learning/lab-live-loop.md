@@ -4,7 +4,7 @@
 **Founder request, 2026-12-06.** Make UI and backend work fast against the live **lab** box, with no image rebuild per change. This page is the how-to for the founder and for every AI agent. It serves the live pipeline ([docs/leap/PIPELINE.md](../leap/PIPELINE.md)): step 3 "reproduce in the lab" and step 5 "fix" get a loop of seconds instead of 30 to 90 minutes per image build and boot.
 
 ## Why it is safe
-The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs) is where AI may install, break and reset freely. The **live ring** (the Dell hub, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
+The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs and, during development, the Dell Latitude 5540 by founder decision 2026-12-12) is where AI may install, break and reset freely. The **live ring** (the Dell hub once moved back to live, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
 
 Everything on this page is for the lab ring only, and the tools enforce it:
 
@@ -31,13 +31,14 @@ Words used below:
    One host per line, exactly as you will type it on the command line (`#` starts a comment). The file must be owned by you and writable by nobody else, or the script refuses.
 2. **Mark the lab box** (the one manual command; never run it on a live-ring box):
    ```sh
-   ssh -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
+   ssh -t -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
    ```
    The marker lives on the box's data disk, so it survives OS updates. A factory reset removes it. Remove it by hand to take a box out of the lab ring: `sudo rm /data/onemind/lab-ring`.
 3. **Tell the script how to reach it** (in your shell profile, not in the repo):
    ```sh
-   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin (needs sudo without a password)
+   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin
    ```
+4. **sudo on the box.** The image gives `admin` sudo with its password. Run `scripts/lab-dev.sh` from a terminal: it asks once per run for that password, with echo off. It keeps the password only in its own memory and sends it as the first line of the encrypted SSH session's input, where the box hands it to `sudo -S` through a pipe. It never stores, logs, echoes or puts it on a command line. Press Enter without typing for a box whose admin has passwordless sudo. Without a terminal (an AI agent) nothing is asked, so only a passwordless-sudo box works: an agent never types your password.
 
 ## 1. Dashboard and design system against the lab box
 
@@ -91,6 +92,8 @@ Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without
 - UNVERIFIED until the first real run: that AppArmor sees the bind-mounted binary by its `/usr/bin` path (it judges paths as the unit's own mount view shows them). If `onemindd` fails to start, look for `apparmor="DENIED"` in `sudo journalctl -k` and run `undo`.
 
 **Undo.** `undo` removes every `90-onemind-lab-dev.conf` drop-in the script wrote, restarts those units on the image's code and deletes `/data/onemind/dev`. A reboot also returns to the image's code, because the drop-ins live in `/run` (the root filesystem is read-only, so `/etc/systemd` is not an option anyway).
+
+**Clearly marked, and gone after a reboot or update.** While `/data/onemind/dev` exists, every dashboard (the box's own screen, the sign-in page, any browser) shows an amber **DEV CODE** strip in the bottom-left corner naming the parts (gateway, daemon, dashboard). It reads the open `GET /v1/instance/dev-layer`, which only says whether that folder exists and which part folders it holds. At every boot, including the reboot after a RAUC update, `systemd-tmpfiles` deletes `/data/onemind/dev` (`usr/lib/tmpfiles.d/onemind-lab-dev.conf`), so no dev code is left behind and the strip goes away with it.
 
 **When the dev layer is not enough (build an image instead):**
 - a new or changed Python dependency (`core/uv.lock`) or native module;

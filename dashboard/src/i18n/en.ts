@@ -217,6 +217,7 @@ export const en = {
   'alerts.title': 'Alerts',
   'alerts.lede': 'What the hub noticed. Acknowledging only marks that you saw it. "Ask to fix" files a request in Approvals; nothing changes until a person approves it.',
   'alerts.none': 'No open alerts. The hub checks apps, nodes and disks all the time.',
+  'alerts.noLongerOpen': 'This alert is no longer on the open list.',
   'alerts.ack': 'Acknowledge {title}',
   'alerts.resolve': 'Resolve {title}',
   'alerts.fix': 'Ask to fix: {title}',

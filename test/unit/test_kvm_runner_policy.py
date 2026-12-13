@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CI-14: the x86 KVM runner (a Proxmox VE host) takes trusted, secret-free x86 jobs only.
-
-A job may pick the `onemind-kvm` runner only if (1) the choice is behind the KVM_RUNNER switch with a
-GitHub-hosted fallback, (2) a pull request from a fork can never select it, (3) nothing in the job, its
-workflow's top level, or any caller of it can read a secret or an environment, and (4) the release-signing
-path stays GitHub-hosted. The kit must give every job a fresh, destroyed VM on a network with no LAN access.
-"""
+"""CI-14 routing, secret isolation and provisioning for the R530 and the legacy KVM kit."""
 import json
 import re
 import subprocess
@@ -14,11 +8,13 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, GUARD, HOSTED, R530, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
-LABEL = "onemind-kvm"
+LABEL = "onemind-r530"
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
@@ -32,18 +28,25 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          # D-044 (#1648): the desktop app's built-in mesh client, cross-built from the same pin by the same workflow;
          # Go only, no secret, no environment, nothing signed or published (ci-desktop bundles its own build).
          ("tailscale-build.yml", "meshd")}
-# CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs move
-# to the standing droplets so the free plan's ~20 hosted jobs stop being the bottleneck. Fork PRs stay hosted.
-# Plain hosted before: now exactly the image.yml expression.
-MOVED |= {("ui-quality.yml", "visual")}
-# Mac-pool jobs (onemind-local) before: the droplet branch sits between the merge-queue branch and the Mac branch.
-LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"),
-              ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
-              ("ci-mobile.yml", "test")}
-# DigitalOcean-pool jobs (onemind-do, CI-15) before: the same, ahead of the DO branch.
-DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene")}
-# Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
-MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
+MOVED |= {
+    ("ui-quality.yml", "visual"), ("ui-quality.yml", "build"),
+    ("ci.yml", "changes"), ("ci.yml", "dco"), ("ci.yml", "lint"), ("ci.yml", "unit"),
+    ("ci-core.yml", "plan"), ("ci-core.yml", "test"),
+    ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("hygiene.yml", "hygiene"),
+    ("e2e.yml", "e2e-unit"), ("e2e.yml", "golden-path"), ("xr-emulator.yml", "spatial"),
+    ("ci-mobile.yml", "test"), ("ci-dashboard.yml", "dashboard"), ("ci-ui.yml", "ui"),
+    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"), ("ci-apps.yml", "validate"),
+}
+# Platform-specific fallbacks remain exactly as before.
+EXCEPTIONS = {
+    ("image.yml", "image"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
+    ("ci.yml", "rauc-build"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
+    ("ci-desktop.yml", "build"): ("matrix.os == 'ubuntu-24.04'", "matrix.os"),
+    ("ui-quality.yml", "browsers"): ("matrix.browser == 'chromium'", "'ubuntu-24.04'"),
+    ("battery.yml", "battery"): ("inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly'",
+                                 "(inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04'"),
+}
+MOVED |= {("image.yml", job) for job in ("smoke", "installer")}
 
 # Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
 # docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
@@ -69,65 +72,27 @@ def kvm_jobs():
 
 class KvmRunnerPolicy(unittest.TestCase):
     def test_the_x86_kvm_jobs_use_it(self):
-        # compose-e2e (ci-deploy.yml) stays hosted: two bake targets export the same tag, which the droplets' Docker refuses.
-        # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
-        # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
-        # convenience): none reads a secret or an environment, none is on the release path.
-        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("ui-quality.yml", "browsers")}:
-            self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
-        # merge-gate stays off the droplets on purpose: it only polls the API and sleeps, for up to 330 min per waiting
-        # PR, so on a droplet it would hold a pool slot doing no work and starve the real jobs (train/ci, #1667 review).
-        self.assertNotIn(("gate.yml", "merge-gate"), found)
-        for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
-                     ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
-            self.assertIn(want, found)
+        self.assertEqual(found, MOVED | EXCEPTIONS.keys() | {("ci-apps.yml", "gate-kvm")})
 
     def test_selection_is_exactly_the_reviewed_expression(self):
-        # Whole-string match, not fragments: swapping && for || or dropping the fork guard fails here.
-        trust = ("(contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), github.event_name) || "
-                 "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))")
-        kvm = f"vars.KVM_RUNNER == 'on' && {trust}"
-        sel = "fromJSON('[\"self-hosted\",\"onemind-kvm\"]')"
-        # The merge queue's Docker jobs try the merge-queue pool first (MQ_RUNNER, merge_group only, so never a pull
-        # request; founder-approved 2026-12-02, changes/codex-ci-queue-speed.md); the KVM expression after it is unchanged.
-        mq = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
-        mq_x86 = ("(matrix.runner == 'ubuntu-24.04' && vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
-                  "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
-        # The Mac and DO tails of the moved jobs, unchanged (reviewed in test_local_runner_policy.py and
-        # test_do_runner_policy.py): reached only when KVM_RUNNER is off.
-        same = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
-        local = f"(vars.%s == 'on' && {same}) && fromJSON('[\"self-hosted\",\"%s\"]') || 'ubuntu-24.04'"
-        do = f"(vars.DO_RUNNER == 'on' && {same}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || "
-        want = {
-            ("image.yml", "image"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
-            ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("image.yml", "cloud"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("image.yml", "installer"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - MQ_FIRST_KVM},
-            ("ci-core.yml", "test-postgresql"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("ci.yml", "mqtt-bridge"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            # rauc-build keeps its arm64 leg on GitHub-hosted arm64; only the x86 leg moves.
-            ("ci.yml", "rauc-build"): (f"${{{{ {mq_x86}(matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || "
-                                       "matrix.runner }}"),
-            # Linux leg only; the macOS and Windows legs stay GitHub-hosted.
-            ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
-            # Chromium only; WebKit and Firefox stay GitHub-hosted (timing tests failed on the droplets).
-            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser == 'chromium' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
-            **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},
-            ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
-                                         f"{kvm}) && {sel} || inputs.runner }}}}"),
-        }
-        # ci-apps gate-kvm: a fixed runner list, with the whole trust expression in its `if` (and the hosted twin
-        # `gate` taking exactly the opposite), so the KVM job and the hosted job can never both run or both skip.
+        # Match the whole expression so a missing guard or a swapped operator fails the test.
+        want = {}
+        for key in MOVED | EXCEPTIONS.keys():
+            condition, fallback = EXCEPTIONS.get(key, ("", "'ubuntu-24.04'"))
+            selector = f"({condition} && {GUARD[1:]}" if condition else GUARD
+            want[key] = f"${{{{ {selector} || {fallback} }}}}"
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
-        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
-        self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), ["self-hosted", "onemind-kvm"])
-        self.assertTrue(apps["gate-kvm"]["if"].endswith(f"&& ({kvm}) }}}}"), apps["gate-kvm"]["if"])
-        self.assertTrue(apps["gate"]["if"].endswith(f"&& !({kvm}) }}}}"), apps["gate"]["if"])
-        self.assertEqual(apps["gate"]["runs-on"], "ubuntu-24.04")
+        self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), R530)
         self.assertEqual(got, want)
+
+        # The hosted and KVM app gates have the same eligibility and complementary dispatch conditions.
+        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
+        guard = GUARD.rsplit(" && fromJSON", 1)[0]
+        eligible = "!github.event.pull_request.draft && (needs.plan.outputs.apps != '[]')"
+        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {eligible} && {guard} }}}}")
+        self.assertEqual(apps["gate"]["if"], f"${{{{ {eligible} && !{guard} }}}}")
+        self.assertEqual(apps["gate"]["runs-on"], HOSTED)
 
     def test_gate_kvm_is_the_hosted_gate_without_its_secret(self):
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
@@ -147,13 +112,12 @@ class KvmRunnerPolicy(unittest.TestCase):
         self.assertEqual(kvm["needs"], hosted["needs"])
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
-        # Runners carry only self-hosted + their own label, but a job asking for [self-hosted] alone
-        # would still match; every self-hosted job must be one this test or CI-10/CI-13 (test_local_runner_policy.py) reviews.
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 ro = str(job.get("runs-on", ""))
+                self.assertNotRegex(ro, r"onemind-(?:kvm|do|local|mq|gate)\b", f"{wf}:{name}")
                 if "self-hosted" in ro:
-                    self.assertTrue(LABEL in ro or "onemind-local" in ro or "onemind-gate" in ro, f"{wf}:{name} asks for an unreviewed self-hosted runner")
+                    self.assertIn(LABEL, ro, f"{wf}:{name} asks for an unreviewed self-hosted runner")
 
     def test_no_job_that_can_pick_it_can_read_a_secret(self):
         for wf, d, name, job in kvm_jobs():
@@ -185,7 +149,10 @@ class KvmRunnerPolicy(unittest.TestCase):
         for wf, _, name, _ in kvm_jobs():
             self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml"})
         battery = yaml.safe_load((WF / "battery.yml").read_text())["jobs"]["battery"]["runs-on"]
-        self.assertIn("github.workflow != 'security-nightly'", battery)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON,
+                                  workflow="security-nightly", inputs={"runner": HOSTED}), HOSTED)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON,
+                                  workflow="nightly", inputs={"runner": HOSTED}), R530)
         self.assertEqual(yaml.safe_load((WF / "security-nightly.yml").read_text())["name"], "security-nightly")
 
 

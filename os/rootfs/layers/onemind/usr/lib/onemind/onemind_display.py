@@ -14,6 +14,13 @@ then shows swaylock; `unlock` is swaylock's PAM helper (onemind-screen-unlock): 
 /v1/auth/screen/unlock and exits 0 only when the gateway accepted it. Before anyone has a password, or when the gateway
 does not answer, the screen does not lock: nobody could unlock it.
 
+Issue #2330, the screen starts locked: `boot-lock` runs first in the desktop session (labwc's autostart), before the
+bar, the dashboard and any app. Once the box has a role it shows the same swaylock at once, without waiting for the
+gateway, and the session's launchers stay shut until it is up (ONEMIND_SCREEN_READY, checked by onemind-desktop). If
+swaylock cannot lock, the session ends to the safe screen. `boot-open` then asks the gateway in the background and
+lifts the lock only on its word that no account has a password yet (the first owner is made on this screen, and
+nobody could unlock it then). A gateway that does not answer keeps the lock; the password opens it once it is up.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
@@ -29,6 +36,10 @@ GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
 SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14"]  # daemonize once locked, show failed attempts, OneMind dark
 MAX_PASSWORD = 1024
+# Issue #2330: written by onemind-firstboot once the box has a role (0644 in a 0711 folder); until then the setup
+# wizard, not the gateway, answers on loopback.
+CONFIGURED = "/data/onemind/firstboot/state.json"
+BOOT_TRIES, BOOT_PAUSE = 90, 2.0  # wait up to 3 minutes for the gateway at boot, then lock anyway
 
 
 def wayland(runtimes=RUNTIMES, listing=glob.glob):
@@ -121,6 +132,86 @@ def lock(env, post=post, run=subprocess.run):
     return run(SWAYLOCK, env=env, check=False, timeout=60).returncode
 
 
+def configured(path=CONFIGURED, stat=os.stat):
+    """True once the box has a role. Only a file that is surely missing means no: a folder this user may not
+    enter counts as configured, so the screen locks (fail closed)."""
+    try:
+        stat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def boot_lock(env, run=subprocess.run, is_configured=configured):
+    """Issue #2330: lock the box's screen the moment the desktop session starts, before the bar or any app. 0 when
+    the session may go on (locked, or open because the box has no role yet); then ONEMIND_SCREEN_READY is written and
+    the launchers open. Not 0 when swaylock could not lock: autostart then ends the session, and greetd shows the safe
+    screen. It never waits for the gateway: `boot-open` asks it afterwards, with the lock already up."""
+    ready = env.get("ONEMIND_SCREEN_READY")
+    if not ready or not env.get("WAYLAND_DISPLAY"):
+        print("display: no ONEMIND_SCREEN_READY or WAYLAND_DISPLAY: not a OneMind desktop session", file=sys.stderr)
+        return 1
+    locks = is_configured()  # no role yet: the setup wizard runs on this screen, and nobody could unlock it
+    if locks:
+        try:
+            code = run(SWAYLOCK, env=env, check=False, timeout=60).returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"display: swaylock did not start: {exc}", file=sys.stderr)
+            return 1
+        if code != 0:
+            print(f"display: swaylock could not lock the screen (exit {code})", file=sys.stderr)
+            return code
+    with open(ready, "w") as f:
+        f.write("locked\n" if locks else "open: the box has no role yet\n")
+    return 0
+
+
+def own_swaylocks(proc="/proc", uid=None):
+    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise)."""
+    uid = os.getuid() if uid is None else uid
+    pids = []
+    for entry in os.listdir(proc):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, entry, "comm")) as f:
+                comm = f.read().strip()
+            owner = os.stat(os.path.join(proc, entry)).st_uid
+        except OSError:
+            continue
+        if comm == "swaylock" and owner == uid:
+            pids.append(int(entry))
+    return pids
+
+
+def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=own_swaylocks, kill=os.kill,
+              tries=BOOT_TRIES, pause=BOOT_PAUSE):
+    """Run in the background after boot-lock. The one case the start-up lock is lifted: the box has a role but no
+    account has a password yet (the first owner is made on this screen), on the gateway's own word. SIGUSR1 is
+    swaylock's documented "unlock and exit". Anything else (no answer, an error, someone has a password) keeps the
+    lock; the password opens it once the gateway answers. True when it lifted the lock."""
+    if not is_configured():
+        return False  # boot-lock never locked
+    status, body = 0, {}
+    for n in range(tries):
+        status, body = post("/v1/auth/screen/lock", {})
+        if status == 200:
+            break
+        if n + 1 < tries:
+            sleep(pause)
+    if not (status == 200 and body.get("lock_screen") is False):
+        return False
+    for pid in find():
+        try:
+            kill(pid, signal.SIGUSR1)
+        except OSError:
+            pass
+    print("display: nobody has a password yet: the start-up lock is lifted for the first owner's setup", file=sys.stderr)
+    return True
+
+
 def unlock(stdin=None, post=post):
     """swaylock's PAM helper: pam_exec's expose_authtok writes the password, NUL-terminated, to stdin. 0 = accepted."""
     raw = (stdin or sys.stdin.buffer).read(MAX_PASSWORD + 2)
@@ -202,8 +293,13 @@ def main(argv):
         return lock(dict(os.environ, XDG_RUNTIME_DIR=found[0], WAYLAND_DISPLAY=found[1]))
     if argv == ["unlock"]:
         return unlock()
+    if argv == ["boot-lock"]:
+        return boot_lock(dict(os.environ))
+    if argv == ["boot-open"]:
+        boot_open()
+        return 0
     if argv:
-        print("usage: onemind-display [shot PATH | lock | unlock]", file=sys.stderr)
+        print("usage: onemind-display [shot PATH | lock | unlock | boot-lock | boot-open]", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children
     serve()

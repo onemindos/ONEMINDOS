@@ -47,6 +47,7 @@ import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
+import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar } from './PreviewMenuBar';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
@@ -212,7 +213,8 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  return <SpacesController><DesktopShellContent {...props} /></SpacesController>;
+  const desktop = <DesktopShellContent {...props} />;
+  return <SpacesController>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</SpacesController>;
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
@@ -313,7 +315,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             onSwitchWorkspace={wm.switchWorkspace}
             clock={<Clock now={now} timeZone={timeZone} />}
             controlCentre={props.controlCentre}
-            notifications={bell}
+            notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
             account={account}
             demo={demo}
             attention={props.knownAttention}

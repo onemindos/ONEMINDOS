@@ -84,10 +84,7 @@ concurrency:
 jobs:
   validate:
     if: ${{ !github.event.pull_request.draft }}
-    # CI-10 (#299): arm64-safe, no secrets. Local Mac runner when LOCAL_RUNNER=on and the event is trusted
-    # (never a fork PR); otherwise GitHub-hosted. docs/learning/self-hosted-runner.md
-    # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
-    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -182,7 +179,7 @@ jobs:
   # Scan artifacts must be available even when validation detects stale committed scans.
   plan:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       apps: ${{ steps.changed.outputs.apps }}
@@ -222,7 +219,7 @@ jobs:
     needs: plan
     # Not run when gate-kvm takes the trusted events below: this copy keeps the optional Docker Hub login (D18) and its
     # secret, so it only ever runs on GitHub-hosted runners.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && !(vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) }}
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && !(vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -328,8 +325,8 @@ jobs:
     # Same steps as `gate` minus the Docker Hub login and every secret: a job that mentions secrets.* gets them
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) }}
-    runs-on: [self-hosted, onemind-kvm]
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+    runs-on: [self-hosted, onemind-r530]
     timeout-minutes: 120
     strategy:
       fail-fast: false

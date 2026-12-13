@@ -35,6 +35,13 @@ class InstanceName(BaseModel):
     name: str
 
 
+class DevLayer(BaseModel):
+    """GET /v1/instance/dev-layer: whether lab dev code (scripts/lab-dev.sh) runs on this box, readable before sign-in."""
+
+    active: bool
+    parts: list[str]
+
+
 class PrincipalRef(BaseModel):
     """{id, kind, role} of contract §3; kind and role may gain values (§12.1). An action's
     `requested_by` carries only {id, kind} (§12.4), so role is optional."""

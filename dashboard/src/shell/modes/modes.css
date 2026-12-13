@@ -10,6 +10,8 @@
   color: var(--om-color-text);
   background: var(--om-color-surface-raised);
   text-decoration: none;
+  font: inherit;
+  cursor: pointer;
 }
 .dsk-mode-chip svg { rotate: 90deg; }
 .dsk-mode-chip[data-mode='omni'] { color: var(--om-color-bad-fg); }

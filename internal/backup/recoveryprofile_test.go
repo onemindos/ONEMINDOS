@@ -130,6 +130,18 @@ func TestActivationNeedsACleanMatchingInstall(t *testing.T) {
 	if _, err := activationProfile(moved); err == nil {
 		t.Fatal("a developer hub with moved agent state was allowed to activate")
 	}
+
+	keyFile := filepath.Join(t.TempDir(), "owner.key")
+	repo, err := recoveryUSBRepository(dev, "/run/onemind/backup/usb", keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.KeyFile != keyFile {
+		t.Fatal("USB repository did not use the temporary owner key")
+	}
+	if _, err := activationProfile(dev); err != nil {
+		t.Fatalf("opening the USB repository made a clean developer hub ineligible: %v", err)
+	}
 }
 
 func TestRollbackFindsTheOneUnfinishedRestore(t *testing.T) {

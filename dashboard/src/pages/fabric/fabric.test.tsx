@@ -49,13 +49,15 @@ describe('Fabric wire', () => {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer fabric-fixture');
 
     const send = (e: OneMindEvent) => sink.enqueue(encoder.encode(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`));
+    act(() => send(ev()));
+    await waitFor(() => expect(result.current).toMatchObject({ stream: 'received', count: 1 }));
     act(() => {
       send(ev({ type: 'asset.value', data: { snapshot: true } }));
       send(ev({ type: 'stream.snapshot' }));
       send(ev({ type: 'stream.reset' }));
       for (let i = 0; i <= WIRE_LIMIT; i++) send(ev({ type: `node.test.${i}` }));
     });
-    await waitFor(() => expect(result.current.count).toBe(WIRE_LIMIT + 1));
+    await waitFor(() => expect(result.current.count).toBe(WIRE_LIMIT + 2));
     expect(result.current).toMatchObject({ stream: 'received', gap: true });
     expect(result.current.rows).toHaveLength(WIRE_LIMIT);
     expect(result.current.rows[0]?.type).toBe(`node.test.${WIRE_LIMIT}`);
@@ -66,14 +68,14 @@ describe('Fabric wire', () => {
     sink.close();
   });
 
-  it('reports an unavailable event grant without showing activity', async () => {
+  it.each([[403, 'denied'], [404, 'unavailable']] as const)('reports an inaccessible stream (%s) without showing activity', async (status, state) => {
     const sdk = new OneMind({
       baseUrl: 'http://localhost',
       token: 'fabric-fixture',
-      fetch: async () => Response.json({ error: 'permission_denied' }, { status: 403 }),
+      fetch: async () => Response.json({ error: status === 403 ? 'permission_denied' : 'not_found' }, { status }),
     });
     const { result } = renderHook(() => useFabricWire(sdk, true));
-    await waitFor(() => expect(result.current.stream).toBe('denied'));
+    await waitFor(() => expect(result.current.stream).toBe(state));
     expect(result.current.rows).toEqual([]);
     expect(result.current.count).toBe(0);
   });

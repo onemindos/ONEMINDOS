@@ -47,7 +47,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get(PATH, operation_id="me.spaces.get", tags=["me"], response_model=SpacesDocument,
              responses={200: ETAG_HEADER, **error_responses(401, 403)}, openapi_extra=SECURITY)
     def read(response: Response, p: Principal = Depends(person)) -> SpacesDocument:
-        return send(response, *spaces.get(p.id))
+        return send(response, *spaces.get(p.id, role=p.role))
 
     @app.put(PATH, operation_id="me.spaces.save", tags=["me"], response_model=SpacesDocument,
              responses={200: ETAG_HEADER, **error_responses(401, 403, 412, 422, 428)},
@@ -58,7 +58,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         match = request.headers.get("If-Match")
         if match is None:
             raise ApiError(428, "conflict", "send the ETag you read in If-Match", reason="precondition_required")
-        current, revision = spaces.get(p.id)
+        current, revision = spaces.get(p.id, role=p.role)
         if match.strip() != etag(current, revision):
             raise stale()
         try:

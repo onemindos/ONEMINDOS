@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.om-dialog-backdrop:has(.dsk-needs-drawer) {
+  place-items: stretch end;
+  padding: 0;
+}
+.om-dialog:has(.dsk-needs-drawer) {
+  width: min(100%, 28rem);
+  max-height: 100dvh;
+  border-radius: 0;
+}
+.dsk-needs-rows {
+  display: grid;
+  gap: var(--om-space-3);
+  list-style: none;
+  padding: 0;
+}
+.dsk-needs-rows li {
+  border-bottom: 1px solid var(--om-color-border);
+  padding-bottom: var(--om-space-3);
+  overflow-wrap: anywhere;
+}
+.dsk-needs-rows p {
+  color: var(--om-color-text-muted);
+  margin: var(--om-space-1) 0 0;
+}
+.dsk-needs-alert {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--om-space-2);
+}

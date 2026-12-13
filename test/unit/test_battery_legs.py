@@ -41,8 +41,13 @@ SINGLE_JOB = {"secureboot": ["SB1", "SB2", "SB3", "SB4", "SB5", "SB6", "SB7", "S
 # The rows image.yml's `battery` matrix had before the rows moved to battery_legs.py (main at ccd7595df).
 OLD_ROWS = [{"board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "boot", "firstboot": True, "firewall": True},
             {"board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "tests", "firstboot": False, "firewall": False}]
-OLD_TIER3 = [{"board": "vm-do", "upto": "T5", "runner": "ubuntu-24.04", "part": "all", "firstboot": False, "firewall": False},
-             {"board": "arm64-efi", "upto": "T1", "runner": "ubuntu-24.04-arm", "part": "all", "firstboot": True, "firewall": False}]
+# The vm-do row ({"board": "vm-do", "upto": "T5", "runner": "ubuntu-24.04", "part": "all", "firstboot": False,
+# "firewall": False}) left on 2026-12-08: the founder stopped every cloud image build (CRITERIA.md section 8). The
+# arm64-efi row is the old one, unchanged.
+OLD_TIER3 = [{"board": "arm64-efi", "upto": "T1", "runner": "ubuntu-24.04-arm", "part": "all", "firstboot": True, "firewall": False}]
+
+
+CLOUD_BOARDS = ("vm-do", "cloud", "cloud-aws", "cloud-azure", "cloud-gcp", "cloud-hetzner", "cloud-proxmox")
 
 
 def load(name):
@@ -142,6 +147,13 @@ class Matrices(unittest.TestCase):
         labels = [r["label"] for r in bl.matrices(True, "all")["battery"]]
         self.assertEqual(len(labels), len(set(labels)))
 
+    def test_no_cloud_board_gets_a_battery_row(self):
+        # Founder, 2026-12-08: no cloud image is built or tested. A row for one would build it again.
+        for full in (False, True):
+            for rows in bl.matrices(full, "all").values():
+                for r in rows:
+                    self.assertNotIn(r.get("board"), CLOUD_BOARDS, r)
+
     def test_secureboot_rows_are_the_legs(self):
         rows = bl.matrices(False, "all")["secureboot"]
         self.assertEqual([r["shard"] for r in rows], list(bl.SECUREBOOT_LEGS))
@@ -196,7 +208,7 @@ class Workflows(unittest.TestCase):
         for r in bl.matrices(False, "all")["battery"]:
             self.assertEqual(r["runner"], "ubuntu-24.04")
         self.assertEqual(self.jobs["battery-secureboot"]["with"]["runner"], "ubuntu-24.04")
-        self.assertIn("onemind-kvm", self.battery["jobs"]["battery"]["runs-on"])
+        self.assertIn("onemind-r530", self.battery["jobs"]["battery"]["runs-on"])
 
     def test_check_names_are_stable_and_readable(self):
         self.assertEqual(self.jobs["battery"]["name"], "battery-leg (${{ matrix.label }})")
@@ -266,7 +278,7 @@ class Workflows(unittest.TestCase):
         self.assertEqual(only["options"], bl.ONLY_CHOICES)
         self.assertEqual(bl.SMOKE_LEGS, list(sl.LEGS))
         # On push and pull_request `inputs.only` is empty, so `inputs.only || 'all'` is all: everything runs.
-        for name in ("image", "cloud", "installer", "dataenc", "smoke-gate", "battery-secureboot-gate"):
+        for name in ("image", "installer", "dataenc", "smoke-gate", "battery-secureboot-gate"):
             self.assertIn("(inputs.only || 'all') == 'all'", self.jobs[name]["if"], name)
         self.assertIn("inputs.only || 'all'", self.jobs["smoke"]["if"])
         self.assertEqual(sl.check_workflow(), [])
