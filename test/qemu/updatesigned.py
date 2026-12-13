@@ -377,6 +377,7 @@ def main():
         fb.make_work(os.path.join(a.fixtures, "us", "auto"), auto_work)
         vm = battery.VM(a.board, auto_work, logf, auto_work)
         vm.nic_extra = f",guestfwd=tcp:{GUEST_FWD}:8000-cmd:python3 -I {HERE}/usrelay.py {ch.port}"
+        vm.extra_args += ["-smbios", f"type=11,value=io.systemd.credential:onemind.test-update-relay={GUEST_FWD}"]
         vm.failfast = True
         run_auto(vm, ch, good)
     except (AssertionError, TimeoutError, RuntimeError) as e:

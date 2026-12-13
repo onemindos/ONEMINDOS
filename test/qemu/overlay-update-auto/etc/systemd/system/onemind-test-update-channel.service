@@ -6,5 +6,6 @@ RequiresMountsFor=/data
 
 [Service]
 Type=exec
+ImportCredential=onemind.test-update-relay
 ExecStartPre=/usr/lib/onemind/test-update-auto
-ExecStart=/usr/bin/socat TCP-LISTEN:8000,bind=127.0.0.1,reuseaddr,fork TCP:10.0.2.100:8000
+ExecStart=/bin/sh -ec 'exec socat TCP-LISTEN:8000,bind=127.0.0.1,reuseaddr,fork "TCP:$$(cat "$$CREDENTIALS_DIRECTORY/onemind.test-update-relay"):8000"'
