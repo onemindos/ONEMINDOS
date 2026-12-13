@@ -18,31 +18,36 @@ the Mac. Approved by the founder on 2026-12-13 as lab tooling for the bug loop.
    navigation), and records console errors, uncaught errors, failed requests and 5xx answers, plus a
    screenshot. `/terminal` is skipped (it opens a live shell).
 
-**Why it can't change the hub (the read-only guard).**
-- `HubClient.request` in `lab_walk.py` calls `guard()` before anything is sent: only GET and HEAD pass.
-  The single exception is the password fallback, which may POST exactly `/v1/auth/login` and
-  `/v1/auth/logout`. With a token (the recommended setup) the tool sends GET only.
-- The robot browser routes every request through a handler that aborts anything that is not GET, HEAD or
-  OPTIONS before it leaves the browser and lists it as a "blocked write". It never clicks, types or
-  submits: it signs in by putting the token in the dashboard's own session storage.
-- Unit tests (`test/unit/test_lab_walk.py`) lock both in.
+**Least privilege and read-only (decisions 2026-12-13).**
+- The credential is an API token with only the gateway's read scopes (`WALK_SCOPES` in `lab_walk.py`: no
+  write, approve, admin or step-up scope), 30 days, named `nightly-walk`. The owner mints it once:
+  `POST /v1/tokens {"name": "nightly-walk", "principal": "self", "scopes": [WALK_SCOPES], "expires_in_days": 30}`.
+  There is no password mode and no fallback to a full owner token.
+- At start the walk calls `GET /v1/me` and stops with a clear error, before anything else, if the credential
+  is a session, holds any other scope (the owner's `*` included), never expires or lives longer than 31 days.
+- `HubClient.request` calls `guard()` before anything is sent: only GET and HEAD pass, no exception.
+- The robot browser aborts every request that is not GET, HEAD or OPTIONS before it leaves the browser and
+  lists it as a "blocked write". It never clicks, types or submits: it signs in by putting the token in the
+  dashboard's own session storage.
+- What the read-only token can reach, what it misses (128 of 328 GET routes, recorded as `denied`
+  warnings), and a gateway gap (self-service write routes do not check a token's scopes) are in
+  [SCOPES.md](SCOPES.md). Tests: `test/unit/test_lab_walk.py` (the walk) and
+  `core/tests/test_lab_walk_token.py` (the gateway refuses the token's writes).
 
-**Issues.** Each failure has a stable fingerprint (`kind | method | path | error class`, never timings or
+**Issues (off for now: summary only, decision 2026-12-13).** Filing needs `LAB_WALK_FILE_ISSUES=1` and a GitHub
+token, neither of which exists yet. When switched on: each failure has a stable fingerprint (`kind | method | path | error class`, never timings or
 ids), written as a hidden marker in the issue body. Before filing, the tool reads the open issues labelled
 `lab-walk`: a known fingerprint gets a comment only when the failure itself changed (a second hidden
 marker hashes status, error code and message, without times and ids); a new one gets an issue, added to
 the OMOS project (number 2). At most 15 new issues per night, so a dead hub files one problem, not fifty.
 Close an issue once the fix runs on the lab hub; if it comes back, a new one opens.
 
-**Secrets.** The hub credential is read at run time from a file whose path is in
-`LAB_WALK_CREDENTIAL_FILE`. The tool refuses the file if group or others can read it. It holds either one
-token on one line (recommended: an owner API token for the lab owner, minted once with `POST /v1/tokens`,
-`expires_in_days` up to 365) or JSON `{"username": ..., "password": ...}`. The GitHub token comes from
-`LAB_WALK_GITHUB_TOKEN_FILE` (or `LAB_WALK_GITHUB_TOKEN`); it needs issues write and project write on the
-OMOS project. Neither ever appears in argv, logs, results or artifacts: every string written out passes
-through `Redactor`, and the robot browser gets only the hub session token, by environment.
+**Secrets.** The token is read at run time from the file in `LAB_WALK_CREDENTIAL_FILE` (systemd
+`LoadCredential=`, root-only at rest); the tool refuses the file if group or others can read it. It never
+appears in argv, logs, results or artifacts: every string written out passes through `Redactor`, and the robot
+browser gets only the token, by environment, never the GitHub token or the credential file's path.
 
-**Output.** In `--out` (the workflow uses `$RUNNER_TEMP/lab-walk`, uploaded as the `lab-walk` artifact):
+**Output.** In `--out` (the timer uses `/var/lib/onemind-lab-walk/latest`):
 `SUMMARY.md` (pass/fail counts, failures, issues filed, ten slowest), `results.json`, `browser.json`,
 `screenshots/`. `LAB_WALK_SUMMARY_PATH` adds a copy of `SUMMARY.md` at a fixed path on the runner host.
 
@@ -51,23 +56,15 @@ through `Redactor`, and the robot browser gets only the hub session token, by en
 ```sh
 cd tests/e2e && npm ci && npx playwright install chromium && cd ../..
 LAB_WALK_HUB_URL=https://<lab hub> LAB_WALK_CREDENTIAL_FILE=<root-only file> \
-  python3 -I test/lab-walk/lab_walk.py --out /tmp/lab-walk --no-issues
+  python3 -I test/lab-walk/lab_walk.py --out /tmp/lab-walk
 ```
 
 Settings: `LAB_WALK_INSECURE_TLS=1` for a lab box with a self-signed certificate, `LAB_WALK_CHROMIUM` for a
 Chromium already on the host, `LAB_WALK_REPO` and `LAB_WALK_PROJECT` to file elsewhere. Exit status 1
 means at least one failure.
 
-**Schedule (DevOps picks one; nothing is switched on by this directory).**
-- **A: systemd timer on a small R530 lab VM** (recommended): `systemd/onemind-lab-walk.service` and
-  `.timer` run the walk at 3:30 AM New York time as an unprivileged dynamic user. `LoadCredential=` hands
-  the root-only credential files to that user alone, so the walker never runs as root. The summary lands
-  at `/var/lib/onemind-lab-walk/SUMMARY.md`, the full output in `/var/lib/onemind-lab-walk/latest/`.
-- **B: scheduled workflow on a self-hosted runner**: `lab-walk.workflow.yml` is ready to copy to
-  `.github/workflows/lab-walk.yml` (runner label `onemind-labwalk`, repository variable `LAB_WALK=on`;
-  the summary becomes the `lab-walk` artifact and the run's step summary). It is kept out of
-  `.github/workflows/` on purpose: `test/unit/test_kvm_runner_policy.py` and `test_do_runner_policy.py`
-  allow only the reviewed `onemind-r530` self-hosted label, so adding a runner label is a security review
-  of its own (no pull-request trigger, no repository secret, the runner sees only the lab hub), done in
-  the same PR that adds the runner. The runner's user must be able to read the credential file; a
-  root-only file needs option A's `LoadCredential=` or a runner service started that way.
+**Schedule (decision 2026-12-13).** A systemd timer in a small R530 lab VM: `systemd/onemind-lab-walk.service`
+and `.timer` run the walk at 3:30 AM New York time as an unprivileged `DynamicUser`; `LoadCredential=` hands the
+root-only token file to that user alone. The summary lands at `/var/lib/onemind-lab-walk/SUMMARY.md`, the full
+output in `/var/lib/onemind-lab-walk/latest/`. No GitHub workflow and no self-hosted runner, so the runner-policy
+tests stay as they are. DevOps installs it once the founder approves the token.

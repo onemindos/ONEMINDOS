@@ -2,8 +2,10 @@
 """test/lab-walk: the nightly read-only walk of the lab hub.
 
 Locks in the three promises the walk makes to the founder (lab tooling approved 2026-12-13):
-  - read-only: the hub client refuses every non-GET request before anything is sent (password sign-in
-    and sign-out are the only exceptions, and only in password mode), and the robot browser aborts writes;
+  - least privilege: the token holds only the gateway's read scopes, 30 days, and the walk stops at start when
+    GET /v1/me says it can do more (the gateway side is core/tests/test_lab_walk_token.py);
+  - read-only: the hub client refuses every non-GET request before anything is sent, with no exception, and
+    the robot browser aborts writes;
   - one issue per failure: a fingerprint that stays the same across runs, and a comment only when the
     failure itself changed;
   - no secret leaves the run: the credential, session and GitHub tokens are redacted from every string
@@ -91,18 +93,11 @@ class ReadOnlyGuard(unittest.TestCase):
             with self.assertRaises(lw.ReadOnlyViolation, msg=m):
                 lw.guard(m, "/v1/apps")
 
-    def test_sign_in_and_out_only_in_password_mode(self):
-        for path in ("/v1/auth/login", "/v1/auth/logout"):
-            with self.assertRaises(lw.ReadOnlyViolation):
-                lw.guard("POST", path)
-            lw.guard("POST", path, password_mode=True)
-            lw.guard("POST", path + "?x=1", password_mode=True)
-
-    def test_password_mode_allows_nothing_else(self):
-        for m, path in (("POST", "/v1/apps"), ("PUT", "/v1/auth/login"), ("DELETE", "/v1/auth/logout"),
-                        ("POST", "/v1/auth/login/options"), ("POST", "/v1/tokens"), ("POST", "/v1/auth/password")):
+    def test_no_exception_for_sign_in(self):
+        for m, path in (("POST", "/v1/auth/login"), ("POST", "/v1/auth/logout"), ("POST", "/v1/auth/login?x=1"),
+                        ("POST", "/v1/tokens"), ("POST", "/v1/auth/password"), ("PATCH", "/v1/me")):
             with self.assertRaises(lw.ReadOnlyViolation, msg=f"{m} {path}"):
-                lw.guard(m, path, password_mode=True)
+                lw.guard(m, path)
 
     def test_client_refuses_before_sending(self):
         opener = FakeOpener(routes())
@@ -311,22 +306,73 @@ class Credential(unittest.TestCase):
         return {"LAB_WALK_CREDENTIAL_FILE": str(p)}
 
     def test_token_file(self):
-        c = lw.read_credential(self.write(TOKEN + "\n", 0o400))
-        self.assertEqual((c.token, c.password_mode), (TOKEN, False))
+        self.assertEqual(lw.read_token(self.write(TOKEN + "\n", 0o400)), TOKEN)
 
-    def test_password_file(self):
-        c = lw.read_credential(self.write('{"username": "legacy", "password": "pw-1234"}', 0o600))
-        self.assertEqual((c.username, c.password, c.password_mode), ("legacy", "pw-1234", True))
+    def test_no_password_mode(self):
+        with self.assertRaises(SystemExit) as e:
+            lw.read_token(self.write('{"username": "legacy", "password": "pw-1234"}', 0o400))
+        self.assertNotIn("pw-1234", str(e.exception))
 
     def test_readable_by_others_is_refused(self):
         for mode in (0o644, 0o640, 0o604):
             with self.assertRaises(SystemExit, msg=oct(mode)) as e:
-                lw.read_credential(self.write(TOKEN, mode))
+                lw.read_token(self.write(TOKEN, mode))
             self.assertNotIn(TOKEN, str(e.exception))
 
     def test_missing_setting(self):
         with self.assertRaises(SystemExit):
-            lw.read_credential({})
+            lw.read_token({})
+
+
+class LeastPrivilege(unittest.TestCase):
+    """check_least_privilege reads GET /v1/me: an API token with only WALK_SCOPES, at most 31 days."""
+    NOW = 1_800_000_000.0  # 2027-01-15
+
+    def me(self, scopes=None, days=30, session=None, name="nightly-walk", expires=True):
+        from datetime import datetime, timezone
+        at = datetime.fromtimestamp(self.NOW + days * 86400, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"scopes": list(lw.WALK_SCOPES) if scopes is None else scopes, "session": session,
+                "token": {"name": name, "expires_at": at if expires else None}}
+
+    def test_the_walk_token_passes(self):
+        lw.check_least_privilege(self.me(), now=self.NOW)
+        lw.check_least_privilege(self.me(scopes=["instance:read", "actions:read:own"]), now=self.NOW)
+
+    def test_any_write_scope_stops_the_walk(self):
+        for extra in ("*", "actions:approve", "actions:request", "files:use", "users:admin", "tokens:self",
+                      "data:write", "v0", "agents:prompt", "notifications:write"):
+            with self.assertRaises(lw.NotLeastPrivilege, msg=extra) as e:
+                lw.check_least_privilege(self.me(scopes=[*lw.WALK_SCOPES, extra]), now=self.NOW)
+            self.assertIn(extra, str(e.exception))
+
+    def test_sessions_long_lived_and_foreign_tokens_stop_the_walk(self):
+        for me in (self.me(session={"id": "s"}), {**self.me(), "token": None}, self.me(days=90),
+                   self.me(expires=False), self.me(name="script"), self.me(scopes=[])):
+            with self.assertRaises(lw.NotLeastPrivilege, msg=str(me)):
+                lw.check_least_privilege(me, now=self.NOW)
+
+    def test_walk_scopes_are_the_gateways_read_scopes(self):
+        src = (ROOT / "core" / "onemind_core" / "scope_rules.py").read_text()
+        block = src.split("BASE_SCOPES = frozenset({", 1)[1].split("})", 1)[0]
+        base = set(__import__("re").findall(r'"([a-z-]+:[a-z-]+)"', block))
+        self.assertEqual(set(lw.WALK_SCOPES), {x for x in base if x.endswith(":read")})
+
+    def test_preflight_runs_before_the_walk_and_stops_it(self):
+        me = json.dumps(self.me(scopes=["*"])).encode()
+        opener = FakeOpener({**routes(), "/v1/me": (200, me)})
+        c = lw.HubClient("https://hub.example", opener=opener)
+        c.token = TOKEN
+        with self.assertRaises(lw.NotLeastPrivilege):
+            c.preflight()
+        self.assertEqual([p for _, p, _ in opener.sent], ["/v1/me"], "nothing else is asked before the check")
+
+    def test_main_stops_before_walking(self):
+        src = (ROOT / "test" / "lab-walk" / "lab_walk.py").read_text()
+        self.assertLess(src.index("client.preflight()"), src.index("results, _ = walk_api(client"))
+
+    def test_issue_filing_is_off_without_the_switch(self):
+        src = (ROOT / "test" / "lab-walk" / "lab_walk.py").read_text()
+        self.assertIn('env.get("LAB_WALK_FILE_ISSUES") == "1"', src)
 
 
 class PagesAndSummary(unittest.TestCase):
@@ -355,23 +401,16 @@ class Schedule(unittest.TestCase):
     def test_systemd_unit(self):
         unit = (ROOT / "test" / "lab-walk" / "systemd" / "onemind-lab-walk.service").read_text()
         for line in ("DynamicUser=yes", "LoadCredential=hub:", "Environment=LAB_WALK_CREDENTIAL_FILE=%d/hub",
-                     "Environment=LAB_WALK_GITHUB_TOKEN_FILE=%d/github", "NoNewPrivileges=yes", "ProtectSystem=strict"):
+                     "NoNewPrivileges=yes", "ProtectSystem=strict"):
             self.assertIn(line, unit)
         self.assertNotIn("User=root", unit)
-        self.assertNotRegex(unit, r"(?im)^Environment=LAB_WALK_GITHUB_TOKEN=")
+        # Summary only until a GitHub token is approved: no GitHub credential and no issue switch is active.
+        active = [ln for ln in unit.splitlines() if not ln.startswith("#")]
+        self.assertFalse([ln for ln in active if "GITHUB" in ln or "LAB_WALK_FILE_ISSUES" in ln], active)
 
-    def test_workflow_template(self):
-        import yaml
-        d = yaml.safe_load((ROOT / "test" / "lab-walk" / "lab-walk.workflow.yml").read_text())
-        on = d.get(True) or d.get("on")
-        self.assertEqual(set(on), {"schedule", "workflow_dispatch"}, "never a pull-request trigger on a self-hosted runner")
-        self.assertEqual(d["permissions"], {"contents": "read"})
-        job = d["jobs"]["walk"]
-        self.assertEqual(job["if"], "${{ vars.LAB_WALK == 'on' }}")
-        self.assertNotIn("secrets.", json.dumps(d))
-        self.assertFalse((ROOT / ".github" / "workflows" / "lab-walk.yml").exists() and "onemind-labwalk" not in
-                         (ROOT / "test" / "unit" / "test_kvm_runner_policy.py").read_text(),
-                         "activating the workflow needs the reviewed runner-label exception in the policy tests")
+    def test_no_workflow(self):
+        # Decision 2026-12-13: the systemd timer in a lab VM; no self-hosted runner, no runner-policy change.
+        self.assertFalse((ROOT / ".github" / "workflows" / "lab-walk.yml").exists())
 
 
 if __name__ == "__main__":

@@ -9,17 +9,21 @@ Runs from the R530 lab side against the Latitude lab hub:
   3. each failure becomes one GitHub issue (deduplicated by a stable fingerprint), plus a short
      morning summary (SUMMARY.md) for the run's artifact and a known path.
 
-Read-only by construction: HubClient refuses every method but GET and HEAD before anything is
-sent (the password fallback may POST exactly /v1/auth/login and /v1/auth/logout), and the robot
-browser aborts every non-GET request. The credential is read at run time from a file whose path
-is in the env var LAB_WALK_CREDENTIAL_FILE; it never enters argv, logs, results or artifacts, and
-every string written out passes through Redactor.
+Least privilege and read-only by construction (decisions 2026-12-13):
+  - the credential is an API token holding only the read scopes in WALK_SCOPES (no write, approve,
+    admin or step-up scope), 30 days, named nightly-walk; there is no password mode;
+  - at start the walk asks the hub what the token may do (GET /v1/me) and stops if it holds any scope
+    outside WALK_SCOPES, the owner's "*", or lives longer than 31 days (check_least_privilege);
+  - HubClient refuses every method but GET and HEAD before anything is sent, and the robot browser
+    aborts every non-GET request.
+The token is read at run time from the file in LAB_WALK_CREDENTIAL_FILE (systemd LoadCredential=); it
+never enters argv, logs, results or artifacts, and every string written out passes through Redactor.
 
   python3 -I test/lab-walk/lab_walk.py --out DIR [--no-browser] [--no-issues]
 
 Environment: LAB_WALK_HUB_URL (https://box.example), LAB_WALK_CREDENTIAL_FILE, optional
-LAB_WALK_INSECURE_TLS=1 (lab box with a self-signed certificate), LAB_WALK_GITHUB_TOKEN (or
-LAB_WALK_GITHUB_TOKEN_FILE), LAB_WALK_SUMMARY_PATH (extra copy of SUMMARY.md), LAB_WALK_REPO
+LAB_WALK_INSECURE_TLS=1 (lab box with a self-signed certificate), LAB_WALK_FILE_ISSUES=1 with
+LAB_WALK_GITHUB_TOKEN_FILE (issue filing, off by default: summary only), LAB_WALK_SUMMARY_PATH (extra copy of SUMMARY.md), LAB_WALK_REPO
 (default onemindos/ONEMINDOS), LAB_WALK_PROJECT (default 2). Stdlib only.
 """
 
@@ -40,13 +44,24 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SAFE_METHODS = frozenset({"GET", "HEAD"})
-# The only writes the tool may ever send, and only in password mode: signing in and out.
-AUTH_WRITES = frozenset({("POST", "/v1/auth/login"), ("POST", "/v1/auth/logout")})
+# The walk token's scopes: every read scope of the gateway (core/onemind_core/scope_rules.py BASE_SCOPES,
+# the ones ending in ":read"), nothing else. Mint it with POST /v1/tokens
+#   {"name": "nightly-walk", "principal": "self", "scopes": WALK_SCOPES, "expires_in_days": 30}
+# test/unit/test_lab_walk.py keeps this list equal to the gateway's read scopes.
+WALK_SCOPES = (
+    "actions:read", "alerts:read", "apps:read", "assets:read", "audit:read", "automation:read", "backups:read",
+    "builtin-records:read", "data:read", "docs:read", "events:read", "fabric:read", "instance:read", "logs:read",
+    "monitoring:read", "nodes:read", "notifications:read", "tokens:read", "updates:read", "users:read",
+    "weather:read", "work:read",
+)
+TOKEN_NAME = "nightly-walk"
+MAX_TOKEN_DAYS = 31
 # GET routes that start work or stream forever; walking them is not a read. Matched on the spec path.
 SKIP_GET = (
     re.compile(r"/stream$|/events$|/sse$|/ws$|/watch$|/tail$"),   # long-lived streams
@@ -68,12 +83,10 @@ class ReadOnlyViolation(RuntimeError):
     """The walk was about to send a request that could change the hub."""
 
 
-def guard(method: str, path: str, password_mode: bool = False) -> None:
-    """Raise before sending anything that is not a read. The one exception: sign-in/out by password."""
+def guard(method: str, path: str) -> None:
+    """Raise before sending anything that is not a read. No exceptions."""
     m = method.upper()
     if m in SAFE_METHODS:
-        return
-    if password_mode and (m, urllib.parse.urlsplit(path).path) in AUTH_WRITES:
         return
     raise ReadOnlyViolation(f"lab-walk is read-only: refused {m} {urllib.parse.urlsplit(path).path}")
 
@@ -119,37 +132,51 @@ def quiet(text: str) -> str:
     return QUIET.sub(lambda m: m.group(1) + ZWSP, text)
 
 
-@dataclass
-class Credential:
-    token: str | None = None
-    username: str | None = None
-    password: str | None = None
-
-    @property
-    def password_mode(self) -> bool:
-        return self.token is None
-
-
-def read_credential(env: dict | None = None) -> Credential:
-    """The file named by LAB_WALK_CREDENTIAL_FILE: a bare token (preferred) or JSON {username, password}.
-    Refused when group or others can read it: the credential must stay root-only on the runner host."""
+def read_token(env: dict | None = None) -> str:
+    """The token in the file named by LAB_WALK_CREDENTIAL_FILE (systemd LoadCredential=, root-only at rest).
+    Refused when group or others can read the file."""
     env = os.environ if env is None else env
     name = env.get("LAB_WALK_CREDENTIAL_FILE")
     if not name:
-        raise SystemExit("lab-walk: set LAB_WALK_CREDENTIAL_FILE to the root-only credential file")
+        raise SystemExit("lab-walk: set LAB_WALK_CREDENTIAL_FILE to the walk token's file (LoadCredential=)")
     p = Path(name)
-    st = p.stat()
-    if stat.S_IMODE(st.st_mode) & 0o077:
+    if stat.S_IMODE(p.stat().st_mode) & 0o077:
         raise SystemExit("lab-walk: the credential file must not be readable by group or others (chmod 0400)")
     raw = p.read_text().strip()
-    if raw.startswith("{"):
-        d = json.loads(raw)
-        if not d.get("username") or not d.get("password"):
-            raise SystemExit("lab-walk: the credential JSON needs username and password")
-        return Credential(username=str(d["username"]), password=str(d["password"]))
-    if not raw or "\n" in raw:
-        raise SystemExit("lab-walk: the credential file must hold one token on one line")
-    return Credential(token=raw)
+    if not raw or "\n" in raw or raw.startswith("{"):
+        raise SystemExit("lab-walk: the credential file must hold one API token on one line (no password mode)")
+    return raw
+
+
+class NotLeastPrivilege(SystemExit):
+    """The token could change the hub, or outlives the walk's 30 days: the walk does not start."""
+
+
+def check_least_privilege(me: dict, now: float | None = None) -> None:
+    """What GET /v1/me says the credential may do. Stops unless it is an API token holding only WALK_SCOPES,
+    expiring within MAX_TOKEN_DAYS. Scope names are not secret, so the error lists them."""
+    token = me.get("token")
+    if me.get("session") or not isinstance(token, dict):
+        raise NotLeastPrivilege("lab-walk: the credential is not an API token (a session has the person's full rights)")
+    scopes = [str(x) for x in me.get("scopes") or []]
+    extra = sorted(x for x in scopes if x not in WALK_SCOPES and ":".join(x.split(":")[:2]) not in WALK_SCOPES)
+    if not scopes or extra:
+        raise NotLeastPrivilege("lab-walk: refusing to run, the token can do more than read: "
+                                + (", ".join(extra) or "no scopes reported") + ". Mint one with only WALK_SCOPES.")
+    expires = token.get("expires_at")
+    if not expires:
+        raise NotLeastPrivilege("lab-walk: refusing to run, the token never expires (mint it with expires_in_days 30)")
+    try:
+        at = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+    except ValueError:
+        raise NotLeastPrivilege("lab-walk: refusing to run, the token's expiry is unreadable") from None
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    left = at.timestamp() - (time.time() if now is None else now)
+    if left > MAX_TOKEN_DAYS * 86400:
+        raise NotLeastPrivilege(f"lab-walk: refusing to run, the token lives longer than {MAX_TOKEN_DAYS} days")
+    if token.get("name") not in (None, TOKEN_NAME):
+        raise NotLeastPrivilege(f"lab-walk: refusing to run, the token is not the {TOKEN_NAME} token")
 
 
 @dataclass
@@ -164,10 +191,8 @@ class Response:
 class HubClient:
     """Every request to the hub goes through request(), which calls guard() first."""
 
-    def __init__(self, base: str, insecure_tls: bool = False, password_mode: bool = False,
-                 opener=None):
+    def __init__(self, base: str, insecure_tls: bool = False, opener=None):
         self.base = base.rstrip("/")
-        self.password_mode = password_mode
         self.token: str | None = None
         ctx = ssl.create_default_context()
         if insecure_tls:
@@ -176,7 +201,7 @@ class HubClient:
         self.opener = opener or urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx))
 
     def request(self, method: str, path: str, body: dict | None = None, timeout: float = TIMEOUT_S) -> Response:
-        guard(method, path, self.password_mode)
+        guard(method, path)
         headers = {"Accept": "application/json", "User-Agent": "onemind-lab-walk"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
@@ -201,21 +226,12 @@ class HubClient:
             kind = "timeout" if isinstance(reason, TimeoutError) or "timed out" in str(reason) else f"connection: {type(reason).__name__}"
             return Response(0, int((time.monotonic() - t0) * 1000), {}, b"", kind)
 
-    def sign_in(self, cred: Credential) -> None:
-        if cred.token:
-            self.token = cred.token
-            return
-        r = self.request("POST", "/v1/auth/login", {"username": cred.username, "password": cred.password,
-                                                    "client": "web", "client_name": "lab-walk"})
+    def preflight(self) -> None:
+        """Ask the hub what this token may do; stop before the walk unless it is read-only."""
+        r = self.request("GET", "/v1/me")
         if r.status != 200:
-            raise SystemExit(f"lab-walk: password sign-in answered {r.status or r.error}")
-        self.token = json.loads(r.body or b"{}").get("access_token")
-        if not self.token:
-            raise SystemExit("lab-walk: password sign-in gave no access token")
-
-    def sign_out(self) -> None:
-        if self.password_mode and self.token:
-            self.request("POST", "/v1/auth/logout")
+            raise SystemExit(f"lab-walk: GET /v1/me answered {r.status or r.error}; is the token valid?")
+        check_least_privilege(json.loads(r.body or b"{}"))
 
 
 # ---- the API walk ---------------------------------------------------------------------------------
@@ -540,7 +556,7 @@ def summary(results: list[Result], hub: str, issues: dict | None, started: str, 
             out.append(f"- held back (over {MAX_NEW_ISSUES} new in one run): {len(issues['held'])}")
         out += [f"- error: {e}" for e in issues["errors"]]
     else:
-        out += ["", "Issues: not filed (no GitHub token or --no-issues)."]
+        out += ["", "Issues: not filed (summary-only mode; LAB_WALK_FILE_ISSUES=1 and a GitHub token switch it on)."]
     timed = sorted((r for r in results if r.outcome != "skip" and r.ms), key=lambda r: r.ms, reverse=True)[:10]
     out += ["", "## Slowest", "", "| what | ms |", "|---|---|"]
     out += [f"| {r.kind} `{r.path}` | {r.ms}{' (slow)' if r.ms >= SLOW_MS else ''} |" for r in timed]
@@ -568,9 +584,10 @@ def main(argv=None) -> int:
         print("lab-walk: set LAB_WALK_HUB_URL to the hub's address", file=sys.stderr)
         return 2
     insecure = env.get("LAB_WALK_INSECURE_TLS") == "1"
-    cred = read_credential(env)
-    redact = Redactor([cred.token, cred.password])
-    gh_token = None if a.no_issues else github_token(env)
+    token = read_token(env)
+    redact = Redactor([token])
+    # Summary only unless issue filing is switched on (decision 2026-12-13: no GitHub token yet).
+    gh_token = github_token(env) if env.get("LAB_WALK_FILE_ISSUES") == "1" and not a.no_issues else None
     redact.add(gh_token)
     a.out.mkdir(parents=True, exist_ok=True)
     started = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
@@ -578,15 +595,12 @@ def main(argv=None) -> int:
     if env.get("GITHUB_RUN_ID") and env.get("GITHUB_SERVER_URL") and env.get("GITHUB_REPOSITORY"):
         run_url = f"{env['GITHUB_SERVER_URL']}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
 
-    client = HubClient(hub, insecure, cred.password_mode)
-    client.sign_in(cred)
-    redact.add(client.token)
-    try:
-        results, _ = walk_api(client, a.spec_path)
-        if not a.no_browser:
-            results += walk_browser(hub, a.out, dashboard_pages(), insecure, client.token or "", redact)
-    finally:
-        client.sign_out()
+    client = HubClient(hub, insecure)
+    client.token = token
+    client.preflight()
+    results, _ = walk_api(client, a.spec_path)
+    if not a.no_browser:
+        results += walk_browser(hub, a.out, dashboard_pages(), insecure, token, redact)
 
     failures = [r for r in results if r.outcome == "fail"]
     issues = None
