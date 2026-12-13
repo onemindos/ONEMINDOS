@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 [Unit]
 Description=Prepare the local signed-update QEMU fixture
+After=onemind-firstboot.service onemind-health-gate.service
 RequiresMountsFor=/data
 
 [Service]
