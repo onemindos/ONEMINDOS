@@ -13,7 +13,7 @@ import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onemind_kiosk import KIOSK_URL, drm_env, keyboard_env, wait_for_gateway  # noqa: E402
+from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
@@ -244,8 +244,10 @@ def main() -> int:
         os.execv(args[0], args)
     if mode == ["dashboard"]:
         profile = Path(os.environ["ONEMIND_DESKTOP_PROFILE"])
-        wait_for_gateway()
-        args = browser_args(profile, kiosk=False)
+        # Issue #2347: the desktop (wallpaper and bar) is already on the screen, so the dashboard window waits as before
+        # (up to a minute) and then opens the starting page, which opens the dashboard once the gateway answers,
+        # instead of an error page.
+        args = browser_args(profile, kiosk=False, url=start_url(wait_for_gateway()))
         os.execv(args[0], args)
     if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request"):
         require_ready(dict(os.environ))
@@ -296,8 +298,9 @@ def main() -> int:
             except OSError as exc:
                 print(f"onemind-desktop: could not set up the home folder: {exc}", file=sys.stderr)
         if mode == ["kiosk"]:
-            wait_for_gateway()
-            command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True)]
+            # Issue #2347: a few seconds at most, then the starting page that opens the dashboard once the gateway answers.
+            url = start_url(wait_for_gateway(tries=READY_TRIES))
+            command = ["/usr/bin/cage", "-s", "--", *browser_args(Path(run) / "browser", kiosk=True, url=url)]
         else:
             command = ["/usr/bin/labwc", "--config-dir", "/etc/xdg/onemind-labwc"]
         # Only the GPU that drives a connected panel (live bug #1849); unset when no card reports one.
