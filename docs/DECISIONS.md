@@ -455,3 +455,14 @@ This builds on D-045 and changes D-028's levels in practice, for a password-only
 - **One setting turns it off for the whole box:** `password_bootstrap` in the identity settings (`ONEMIND_IDENTITY_PASSWORD_BOOTSTRAP=false`). With it off, D-045 applies (password alone for L1 tiers only). Settings > Permissions says in plain words when it is in force: "Approvals use your password. Add an authenticator or passkey to protect high-risk actions."
 - **Unchanged safety:** only the person's own signed-in session (never a static or API token, never an agent; agents can never approve), on the home network only, as password sign-in is under D-034 (not over the onion address, the mesh or the internet). The same failure count and lockout as sign-in. One single-use challenge per action and plan (or per exact owner change). Each use is audited with `factor: "password"`, `policy: "password_bootstrap"` and the level the action normally needs. AI never actuates without human approval; a physical action still needs a person's approval each time.
 - **Not changed here:** shortening a recovery wait still needs a fresh passkey (`require_fresh_passkey`), and changing your own sign-in (password, authenticator) keeps its own checks.
+
+## D-048 · A worker or leaf box's monitor shows its own OneMind screen, on at join and once after an update
+**Date:** 2026-12-12 · **Decided by:** Zeus (asked for the worker screen on 2026-12-12; option A chosen the same night through Legacy AI, #2347)
+> The all-in-one, joined as a worker, showed only "ONEMIND IS STARTING" in console text. Zeus asked for a proper OneMind-style worker screen: the box name, the hub, live state (joining with the match code, connected, hub unreachable) and next steps, updating on its own.
+
+This replaces the earlier rule (2026-11-28, in code and tests only, not a recorded decision) that a worker or leaf screen stays on the text screen.
+- **What the monitor shows:** on a worker or leaf whose image has the compositor, the box's screen flag (`/data/onemind/kiosk/enabled`) is on, and the screen opens the worker page that `onemind-worker-screen` serves on loopback only. A hub keeps the dashboard and the desktop.
+- **When it turns on:** when the box joins; and a box that joined before gets it **once**, on the first boot of an image that has the worker screen, so an update brings it with no reinstall ("Updates, never reflash").
+- **The owner's choice sticks:** `onemind kiosk disable` on the box turns it off, and first boot never turns it back on (a marker records that it already did so once).
+- **The text screen stays the fallback:** on an image without the compositor, or with the flag off.
+- **Where:** `onemind_firstboot.py` (`configure`, `worker_screen_default`), `onemind_worker_screen.py`, `onemind-desktop` (a worker gets the one-window kiosk, never the hub's desktop), `test/unit/test_firstboot.py` KioskDefault, `test/unit/test_worker_screen.py`.
