@@ -3,6 +3,7 @@
 import configparser
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -428,10 +429,14 @@ class NativeApps(unittest.TestCase):
             return type("ProcessResult", (), {"returncode": 0})()
 
         exported = ["/usr/bin/flatpak", "run", "--branch=stable", "--arch=x86_64", "--command=obsidian", "md.obsidian.Obsidian"]
-        with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
-              patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
-              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
-            self.assertEqual(self.launcher["main"](), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"   # an owner unlocked the screen (issue #2330)
+            ready.write_text("locked\n")
+            with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
+                  patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", ONEMIND_SCREEN_READY=str(ready),
+                             XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
+                self.assertEqual(self.launcher["main"](), 0)
         argv = seen[0]
         self.assertEqual(argv[:2], ["/usr/bin/systemd-run", "--user"])
         self.assertEqual(argv[argv.index("--") + 1:], exported)
@@ -487,6 +492,103 @@ class NativeApps(unittest.TestCase):
         self.assertIn("d /data/onemind/desktop-session 0755 root root -", tmpfiles.splitlines())   # readable, not writable
         go = (ROOT / "internal/flatpak/flatpak.go").read_text()
         self.assertIn('ScreenLaunch = "screen-launch"', go)
+
+
+
+class StartsLocked(unittest.TestCase):
+    """Issue #2330: before anyone signs in, nothing on the box's screen opens Files, a terminal, a browser or the
+    launcher. The session starts locked (onemind-display boot-lock, swaylock) before the bar, the dashboard or any
+    app, and the launchers stay shut until that lock is up."""
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+
+    def main(self, argv, env):
+        ran = []
+
+        def run(cmd, *, env, check):
+            ran.append(cmd)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with (patch.object(sys, "argv", [str(LAUNCHER), *argv]), patch.dict(os.environ, env, clear=True),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run),
+              patch("os.execv", side_effect=lambda path, args: ran.append(args)),
+              patch("os.execve", side_effect=lambda path, args, env: ran.append(args))):
+            try:
+                code = self.launcher["main"]()
+            except SystemExit as exc:
+                code = exc.code
+        return code, ran
+
+    def test_no_launcher_opens_anything_until_the_screen_is_unlocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"
+            env = {"WAYLAND_DISPLAY": "wayland-0", "HOME": tmp, "ONEMIND_SCREEN_READY": str(ready)}
+            asks = (["files"], ["terminal"], ["browser"], ["browser", "https://example.org"], ["launcher"],
+                    ["run", "/usr/bin/foot"], ["app", "md.obsidian.Obsidian"], ["launch-request"])
+            for argv in asks:
+                code, ran = self.main(argv, env)
+                self.assertEqual((code, ran), (self.launcher["NOT_READY"], []), argv)
+                # A session without the mark's address (not started by onemind-desktop) is shut too.
+                code, ran = self.main(argv, {k: v for k, v in env.items() if k != "ONEMIND_SCREEN_READY"})
+                self.assertEqual((code, ran), (self.launcher["NOT_READY"], []), argv)
+            ready.write_text("locked\n")   # boot-lock wrote it: the lock is up (or nobody has a password yet)
+            code, ran = self.main(["terminal"], env)
+            self.assertEqual(code, 0)
+            self.assertEqual(ran[0][0], "/usr/bin/systemd-run")
+            code, ran = self.main(["launcher"], env)
+            self.assertEqual(ran, [["/usr/bin/fuzzel"]])
+
+    def test_every_compositor_start_begins_locked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"
+            ready.write_text("locked\n")
+            seen = []
+
+            def run(argv, *, env, check):
+                seen.append(ready.exists())
+                ready.write_text("locked\n")   # this run's boot-lock
+                return type("ProcessResult", (), {"returncode": 1})()
+
+            with patch("sys.stderr"):
+                self.launcher["keep_screen"](["/usr/bin/labwc"], {"ONEMIND_SCREEN_READY": str(ready)}, run=run,
+                                             sleep=lambda s: None, clock=lambda: 0.0, rounds=2)
+            self.assertEqual(seen, [False, False])   # a restarted labwc never inherits the last run's unlock
+
+    def test_the_session_names_its_own_ready_mark(self):
+        with tempfile.TemporaryDirectory() as runtime:
+            seen = {}
+
+            def run(argv, *, env, check):
+                seen.update(env)
+                return type("ProcessResult", (), {"returncode": 0})()
+
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
+                self.assertEqual(self.launcher["main"](), 0)
+        mark = Path(seen["ONEMIND_SCREEN_READY"])
+        self.assertEqual(mark.name, "screen-ready")
+        self.assertTrue(mark.parent.name.startswith("onemind-desktop-"))
+        self.assertEqual(mark.parent.parent, Path(runtime))   # the session's own folder, removed when it ends
+
+    def test_autostart_locks_before_the_bar_the_dashboard_and_any_app(self):
+        lines = [line for line in (LAYER / "etc/xdg/onemind-labwc/autostart").read_text().splitlines()
+                 if line.strip() and not line.startswith("#")]
+        # The lock is the very first thing the session runs: it does not wait for the gateway.
+        self.assertEqual(lines[0], "/usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }")
+        self.assertEqual(lines[1], "/usr/lib/onemind/onemind-display boot-open &")
+        for later in ("/usr/bin/waybar", "/usr/bin/mako", "onemind-desktop dashboard", "onemind-lisgd",
+                      "onemind-desktop-launch.path"):
+            self.assertTrue(any(later in line for line in lines[2:]), later)
+        # Approved launches (the user manager) see the ready mark too.
+        self.assertIn("ONEMIND_SCREEN_READY", next(line for line in lines if "dbus-update-activation-environment" in line))
+        # Every key binding goes through the gated launcher; none starts a program directly.
+        rc = (LAYER / "etc/xdg/onemind-labwc/rc.xml").read_text()
+        commands = re.findall(r'command="([^"]+)"', rc)
+        self.assertEqual(sorted(commands), sorted("/usr/lib/onemind/onemind-desktop " + a
+                                                  for a in ("launcher", "files", "terminal", "browser")))
 
 
 if __name__ == "__main__":
