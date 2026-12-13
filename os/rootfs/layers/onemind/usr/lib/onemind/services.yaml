@@ -142,9 +142,11 @@ services:
   - {unit: onemind-media@.service, name: Media job, docs: docs/leap/core/FILES.md, restartable: false, risk: low, depends_on: [onemind-media.socket],
      description: "Makes one thumbnail or reads one photo or video's details with no network and no access to your files folder."}
   - {unit: onemind-update-jobs.service, name: Fleet update jobs, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [onemind-health-gate.service],
-     description: "Runs signed, owner-approved fleet update jobs through the local update engine."}
+     description: "Runs signed fleet update jobs and the hub’s authorized automatic worker updates through the local update engine."}
   - {unit: onemind-update-dev.service, name: DEV lab OS updates, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high,
      depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
+  - {unit: onemind-update.path, name: OS update startup, docs: docs/leap/core/UPDATES.md, restartable: false, risk: low, depends_on: [],
+     description: "Starts periodic signed OS update checks when the box has finished first boot."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
   - {unit: onemind-data-snapshot.service, name: Data snapshot before an update, docs: docs/leap/core/UPDATES.md, restartable: false, risk: medium, depends_on: [],

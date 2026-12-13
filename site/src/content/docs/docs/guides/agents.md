@@ -6,7 +6,7 @@ status: works-today
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-An **agent** is a program that acts on its own, usually driven by an AI model: an assistant you chat with, an automation, a script. On OneMind an agent has its own identity, separate from yours, and **it can ask but never decide**. Every change it wants becomes a request that waits for you on the Approvals screen.
+An **agent** is a program that acts on its own, usually driven by an AI model: an assistant you chat with, an automation, a script. On PRODUCT_NAME an agent has its own identity, separate from yours, and **it can ask but never decide**. Every change it wants becomes a request that waits for you on the Approvals screen.
 
 This rule is built into the hub (the **gateway**), not into the AI's instructions. A confused or tricked model cannot talk its way past it, because the hub simply has no way for an agent to approve anything. [Approvals and agents](../../concepts/approvals-and-agents/) explains the reasoning.
 
@@ -50,7 +50,7 @@ An app can ask for an agent identity in its manifest. When you approve its insta
 
 There is no approve or deny tool. A person's token is refused on `/mcp` with `403`; only agent tokens work there.
 
-Your AI client must support MCP over Streamable HTTP and let you add an `Authorization` header. Check its documentation; OneMind does not ship a client of its own.
+Your AI client must support MCP over Streamable HTTP and let you add an `Authorization` header. Check its documentation; PRODUCT_NAME does not ship a client of its own.
 
 ### Create an agent token (developer install)
 

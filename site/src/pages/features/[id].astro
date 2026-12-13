@@ -1,0 +1,132 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { Image } from 'astro:assets';
+import Site from '../../layouts/Site.astro';
+import Signal from '../../components/Signal.astro';
+import Scene from '../../components/Scene.astro';
+import { features, featureIds, type FeatureId } from '../../data/features';
+import { fields } from '../../data/fields';
+import { stateLabel } from '../../data/status';
+import { PRODUCT_NAME } from '../../brand.mjs';
+
+// Repository design examples, never live readings or evidence for status.
+// Status and boundaries come from the sources next to each feature in data/features.ts.
+import approvals from '../../../../docs/design/screens/approvals-dark.png';
+import activity from '../../../../docs/design/screens/activity.png';
+import desktop from '../../../../docs/design/screens/home-dark.png';
+import market from '../../../../docs/design/screens/store/app-immich-dark.png';
+import backups from '../../../../docs/design/screens/backups.png';
+import fabric from '../../../../docs/design/screens/nodes-dark.png';
+import notifications from '../../../../docs/design/screens/notifications.png';
+import updates from '../../../../docs/design/screens/updates.png';
+import phone from '../../../../mobile/docs/screenshots/atlas-home/13a-android-dark.png';
+
+export function getStaticPaths() {
+  return featureIds.map(id => ({ params: { id }, props: { id } }));
+}
+const examples: Partial<Record<FeatureId, [ImageMetadata, string]>> = {
+  approvals: [approvals, 'Requests waiting for an owner to approve or deny them'],
+  activity: [activity, 'Audit entries in the Activity view'],
+  desktop: [desktop, 'Overview with pending actions and apps'],
+  market: [market, 'The Immich app page with its trust card'],
+  backups: [backups, 'Backup destinations and available snapshots'],
+  fabric: [fabric, 'Machines in the Nodes view'],
+  notifications: [notifications, 'Alerts and delivery channels'],
+  updates: [updates, 'System and app updates'],
+  phone: [phone, 'The Android app home screen'],
+};
+const { id } = Astro.props;
+const { name, intro, state, icon, detail, guide } = features[id];
+const screen = examples[id];
+const base = import.meta.env.BASE_URL;
+---
+<Site current="features" title={name} description={intro}>
+  <section class="hero feature-hero" data-feature={id}>
+    <div class="wrap">
+      <div class="hero-copy">
+        <div class="context"><a href={base + 'features/'}>All features</a><span>{stateLabel[state]}</span></div>
+        <h1 class="display">{name}</h1>
+        <p class="lede">{intro}</p>
+        <a class="btn btn-act" href="#examples">See field examples</a>
+      </div>
+      {screen ? (
+        <figure class:list={['screen', { handset: id === 'phone' }]}>
+          <a href={screen[0].src}>
+            <Image src={screen[0]} alt={screen[1]} width={id === 'phone' ? 480 : 1200} loading="eager" />
+            <span>View full screen</span>
+          </a>
+          <figcaption>Design preview with demo data</figcaption>
+        </figure>
+      ) : <Signal map={id === 'onemap'} icon={icon}/>}
+    </div>
+  </section>
+  <section class="sec sec-stone">
+    <div class="wrap scope">
+      <div class="stack">
+        <h2 class="display" data-status={state}>{stateLabel[state]}</h2>
+        <p class="sub">{PRODUCT_NAME} developer build</p>
+      </div>
+      <div class="stack">
+        <p class="lede">{detail}</p>
+        <div class="actions">
+          <a href={base + guide}>{id === 'market' ? 'Browse the catalog' : id === 'onemap' ? 'Check build status' : 'Read the guide'}</a>
+          {['ai','approvals','gateway','activity'].includes(id) && <a href={base + '#approval'}>Try an approval</a>}
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="sec" id="examples">
+    <div class="wrap">
+      <h2 class="display">Where could you use it?</h2>
+      <nav aria-label="Field examples">
+        {fields.map(f => (
+          <a style={`--field:var(--field-${f.slug})`} href={base + 'fields/' + f.slug + '/#example'}>
+            <Scene name={f.slug} lazy />
+            <span><strong>{f.name}</strong>{features[id].uses[f.slug]}</span>
+          </a>
+        ))}
+      </nav>
+      <div class="actions">
+        <a class="btn btn-act" href={base + 'contact/'}>Work with us</a>
+        <a class="btn btn-line" href={base + 'features/'}>More features</a>
+      </div>
+    </div>
+  </section>
+</Site>
+<style>
+  .feature-hero::after { background: color-mix(in srgb,var(--night) 92%,transparent); }
+  .feature-hero .wrap { padding-block: clamp(2.6rem,6vw,6rem); }
+  .hero-copy { min-width: 0; gap: 1.2rem; }
+  .context { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; color:var(--lamp); }
+  .context a { padding-right:1rem; border-right:1px solid var(--line); color:var(--text); }
+  .context a, .scope a { display: inline-flex; align-items: center; min-height: 44px; }
+  .screen { width: 100%; margin: 0; text-align: center; }
+  .screen a { display: block; position: relative; box-shadow: 0 1.3rem 3rem var(--shadow); border: 5px solid #34383b; border-radius: 1rem; overflow: hidden; }
+  .screen img { display: block; width: 100%; aspect-ratio: 1.48; object-fit: cover; object-position: top; }
+  .handset a { width: min(65%,14rem); margin: auto; border-radius: 2rem; }
+  .handset img { aspect-ratio: auto; }
+  .screen span { position: absolute; bottom: 0; right: 0; color: #fff; background: #171717; padding: .55rem 1.3rem; font-size: .87rem; border-top-left-radius: .6rem; }
+  figcaption { position: relative; margin-top: 1.55rem; color: var(--soft); font-size: .89rem; }
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (animation-timeline: view()) {
+      .screen a { animation-name: inspect; animation-timing-function: linear; animation-fill-mode: both; animation-timeline: view(); }
+      @keyframes inspect {
+        from { transform: perspective(1100px) rotateX(13deg) rotateY(-14deg) scale(.89); }
+        50% { transform: perspective(1100px); }
+        to { transform: perspective(1100px) rotateY(16deg) translateY(5%) scale(.92); }
+      }
+    }
+  }
+  .scope, nav { display: grid; grid-template-columns: minmax(0,1fr); column-gap: 3rem; }
+  .scope { row-gap: 1.5rem; }
+  .stack { gap: .8rem; align-content: start; }
+  #examples { scroll-margin-top: 4rem; }
+  nav { margin-block: 2rem; }
+  nav a { display: grid; grid-template-columns: 27% 1fr; align-items: center; gap: 1.1rem; color: var(--soft); border-top: 1px solid var(--line); padding-block: 1.5rem; text-decoration: none; }
+  strong { display: block; color: var(--field); font-size: clamp(1.2rem,1.7vw,1.45rem); letter-spacing: -.03em; line-height: 1.15; margin-bottom: .4rem; }
+  nav a:is(:hover,:focus-visible) strong { text-decoration: underline; }
+  @media (min-width: 900px) {
+    .scope, nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .feature-hero .wrap { min-height: min(74svh,45rem); grid-template-columns: minmax(0,.9fr) minmax(0,1.1fr); }
+  }
+</style>

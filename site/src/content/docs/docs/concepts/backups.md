@@ -1,6 +1,6 @@
 ---
 title: Backups
-description: "How OneMind backups work: restic, hourly snapshots, a copy off the box, verified restores, and a format you can leave with."
+description: "How PRODUCT_NAME backups work: restic, hourly snapshots, a copy off the box, verified restores, and a format you can leave with."
 status: mixed
 ---
 

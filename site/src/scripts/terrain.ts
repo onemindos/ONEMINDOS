@@ -83,7 +83,7 @@ export function startTerrain(canvas: HTMLCanvasElement, colors: TerrainColors): 
   let active = false;
   let inView = true;
   let frame = 0;
-  let last = 0;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
 
   function size() {
@@ -92,23 +92,22 @@ export function startTerrain(canvas: HTMLCanvasElement, colors: TerrainColors): 
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    schedule();
   }
-  function draw(now: number) {
+  function draw() {
     frame = 0;
-    const dt = Math.min(0.05, (now - last) / 1000 || 0);
-    last = now;
-    uniforms.uOffset.value[1] -= dt * 0.012;
-    uniforms.uOffset.value[0] += dt * 0.004;
+    const pan = Math.min(1,scrollY / Math.max(1, host!.clientHeight));
+    uniforms.uOffset.value[1] = -.12 * pan;
     pointer.x += (pointer.tx - pointer.x) * 0.04;
     pointer.y += (pointer.ty - pointer.y) * 0.04;
     camera.position.set(6 + pointer.x * 2.2, 13.5 - pointer.y * 1.2, 26);
     camera.lookAt(9 + pointer.x * 0.8, 1.5, -6);
     renderer.render(scene, camera);
     if (!canvas.dataset.ready) canvas.dataset.ready = 'true';
-    schedule();
+    if (Math.abs(pointer.x-pointer.tx)+Math.abs(pointer.y-pointer.ty) > .005) schedule();
   }
   function schedule() {
-    if (!frame && active && inView && !document.hidden) frame = requestAnimationFrame(draw);
+    if (!reduced.matches && !frame && active && inView && !document.hidden) frame = requestAnimationFrame(draw);
   }
   function look() {
     const c = colors[root.dataset.look ?? ''];
@@ -121,25 +120,28 @@ export function startTerrain(canvas: HTMLCanvasElement, colors: TerrainColors): 
     uniforms.uLine.value.set(c.line);
     uniforms.uHot.value.set(c.hot);
     renderer.setClearColor(c.base);
-    last = performance.now();
     schedule();
   }
 
   new ResizeObserver(size).observe(host);
   new IntersectionObserver(([entry]) => {
     inView = Boolean(entry?.isIntersecting);
-    last = performance.now();
     schedule();
   }).observe(host);
   new MutationObserver(look).observe(root, { attributes: true, attributeFilter: ['data-look'] });
   document.addEventListener('visibilitychange', () => {
-    last = performance.now();
     schedule();
   });
+  reduced.addEventListener('change', () => {
+    if (reduced.matches) delete canvas.dataset.ready;
+    else schedule();
+  });
+  window.addEventListener('scroll', schedule, { passive: true });
   host.addEventListener('pointermove', (event) => {
     const box = host.getBoundingClientRect();
     pointer.tx = (event.clientX - box.left) / box.width - 0.5;
     pointer.ty = (event.clientY - box.top) / box.height - 0.5;
+    schedule();
   });
   size();
   look();
