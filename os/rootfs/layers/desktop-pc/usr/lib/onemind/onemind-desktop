@@ -244,8 +244,10 @@ def main() -> int:
         os.execv(args[0], args)
     if mode == ["dashboard"]:
         profile = Path(os.environ["ONEMIND_DESKTOP_PROFILE"])
-        # Issue #2347: a few seconds at most, then the starting page that opens the dashboard once the gateway answers.
-        args = browser_args(profile, kiosk=False, url=start_url(wait_for_gateway(tries=READY_TRIES)))
+        # Issue #2347: the desktop (wallpaper and bar) is already on the screen, so the dashboard window waits as before
+        # (up to a minute) and then opens the starting page, which opens the dashboard once the gateway answers,
+        # instead of an error page.
+        args = browser_args(profile, kiosk=False, url=start_url(wait_for_gateway()))
         os.execv(args[0], args)
     if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request"):
         require_ready(dict(os.environ))
