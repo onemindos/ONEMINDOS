@@ -97,10 +97,29 @@ One decision-maker, `onemind-display` (it already runs beside both compositors a
   dashboard answers. The kiosk's Chromium policy allows only that one exact `file://` path, and everything else
   stays blocked.
 
+## A worker's screen
+
+A worker or leaf box (it joined a hub and runs no gateway of its own) used to show a plain text console reading "ONEMIND
+IS STARTING", even when the hub listed it online. Seen on the all-in-one on 2026-12-12 (the founder's photo). Read from
+code: the text screen asks `127.0.0.1:8080/healthz`, and first boot starts the gateway only on hubs, so a worker always
+looked as if it were still starting. Open PR #1865 teaches the text screen the worker's facts: role, name, address, hub,
+the live link to the hub (the local NATS `/leafz` endpoint) and the join match code.
+
+The design builds on it. A worker with a monitor shows a proper OneMind screen, full screen on the main screen by the
+rule above:
+
+- the box's name and address, and the hub it belongs to (name and address);
+- the live state, updating on its own: **joining** (with the match code to compare on the hub), **connected**, or
+  **hub unreachable** (since when, and that it keeps retrying);
+- what to do next, in plain words: approve the join on the hub, or manage the box from the hub's dashboard;
+- read-only, with no sign-in and no secrets. The text screen stays the fallback when there is no compositor or browser.
+
+A worker has no gateway, so a small read-only page on loopback serves this screen from the same state #1865 reads.
+
 ## How it is tested
 
-- Unit tests for every rule, every arrangement, hotplug sequences and the saved choice.
+- Unit tests for every rule, every arrangement, hotplug sequences, the saved choice and every worker state.
 - A QEMU check on the R530 runners: a two-head virtio GPU covering first boot with a late gateway, unplug and
   replug of the main screen, and a closed lid simulated with a uinput `SW_LID` switch, which logind reads.
-- Hardware: Latitude 5540 (lid closed, HDMI), the all-in-one (built-in panel, HDMI when a monitor is plugged), the
-  Beelink's screen read-only.
+- Hardware: Latitude 5540 (lid closed, HDMI), the all-in-one (built-in panel, HDMI when a monitor is plugged; it is
+  also the worker proof box), the Beelink's screen read-only.
