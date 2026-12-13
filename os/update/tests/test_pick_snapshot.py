@@ -119,5 +119,41 @@ class Pick(unittest.TestCase):
                 ps.apply("latest", d)
 
 
+class ReleaseVersions(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = temp.name
+        for name in ("os/rootfs/debian.args", "os/versions.lock.yaml", "os/update/channel.json"):
+            os.makedirs(os.path.join(self.root, os.path.dirname(name)), exist_ok=True)
+            shutil.copyfile(os.path.join(REPO, name), os.path.join(self.root, name))
+        ps.apply("20261213T022943Z", self.root)
+
+    def refs(self, *versions):
+        # Actual ls-remote record shape. Ordering and commit IDs cannot affect allocation.
+        return [f"{'a' * 40}\trefs/tags/os-security-{v}\n" for v in versions]
+
+    def test_same_snapshot_allocates_multiple_successive_versions(self):
+        v1212, v1213 = "0.1.20261212155306", "0.1.20261213022943"
+        tags = self.refs(v1213, v1212)
+        baseline = ps.release_version(self.root, tags)
+        self.assertEqual(baseline, "0.1.20261213022944")
+        self.assertEqual(ps.release_version(self.root, tags + self.refs(baseline)), "0.1.20261213022945")
+        self.assertEqual(ps.current_snapshot(self.root), "20261213T022943Z")
+
+    def test_new_snapshot_takes_precedence_over_the_tag_floor(self):
+        ps.apply("20261213T082627Z", self.root)
+        self.assertEqual(ps.release_version(self.root, self.refs("0.1.20261213022944")), "0.1.20261213082627")
+
+    def test_next_release_carries_across_midnight(self):
+        self.assertEqual(ps.release_version(self.root, self.refs("0.1.20261213235959")), "0.1.20261214000000")
+
+    def test_bad_ref_and_base_regression_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "bad security release ref"):
+            ps.release_version(self.root, self.refs("0.1.20261213022943-dev"))
+        with self.assertRaisesRegex(ValueError, "older than"):
+            ps.release_version(self.root, self.refs("0.2.20261212155306"))
+
+
 if __name__ == "__main__":
     unittest.main()
