@@ -27,7 +27,10 @@ html:has(#trailer[open]) { overflow:hidden; }
   opacity:calc(.12 + var(--far)*.1); box-shadow:0 0 10px 2px var(--beam);
   transform:translateY(calc(var(--far)*var(--p)*-26px)); }
 .opening .wrap,.composition { display:grid; grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr); align-items:center; width:min(89%,86rem); }
-.opening .wrap { padding-block:4rem 6rem; }
+.opening .wrap { padding-block:3.5rem 5.25rem; }
+@media (min-width:881px) {
+  .opening .theater { margin-left:0; justify-self:center; max-width:max(30rem,135svh - 21rem); }
+}
 .opening .opening-copy,.lines { position:relative; z-index:2; }
 .opening h1,.lines h2,.intertitle,.wordmark { font:700 clamp(3.2rem,6.55vw,6.7rem)/.98 var(--body); letter-spacing:-.065em; text-wrap:balance; }
 .opening-copy p,.narration { margin-block:1.5rem; font:400 clamp(1.05rem,1.42vw,1.35rem)/1.5 var(--body); color:var(--soft); max-width:37ch; }
@@ -61,6 +64,12 @@ html:has(#trailer[open]) { overflow:hidden; }
 }
 .intertitle span { font:500 clamp(1.1rem,2vw,2rem)/1 var(--body); color:var(--beam); letter-spacing:.05em; }
 .lines { opacity:var(--t); transform:translateY(calc((1 - var(--t))*4rem)); }
+/* A local scrim keeps even a bright particle beneath a glyph below AA's
+   background luminance threshold, without dimming the product itself. */
+.lines::before {
+  content:""; pointer-events:none; position:absolute; inset:-55% -50%; z-index:-1;
+  background:radial-gradient(ellipse closest-side,#030616ab 65%,transparent);
+}
 .reel:focus-within .lines,.reel:focus-within .visual { opacity:1; transform:none; }
 .reel:focus-within .intertitle { opacity:0; }
 .cue { display:flex; align-items:center; gap:.75rem; font-weight:500; margin-bottom:1.3rem; color:var(--beam); }
