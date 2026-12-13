@@ -42,3 +42,15 @@ then scan the copy with no network (Trivy, ClamAV). Before this check, that path
 | OS7 | The app runs | The existing check `<app> becomes Available in k3s` passes after OS3 | It does not |
 
 All of OS1 to OS7 must pass for the on-box scan path to count as proven in that run.
+
+## 3. Amendment 2026-12-13 (before any run of OS1-OS7): the scan starts from nothing
+
+Written after the criteria above and before the harness ran once. Why: `verify.sh` installs the same app earlier in
+the run. When the shipped record is stale, that install can already scan on the box and store a fresh row for the
+app's digests (and fill the signature folder), and the owner's install would then reuse it without scanning. OS3 to
+OS6 would then judge a scan that did not happen in the step. No criterion in section 2 changes.
+
+Added to the starting state of section 1, done in one stop of the gateway, before OS2 is judged:
+- every `appstore_image_scans` row for a digest the app pins is deleted from the hub's database;
+- the `clamav` folder of the scan volume (claim `trivy-cache`) is removed, so only this step's freshclam can fill it;
+- the gateway starts again, so no signature update time from before is remembered.
