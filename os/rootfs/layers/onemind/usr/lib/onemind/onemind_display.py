@@ -279,10 +279,27 @@ def lid_plan(closed, outputs, turned_off):
     return [(name, True) for name in sorted(turned_off) if name in panels and not panels[name]]
 
 
+def saved_panel(path, outputs, read=_read):
+    """True when the owner's saved layouts (kanshi.conf, written by the gateway's Displays setting) name a built-in
+    panel, by its connector or by the "make model serial" id the gateway uses (core/onemind_core/display.py). A layout
+    saved only for the external monitor does not count: kanshi matches a profile only when every connected output is
+    in it, so with the closed panel still connected it would never apply and the dashboard would stay on the panel."""
+    try:
+        text = read(path)
+    except OSError:
+        return False
+    names = set()
+    for o in outputs:
+        if str(o.get("name", "")).startswith(BUILT_IN):
+            names.add(o["name"])
+            ident = " ".join(" ".join(str(o.get(k) or "").split()) for k in ("make", "model", "serial") if o.get(k))
+            if ident:
+                names.add(ident)
+    return any(f'output "{n}"' in text for n in names)
+
+
 def follow_lid(env, turned_off, conf=CONF, run=subprocess.run):
     """One poll of the lid (issue #1952). turned_off is the set of panels this program switched off; updated here."""
-    if has_rule(f"{conf}/kanshi.conf", "profile"):
-        return                                   # the owner's saved monitor layouts decide
     closed = lid_closed(run)
     if closed is None or (not closed and not turned_off):
         return
@@ -293,7 +310,10 @@ def follow_lid(env, turned_off, conf=CONF, run=subprocess.run):
         return
     if not isinstance(outputs, list):
         return
-    for name, on in lid_plan(closed, [o for o in outputs if isinstance(o, dict)], turned_off):
+    outputs = [o for o in outputs if isinstance(o, dict)]
+    if saved_panel(f"{conf}/kanshi.conf", outputs):
+        return                                   # the owner saved a layout for the built-in panel: kanshi decides
+    for name, on in lid_plan(closed, outputs, turned_off):
         try:
             done = run([BIN["wlr-randr"], "--output", name, "--on" if on else "--off"], env=env,
                        capture_output=True, timeout=10, check=False).returncode == 0

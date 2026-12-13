@@ -182,13 +182,33 @@ class LidClosed(unittest.TestCase):
             disp.follow_lid({}, turned_off, conf, run=run)
             self.assertEqual(turned_off, set())
 
-    def test_saved_monitor_layouts_win(self):
+    def test_a_saved_layout_for_the_panel_wins(self):
+        """The owner saved a layout naming the built-in panel (by connector or by its make, model and serial, as the
+        gateway's Displays setting writes it): kanshi decides and the lid logic switches nothing."""
+        import json
+        panel = dict(self.PANEL_ON, make="BOE", model="0x0BCA", serial=None)
+        for line in ('    output "eDP-1" enable transform normal\n', '    output "BOE 0x0BCA" enable transform normal\n'):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as conf:
+                with open(os.path.join(conf, "kanshi.conf"), "w") as f:
+                    f.write("profile onemind-0 {\n" + line + "}\n")
+                calls, run = self.fake("b true\n", json.dumps([self.HDMI, panel]))
+                disp.follow_lid({}, set(), conf, run=run)
+                self.assertFalse([c for c in calls if "--off" in c or "--on" in c])
+
+    def test_a_saved_layout_for_the_monitor_only_still_follows_the_lid(self):
+        """A layout saved only for the external monitor (its resolution, say) never matches in kanshi while the closed
+        panel is still connected, so it must not switch the lid logic off: the dashboard would go dark again."""
+        import json
         with tempfile.TemporaryDirectory() as conf:
             with open(os.path.join(conf, "kanshi.conf"), "w") as f:
-                f.write("profile onemind-0 {\n}\n")
-            calls, run = self.fake("b true\n", "[]")
-            disp.follow_lid({}, set(), conf, run=run)
-            self.assertEqual(calls, [])
+                f.write('profile onemind-0 {\n    output "Dell Inc. DELL P2419H ABC123" enable mode 1920x1080 transform normal\n}\n')
+            calls, run = self.fake("b true\n", json.dumps([dict(self.HDMI, make="Dell Inc.", model="DELL P2419H",
+                                                                  serial="ABC123"), self.PANEL_ON]))
+            turned_off = set()
+            with unittest.mock.patch("sys.stderr"):
+                disp.follow_lid({}, turned_off, conf, run=run)
+            self.assertIn(["/usr/bin/wlr-randr", "--output", "eDP-1", "--off"], calls)
+            self.assertEqual(turned_off, {"eDP-1"})
 
     def test_serve_follows_the_lid_each_poll_and_forgets_on_a_new_compositor(self):
         sock = ("/run/user/965", "wayland-0")
