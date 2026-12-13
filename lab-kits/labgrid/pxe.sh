@@ -19,7 +19,7 @@ case "${1:-}" in
     if [[ $(systemctl show "$unit" --property=LoadState --value) != not-found ]]; then
       systemctl stop "$unit"
     fi
-    exit
+    exec "$script" cleanup
     ;;
   cleanup)
     handles=$(nft -a list chain inet meshcentral input | awk -v tag="$unit" '$0 ~ "comment \"" tag "\"" {print $NF}')
