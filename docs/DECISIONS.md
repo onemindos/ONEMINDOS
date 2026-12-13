@@ -465,4 +465,4 @@ This replaces the earlier rule (2026-11-28, in code and tests only, not a record
 - **When it turns on:** when the box joins; and a box that joined before gets it **once**, on the first boot of an image that has the worker screen, so an update brings it with no reinstall ("Updates, never reflash").
 - **The owner's choice sticks:** `onemind kiosk disable` on the box turns it off, and first boot never turns it back on (a marker records that it already did so once).
 - **The text screen stays the fallback:** on an image without the compositor, or with the flag off.
-- **Where:** `onemind_firstboot.py` (`configure`, `worker_screen_default`), `onemind_worker_screen.py`, `onemind-desktop` (a worker gets the one-window kiosk, never the hub's desktop), `test/unit/test_firstboot.py` KioskDefault, `test/unit/test_worker_screen.py`.
+- **Where (PR #2367):** `onemind_firstboot.py` (`configure`, `worker_screen_default`), `onemind_worker_screen.py`, `onemind-desktop` (a worker gets the one-window kiosk, never the hub's desktop), `test/unit/test_firstboot.py` KioskDefault, `test/unit/test_worker_screen.py`.
