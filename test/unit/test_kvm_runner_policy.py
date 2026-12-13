@@ -30,6 +30,7 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          ("tailscale-build.yml", "meshd")}
 MOVED |= {
     ("ui-quality.yml", "visual"), ("ui-quality.yml", "build"),
+    ("ci.yml", "docs-classify"), ("hygiene.yml", "docs-classify"),
     ("ci.yml", "changes"), ("ci.yml", "dco"), ("ci.yml", "lint"), ("ci.yml", "unit"),
     ("ci-core.yml", "plan"), ("ci-core.yml", "test"),
     ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("hygiene.yml", "hygiene"),
@@ -86,9 +87,11 @@ class KvmRunnerPolicy(unittest.TestCase):
         self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), R530)
         self.assertEqual(got, want)
 
-        # The hosted and KVM app gates have the same eligibility and complementary dispatch conditions.
+        # The split app gates keep SHA approval and have complementary dispatch conditions.
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
-        guard = GUARD.rsplit(" && fromJSON", 1)[0]
+        runner_guard = GUARD.rsplit(" && fromJSON", 1)[0]
+        guard = (runner_guard.removesuffix(")") +
+                 " && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha)))")
         eligible = "!github.event.pull_request.draft && (needs.plan.outputs.apps != '[]')"
         self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {eligible} && {guard} }}}}")
         self.assertEqual(apps["gate"]["if"], f"${{{{ {eligible} && !{guard} }}}}")
