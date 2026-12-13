@@ -5,6 +5,8 @@
 // `onemind system display` on the box. A mode is offered only from the list the monitor itself reports.
 // Worklist 60: when the screen locks (swaylock on the box, and the gateway refuses whatever is signed in on it until
 // someone types their password there), and a button that locks it now from wherever the owner is.
+// Issue #2347: the main screen, where the dashboard, its setup code and sign-in open. Automatic follows the rule (an
+// external monitor while a laptop's lid is closed, else the built-in panel, else the first one); the owner may pick one.
 import { useState } from 'react';
 import { Button, Card } from '@onemind/ui';
 import type { DisplayChange, DisplayView } from '@onemind/sdk';
@@ -53,6 +55,11 @@ function DisplayForm({ view, save, lockNow }: { view: DisplayView; save: (change
   const [picks, setPicks] = useState<Record<string, Pick>>(() =>
     Object.fromEntries(view.outputs.map((o) => [view.monitors.find((m) => m.connector === o.output)?.id ?? o.output, { mode: o.mode ?? '', rotation: (o.rotation ?? 'normal') as Rotation }])),
   );
+  // A choice saved by port (from the CLI) is shown under the monitor's id once that monitor is connected.
+  const [mainScreen, setMainScreen] = useState<string>(() =>
+    view.monitors.find((m) => m.connector === view.main_screen)?.id ?? view.main_screen ?? '');
+  const mainGone = mainScreen !== '' && !view.monitors.some((m) => m.id === mainScreen);
+  const showing = view.monitors.find((m) => m.connector === view.main_now);
   const set = (id: string, patch: Partial<Pick>) => setPicks((p) => ({ ...p, [id]: { mode: '', rotation: 'normal', ...p[id], ...patch } }));
   const blankOptions = BLANK.includes(blank) ? BLANK : [...BLANK, blank].sort((a, b) => a - b);
   async function submit() {
@@ -61,7 +68,8 @@ function DisplayForm({ view, save, lockNow }: { view: DisplayView; save: (change
     const outputs = Object.entries(picks)
       .filter(([, p]) => p.mode !== '' || p.rotation !== 'normal')
       .map(([output, p]) => ({ output, mode: p.mode || null, rotation: p.rotation }));
-    await run(() => save({ blank_after_minutes: blank, lock_after_minutes: lockAfter, brightness_percent: level, outputs }), 'Could not save the display settings');
+    await run(() => save({ blank_after_minutes: blank, lock_after_minutes: lockAfter, brightness_percent: level, outputs,
+      main_screen: mainScreen || null }), 'Could not save the display settings');
     setBusy(false);
   }
   async function lock() {
@@ -107,6 +115,21 @@ function DisplayForm({ view, save, lockNow }: { view: DisplayView; save: (change
           </label>
         )}
       </p>
+      {view.monitors_known && view.monitors.length > 0 && (
+        <p>
+          <label>
+            Main screen{' '}
+            <select value={mainScreen} onChange={(e) => setMainScreen(e.target.value)}>
+              <option value="">Automatic</option>
+              {view.monitors.map((m) => <option key={m.id} value={m.id}>{m.name ?? m.id} on {m.connector}</option>)}
+              {mainGone && <option value={mainScreen}>{mainScreen} (not connected now)</option>}
+            </select>
+          </label>{' '}
+          The dashboard, its setup code and sign-in open here, full screen. Automatic uses an external monitor while a
+          laptop&apos;s lid is closed, otherwise the built-in screen.
+          {showing && <> Showing now on <strong>{showing.name ?? showing.id}</strong> ({showing.connector}).</>}
+        </p>
+      )}
       {!view.monitors_known && <p className="om-note">The screen has not reported its monitors yet, so sizes cannot be offered. Blanking and brightness still save.</p>}
       {view.monitors_known && view.monitors.length === 0 && <p className="om-note">No monitor is connected to this box.</p>}
       {view.monitors.map((m) => {

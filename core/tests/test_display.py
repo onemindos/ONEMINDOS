@@ -79,6 +79,7 @@ def test_never_blank_and_no_brightness_leave_the_session_nothing_to_run(box):
     {"outputs": [{"output": 'x"; exec rm', "rotation": "normal"}]}, {"outputs": [{"output": DELL, "mode": "big"}]},
     {"outputs": [{"output": DELL, "rotation": "45"}]}, {"outputs": [{"output": DELL, "extra": 1}]}, {"outputs": [{"output": f"m{i}"} for i in range(9)]},
     {"blank_after_minutes": "5"}, {"blank_after_minutes": True},
+    {"main_screen": 'x"; exec rm'}, {"main_screen": ""}, {"main_screen": "x" * 121}, {"main_screen": 1},
 ])
 def test_bad_values_are_refused_and_change_nothing(box, bad):
     c, tmp = box
@@ -125,7 +126,10 @@ def test_the_audit_names_what_changed_without_the_monitor_names(box, settings):
     put(c, blank_after_minutes=5, outputs=[{"output": LG}])
     events = [json.loads(line) for line in settings.audit_path.read_text().splitlines()]
     row = next(e for e in events if e["event"] == "display.set")
-    assert row["data"] == {"blank_after_minutes": 5, "brightness_percent": None, "monitors": 1}
+    assert row["data"] == {"blank_after_minutes": 5, "brightness_percent": None, "monitors": 1, "main_screen": "automatic"}
+    put(c, main_screen=LG)
+    row = [e for e in (json.loads(line) for line in settings.audit_path.read_text().splitlines()) if e["event"] == "display.set"][-1]
+    assert row["data"]["main_screen"] == "chosen" and LG not in json.dumps(row)    # never the monitor's name or serial
 
 
 def test_a_hostile_monitor_file_never_reaches_a_config(tmp_path):
@@ -157,3 +161,71 @@ def test_the_screen_locks_by_default_and_the_owner_can_change_or_turn_it_off(box
     assert put(c, lock_after_minutes=0).status_code == 200
     assert "onemind-display lock" not in (tmp / "display" / "swayidle.conf").read_text()
     assert put(c, lock_after_minutes=721).status_code == 422
+
+
+# Issue #2347: the dashboard always opens on one main screen; the owner may pick it. The session decides by the rule
+# (os/rootfs/layers/onemind/usr/lib/onemind/onemind_display.py) and reports the main screen now in main.json.
+
+def main_box(settings, clock, tmp_path, now=None):
+    (tmp_path / "outputs.json").write_text(json.dumps(PANEL))
+    if now is not None:
+        (tmp_path / "main.json").write_text(now)
+    sections = {**settings.sections, "display": DisplaySettings(dir=tmp_path / "display", outputs_file=tmp_path / "outputs.json",
+                                                                main_file=tmp_path / "main.json")}
+    return make_client(replace(settings, sections=sections), clock)
+
+
+def test_the_main_screen_is_automatic_until_the_owner_picks_one(settings, clock, tmp_path):
+    c = main_box(settings, clock, tmp_path, json.dumps({"connector": "eDP-1", "id": DELL, "lid_closed": False}))
+    body = c.get("/v1/system/display", headers=OWNER).json()
+    assert (body["main_screen"], body["main_now"]) == (None, "eDP-1")
+    assert put(c).status_code == 200
+    assert (tmp_path / "display" / "main-screen").read_text() == "\n"          # empty: the session decides by the rule
+    r = put(c, main_screen=LG)
+    assert r.status_code == 200, r.text
+    assert (tmp_path / "display" / "main-screen").read_text() == LG + "\n"
+    assert json.loads((tmp_path / "display" / "settings.json").read_text())["main_screen"] == LG
+    assert c.get("/v1/system/display", headers=OWNER).json()["main_screen"] == LG
+    assert put(c, main_screen="HDMI-A-1").status_code == 200                    # by connector, as the CLI may say it
+    assert put(c, main_screen=None).status_code == 200
+    assert (tmp_path / "display" / "main-screen").read_text() == "\n"
+
+
+def test_only_a_connected_monitor_can_become_the_main_screen(settings, clock, tmp_path):
+    c = main_box(settings, clock, tmp_path)
+    r = put(c, main_screen="Acme Unplugged 1")
+    assert r.status_code == 422 and r.json()["reason"] == "invalid_display"
+    assert "is not connected, so it cannot be the main screen" in r.json()["message"]
+    assert not (tmp_path / "display").exists()
+    # The saved choice stays while its monitor is unplugged: the other settings still save, and it comes back with it.
+    assert put(c, main_screen=LG).status_code == 200
+    (tmp_path / "outputs.json").write_text(json.dumps(PANEL[:1]))
+    assert put(c, main_screen=LG, blank_after_minutes=5).status_code == 200
+    assert (tmp_path / "display" / "main-screen").read_text() == LG + "\n"
+    assert put(c, main_screen="HDMI-A-1").status_code == 422                     # a new pick must be connected now
+    # Without the session's monitor list a new pick cannot be checked; the saved one still saves.
+    (tmp_path / "outputs.json").unlink()
+    assert "has not reported its monitors" in put(c, main_screen=DELL).json()["message"]
+    assert put(c, main_screen=LG).status_code == 200
+
+
+def test_twin_monitors_without_serials_are_told_apart_by_their_connectors(settings, clock, tmp_path):
+    # Two monitors of one model and no serial (QEMU's two heads, two office screens) report the same make and model:
+    # each is listed by its connector, so the owner's pick names one screen, not whichever comes first.
+    twin = {"make": "Red Hat, Inc.", "model": "QEMU Monitor", "serial": "", "enabled": True, "modes": []}
+    c = main_box(settings, clock, tmp_path)
+    (tmp_path / "outputs.json").write_text(json.dumps([PANEL[0], {"name": "Virtual-1", **twin}, {"name": "Virtual-2", **twin}]))
+    body = c.get("/v1/system/display", headers=OWNER).json()
+    assert [(m["id"], m["connector"]) for m in body["monitors"]] == [(DELL, "eDP-1"), ("Virtual-1", "Virtual-1"), ("Virtual-2", "Virtual-2")]
+    assert put(c, main_screen="Virtual-2").status_code == 200
+    assert (tmp_path / "display" / "main-screen").read_text() == "Virtual-2\n"
+
+
+def test_the_main_screen_now_comes_only_from_a_sane_session_file(tmp_path):
+    f = tmp_path / "main.json"
+    assert display.main_now(f) is None
+    for text, want in ((json.dumps({"connector": "HDMI-A-1"}), "HDMI-A-1"), (json.dumps({"connector": "../etc"}), None),
+                       (json.dumps({"connector": 1}), None), (json.dumps(["HDMI-A-1"]), None), ("{", None),
+                       (json.dumps({"connector": "DP-1", "pad": "x" * 5000}), None)):
+        f.write_text(text)
+        assert display.main_now(f) == want, text

@@ -11969,6 +11969,19 @@
             "title": "Lock After Minutes",
             "type": "integer"
           },
+          "main_screen": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9._,/() +-]{1,120}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the monitor the dashboard opens on, as GET /v1/system/display lists it (its `id`); null is automatic: an external monitor while a laptop's lid is closed, else the built-in panel, else the first one",
+            "title": "Main Screen"
+          },
           "outputs": {
             "items": {
               "$ref": "#/components/schemas/OutputSetting"
@@ -12009,6 +12022,30 @@
           "lock_after_minutes": {
             "title": "Lock After Minutes",
             "type": "integer"
+          },
+          "main_now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the connector the dashboard is on now (the session's choice by the rule); null when the screen session has not reported it",
+            "title": "Main Now"
+          },
+          "main_screen": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the owner's choice of main screen; null is automatic",
+            "title": "Main Screen"
           },
           "monitors": {
             "description": "the monitors connected now; empty when the box has no screen session running",
