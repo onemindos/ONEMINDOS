@@ -1432,7 +1432,9 @@ class Wizard(Box):
 
     def test_form_offers_start_or_join_and_picks_no_hub_in_advance(self):
         # D-047: the box comes up unassigned; "Start a new OneMind" makes the hub, "Join one" a worker or leaf.
-        page = urllib.request.urlopen(self.serve() + "/").read().decode()
+        big = {"mem": 16 * 2 ** 30, "disk": 512 * 10 ** 9, "graphics": True, "screen": True}
+        with mock.patch.object(setup, "hardware", lambda: big):
+            page = urllib.request.urlopen(self.serve() + "/").read().decode()
         self.assertIn("Start a new OneMind", page)
         self.assertIn("Join one", page)
         self.assertEqual(page.count('<form method="post" action="/setup">'), 2)
@@ -1494,6 +1496,57 @@ class Wizard(Box):
         self.assertIn("Approvals", body)
         self.assertEqual(self.read(self.p.join_code), JOIN + "\n")
         self.assertEqual(json.load(open(self.p.state))["hub_addr"], LAN)
+
+
+class JoinSuggestsAJob(Box):
+    """D-047 question 1: the box reads its own hardware and Join suggests worker or leaf (the owner can override)."""
+
+    GIB, GB = 2 ** 30, 10 ** 9
+
+    def test_hardware_reads_sysfs_and_memory_without_privileges(self):
+        self.put("sys/class/drm/card0/dev", "226:0")
+        self.put("sys/class/drm/card0-eDP-1/status", "disconnected\n")
+        self.put("sys/class/drm/card0-HDMI-A-1/status", "connected\n")
+        self.put("sys/class/drm/renderD128/dev", "226:128")
+        hw = setup.hardware(self.p.root, phys_bytes=lambda: 8 * self.GIB)
+        self.assertEqual((hw["mem"], hw["graphics"], hw["screen"]), (8 * self.GIB, True, True))
+        self.assertGreater(hw["disk"], 0)
+
+    def test_no_drm_means_unknown_and_no_screen_connected_means_none(self):
+        hw = setup.hardware(self.p.root, phys_bytes=lambda: 2 * self.GIB)
+        self.assertEqual((hw["graphics"], hw["screen"]), (None, None))
+        self.put("sys/class/drm/card0-DP-1/status", "disconnected\n")
+        hw = setup.hardware(self.p.root, phys_bytes=lambda: 2 * self.GIB)
+        self.assertEqual((hw["graphics"], hw["screen"]), (False, False))
+
+    def test_unreadable_memory_is_left_out(self):
+        def boom():
+            raise OSError("no sysinfo")
+        self.assertIsNone(setup.hardware(self.p.root, phys_bytes=boom)["mem"])
+
+    def test_suggestions(self):
+        role, why = setup.suggest({"mem": 16 * self.GIB, "disk": 512 * self.GB, "graphics": True, "screen": False})
+        self.assertEqual(role, "worker")
+        self.assertIn("16 GiB memory, 512 GB disk, graphics, no screen", why)
+        self.assertEqual(setup.suggest({"mem": 2 * self.GIB, "disk": 512 * self.GB})[0], "leaf")     # a small Pi
+        self.assertEqual(setup.suggest({"mem": 16 * self.GIB, "disk": 32 * self.GB})[0], "leaf")     # a 32 GB SD card
+        role, why = setup.suggest({"mem": None, "disk": None, "graphics": None, "screen": None})
+        self.assertEqual(role, "worker")                                     # unknown: the default job, said plainly
+        self.assertIn("could not be read", why)
+
+    def test_the_join_form_preselects_the_suggestion_and_keeps_the_other(self):
+        setup.Wizard.helper = in_process_helper(self.p)
+        setup.Wizard.done = threading.Event()
+        srv = setup.ThreadingHTTPServer(("127.0.0.1", 0), setup.Wizard)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        small = {"mem": 2 * self.GIB, "disk": 32 * self.GB, "graphics": False, "screen": False}
+        with mock.patch.object(setup, "hardware", lambda: small):
+            page = urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/").read().decode()
+        join = page.split('id="join-h"')[1]
+        self.assertIn('name="role" value="leaf" checked', join)
+        self.assertIn('name="role" value="worker">', join)
+        self.assertIn("Suggested from this box&#x27;s hardware: leaf (2 GiB memory, 32 GB disk", join)
 
 
 class WizardLockdown(Box):

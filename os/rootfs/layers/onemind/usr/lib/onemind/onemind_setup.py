@@ -27,7 +27,9 @@ import html
 import ipaddress
 import json
 import os
+import re
 import secrets
+import shutil
 import socket
 import sys
 import threading
@@ -77,8 +79,9 @@ and copy the join code. The owner then approves this box on the hub.</p>
 <form method="post" action="/setup">
 {code_field}
 <fieldset><legend>Its job</legend>
-<label><input type="radio" name="role" value="worker" checked> Worker: adds capacity and runs apps</label>
-<label><input type="radio" name="role" value="leaf"> Leaf: a small or remote device that reports in</label>
+<p class="hint">{suggestion}</p>
+<label><input type="radio" name="role" value="worker"{worker_checked}> Worker: adds capacity and runs apps</label>
+<label><input type="radio" name="role" value="leaf"{leaf_checked}> Leaf: a small or remote device that reports in</label>
 </fieldset>
 <label>Name <input type="text" name="name" value="OneMind" maxlength="64"></label>
 <label>Join code <input type="text" name="join_code" autocomplete="off" placeholder="onemind-join:v1?code=..." required></label>
@@ -117,6 +120,66 @@ function hide(){c.textContent="(hidden: it was shown once)";b.disabled=true;}
 b.onclick=function(){var t=c.textContent;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject())
 .then(hide,function(){var r=document.createRange();r.selectNodeContents(c);var s=getSelection();s.removeAllRanges();s.addRange(r);
 document.execCommand("copy");hide();});};setTimeout(hide,120000);})();</script>"""
+
+
+# D-047 question 1, "what can this machine do?": the box reads its own hardware and suggests a job for Join. A worker
+# runs apps for the whole OneMind, so it needs room for them; below these it is suggested as a leaf (FABRIC.md §2: a
+# Pi with less than 4 GiB is a leaf). The owner can always pick the other one.
+WORKER_MIN_MEM = 4 * 2 ** 30
+WORKER_MIN_DISK = 64 * 10 ** 9
+
+
+def hardware(root: str = "/", phys_bytes=None) -> dict:
+    """What this box has, read without privileges (this process runs with ProcSubset=pid and PrivateDevices=yes, so
+    memory comes from sysinfo(2) through sysconf, the disk from statvfs of /data, graphics and screens from sysfs).
+    A value it cannot read is None and is left out of the reason."""
+    hw: dict = {"mem": None, "disk": None, "graphics": None, "screen": None}
+    try:
+        hw["mem"] = phys_bytes() if phys_bytes else os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, TypeError):
+        pass
+    for d in (os.path.join(root, "data"), root):
+        try:
+            hw["disk"] = shutil.disk_usage(d).total
+            break
+        except OSError:
+            continue
+    drm = os.path.join(root, "sys", "class", "drm")
+    try:
+        names = sorted(os.listdir(drm))
+    except OSError:
+        names = None
+    if names is not None:
+        hw["graphics"] = any(re.fullmatch(r"card[0-9]+", n) for n in names)
+        connected = False
+        for n in names:
+            if re.fullmatch(r"card[0-9]+-.+", n):
+                try:
+                    with open(os.path.join(drm, n, "status")) as f:
+                        connected = connected or f.read().strip() == "connected"
+                except OSError:
+                    pass
+        hw["screen"] = connected
+    return hw
+
+
+def suggest(hw: dict) -> tuple[str, str]:
+    """-> (worker or leaf, the reason in plain words)."""
+    bits = []
+    if hw.get("mem"):
+        bits.append(f"{hw['mem'] / 2 ** 30:.0f} GiB memory")
+    if hw.get("disk"):
+        bits.append(f"{hw['disk'] / 10 ** 9:.0f} GB disk")
+    if hw.get("graphics") is not None:
+        bits.append("graphics" if hw["graphics"] else "no graphics")
+    if hw.get("screen") is not None:
+        bits.append("a screen" if hw["screen"] else "no screen")
+    small = (hw.get("mem") is not None and hw["mem"] < WORKER_MIN_MEM) or \
+            (hw.get("disk") is not None and hw["disk"] < WORKER_MIN_DISK)
+    role = "leaf" if small else "worker"
+    have = ", ".join(bits) if bits else "its hardware could not be read"
+    why = ("too little room to run apps for others" if small else "enough room to run apps")
+    return role, f"Suggested from this box's hardware: {role} ({have}: {why}). You can pick the other one."
 
 
 def kiosk_field() -> str:
@@ -361,8 +424,11 @@ class Wizard(BaseHTTPRequestHandler):
         code field and never the code."""
         local = self._local()
         phone = phone_panel(self.gate.code, lan_address(), socket.gethostname()) if local else ""
+        role, why = suggest(hardware())
         return FORM.format(style=STYLE, error=error, phone=phone, code_field="" if local else CODE_FIELD,
-                           kiosk_field=kiosk_field())
+                           kiosk_field=kiosk_field(), suggestion=html.escape(why),
+                           worker_checked=" checked" if role == "worker" else "",
+                           leaf_checked=" checked" if role == "leaf" else "")
 
     def do_GET(self):
         if self._refuse_lan():
