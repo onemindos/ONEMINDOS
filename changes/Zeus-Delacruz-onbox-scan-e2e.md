@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: Zeus-Delacruz/onbox-scan-e2e
+---
+The on-box app scan, the path every install takes once an image is more than 7 days old, is now proven end to end in CI (#2399). The e2e-systemd job ages the hub's copy of ntfy's scan record to 8 days and starts with no earlier box scan and no signature folder. The owner's install must then resolve and copy the image on the box, download the ClamAV signatures with freshclam into the scan volume's real database folder, scan, store the record and run the app. The pre-registered checks are OS1 to OS7 (`deploy/verify/tests/e2e-systemd/CRITERIA-ONBOX-SCAN.md`). So that the check does not hang on the ClamAV CDN, the runner gets the signatures once per run and verifies each file with the ClamAV signing key (sigtool) before a mirror container serves it. New gateway setting `ONEMIND_APPSTORE_CLAMAV_MIRROR=http(s)://<IPv4>[:port]` points freshclam at a signature mirror on the owner's network. freshclam still checks the signing key on every file, and only the update pod may reach that one address and port. Builds on #2400 (freshclam's cause kept, retries).
