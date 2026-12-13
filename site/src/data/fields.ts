@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+
 // Public examples, not deployments. App links go to the actual trust cards.
 export const fields = [
   {
@@ -28,7 +30,7 @@ export const fields = [
       ['Compare', 'The box could keep a local record. A grower could look back at the morning readings to see how quickly it warmed up.'],
       ['Decide', 'An assistant could point out the change. The grower decides whether to open a vent.'],
     ],
-    work: 'OneMind is designing a greenhouse setup around a local hub and a second machine near the crops. The goal is to keep readings useful when the connection between them drops.',
+    work: 'We’re designing a greenhouse setup around a local hub and a second machine near the crops. The goal is to keep readings useful when the connection between them drops.',
     status: 'The catalog includes Home Assistant for automation and Mosquitto for sensor messages. A greenhouse profile and offline operation across sites are still goals.',
     links: [['Home Assistant', 'apps/home-assistant/'], ['Mosquitto', 'apps/mosquitto/'], ['Connecting machines', 'docs/concepts/fabric/']],
     ask: 'Which reading would help you make a better decision?',
@@ -44,7 +46,7 @@ export const fields = [
       ['Check it', 'Keep the manual in a document archive on the same hub. Search for it before going out to the shed.'],
       ['Keep a copy', 'Choose and approve a backup destination, then practice restoring a file before you need it.'],
     ],
-    work: 'OneMind starts with a computer you already own. It can be the hub for your household apps. Another computer can join as a node as your property grows.',
+    work: `${PRODUCT_NAME} starts with a computer you already own. It can be the hub for your household apps. Another computer can join as a node as your property grows.`,
     status: 'Homebox and Paperless-ngx have catalog entries. The developer build supports joining a node to a hub. Independent operation across multiple sites is still in development.',
     links: [['Homebox', 'apps/homebox/'], ['Paperless-ngx', 'apps/paperless-ngx/'], ['Backup guide', 'docs/guides/backups/']],
     ask: 'What do you want to keep running close to home?',
@@ -60,7 +62,7 @@ export const fields = [
       ['Assign', 'Create a task in Vikunja and share it with the person responsible for reviewing the document.'],
       ['Protect', 'Before adding another app, check its trust card. Review what it asks for and whether its security scan passed.'],
     ],
-    work: 'OneMind brings self-hosted apps and an approval process onto the same machine. The people who run it can inspect an app before choosing to install it.',
+    work: `${PRODUCT_NAME} brings self-hosted apps and an approval process onto the same machine. The people who run it can inspect an app before choosing to install it.`,
     status: 'The catalog contains both apps and their trust cards. This example uses manual steps. Each app still has to pass its installation checks.',
     links: [['Paperless-ngx', 'apps/paperless-ngx/'], ['Vikunja', 'apps/vikunja/'], ['Trust cards', 'docs/concepts/apps-and-trust-cards/']],
     ask: 'Which document moves through too many tools?',
@@ -76,7 +78,7 @@ export const fields = [
       ['Reflect', 'Read through the week on your own timeline. Look for a pattern you want to try again.'],
       ['Repeat', 'Set a reminder in Vikunja. Choose what belongs in a shared list and what stays in your journal.'],
     ],
-    work: 'OneMind gives you a place to run personal tools on your own computer. A useful first project is learning where those notes live and how to restore them.',
+    work: `${PRODUCT_NAME} gives you a place to run personal tools on your own computer. A useful first project is learning where those notes live and how to restore them.`,
     status: 'Memos and Vikunja are listed in the catalog. The routine is yours to try, with no automated coaching or scoring required.',
     links: [['Memos', 'apps/memos/'], ['Vikunja', 'apps/vikunja/'], ['Restoring files', 'docs/guides/backups/']],
     ask: 'Which part of your day would you like to understand?',

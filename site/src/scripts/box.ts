@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+
 // An exploded explanation of software responsibilities, not a hardware blueprint.
 import {
   AmbientLight, CanvasTexture, DirectionalLight, ExtrudeGeometry, Group,
@@ -131,8 +133,8 @@ export async function mountBox(canvas: HTMLCanvasElement, mark: string, reduced:
   floor.add(trim);
   const brand = decal(texture(c=>{
     c.fillStyle='#ffffff'; c.font='600 205px sans-serif';
-    c.scale(1,4.6); c.fillText('OneMind',10,190);
-  }),.85,.17);
+    c.scale(1,4.6); c.fillText(PRODUCT_NAME,10,190,1000);
+  }),1.06,.17);
   brand.position.set(-.87,-.01,1.792); brand.rotation.x=0; floor.add(brand);
   const led = plate(.23,.048,.02,'#ff333a');
   led.material.emissive.setHex(0xff333a); led.scale.z=.12;

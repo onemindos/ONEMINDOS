@@ -15,7 +15,7 @@ export function getStaticPaths() {
       icon: 'M4 8h40v32H4z M4 9l20 16L44 9',
     },
     {
-      tool: 'contact', title: 'Contact', headline: 'Talk to OneMind.',
+      tool: 'contact', title: 'Contact', headline: `Talk to ${PRODUCT_NAME}.`,
       description: 'Tell us what you’re trying to build, who it’s for and where you could use a hand.',
       form: 'Contact form', status: 'Signup opens soon', fallback: 'The contact form is in progress. You can reach the founder directly in the meantime.',
       path: contactZeus, link: 'Contact Zeus',
@@ -39,7 +39,7 @@ const base = import.meta.env.BASE_URL;
   <section class="hero connect">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="eyebrow"><span>OneMind</span><span>Work with us</span></p>
+        <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Work with us</span></p>
         <h1 class="display">{headline}</h1>
         <p class="lede">{description}</p>
         <a href={`${base}#work`}>← All ways to work with us</a>

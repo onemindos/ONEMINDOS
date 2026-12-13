@@ -14,7 +14,7 @@ const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
 const fields = ['security','agriculture','homesteading','business','personal-optimization'];
-const pages = [...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
+const pages = ['fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
 test('every marketing page is built with one h1, the shared menu and a skip link', () => {
   for (const name of pages) {
@@ -23,7 +23,7 @@ test('every marketing page is built with one h1, the shared menu and a skip link
     assert.ok(html.includes('Skip to content'), `${name || 'home'}: skip link`);
     const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
     for (const slug of fields) assert.ok(menu.includes('/fields/' + slug + '/'), slug);
-    for (const group of ['Product','Fields','Resources','OneMind']) assert.ok(menu.includes('>' + group + '</summary>'));
+    for (const group of ['Product','Fields','Resources','Connect']) assert.ok(menu.includes('>' + group + '</summary>'));
     assert.ok(html.includes('aria-label="Mobile"') && html.includes('aria-controls="drawer"'));
     assert.ok(!/lorem ipsum/i.test(html));
   }
@@ -146,4 +146,26 @@ test('the box, both sites and each field remain discoverable without scripts', (
     assert.ok(story.includes('/contact/') && story.includes('Related resources'));
   }
   assert.match(page('fields/security'), /installation block/);
+});
+
+test('the shared wordmarks carry the product name and the footer identifies the company', () => {
+  for (const name of pages) {
+    const html = page(name);
+    const wordmarks = [...html.matchAll(/<a class="brand"[^>]*>(.*?)<\/a>/gs)];
+    assert.deepEqual(wordmarks.map(m => m[1].replace(/<[^>]+>/g, '').trim()), [PRODUCT_NAME, PRODUCT_NAME], name);
+    assert.match(html, /<strong>OneMind<\/strong><span>Company<\/span>/);
+    assert.doesNotMatch(html, /Talk to OneMind\b/);
+  }
+  assert.ok(page('contact').includes('Talk to ' + PRODUCT_NAME));
+});
+
+test('each field has a round trip to the overview and a contact action', () => {
+  const overview = page('fields').split('<main id="main">')[1].split('</main>')[0];
+  for (const slug of fields) {
+    assert.ok(overview.includes('/fields/' + slug + '/'), slug);
+    assert.ok(overview.includes('/scenes/' + slug + '.webp'), slug);
+    const story = page('fields/' + slug).split('<main id="main">')[1].split('</main>')[0];
+    assert.match(story, /href="[^"]*\/fields\/"[^>]*>All fields<\/a>/, slug);
+    assert.match(story, /href="[^"]*\/contact\/"[^>]*>Work with us<\/a>/, slug);
+  }
 });

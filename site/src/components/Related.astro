@@ -1,6 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // A small next step for a visitor reading a reference page or waiting for a form.
+import { PRODUCT_NAME } from '../brand.mjs';
 import { fields } from '../data/fields';
 const { page } = Astro.props as { page:string };
 const field = fields.find(f=>f.links.some(([,url])=>url===page));
@@ -10,7 +11,7 @@ const related: Record<string,string[]> = {
   contact: ['agriculture','Start with one question', 'Explore how a local computer could help a grower notice a change in a greenhouse.', 'fields/agriculture/', 'Explore agriculture'],
   'book-a-call': ['business','Plan the conversation', 'Which records should stay on your own hardware? See how a team could use the box.', 'fields/business/', 'Explore business'],
   blog: ['learn','Learn alongside the build', 'Go from the first install to running apps on your own machine.', 'learn/', 'Browse the lessons'],
-  about: ['homesteading','OneMind in practice', 'See the computer at work in a household inventory example.', 'fields/homesteading/', 'Explore homesteading'],
+  about: ['homesteading',`${PRODUCT_NAME} in practice`, 'See the computer at work in a household inventory example.', 'fields/homesteading/', 'Explore homesteading'],
   community: ['security','A shared map', 'How could neighbors share a local observation and keep control of the original records?', 'fields/security/', 'Explore security'],
   learn: ['box','Try a decision', 'See what happens when an AI agent asks to install a notification app.', '#approval', 'Run the demo'],
   os: ['agriculture','Beyond one computer', 'Explore what a second computer could do for a grower.', 'fields/agriculture/', 'Explore agriculture'],
