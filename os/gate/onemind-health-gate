@@ -18,6 +18,7 @@ set -u
 GRUBENV=/boot/efi/EFI/BOOT/grubenv
 [ -f /etc/default/onemind-health-gate ] && . /etc/default/onemind-health-gate
 TIMEOUT=${ONEMIND_GATE_TIMEOUT:-300}; STABLE=${ONEMIND_GATE_STABLE:-3}; INTERVAL=${ONEMIND_GATE_INTERVAL:-10}
+TRIAL_TIMEOUT=${ONEMIND_GATE_TRIAL_TIMEOUT:-900}
 STATE=/data/onemind; PENDING=$STATE/pending; BAD=$STATE/bad-releases
 mkdir -p "$STATE"; LOG=$STATE/gate.log
 ESP_STATE=${ONEMIND_ESP_STATE:-/boot/efi/onemind}; ESP_PENDING=$ESP_STATE/pending; DATAFAIL=$ESP_STATE/data-failed
@@ -56,7 +57,17 @@ host_helper() {
 # One round of checks. An edge (role leaf, #751) runs no k3s server, so it is judged by the leaf check;
 # the role is read on every round, because first boot writes it while the gate is already running.
 leaf_box() { grep -qsx leaf "$STATE/etc/role"; }
-check() { if leaf_box; then /usr/lib/onemind/onemind-leaf-check; else /usr/lib/onemind/onemind-k3s-check; fi; }
+check() {
+  local probe=/usr/lib/onemind/onemind-k3s-check
+  leaf_box && probe=/usr/lib/onemind/onemind-leaf-check
+  "$@" "$probe"
+}
+# Use uptime for the trial deadline so clock synchronization cannot shorten or extend it.
+uptime_seconds() {
+  local up _
+  read -r up _ </proc/uptime
+  printf '%s\n' "${up%%.*}"
+}
 
 # Light anti-downgrade (Lane S, S-E): on the signed-UKI route, refuse to commit a kernel that is not the root's, or
 # an OS older than the highest committed one, unless the owner asked for a rollback. Silent on the GRUB route.
@@ -64,7 +75,9 @@ UKI_CHECK=${ONEMIND_UKI_CHECK:-/usr/lib/onemind/onemind-uki-check}
 uki_check() { [ -x "$UKI_CHECK" ] || return 0; "$UKI_CHECK" check; }
 uki_record() { [ -x "$UKI_CHECK" ] && "$UKI_CHECK" record; return 0; }
 commit() { # mark-good booted; never fail silently (LAB-rauc finding 4)
-  local e u; if ! u=$(uki_check); then log "COMMIT-REFUSED G9 anti-downgrade: $u"; return 1; fi
+  local e u deadline=${1:-}
+  if ! u=$(uki_check); then log "COMMIT-REFUSED G9 anti-downgrade: $u"; return 1; fi
+  if [ -n "$deadline" ] && [ "$(uptime_seconds)" -ge "$deadline" ]; then return 1; fi
   if e=$(rauc status mark-good booted 2>&1); then uki_record; return 0; fi
   log "COMMIT-ERROR: $(echo "$e" | tail -n1)"; return 1
 }
@@ -106,31 +119,60 @@ fell-back)
   notify_ready fell-back
   watch_only ;;
 trial)
-  t0=$SECONDS; ok=0; r="n/a"; worst=0   # worst = highest check stage that failed after G1-G3 passed
+  t0=$(uptime_seconds); ceiling=$((t0 + TRIAL_TIMEOUT)); health_deadline=$ceiling
+  kubelet_ready=0; ok=0; r="n/a"; worst=0   # worst = highest failed check stage
   if ! u9=$(uki_check); then            # G9: anti-downgrade (UKI route only)
     r="fail G9: $u9"; worst=9
   elif [ "$PV" != "$VER" ]; then        # G7: the marker's bundle version must be what booted (SB-4 on GRUB route)
     r="fail G7: booted version $VER != bundle version $PV"; worst=7
   else
-    while [ $((SECONDS - t0)) -lt "$TIMEOUT" ]; do
-      if r=$(check); then
-        ok=$((ok + 1)); log "CHECK pass $ok/$STABLE at $((SECONDS - t0))s: $r"
+    while :; do
+      deadline=$health_deadline
+      leaf_box && deadline=$((t0 + TIMEOUT))
+      now=$(uptime_seconds)
+      remaining=$((deadline - now))
+      [ "$remaining" -gt 0 ] || break
+      status=0
+      result=$(check timeout --kill-after=1 "$remaining") || status=$?
+      now=$(uptime_seconds)
+      [ -n "$result" ] && r=$result
+      # A result that arrived at or after the deadline cannot authorize a commit.
+      [ "$now" -lt "$deadline" ] || break
+      # K3s imports its air-gap archives before kubelet starts. Only a pass or G3-G6
+      # proves that both G1 (API) and G2 (fresh local kubelet) passed this round.
+      if [ "$kubelet_ready" = 0 ] && ! leaf_box; then
+        case $r in
+          ok\ *|fail\ G[3-6]:*)
+            kubelet_ready=1
+            health_deadline=$((now + TIMEOUT))
+            [ "$health_deadline" -le "$ceiling" ] || health_deadline=$ceiling
+            deadline=$health_deadline
+            log "K3S-READY after $((now - t0))s; trial deadline $((deadline - t0))s"
+            ;;
+        esac
+      fi
+      if [ "$status" = 0 ]; then
+        ok=$((ok + 1)); log "CHECK pass $ok/$STABLE at $((now - t0))s: $r"
         if [ "$ok" -ge "$STABLE" ]; then
-          apps=$(KUBECONFIG=/run/k3s/k3s.yaml /usr/local/bin/k3s kubectl -n apps get pods --no-headers 2>/dev/null | awk '{printf "%s %s %s; ", $1, $2, $3}')
-          log "APPS (excluded from gate): ${apps:-none}"
-          log "G8 n/a: no extensions in v0"
-          report_host
-          if commit; then
+          if commit "$deadline"; then
+            decided=$(uptime_seconds)
+            apps=$(KUBECONFIG=/run/k3s/k3s.yaml timeout --kill-after=1 5 /usr/local/bin/k3s kubectl --request-timeout=5s -n apps get pods --no-headers 2>/dev/null | awk '{printf "%s %s %s; ", $1, $2, $3}')
+            log "APPS (excluded from gate): ${apps:-none}"
+            log "G8 n/a: no extensions in v0"
+            report_host
             clear_pending
-            log "RESULT mark-good slot=$SLOT version=$VER after $((SECONDS - t0))s"; notify_ready mark-good; exit 0
+            log "RESULT mark-good slot=$SLOT version=$VER after $((decided - t0))s"; notify_ready mark-good; exit 0
           fi
           ok=0   # refused commit: keep trying until the deadline [C-LAB-debian-rugix-024]
         fi
       else
-        ok=0; log "CHECK fail at $((SECONDS - t0))s: $r"
+        ok=0; log "CHECK fail at $((now - t0))s: $r"
         g=$(echo "$r" | sed -n 's/^fail G\([0-9]\).*/\1/p'); [ "${g:-0}" -gt "$worst" ] && worst=$g
       fi
-      sleep "$INTERVAL"
+      remaining=$((deadline - $(uptime_seconds)))
+      [ "$remaining" -gt 0 ] || break
+      [ "$remaining" -le "$INTERVAL" ] || remaining=$INTERVAL
+      sleep "$remaining"
     done
   fi
   # Verdict (rev. 4): only a round that got past G1-G3 and then failed on a core pod (G4)
@@ -140,7 +182,7 @@ trial)
     rauc status mark-bad booted >/dev/null 2>&1
     clear_pending
     remember_bad "$VER" "$verdict"
-    log "RESULT mark-bad slot=$SLOT version=$VER verdict=$verdict after $((SECONDS - t0))s (last: $r) -> reboot to $OTHER"
+    log "RESULT mark-bad slot=$SLOT version=$VER verdict=$verdict after $(($(uptime_seconds) - t0))s (last: $r) -> reboot to $OTHER"
     systemctl reboot
   else
     log "RESULT unhealthy slot=$SLOT version=$VER verdict=$verdict but $OTHER is not good: staying (alert)"; exit 1

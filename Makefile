@@ -13,6 +13,7 @@
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7, F46 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2, '--only grow' just F46)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
+#   make gate-startup-test                            -> out/gate-startup-x86_64-efi/ (T12)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
@@ -129,6 +130,15 @@ battery:
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/run-tests.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
 	  --results /out/battery-$(BOARD)/results.json
+
+.PHONY: gate-startup-test
+gate-startup-test:
+	@test "$(BOARD)" = x86_64-efi || { echo "gate-startup-test requires BOARD=x86_64-efi" >&2; exit 1; }
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	mkdir -p $(OUT)/gate-startup-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/gate-startup.py \
+	  --fixtures /out/fx-$(BOARD) --work /out/gate-startup-$(BOARD)/work \
+	  --log /out/gate-startup-$(BOARD)/serial.log --results /out/gate-startup-$(BOARD)/results.json
 
 # Real-time runtime checks for the opt-in Debian site board. Uses a copy of the fixture disk.
 .PHONY: realtime
