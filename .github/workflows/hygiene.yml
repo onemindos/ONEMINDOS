@@ -42,15 +42,11 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
   hygiene:
-    # CI-13 (#299): arm64-safe, no secrets, no Docker. Local Mac runner when LOCAL_RUNNER=on and the event is
-    # trusted (never a fork PR); otherwise GitHub-hosted. docs/learning/self-hosted-runner.md
-    # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
-    # CI speed-up 2 (changes/ci-hosted-to-droplets.md): trusted events run on the onemind-kvm droplets (KVM_RUNNER); fork PRs stay GitHub-hosted.
     # Docs fast lane: GitHub-hosted when docs-classify says docs only; gitleaks and the hygiene greps still run in full.
     # `!cancelled()`: a failed or skipped classifier still runs hygiene, on its usual runner.
     needs: docs-classify
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || (vars.DO_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-do"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

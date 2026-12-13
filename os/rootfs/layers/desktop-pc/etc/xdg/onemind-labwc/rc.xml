@@ -3,7 +3,7 @@
   <keyboard>
     <default />
     <keybind key="W-space">
-      <action name="Execute" command="/usr/bin/fuzzel" />
+      <action name="Execute" command="/usr/lib/onemind/onemind-desktop launcher" />
     </keybind>
     <keybind key="W-e">
       <action name="Execute" command="/usr/lib/onemind/onemind-desktop files" />

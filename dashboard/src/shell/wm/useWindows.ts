@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { SETTINGS_SECTIONS, useToast } from '@onemind/ui';
 import { PRO_SETTINGS } from '../proSettings';
@@ -7,9 +7,9 @@ import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
-import { useSpacesDesktop } from '../spacesDesktop';
+import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { routeFor } from './ScreenRoutes';
-import { isSpaceWindowPath, type SpaceWindow } from '../spaces/model';
+import { isSpaceWindowPath, type Space, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
 import { isLayout, tile, type Layout } from './tiling';
 
@@ -20,9 +20,26 @@ function watchWidth(notify: () => void) {
   return () => media?.removeEventListener?.('change', notify);
 }
 const isNarrow = () => window.matchMedia?.(query).matches ?? false;
+const WINDOWS_KEY = 'shell.windows';
+const LEGACY_SPACE_KEY = 'shell.windows.migrated-space';
+type WindowSpace = Pick<Space, 'id' | 'active_layout_id' | 'saved_layouts'>;
 
-export function useWindows() {
-  const { api, principal } = useSignedIn();
+function readWindowStack(storage: Storage | null, key: string, space: WindowSpace | undefined, workspace: number): string | null {
+  let previous: string | null = null;
+  try {
+    const saved = storage?.getItem(key) ?? null;
+    if (!space || saved !== null) return saved;
+    const migrated = storage?.getItem(LEGACY_SPACE_KEY);
+    // A legacy stack has no Space. Give its initial copy to just one Space and retain the classic stack.
+    if (!migrated) storage?.setItem(LEGACY_SPACE_KEY, space.id);
+    if (!migrated || migrated === space.id) previous = storage?.getItem(WINDOWS_KEY) ?? null;
+  } catch { /* Storage unavailable. A hub layout can still seed the stack. */ }
+  const layout = space?.saved_layouts?.find(item => item.id === space.active_layout_id);
+  return layout ? JSON.stringify(layout.windows.map(item => ({ ...item, ws: workspace }))) : previous;
+}
+
+export function useWindows(activeSpace?: WindowSpace) {
+  const { api, principal, mock } = useSignedIn();
   const [hubPerson, setHubPerson] = useState<string>();
   // Live sessions rotate tokens. Only the principal returned by the hub owns this slot.
   useEffect(() => {
@@ -38,6 +55,9 @@ export function useWindows() {
   const person = principal?.id ?? hubPerson;
   const { view, role } = useShell();
   const { enabled: spacesOn } = useSpacesDesktop();
+  const doc = useContext(SpacesStoreContext)?.doc;
+  const activeId = doc?.active_space_id;
+  const space = activeSpace ?? (spacesOn ? doc?.spaces.find(item => item.id === activeId) : undefined);
   const toast = useToast();
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
@@ -53,8 +73,14 @@ export function useWindows() {
   const [tiling, setTilingState] = useState<Layout | null>(null);
   const lastLayout = useRef<Layout>('halves');
   const order = useRef<string[]>([]);
-  const loaded = useRef<string | undefined>(undefined);
-  const pendingRestore = useRef<string | undefined>(undefined);
+  const loaded = useRef<{ person: string; key: string } | undefined>(undefined);
+  const stacks = useRef(new Map<string, Windows>());
+  // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
+  const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
+  const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
+  const waitingForSpace = spacesOn && !mock && !space && key === WINDOWS_KEY;
+  const scope = JSON.stringify([person, key]);
+  const pendingRestore = useRef<{ from: string; to: string } | undefined>(undefined);
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
@@ -70,11 +96,12 @@ export function useWindows() {
   const update = useCallback((next: Windows) => {
     latest.current = next;
     setWindows(next);
-    if (loaded.current !== person) return;
+    if (!person || loaded.current?.person !== person || loaded.current.key !== key) return;
+    stacks.current.set(scope, next);
     try {
-      storage?.setItem('shell.windows', save(next.filter(w => allowed(w.path))));
+      storage?.setItem(key, save(next.filter(w => allowed(w.path))));
     } catch { /* Private or full storage still permits this visit. */ }
-  }, [allowed, person, storage]);
+  }, [allowed, key, person, scope, storage]);
 
   function captureSpaceWindows(): SpaceWindow[] {
     return onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
@@ -95,43 +122,50 @@ export function useWindows() {
   }, [allowed, narrow, person, role, update]);
 
   useLayoutEffect(() => {
-    if (role === undefined || !person) {
-      // The current URL renders normally while identity resolves. Leave the saved session untouched.
+    if (waitingForSpace || role === undefined || !person) {
+      // The current URL renders while the account or Space loads. Do not restore a different stack.
+      if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
       const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
       latest.current = next;
       setWindows(next);
       return;
     }
-    const first = loaded.current !== person;
+    const firstPerson = loaded.current?.person !== person;
+    const first = firstPerson || loaded.current?.key !== key;
+    const switchingSpace = first && !firstPerson && !!space && loaded.current?.key !== WINDOWS_KEY;
     let next = latest.current;
-    if (first) {
-      let raw = null;
-      try { raw = storage?.getItem('shell.windows') ?? null; } catch { /* Storage unavailable. */ }
-      next = restore(raw, allowed);
-      loaded.current = person;
+    if (firstPerson) {
       try {
-        const saved = Number(storage?.getItem('shell.workspace'));
-        wsRef.current = validWorkspace(saved) ? saved : 0;
+        const savedWorkspace = Number(storage?.getItem('shell.workspace'));
+        wsRef.current = validWorkspace(savedWorkspace) ? savedWorkspace : 0;
         const layout = storage?.getItem('shell.tiling');
         setTilingState(isLayout(layout) ? layout : null);
         if (isLayout(layout)) lastLayout.current = layout;
       } catch { wsRef.current = 0; }
       setWorkspaceState(wsRef.current);
-      pendingRestore.current = pathname === '/' ? top(next, wsRef.current)?.path : undefined;
+    }
+    if (first) {
+      next = (stacks.current.get(scope) ?? restore(readWindowStack(storage, key, space, wsRef.current), allowed))
+        .filter(w => allowed(w.path));
+      loaded.current = { person, key };
+      order.current = [];
+      const reopen = switchingSpace || (space ? path === '/' : pathname === '/');
+      const restored = reopen ? top(next, wsRef.current)?.path : undefined;
+      const target = restored ?? (switchingSpace ? '/' : path);
+      pendingRestore.current = target === path ? undefined : { from: path, to: target };
     } else {
       next = next.filter(w => allowed(w.path));
+      const pending = pendingRestore.current;
+      if (pending && (path !== pending.from || (pending.to !== '/' && !allowed(pending.to)))) pendingRestore.current = undefined;
     }
-    const match = atDesktop ? undefined : routeFor(path);
-    if (pathname !== '/') pendingRestore.current = undefined;
+    // The router may still hold the old Space's focused URL. Load the new stack before routing it.
+    const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
     if (match && (spacesOn || !match.screen.spacesOnly)) {
       if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
         toast.show({ title: `Closed ${routeFor(next[0]!.path)?.screen.title} to make room` });
       }
       next = open(next, match.screen.id, path, wsRef.current);
-    } else if (pathname === '/' && (!pendingRestore.current || !allowed(pendingRestore.current))) {
-      // A saved window this person may no longer open is not restored.
-      pendingRestore.current = undefined;
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {
@@ -139,18 +173,18 @@ export function useWindows() {
       next = visible ? [{ ...visible, ws: wsRef.current }] : next.slice(-1);
     }
     update(next);
-  // URL transitions, view changes and display size drive the stack. Frame changes leave the URL alone.
+  // URL, Space ID, view and display size drive the stack. Edits within the same Space leave it alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update]);
+  }, [path, pathname, atDesktop, person, view, role, narrow, storage, allowed, update, key, scope, waitingForSpace]);
 
   // A parent router subscribes during its layout effect. Navigate after that
   // subscription and keep the saved windows open until the restored URL commits.
   useEffect(() => {
-    const target = pendingRestore.current;
-    if (pathname === '/' && person && role !== undefined && target) {
-      navigate(target, { replace: true });
+    const pending = pendingRestore.current;
+    if (!waitingForSpace && person && role !== undefined && pending?.from === path) {
+      navigate(pending.to, { replace: true });
     }
-  }, [navigate, pathname, person, role, view]);
+  }, [navigate, path, person, role, view, key, waitingForSpace]);
 
   function dismiss(id: string, minimiseOnly = false) {
     const next = (minimiseOnly ? minimise : close)(latest.current, id);

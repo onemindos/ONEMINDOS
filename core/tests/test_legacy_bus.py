@@ -145,6 +145,20 @@ def test_legacy_bus_rejects_unbound_prompts_and_streams_authorized_turns(broker)
                 assert ack.subject == first.subject == second.subject == end.subject
                 with pytest.raises(StopAsyncIteration):
                     await anext(stream)
+
+            closed = asyncio.Event()
+
+            async def stopped_events():
+                try:
+                    yield {"type": "text", "text": "partial"}
+                    await asyncio.Future()
+                finally:
+                    closed.set()
+
+            async with asyncio.timeout(5), aclosing(legacy.turn(stopped_events())) as stream:
+                assert await anext(stream) == {"type": "text", "text": "partial"}
+            assert closed.is_set()
+            assert not legacy.pending
         finally:
             await legacy.stop()
             await gateway.stop()

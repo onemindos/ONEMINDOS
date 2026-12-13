@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { OneMindError, type SpacesDocument } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
 import { useOptionalSpacesController } from '../shell/spaces/SpacesController';
+import { displayLabel, displayOption, kioskHref, useDisplayTargets } from '../shell/spaces/displayTargets';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
 
-const DISPLAY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 const MAX_PINS = 16;
 
 export function SpacesHubSettings() {
@@ -16,15 +16,16 @@ export function SpacesHubSettings() {
   // On the desktop the shell holds the same document: it reads again after a save made here.
   const desktop = useOptionalSpacesController();
   const current = usePoll(() => mock ? Promise.resolve(undefined) : client.me.spaces.get(), 0);
+  const displays = useDisplayTargets();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [display, setDisplay] = useState('');
   const [spaceId, setSpaceId] = useState('');
-  const formId = useId();
   const spaces = current.data?.spaces;
   const pins = spaces?.display_pins;
-  const id = display.trim();
-  const atLimit = !!pins && Object.keys(pins).length >= MAX_PINS && !Object.hasOwn(pins, id);
+  const available = displays.monitors.filter(monitor => monitor.enabled);
+  const selected = available.find(monitor => monitor.connector === display);
+  const atLimit = !!pins && !!selected && Object.keys(pins).length >= MAX_PINS && !Object.hasOwn(pins, display);
 
   async function save(change: (doc: SpacesDocument) => SpacesDocument, failure: string) {
     const loaded = current.data;
@@ -72,26 +73,35 @@ export function SpacesHubSettings() {
         {!pins ? <p>Display pins are not connected yet.</p> : <>
           <form onSubmit={event => {
             event.preventDefault();
-            if (DISPLAY_ID.test(id) && !atLimit) pin(id, spaceId || spaces.active_space_id);
+            if (selected && !atLimit) pin(selected.connector, spaceId || spaces.active_space_id);
           }}>
-            <p>Give the display a stable ID such as HDMI-A-1. Open its kiosk link on that screen and sign in.</p>
-            <label htmlFor={formId}>Display ID{' '}</label>
-            <input id={formId} value={display} maxLength={80} required onChange={event => setDisplay(event.currentTarget.value)} />{' '}
+            <p>After pinning a Space, open its kiosk link on the display and sign in.</p>
+            {displays.loading ? <p role="status">Checking connected displays…</p>
+              : !displays.known ? <p role="status">Display availability could not be verified.</p>
+                : !available.length && <p role="status">No enabled displays are connected to this hub.</p>}
+            <label>Display{' '}
+              <select value={selected?.connector ?? ''} disabled={saving || !available.length} required onChange={event => setDisplay(event.currentTarget.value)}>
+                <option value="">Choose a connected display</option>
+                {available.map(monitor => <option value={monitor.connector} key={monitor.connector}>{displayOption(monitor)}</option>)}
+              </select>
+            </label>{' '}
             <label>Space for display{' '}
               <select value={spaceId || spaces.active_space_id} onChange={event => setSpaceId(event.currentTarget.value)}>
                 {spaces.spaces.map(space => <option key={space.id} value={space.id}>{space.name}</option>)}
               </select>
             </label>{' '}
-            <Button size="sm" type="submit" disabled={saving || !current.data?.etag || !DISPLAY_ID.test(id) || atLimit}>Pin Space</Button>
-            {id && !DISPLAY_ID.test(id) && <p>Use only letters, numbers, periods, underscores, colons or dashes, starting with a letter or number.</p>}
+            <Button size="sm" type="submit" disabled={saving || !current.data?.etag || !selected || atLimit}>Pin Space</Button>
             {atLimit && <p>Remove an existing pin before adding another display.</p>}
           </form>
           {Object.entries(pins).length > 0 && <ul>
-            {Object.entries(pins).map(([displayId, space]) => <li key={displayId}>
-              <strong>{displayId}</strong>{' · '}{spaces.spaces.find(item => item.id === space)?.name ?? 'Space unavailable'}{' '}
-              <a href={`/display/${encodeURIComponent(displayId)}?kiosk=1`} target="_blank" rel="noopener">Open kiosk for {displayId}</a>{' '}
-              <Button size="sm" variant="ghost" disabled={saving || !current.data?.etag} aria-label={`Unpin ${displayId}`} onClick={() => pin(displayId, null)}>Unpin</Button>
-            </li>)}
+            {Object.entries(pins).map(([displayId, space]) => {
+              const label = displayLabel(displays, displayId);
+              return <li key={displayId}>
+                <strong>{label}</strong>{' · '}{spaces.spaces.find(item => item.id === space)?.name ?? 'Space unavailable'}{' '}
+                <a href={kioskHref(displayId)} target="_blank" rel="noopener" aria-label={`Open kiosk for ${label}`}>Open kiosk</a>{' '}
+                <Button size="sm" variant="ghost" disabled={saving || !current.data?.etag} aria-label={`Unpin ${label}`} onClick={() => pin(displayId, null)}>Unpin</Button>
+              </li>;
+            })}
           </ul>}
         </>}
       </>}

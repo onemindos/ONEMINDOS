@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
+import { showsNav } from '../roles';
+import { useShell } from '../Shell';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
-import type { Space } from './model';
+import { panelScreen, type Space } from './model';
 import { SPACE_KITS, fromKit } from './kits';
 
 
@@ -15,7 +17,8 @@ export function downloadSpaceKit(space: Space) {
   try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
 
-export function SpaceKitPicker({ install, close }: { install: (space: Space) => void; close: () => void }) {
+export function NewSpacePicker({ install, close }: { install: (space: Space) => void; close: () => void }) {
+  const { view, role } = useShell();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -24,12 +27,21 @@ export function SpaceKitPicker({ install, close }: { install: (space: Space) => 
     return () => { mounted.current = false; };
   }, []);
 
+  function availablePanel(id: string) {
+    const screen = panelScreen(id);
+    return screen !== undefined && !screen.path.includes(':') && showsNav(id, view, role);
+  }
+
   async function importFile(file: File) {
     setLoading(true);
     setError('');
     try {
       if (file.size > MAX_SPACE_KIT_BYTES) throw new Error('The Space kit is larger than 128 KiB.');
       const space = decodeSpaceKit(await file.text());
+      const unavailable = [space, ...(space.saved_layouts ?? [])]
+        .flatMap(layout => layout.slots.flatMap(slot => slot.tabs))
+        .find(id => !availablePanel(id));
+      if (unavailable) throw new Error(`This kit requires an unavailable panel: ${unavailable}.`);
       if (mounted.current) install(space);
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : 'The kit file could not be read.');
@@ -38,9 +50,10 @@ export function SpaceKitPicker({ install, close }: { install: (space: Space) => 
     }
   }
 
-  return <Dialog open title="New space from kit" onClose={close} size="lg">
+  const kits = SPACE_KITS.filter(kit => kit.panels?.every(tabs => tabs.every(availablePanel)) ?? true);
+  return <Dialog open title="New space" onClose={close} size="lg">
     <div className="spaces-thumbnails spaces-kits">
-      {SPACE_KITS.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit))} disabled={loading}>
+      {kits.map(kit => <button key={kit.name} type="button" onClick={() => install(fromKit(kit))} disabled={loading}>
         <strong>{kit.name}</strong><span>{kit.description}</span>
       </button>)}
     </div>

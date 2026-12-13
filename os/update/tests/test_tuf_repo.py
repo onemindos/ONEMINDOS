@@ -206,6 +206,22 @@ class Channel(unittest.TestCase):
         with self.assertRaises(SystemExit):                       # anti-rollback: not older than listed
             self.build("r4", [release(self.rel, "vm", "0.1.2")], prev="r3")
 
+    def test_a_board_that_leaves_the_release_does_not_break_the_channel(self):
+        # 2026-12-08: the nightly stopped building vm-do (no cloud images). The next build has fewer boards than the
+        # channel lists. It must still build and verify; the departed board gets no new target, and what the channel
+        # still lists for it stays installable until `keep` prunes it. A vm-do box then simply finds nothing newer.
+        self.build("r1", [release(self.rel, "vm", "0.1.1"), release(self.rel, "vm-do", "0.1.1")])
+        res = self.build("r2", [release(self.rel, "vm", "0.1.2")], prev="r1", keep=2)
+        raucb = sorted(p for p in res["files"] if p.endswith(".raucb"))
+        self.assertIn("vm/0.1.2/onemind-vm-0.1.2.raucb", raucb)
+        self.assertFalse([p for p in raucb if p.startswith("vm-do/0.1.2/")])
+        self.assertIn("vm-do/0.1.1/onemind-vm-do-0.1.1.raucb", raucb)          # still listed, not re-made
+        checked, problems = tr.verify(os.path.join(self.d, "r2"), self.root, allow_absent=True)
+        self.assertEqual(problems, [])
+        res = self.build("r3", [release(self.rel, "vm", "0.1.3")], prev="r2", keep=2)
+        checked, problems = tr.verify(os.path.join(self.d, "r3"), self.root, allow_absent=True)
+        self.assertEqual(problems, [])
+
     def test_refresh_timestamp_then_snapshot(self):
         self.build("repo", [release(self.rel, "vm", "0.1.1")])
         repo = os.path.join(self.d, "repo")

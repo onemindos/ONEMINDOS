@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { uuid4 } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { applySavedLayout, MAX_SAVED_LAYOUTS, type SavedSpaceLayout, type Space, type SpaceWindow } from './model';
 
 export interface LayoutWindows {
@@ -17,22 +17,14 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
   const navigate = useNavigate();
-  const { pathname } = useLocation();
   const layouts = space.saved_layouts;
   const selected = layouts?.find(layout => layout.id === space.active_layout_id);
-  const applied = useRef<string | undefined>(undefined);
   const cleanName = name.trim();
   const existing = layouts?.find(layout => layout.name.toLowerCase() === cleanName.toLowerCase());
   const atLimit = (layouts?.length ?? 0) >= MAX_SAVED_LAYOUTS;
 
-  useEffect(() => {
-    if (selected && applied.current !== selected.id && (pathname === '/' || pathname === '/spaces') && restoreWindows(selected.windows)) {
-      applied.current = selected.id;
-    }
-  }, [pathname, restoreWindows, selected]);
-
   const apply = useCallback((layout: SavedSpaceLayout) => {
-    if (restoreWindows(layout.windows)) applied.current = layout.id;
+    restoreWindows(layout.windows);
     change(applySavedLayout(space, layout));
   }, [change, restoreWindows, space]);
 
@@ -58,7 +50,6 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
       id: existing?.id ?? uuid4(), name: cleanName, kind, layout, split, wallpaper, slots,
       display_id: display_id ?? null, windows: captureWindows(),
     };
-    applied.current = snapshot.id;
     change({ ...space, active_layout_id: snapshot.id, saved_layouts: existing
       ? layouts?.map(item => item.id === existing.id ? snapshot : item)
       : [...(layouts ?? []), snapshot] });

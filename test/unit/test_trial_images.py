@@ -169,7 +169,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("schedule", cond)
         self.assertIn("inputs.trial", cond)
         self.assertNotIn("pull_request'", cond.replace("!=", ""))
-        self.assertEqual(job["needs"], ["image"])
+        # `image` built the files it converts; `scope` says whether this run also built arm64-efi (a full dispatch),
+        # because since 2026-12-08 every other run builds x86_64-efi only (tier 1; test_boards_weekly.py).
+        self.assertEqual(job["needs"], ["scope", "image"])
+        self.assertIn("needs.image.result == 'success'", cond)
 
     def test_dispatch_input_defaults_off(self):
         inp = self.wf[True if True in self.wf else "on"]["workflow_dispatch"]["inputs"]["trial"]

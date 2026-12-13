@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""os/update/licence-gate.py (task I29): debian/copyright of Lane I packages, model and voice licences, SBOM."""
+"""I29 and M1.7: package licences, archive areas, model and voice licences, and the SBOM."""
 import contextlib, io, json, os, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -98,6 +98,79 @@ class Gate(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(self.report()["denied"], ["blob", "other"])
 
+    def test_unwatched_installed_dependencies_are_subject_to_policy(self):
+        r = Rootfs(self.d).add("unwatched-contrib", files("MIT"), section="contrib/utils")
+        cases = ("CC-BY-NC-4.0", "SSPL-1.0", "BUSL-1.1", "LicenseRef-research-only", "Research Use Only")
+        for i, licence in enumerate(cases):
+            r.add(f"unwatched-{i}", files(f"GPL-2.0-or-later AND {licence}"))
+        r.add("dual-licensed", files("CC-BY-NC-4.0 OR GPL-2.0-or-later"))
+        r.status.append(status_para("removed", "non-free/utils").replace("install ok installed", "deinstall ok config-files"))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--board", "x86_64-efi", "--out", self.out])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.report()["denied"], [f"unwatched-{i}" for i in range(len(cases))] + ["unwatched-contrib"])
+        self.assertEqual(self.report()["summary"]["open"], 1)
+
+    def test_the_nvidia_board_declares_restricted_areas_but_still_denies_research_only(self):
+        r = (Rootfs(self.d).add("gpu-helper", files("MIT"), section="contrib/utils")
+             .add("driver", files("proprietary"), section="non-free/video")
+             .add("firmware", files("non-free"), section="non-free-firmware/kernel")
+             .add("research", files("LicenseRef-research-only"), section="non-free/science"))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--board", "x86_64-efi-nvidia", "--out", self.out])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.report()["denied"], ["research"])
+        self.assertEqual(self.report()["summary"]["review"], 3)
+
+    def test_dep5_and_has_precedence_over_or_except_after_a_comma(self):
+        r = (Rootfs(self.d).add("choice", files("MIT or GPL-2+ and SSPL-1.0"))
+             .add("required", files("MIT or GPL-2+, and SSPL-1.0")))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.report()["denied"], ["required"])
+        self.assertEqual(self.report()["summary"]["open"], 1)
+
+    def test_unknown_exception_needs_review_and_does_not_override_a_denial(self):
+        r = (Rootfs(self.d).add("unknown-exception", files("GPL-2+ with Board exception"))
+             .add("standard-exception", files("GPL-2+ with OpenSSL exception"))
+             .add("denied-exception", files("BUSL-1.1 with Board exception")))
+        md = os.path.join(self.d, "licences.md")
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out, "--markdown", md])
+        self.assertEqual(code, 1, err)
+        rows = {row["name"]: row for row in self.report()["packages"]}
+        self.assertEqual(rows["standard-exception"]["verdict"], "open")
+        self.assertEqual(rows["unknown-exception"]["verdict"], "review")
+        self.assertIn("unrecognised licence exception: GPL-2+ with Board exception", rows["unknown-exception"]["reason"])
+        with open(md) as f:
+            self.assertIn("UNVERIFIED (unrecognised licence exception: GPL-2+ with Board exception)", f.read())
+        self.assertEqual(self.report()["denied"], ["denied-exception"])
+
+    def test_incomplete_files_stanzas_stay_unverified_and_do_not_hide_denials(self):
+        missing = "Files: missing\nCopyright: someone\n\nFiles: blank\nCopyright: someone\nLicense:\n\n"
+        r = (Rootfs(self.d).add("partial", files("MIT") + missing)
+             .add("partial-and-denied", files("MIT", "SSPL-1.0") + missing))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out])
+        self.assertEqual(code, 1, err)
+        rows = {row["name"]: row for row in self.report()["packages"]}
+        self.assertEqual(rows["partial"]["verdict"], "review")
+        self.assertIn("2 DEP-5 Files stanzas lack a License short name", rows["partial"]["reason"])
+        self.assertEqual(self.report()["denied"], ["partial-and-denied"])
+        self.assertIn("SSPL-1.0", rows["partial-and-denied"]["reason"])
+        self.assertIn("2 DEP-5 Files stanzas lack a License short name", rows["partial-and-denied"]["reason"])
+
+    def test_agpl_dependency_is_listed_for_review_and_build_passes(self):
+        r = Rootfs(self.d).add("ghostscript", files("AGPL-3+ with font exception", "AGPL-3.0-or-later AND FTL"))
+        md = os.path.join(self.d, "licences.md")
+        date = "2026-12-09T17:00:00Z"
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--date", date, "--out", self.out, "--markdown", md])
+        self.assertEqual(code, 0, err)
+        row, = self.report()["packages"]
+        self.assertEqual(row["verdict"], "review")
+        self.assertIn("AGPL terms", row["reason"])
+        self.assertEqual(row["review"], {"owner": "OneMind OS release owner", "date": date})
+        with open(md) as f:
+            self.assertIn(f"| REVIEW (AGPL terms require release review (AGPL-3+, AGPL-3.0-or-later). OneMind OS release owner, {date}) |",
+                          f.read())
+        self.assertEqual(lg.verdict_of(lg.expression("AGPL-3+")), "open")  # Kit-Forge flags AGPL itself.
+
     def test_open_packages_pass_and_unreadable_or_missing_ones_are_unverified_not_failed(self):
         r = (Rootfs(self.d).add("good", files("LGPL-2.1+"))
              .add("old-style", "This package was debianized by someone.\nIt is GPL.\n")
@@ -120,6 +193,13 @@ class Gate(unittest.TestCase):
         code, _ = run(["--rootfs", self.d, "--watch", r.write(["libespeak-ng1"]), "--out", self.out])
         self.assertEqual(code, 0)
         self.assertEqual(self.report()["packages"][0]["licences"], ["GPL-3+"])
+
+    def test_an_absolute_doc_link_is_resolved_inside_the_image(self):
+        r = Rootfs(self.d).add("docs-owner", files("MIT")).add("docs-link")
+        os.symlink("/usr/share/doc/docs-owner", os.path.join(self.d, "usr/share/doc/docs-link"))
+        code, err = run(["--rootfs", self.d, "--watch", r.write([]), "--out", self.out])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.report()["packages"][0]["licences"], ["MIT"])
 
     def test_model_and_voice_licences_must_be_open(self):
         r = Rootfs(self.d)
@@ -167,6 +247,7 @@ class Wiring(unittest.TestCase):
         self.assertLess(i, next(j for j, n in enumerate(names) if n.startswith("Assemble")))
         run_ = steps[i]["run"]
         self.assertIn("os/update/licence-gate.py", run_)
+        self.assertIn('--board "${{ matrix.board }}"', run_)
         self.assertIn("debsecan --suite trixie", run_)
         code = "\n".join(l for l in run_.splitlines() if not l.lstrip().startswith("#"))
         self.assertNotIn("sudo", code)  # the step also runs on the self-hosted pool
@@ -175,6 +256,7 @@ class Wiring(unittest.TestCase):
     def test_the_nightly_release_records_licences_in_the_sbom_and_attaches_debsecan(self):
         scan = self.read("os", "update", "scan-rootfs.sh")
         self.assertRegex(scan, r'licence-gate\.py" --rootfs "\$RF"[^\n]*--sbom "\$OUT/\$P\.spdx\.json"')
+        self.assertIn('--board "$BOARD" || LICENCE=1', scan)
         self.assertLess(scan.index("syft"), scan.index("licence-gate.py"))
         self.assertIn("debsecan --suite trixie", scan)
         nightly = self.read(".github", "workflows", "security-nightly.yml")

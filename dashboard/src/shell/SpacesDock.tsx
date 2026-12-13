@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { AppIcon, Dialog, LegacyMark, type NavItem } from '@onemind/ui';
 import { useEffect, useMemo, useState } from 'react';
+import { useLocation } from 'react-router';
+import { useBuiltinApps } from '../apps/registry';
+import { useSignedIn } from '../session';
 import type { DockApp } from './DesktopShell';
+import { useShell } from './Shell';
 import { Badge, ScreenTile } from './tiles';
 import { routeFor } from './wm/ScreenRoutes';
 import { OneMindDisc } from './disc/OneMindDisc';
@@ -38,6 +42,11 @@ const FIXED = ['overview', 'legacy', 'apps', 'trash'];
 
 /** The dock id of an item: an app window or installed app is `app:<id>`, a screen is its own id. */
 const dockId = (item: DockLink) => (item.app ? `app:${item.app.id}` : item.id);
+const NOTES_PATH = '/apps/notes';
+const isNotesPath = (href: string) => {
+  const path = href.split(/[?#]/, 1)[0];
+  return path === NOTES_PATH || path?.startsWith(`${NOTES_PATH}/`) === true;
+};
 
 interface MenuState { id: string; x: number; y: number }
 
@@ -72,6 +81,13 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   const [unavailable, setUnavailable] = useState('');
   const spacesAvailable = !!routeFor('/spaces');
   const disc = useDisc();
+  const { pathname } = useLocation();
+  const { role } = useShell();
+  const { mock } = useSignedIn();
+  const registry = useBuiltinApps();
+  const notes = !registry.error && registry.data?.find(app => app.id === 'notes' && app.state === 'records' && app.route === NOTES_PATH);
+  const terminal = !mock && role === 'owner' ? routeFor('/terminal')?.screen : undefined;
+  const active = isNotesPath(pathname) ? 'notes' : current;
   // No number on the OneMind tile: the ring says what kind of moment it is (Approvals keeps the count).
   const overview = spacesLink('overview', 'OneMind', 'home');
   if (spacesAvailable) overview.href = '/spaces?show=overview';
@@ -95,10 +111,19 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
     }
     dock.forEach(add);
     more.forEach(add);
-    running.filter(item => !['legacy', 'overview', 'fabric', 'apps'].includes(item.id)).forEach(item => add({ ...item, open: true }));
+    if (notes) {
+      const window = running.find(item => isNotesPath(item.href));
+      add({ id: notes.id, label: notes.name, icon: 'apps', href: window?.href ?? notes.route, open: !!window });
+    }
+    if (terminal) {
+      add({ id: terminal.id, label: terminal.title, icon: terminal.icon, href: terminal.path,
+        open: running.some(item => item.id === terminal.id) });
+    }
+    running.filter(item => !['legacy', 'overview', 'fabric', 'apps', 'terminal'].includes(item.id) && !isNotesPath(item.href))
+      .forEach(item => add({ ...item, open: true }));
     for (const app of apps) add({ id: `app:${app.id}`, label: app.name, icon: 'apps', href: app.href, app });
     return out;
-  }, [dock, more, running, apps, spacesAvailable]);
+  }, [dock, more, running, apps, spacesAvailable, notes, terminal]);
 
   const [prefs, setPrefs] = useState<DockPrefs>(() => loadDockPrefs(personId));
   const [loadedFor, setLoadedFor] = useState(personId);
@@ -108,9 +133,9 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   const available = [...candidates.keys()];
   const openNow = [...candidates].filter(([, item]) => item.open).map(([id]) => id);
   // What the person opened shows up as recent (screens by route, apps and windows by running state).
-  const seen = `${current}|${openNow.join(',')}`;
+  const seen = `${active}|${openNow.join(',')}`;
   useEffect(() => {
-    change(p => [current, ...openNow].reduce((acc, id) => (candidates.has(id) ? touch(acc, id) : acc), p));
+    change(p => [active, ...openNow].reduce((acc, id) => (candidates.has(id) ? touch(acc, id) : acc), p));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
   }, [seen]);
 
@@ -133,7 +158,7 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
         setDragging(undefined);
         change(p => moveBefore(pin(p, from), from, id));
       }}>
-      <DockItem item={item} current={current} onUnavailable={setUnavailable} />
+      <DockItem item={item} current={active} onUnavailable={setUnavailable} />
     </li>;
   };
 

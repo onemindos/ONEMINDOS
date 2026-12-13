@@ -1,8 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
+# Issue #2330: the screen starts locked, first, before the bar, the dashboard or any app. An owner's OneMind password
+# opens it (swaylock, as after idle). If the lock cannot be shown, the session ends and greetd shows the safe screen.
+# boot-open lifts it only while no account has a password yet (the first owner is made on this screen).
+/usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }
+/usr/lib/onemind/onemind-display boot-open &
 # The user manager starts the portals, gvfs and the desktop's apps (onemind-desktop browser|terminal|files): give it
 # this session's display and desktop name (labwc does this too; repeated here so the file chooser never misses it).
-/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS || true
+/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS ONEMIND_SCREEN_READY || true
 # Owner-approved launches open here (desktop.app.launch, where=screen): the path unit watches the request file.
 /usr/bin/systemctl --user start onemind-desktop-launch.path || true
 /usr/bin/waybar -c /etc/xdg/waybar/onemind.conf -s /etc/xdg/waybar/onemind.css &

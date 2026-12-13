@@ -468,6 +468,14 @@ class DryRunDevPathIsUnchanged(unittest.TestCase):
                                           "/out/image-x86_64-efi /out/installer-x86_64"), runs[-1])
         self.assertNotRegex(out, r"TRUSTDIR|release-image")
 
+    def test_make_installer_can_use_the_release_db_key_read_only(self):
+        out = make_n(self.out, "installer", "BOARD=installer-x86_64", "TOOLS=onemind-tools:ci", "SBKEYS=/tmp/sb-x")
+        *dev_runs, installer_run = docker_runs(out)
+        self.assertNotIn("SB_KEY=", "\n".join(dev_runs))
+        self.assertIn('-v "/tmp/sb-x":/sb:ro', installer_run)
+        self.assertIn("-e SB_KEY=/sb/db.key -e SB_CERT=/sb/db.crt", installer_run)
+        self.assertIn("-e SB_ENROL=/out/image-x86_64-efi/secureboot", installer_run)
+
     def test_make_release_image_mounts_only_the_trust_folder(self):
         # SECUREBOOT=0: an explicit GRUB-route release (a founder exception since Lane S part S-CD): no db key mount.
         out = make_n(self.out, "release-image", "BOARD=x86_64-efi", "TOOLS=onemind-tools:ci", f"VERSION={V}", "TRUST=/tmp/trust-x",
@@ -575,6 +583,26 @@ class Wiring(unittest.TestCase):
         self.assertIn(line, lines)
         self.assertLess(next(i for i, l in enumerate(lines) if l.startswith("make release-image")), lines.index(line))
         self.assertLess(stick.index(check), stick.index("make installer"))
+
+    def test_the_security_release_build_signs_and_boot_tests_the_usb_it_publishes(self):
+        steps = nightly_installer()["steps"]
+        names = [s.get("name", "") for s in steps]
+        build = names.index("The image the stick carries, then the stick")
+        run = steps[build]["run"]
+        release = re.search(r'(?ms)^if \[ "\$MODE" = release \]; then$(.*?)^else$', run).group(1)
+        self.assertIn('installer_sbkeys="$RUNNER_TEMP/sbkeys"', release)
+        self.assertNotIn("rm -rf", release)
+        self.assertIn('make installer BOARD=installer-x86_64 TOOLS=onemind-tools:ci SBKEYS="$installer_sbkeys"', run)
+        cleanup = names.index("Remove the Secure Boot db key")
+        secureboot = names.index("Boot the release stick with Secure Boot on (I8)")
+        upload = next(i for i, s in enumerate(steps) if "upload-artifact" in s.get("uses", ""))
+        self.assertLess(build, cleanup)
+        self.assertEqual(steps[cleanup]["if"], "always()")
+        self.assertLess(cleanup, secureboot)
+        self.assertLess(secureboot, upload)
+        self.assertEqual(steps[secureboot]["if"], "steps.payload.outputs.mode == 'release'")
+        self.assertIn("make installer-sb-test BOARD=installer-x86_64", steps[secureboot]["run"])
+        self.assertIn("ISB_ONLY=I8", steps[secureboot]["run"])
 
     def test_every_dry_run_rehearses_the_release_path_with_the_public_throwaway_keyring(self):
         steps = nightly_installer()["steps"]

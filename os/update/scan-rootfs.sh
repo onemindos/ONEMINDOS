@@ -20,10 +20,10 @@ python3 -I "$U/check-security.py" --packages "$RF/usr/lib/onemind/packages.txt" 
 python3 -I "$U/debian-vex.py" --tracker "$TRACKER" --status "$RF/var/lib/dpkg/status" --id-suffix "$BOARD" \
   --out "$OUT/$P.vex.json"
 "$BIN/syft" scan "dir:$RF" --quiet --source-name "onemind-$BOARD" -o "spdx-json=$OUT/$P.spdx.json"
-# Task I29: debian/copyright of the Lane I packages (licence-watch.txt), recorded in the SBOM; non-open fails below.
+# I29 and M1.7: check installed packages against the licence policy and the selected board's archive areas.
 LICENCE=0
 python3 -I "$U/licence-gate.py" --rootfs "$RF" --sbom "$OUT/$P.spdx.json" --out "$OUT/$P.licences.json" \
-  --markdown "$OUT/$P.licences.md" || LICENCE=1
+  --markdown "$OUT/$P.licences.md" --board "$BOARD" || LICENCE=1
 # debsecan against the image's dpkg status (the same rootfs as packages.txt), attached to the release notes.
 TOOLS=${TOOLS:-onemind-tools:ci}
 docker run --rm -v "$RF/var/lib/dpkg/status":/status:ro "$TOOLS" debsecan --suite trixie --format detail --status /status \

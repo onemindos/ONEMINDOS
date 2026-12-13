@@ -7,10 +7,11 @@ import { Card, PageHeader, StateView } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { href } from './routes';
 import { useShell } from './Shell';
+import { canOpenProScreen } from './roles';
 
 export function ProOnly({ title, children }: { title: string; children: ReactNode }) {
   const { view } = useShell();
-  if (view === 'pro') return <>{children}</>;
+  if (canOpenProScreen(view)) return <>{children}</>;
   if (view === 'unknown') return <StateView state="loading" what="Checking your role" skeleton="list" />;
   return (
     <div className="dash-stack">

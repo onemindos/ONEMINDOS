@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+id: debian-package-licence-gate
+summary: Check installed Debian packages for denied licence terms and archive areas and list packages that need release review.
+lives: os/update/licence-gate.py and os/update/licence-policy.yaml
+reach:
+  cli: "`python3 -I os/update/licence-gate.py --rootfs <dir> --board <name>`"
+licence: Apache-2.0
+added_by_pr: 2055
