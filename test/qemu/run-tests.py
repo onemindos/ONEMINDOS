@@ -459,6 +459,29 @@ def reachable(d):
                               "guest_page", "host_page", "host_page_after_60s", "shell_after_60s"))
 
 
+UKI_FLOOR = "/data/onemind/uki-floor"            # os/gate/onemind-uki-check (STATE_DIR, Lane S part S-E)
+ROLLBACK_REQUESTED = "/data/onemind/rollback-requested"   # internal/host/rollback.go RollbackRequested in GateDir
+
+
+def uki_floor(vm):
+    """The anti-downgrade floor the gate keeps on the signed-UKI route ('' if none)."""
+    _, o = vm.run(f"echo \"FLOOR=$(cat {UKI_FLOOR} 2>/dev/null)\"")
+    return tag(o, "FLOOR")
+
+
+def write_rollback_requested(vm, version):
+    """The owner's approved rollback, written as internal/host/rollback.go writeMarker does: '<RFC3339 UTC> version=N',
+    to a .tmp file, synced, then renamed into place."""
+    vm.run(f"printf '%s version={version}\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > {ROLLBACK_REQUESTED}.tmp && "
+           f"sync {ROLLBACK_REQUESTED}.tmp && mv {ROLLBACK_REQUESTED}.tmp {ROLLBACK_REQUESTED} && sync; "
+           f"cat {ROLLBACK_REQUESTED}")
+
+
+def rollback_marker_present(vm):
+    _, o = vm.run(f"echo \"MARKER=$(test -e {ROLLBACK_REQUESTED} && echo yes || echo no)\"")
+    return tag(o, "MARKER") != "no"
+
+
 def other(slot):
     return "B" if slot == "A" else "A"
 
@@ -735,10 +758,30 @@ def main():
             if g[0] == "mark-bad":
                 g = vm.wait_gate()
             vm.shell_ready(); state(vm, "T10-after")
+            tgt = "B" if g[1] == "A" else "A"
+            if vm.route.name == "efi":
+                # CRITERIA.md section 10: on the signed-UKI route version 2 is older than the committed floor (the
+                # naive version, 7). T10g first, the boot proof SB10 of CRITERIA-SECUREBOOT.md: without the owner's
+                # rollback marker the gate must refuse it (G9) and the box must go back to the naive slot.
+                floor0 = uki_floor(vm)
+                rc0, _ = update_and_reboot(vm, "good.raucb")
+                g0 = vm.wait_gate(); refused = vm.last_gate.strip()
+                g0b = vm.wait_gate(); vm.shell_ready(); state(vm, "T10g-end")
+                floor1 = uki_floor(vm)
+                g9 = f"fail G9: version 2 is older than the committed floor {g[2]} " in refused
+                record("T10g", rc0 == 0 and g0 == ("mark-bad", tgt, "2") and g9 and g0b == ("committed-boot", g[1], g[2])
+                       and floor0 == g[2] and floor1 == g[2],
+                       f"install rc={rc0} result={g0} g9={g9} then={g0b} floor_before={floor0} floor_after={floor1} "
+                       f"gate='{refused[:200]}'")
+                # Then the owner's approved rollback: the marker as internal/host/rollback.go writes it.
+                write_rollback_requested(vm, "2")
             rc2, seg2 = update_and_reboot(vm, "good.raucb")
             g2 = vm.wait_gate(); vm.shell_ready(); state(vm, "T10r-end")
-            tgt = "B" if g[1] == "A" else "A"
             record("T10r", rc2 == 0 and g2 == ("mark-good", tgt, "2"), f"recovery install rc={rc2} result={g2}")
+            if vm.route.name == "efi":
+                marker_left, floor2 = rollback_marker_present(vm), uki_floor(vm)
+                record("T10m", not marker_left and floor2 == "2",
+                       f"rollback marker used up={not marker_left} uki-floor={floor2}")
 
         if upto >= ORDER.index("T5"):
             datafail(vm)

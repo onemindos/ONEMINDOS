@@ -161,3 +161,4 @@ c1d4b3ec5165e82873893e0309369769cdb46dd94c70ab893830b34c1647b69a  CRITERIA.md  2
 4f8fd36d2bdd105f39cc35d0880617bcafd6e681154d2eb1ca813cad08cd19b5  CRITERIA-UPDATE-SIGNED.md  2026-12-13T03:55:44Z  (register US7 boot-activated owner auto window before its harness)
 4f248706d013ffc724974c6eb949692e223832ea47b070d2af3bf16fdbae09ec  CRITERIA-UPDATE-SIGNED.md  2026-12-13T03:57:28Z  (clarify fixture seeds policy before the first automatic check)
 6decd8dddefe192ea373530f025e899525b3f487a7137d097303d8a72f6a53f2  CRITERIA.md  2026-12-13T06:12:09Z  (T12, bounded K3s startup on an A/B trial)
+6b6eb3d68b398b16584dfabacac5382a965f3f4abc58cbc104445727e2c4f120  CRITERIA.md  2026-12-13T09:09:18Z  (section 10: T10r on the signed-UKI route goes through the owner's rollback marker; T10g asserts the G9 refusal first (SB10 boot proof), T10m the marker used up and floor 2; written before the harness change ran)
