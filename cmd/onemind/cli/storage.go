@@ -280,5 +280,6 @@ func storageCommands(a *App) []*cobra.Command {
 	// (storage_changes.go); the rest stay local and read-only.
 	root.AddCommand(storageCareCommands(a)...)
 	root.AddCommand(storageGatewayCommands(a)...)
+	root.AddCommand(offlinePacksCommand(a))
 	return []*cobra.Command{root}
 }

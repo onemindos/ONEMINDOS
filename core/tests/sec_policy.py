@@ -1448,6 +1448,11 @@ POLICY |= {
     # (tests/test_storage_care.py).
     ("GET", "/v1/storage/housekeeping"): Row(OWNER_ONLY, w.p_static("/v1/storage/housekeeping"),
                                              "core/onemind_core/routers/storage_care.py: last TRIM, smartd warnings and removable drives; owner only"),
+    # Offline packs (founder 2026-12-07; tests/test_offline_packs.py): owner-only, read-only check of the signed packs on /data.
+    ("GET", "/v1/packs"): Row(OWNER_ONLY, w.p_static("/v1/packs"),
+                              "core/onemind_core/routers/offline_packs.py: the packs on this box and their state; owner only"),
+    ("GET", "/v1/packs/{folder}"): Row({**OWNER_ONLY, "owner": 404}, w.p_static("/v1/packs/no-such-pack"),
+                                       "core/onemind_core/routers/offline_packs.py: full check of one pack; owner only (404: none here)"),
     ("POST", "/v1/storage/removable/{name}/eject"): Row(
         cells(403, **GONE, owner=409, agent=409, app_agent=409, plugin=DENIED, automation=DENIED, node=DENIED),
         lambda _w: w.Req("/v1/storage/removable/sdb/eject", json={}),
