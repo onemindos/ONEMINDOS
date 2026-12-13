@@ -29210,6 +29210,312 @@
         "title": "Repeat",
         "type": "object"
       },
+      "Report": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ReportAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "filed_by": {
+            "title": "Filed By",
+            "type": "string"
+          },
+          "hub": {
+            "$ref": "#/components/schemas/ReportHub"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screenshot"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewport"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "filed_by",
+          "summary",
+          "route",
+          "actions",
+          "screenshot",
+          "viewport",
+          "user_agent",
+          "hub"
+        ],
+        "title": "Report",
+        "type": "object"
+      },
+      "ReportAction": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "description": "when, as the browser's clock wrote it (ISO 8601)",
+            "maxLength": 40,
+            "title": "At",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "navigate",
+              "click",
+              "submit",
+              "key",
+              "error"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "target": {
+            "description": "what: a route, a button's label, an error message; never typed text",
+            "maxLength": 200,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "kind",
+          "target"
+        ],
+        "title": "ReportAction",
+        "type": "object"
+      },
+      "ReportFile": {
+        "additionalProperties": false,
+        "description": "POST /v1/system/reports.",
+        "properties": {
+          "actions": {
+            "description": "the last dashboard actions, oldest first",
+            "items": {
+              "$ref": "#/components/schemas/ReportAction"
+            },
+            "maxItems": 50,
+            "title": "Actions",
+            "type": "array"
+          },
+          "route": {
+            "description": "the dashboard page the owner was on, path and query",
+            "maxLength": 512,
+            "title": "Route",
+            "type": "string"
+          },
+          "screenshot": {
+            "anyOf": [
+              {
+                "maxLength": 200000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a data:image/png, jpeg or webp URL of the dashboard view, drawn by the browser",
+            "title": "Screenshot"
+          },
+          "summary": {
+            "description": "the owner's one line: what went wrong",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "viewport": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "pattern": "^[0-9]{1,5}x[0-9]{1,5}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Viewport"
+          }
+        },
+        "required": [
+          "summary",
+          "route"
+        ],
+        "title": "ReportFile",
+        "type": "object"
+      },
+      "ReportHub": {
+        "properties": {
+          "errors": {
+            "description": "the gateway's recent warnings and errors, oldest first, redacted",
+            "items": {
+              "$ref": "#/components/schemas/ReportLogLine"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "logs": {
+            "description": "the gateway's recent log lines, oldest first, redacted",
+            "items": {
+              "$ref": "#/components/schemas/ReportLogLine"
+            },
+            "title": "Logs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "logs",
+          "errors"
+        ],
+        "title": "ReportHub",
+        "type": "object"
+      },
+      "ReportList": {
+        "properties": {
+          "max_reports": {
+            "title": "Max Reports",
+            "type": "integer"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/ReportSummary"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reports",
+          "max_reports"
+        ],
+        "title": "ReportList",
+        "type": "object"
+      },
+      "ReportLogLine": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "logger": {
+            "title": "Logger",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "logger",
+          "message"
+        ],
+        "title": "ReportLogLine",
+        "type": "object"
+      },
+      "ReportSummary": {
+        "properties": {
+          "actions": {
+            "title": "Actions",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "has_screenshot": {
+            "title": "Has Screenshot",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "route": {
+            "title": "Route",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "summary",
+          "route",
+          "actions",
+          "errors",
+          "has_screenshot"
+        ],
+        "title": "ReportSummary",
+        "type": "object"
+      },
       "RestoreAppBody": {
         "additionalProperties": false,
         "description": "Put one app's data back from another box's backup. The app is installed first, then this restores its data.",
@@ -88776,6 +89082,242 @@
           }
         ],
         "summary": "System Position",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/reports": {
+      "get": {
+        "description": "The problem-report inbox, newest first.",
+        "operationId": "system.reports.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "List Reports",
+        "tags": [
+          "system"
+        ]
+      },
+      "post": {
+        "description": "File a problem report. The gateway adds its own recent log lines and errors; every text part is redacted.\nA repeat with the same Idempotency-Key answers the report already filed and files nothing new.",
+        "operationId": "system.reports.file",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "users:admin"
+            ]
+          }
+        ],
+        "summary": "File Report",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/reports/{report_id}": {
+      "get": {
+        "description": "One problem report whole: the line, the route, the actions, the screenshot and the hub's logs.",
+        "operationId": "system.reports.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Get Report",
         "tags": [
           "system"
         ]

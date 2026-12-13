@@ -21,6 +21,7 @@ import { LockScreen } from './shell/lock/LockScreen';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
+import { ReportProblem } from './report/ReportProblem';
 
 const IdentitySetup = lazy(() => import('./pages/IdentitySetup').then(({ IdentitySetup }) => ({ default: IdentitySetup })));
 
@@ -50,6 +51,7 @@ function Appliance() {
         ) : (
         <>
         <TrialBanner />
+        <ReportProblem />
         <Shell>
           <ScreenRoutes />
         </Shell>
