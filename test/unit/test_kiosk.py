@@ -195,8 +195,10 @@ class BrowserPolicy(unittest.TestCase):
         self.assertEqual(pol["URLBlocklist"], ["*", "chrome://*", "file://*", "javascript://*"])
         # Live bug #1849 (x86 lab, 2026-12-08): Chromium's URL filter has no path wildcard, so the two "/*" entries
         # match nothing and the dashboard showed "This page is blocked". The plain origins match every path under them.
+        # Issue #2347: plus exactly one file, the "OneMind is starting" page in the image; file://* stays blocked.
         self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*",
-                                               "http://localhost:8080", "http://127.0.0.1:8080"])
+                                               "http://localhost:8080", "http://127.0.0.1:8080",
+                                               "file:///usr/share/onemind/screen/starting.html"])
         from urllib.parse import urlsplit
         origin = "{0.scheme}://{0.netloc}".format(urlsplit(k.KIOSK_URL))
         self.assertIn(origin, [e for e in pol["URLAllowlist"] if "*" not in e])
@@ -276,6 +278,78 @@ class DefaultOn(unittest.TestCase):
         for unit in ("onemind-kiosk.service", "onemind-screen.service"):
             after = [l for l in read("systemd", "system", unit).splitlines() if l.startswith("After=")]
             self.assertIn("onemind-firstboot.service", " ".join(after), unit)
+
+
+class NeverBlank(unittest.TestCase):
+    """Issue #2347: the all-in-one showed Chromium's "localhost" error page at first boot (the launcher waited 60 s,
+    then opened the gateway once). Now the browser opens the starting page in the image when the gateway is late; the
+    page asks /healthz every second and opens the dashboard the moment it answers."""
+    PAGE = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "share", "onemind", "screen", "starting.html")
+    POLICY = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "chromium-kiosk",
+                          "onemind-kiosk.json")
+
+    def page(self):
+        with open(self.PAGE, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_late_gateway_opens_the_starting_page_and_a_ready_one_the_dashboard(self):
+        self.assertEqual(k.start_url(True), k.KIOSK_URL)
+        self.assertEqual(k.start_url(False), k.STARTING_URL)
+        self.assertEqual(k.plan(have("cage", "chromium"), url=k.STARTING_URL)[-1], k.STARTING_URL)
+        self.assertEqual(k.plan(have("cage", "firefox-esr"), url=k.STARTING_URL)[-1], k.STARTING_URL)
+
+    def test_the_starting_page_is_in_the_image_and_leads_to_the_kiosk_dashboard(self):
+        from urllib.parse import parse_qs, urlsplit
+        u = urlsplit(k.STARTING_URL)
+        self.assertEqual((u.scheme, u.netloc, u.path), ("file", "", k.STARTING_PAGE))
+        self.assertEqual(parse_qs(u.query)["next"], ["/?kiosk=1"])            # the forced-idle-lock marker survives
+        self.assertTrue(os.path.isfile(self.PAGE))
+        self.assertEqual(k.STARTING_PAGE, "/" + os.path.relpath(self.PAGE, os.path.join(ROOT, "os", "rootfs", "layers",
+                                                                                       "onemind")))
+
+    def test_the_policy_allows_only_that_one_file(self):
+        import json
+        with open(self.POLICY) as f:
+            pol = json.load(f)
+        files = [e for e in pol["URLAllowlist"] if e.startswith("file:")]
+        self.assertEqual(files, ["file://" + k.STARTING_PAGE])
+        self.assertIn("file://*", pol["URLBlocklist"])
+
+    def test_the_page_asks_the_local_gateway_until_it_answers(self):
+        src = self.page()
+        self.assertIn('var GATEWAY = "http://localhost:8080";', src)
+        self.assertIn('fetch(GATEWAY + "/healthz"', src)
+        self.assertIn("location.replace(GATEWAY + next)", src)
+        self.assertIn("setTimeout(ask, 1000)", src)                             # no last try: it never gives up
+        import re
+        # Nothing is loaded from anywhere: no external script, style, font or picture, and no other address.
+        self.assertEqual(set(re.findall(r"https?://[^\s\"'<>]+", src)), {"http://localhost:8080/healthz",
+                                                                         "http://localhost:8080"})
+        self.assertNotRegex(src, r"<(link|img|iframe|object|embed)\b|src=")
+
+    def test_the_next_page_can_only_be_a_path_on_the_gateway(self):
+        import re
+        js = re.search(r"if \(!/(.+)/\.test\(next\)\) next = \"/\";", self.page()).group(1)
+        rule = re.compile(js.replace("\\/", "/"))
+        for ok in ("/", "/?kiosk=1", "/setup?x=1&y=2", "/a%2Fb"):
+            self.assertTrue(rule.fullmatch(ok), ok)
+        for bad in ("//evil.example", "http://evil.example", "javascript:alert(1)", "/a b", "/\\evil", "", "?x"):
+            self.assertIsNone(rule.fullmatch(bad), bad)
+
+    def test_the_launchers_wait_a_few_seconds_at_most(self):
+        src = read("onemind", "onemind_kiosk.py")
+        self.assertIn("argv = plan(url=start_url(wait_for_gateway(tries=READY_TRIES)))", src)
+        self.assertLessEqual(k.READY_TRIES, 10)
+        main = src[src.index("def main():"):]
+        self.assertNotIn("wait_for_gateway()", main)
+        with open(os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "onemind", "onemind-desktop")) as f:
+            desktop = f.read()
+        # The desktop's kiosk mode (cage shows nothing until the browser opens) waits a few seconds; the desktop's
+        # dashboard window waits as before, because the wallpaper and the bar are already on the screen (and the battery's
+        # F36 finds the dashboard window by its address).
+        self.assertEqual(desktop.count("start_url(wait_for_gateway(tries=READY_TRIES))"), 1)
+        self.assertEqual(desktop.count("start_url(wait_for_gateway())"), 1)
+        self.assertEqual(desktop.count("wait_for_gateway("), 2)
 
 
 class Wait(unittest.TestCase):
