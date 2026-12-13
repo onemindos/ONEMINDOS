@@ -280,10 +280,9 @@ Point the hostname's DNS address records at the intended HTTPS ingress and confi
 - Dispatch runs synchronously inside the approve request (no transactional outbox yet, D-B9.5).
 
 ## v0 deviations (flagged for the contract owner)
-- §3 has no error code for a malformed body or a wrong method. The gateway uses only §3 codes:
-  a body that fails validation gets HTTP 422 `{"error": "conflict"}` with the bad fields named in
-  `message`; a wrong method gets HTTP 405 `{"error": "not_found"}`. A dedicated code
-  (e.g. `invalid_request`) needs a poc-v0.md amendment PR that the dashboard adopts too.
+- A body that fails request validation gets HTTP 422 `{"error": "invalid_request"}` with the bad
+  fields named in `message` (contract §12.2, #2391).
+- A wrong method gets HTTP 405 `{"error": "not_found"}`.
 - `401` responses carry `WWW-Authenticate: Bearer`.
 
 ## Known gaps

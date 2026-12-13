@@ -13,15 +13,13 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.routing import Match
 
-# The contract section 3 error codes plus the §12.2 codes this gateway sends so far
-# (rate_limited, payload_too_large, policy_refused). Cases the contract has no code for are
-# mapped onto these (see install_handlers and the README's "v0 deviations"); adding a code needs
-# a contract PR.
+# The error codes this gateway sends under contract sections 3 and 12.2.
 ERROR_CODES = {
     "permission_denied",
     "stale_precondition",
     "expired",
     "conflict",
+    "invalid_request",
     "outcome_unknown",
     "not_found",
     "unauthenticated",
@@ -37,7 +35,7 @@ class ErrorBody(BaseModel):
     """The section 3 error envelope, published in /openapi.json."""
 
     error: Literal[
-        "permission_denied", "stale_precondition", "expired", "conflict",
+        "permission_denied", "stale_precondition", "expired", "conflict", "invalid_request",
         "outcome_unknown", "not_found", "unauthenticated",
         "rate_limited", "payload_too_large", "policy_refused", "unavailable",
         "upgrade_required",
@@ -59,7 +57,7 @@ _DESCRIPTIONS = {
     413: "Request body over its limit (payload_too_large)",
     415: "There is no thumbnail for this kind of file (conflict, reason no_thumbnail)",
     428: "A precondition header is required (conflict)",
-    422: "Request failed validation (conflict, with the bad fields in message)",
+    422: "Request failed validation (invalid_request for schema failures, with the bad fields in message)",
     503: "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)",
     429: "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After",
 }
@@ -157,8 +155,6 @@ def install_handlers(app: FastAPI) -> None:
         for hook in getattr(request.app.state, "validation_overrides", ()):
             if (response := hook(request, exc.errors())) is not None:
                 return response
-        # §3 has no "invalid request" code: a body that does not fit the schema is reported as a
-        # conflict with it, keeping HTTP 422 and naming the offending fields in the message.
         problems = "; ".join(
             f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg', '')}" for e in exc.errors()
         )
@@ -169,7 +165,7 @@ def install_handlers(app: FastAPI) -> None:
                        if isinstance(err := (e.get("ctx") or {}).get("error"), SemanticValueError)), None)
         if reason is None and any(e.get("type") == "value_error" for e in exc.errors()):
             reason = "invalid_request"
-        return error_response(422, "conflict", f"request failed validation: {problems}"[:1000], reason=reason)
+        return error_response(422, "invalid_request", f"request failed validation: {problems}"[:1000], reason=reason)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http(request: Request, exc: StarletteHTTPException):
@@ -183,16 +179,15 @@ def install_handlers(app: FastAPI) -> None:
                 resp.headers["Allow"] = allow
             return resp
         if exc.status_code == 400:
-            # A body that cannot be parsed at all (not UTF-8, say) fails the schema like any other
-            # bad body: 422 conflict (§3, §12.2), not an undocumented 400 (finding F-API-3).
-            return error_response(422, "conflict", f"request failed validation: {exc.detail}"[:1000])
+            # Body decoding failures reported as 400 by FastAPI use the same 422 envelope (F-API-3).
+            return error_response(422, "invalid_request", f"request failed validation: {exc.detail}"[:1000])
         code = {401: "unauthenticated", 403: "permission_denied"}.get(exc.status_code, "conflict")
         return error_response(exc.status_code, code, str(exc.detail))
 
     build = app.openapi
 
     def openapi() -> dict:
-        # A request that fails validation gets ErrorBody (422 `conflict`, above), never FastAPI's
+        # A request that fails validation gets ErrorBody (422 `invalid_request`, above), never FastAPI's
         # HTTPValidationError, so /openapi.json says so for routes that do not list 422 themselves.
         # Also keeps the HTTPValidationError `loc` union out of the generated SDK types.
         # Errors are always JSON, also on a route whose success is text (app logs): FastAPI files

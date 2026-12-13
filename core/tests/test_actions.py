@@ -80,9 +80,15 @@ def test_malformed_request_is_422(client, clock, mutate):
     mutate(body)
     r = client.post("/v1/actions", json=body, headers=OWNER)
     assert r.status_code == 422
-    # Only section 3 codes and only the {error, message} envelope.
-    assert r.json()["error"] == "conflict"
+    assert r.json()["error"] == "invalid_request"
     assert set(r.json()) == {"error", "message"} and r.json()["message"]
+
+
+@pytest.mark.parametrize("content", [b"{", b"\xff"], ids=["invalid-json", "invalid-utf8"])
+def test_unparseable_body_is_422_invalid_request(client, content):
+    r = client.post("/v1/actions", content=content, headers={**OWNER, "Content-Type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["error"] == "invalid_request"
 
 
 def test_wrong_method_uses_a_contract_code(client):

@@ -14,6 +14,7 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import OWNER
 from onemind_core import screenpeer
 from onemind_core.app import create_app
 from onemind_core.netconf import FabricSettings
@@ -86,6 +87,18 @@ def test_proxied_or_lan_requests_get_404(screen, settings, clock, executor):
         assert lan.get("/v1/instance/kiosk/screen").status_code == 404
     with TestClient(c.app, client=KIOSK_PEER, base_url="https://box.local") as named:
         assert named.get("/v1/instance/kiosk/screen").status_code == 404   # server end not loopback
+
+
+def test_openapi_documents_kiosk_screen_404_for_owner_api_callers(screen):
+    c, _, _ = screen
+    path = "/v1/instance/kiosk/screen"
+    operation = c.get("/openapi.json").json()["paths"][path]["get"]
+    assert "owner API clients" in operation["responses"]["404"]["description"]
+    assert c.get(path).status_code == 200
+    with TestClient(c.app, client=LOCAL_PEER, base_url=GATEWAY) as lan:
+        refused = lan.get(path, headers=OWNER)
+        assert refused.status_code == 404
+        assert refused.json()["error"] == "not_found"
 
 
 def test_no_screen_account_on_this_install_means_404(screen, monkeypatch):

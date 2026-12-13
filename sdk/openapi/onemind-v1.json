@@ -12863,6 +12863,7 @@
               "stale_precondition",
               "expired",
               "conflict",
+              "invalid_request",
               "outcome_unknown",
               "not_found",
               "unauthenticated",
@@ -40509,7 +40510,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Actions",
@@ -40631,7 +40632,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -40703,7 +40704,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Action",
@@ -40813,7 +40814,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Approve Action",
@@ -40922,7 +40923,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Approve Options",
@@ -41004,7 +41005,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Deny Action",
@@ -41204,7 +41205,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -41286,7 +41287,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "End Session",
@@ -41416,7 +41417,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -41590,7 +41591,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -41672,7 +41673,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Remove Site",
@@ -41876,7 +41877,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Set Kill Switch",
@@ -42017,7 +42018,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -42156,7 +42157,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42254,7 +42255,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42343,7 +42344,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42452,7 +42453,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42521,7 +42522,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Agent",
@@ -42603,7 +42604,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Set Budget",
@@ -42665,7 +42666,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -42737,7 +42738,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42824,7 +42825,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -42893,7 +42894,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -42963,7 +42964,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Nats Key",
@@ -43043,7 +43044,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -43115,7 +43116,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Resume Agent",
@@ -43178,7 +43179,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -43329,7 +43330,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -43441,7 +43442,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -43533,7 +43534,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -43644,7 +43645,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Alerts",
@@ -43706,7 +43707,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Alert",
@@ -43788,7 +43789,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Ack Alert",
@@ -43895,7 +43896,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Fix Alert",
@@ -43977,7 +43978,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Resolve Alert",
@@ -44251,7 +44252,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44323,7 +44324,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44454,7 +44455,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Policy",
@@ -44523,7 +44524,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44595,7 +44596,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Delete Policy",
@@ -44693,7 +44694,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44772,7 +44773,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44849,7 +44850,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -44926,7 +44927,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -45028,7 +45029,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get App",
@@ -45100,7 +45101,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Access",
@@ -45190,7 +45191,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Access",
@@ -45263,7 +45264,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Credentials",
@@ -45323,7 +45324,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Dependencies",
@@ -45383,7 +45384,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Exposure",
@@ -45460,7 +45461,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Host Ports",
@@ -45587,7 +45588,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "description": "rate_limited: too many open log streams"
@@ -45650,7 +45651,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Metrics",
@@ -45720,7 +45721,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Describe",
@@ -45793,7 +45794,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Placement",
@@ -45887,7 +45888,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Plan",
@@ -45960,7 +45961,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -46050,7 +46051,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -46117,7 +46118,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Describe",
@@ -46235,7 +46236,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Change",
@@ -46305,7 +46306,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "App Settings",
@@ -46379,7 +46380,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -46488,7 +46489,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -46731,7 +46732,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Events",
@@ -46803,7 +46804,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Event",
@@ -46873,7 +46874,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Verify",
@@ -47046,7 +47047,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Approver Key Register",
@@ -47163,7 +47164,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Approver Key Revoke",
@@ -47292,7 +47293,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -47451,7 +47452,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -47547,7 +47548,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -47624,7 +47625,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Forward Auth",
@@ -47777,7 +47778,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -47858,7 +47859,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -47948,7 +47949,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -48087,7 +48088,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -48187,7 +48188,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -48267,7 +48268,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -48395,7 +48396,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -48653,7 +48654,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Passkey Register",
@@ -48726,7 +48727,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Passkey Options",
@@ -48801,7 +48802,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Passkey Delete",
@@ -48865,7 +48866,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -48998,7 +48999,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -49142,7 +49143,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -49222,7 +49223,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -49353,7 +49354,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -49529,7 +49530,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -49598,7 +49599,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -49678,7 +49679,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -49768,7 +49769,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -49856,7 +49857,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -49934,7 +49935,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -50012,7 +50013,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -50140,7 +50141,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -50206,7 +50207,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -50330,7 +50331,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -50444,7 +50445,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke Session",
@@ -50524,7 +50525,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -50608,7 +50609,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -50698,7 +50699,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -50868,7 +50869,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -50957,7 +50958,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -51049,7 +51050,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Totp Confirm",
@@ -51113,7 +51114,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -51205,7 +51206,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -51311,7 +51312,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -51397,7 +51398,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Pause",
@@ -51473,7 +51474,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Resume",
@@ -51589,7 +51590,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Rule",
@@ -51654,7 +51655,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Delete Rule",
@@ -51722,7 +51723,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Rule",
@@ -51820,7 +51821,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Update Rule",
@@ -51890,7 +51891,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Disable Rule",
@@ -51987,7 +51988,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Dry Run",
@@ -52094,7 +52095,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Enable Rule",
@@ -52174,7 +52175,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Runs",
@@ -52316,7 +52317,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -52490,7 +52491,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -52610,7 +52611,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -52779,7 +52780,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -52877,7 +52878,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53063,7 +53064,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53185,7 +53186,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53293,7 +53294,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53385,7 +53386,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53485,7 +53486,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53648,7 +53649,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53728,7 +53729,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53832,7 +53833,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -53912,7 +53913,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -54003,7 +54004,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -54094,7 +54095,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -54303,7 +54304,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -54474,7 +54475,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -54555,7 +54556,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -54664,7 +54665,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -54753,7 +54754,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -54878,7 +54879,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Bridge",
@@ -54971,7 +54972,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -55058,7 +55059,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Latest",
@@ -55131,7 +55132,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Resume",
@@ -55214,7 +55215,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Reset Profile",
@@ -55297,7 +55298,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -55390,7 +55391,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -55539,7 +55540,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -55678,7 +55679,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -55788,7 +55789,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -55947,7 +55948,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56079,7 +56080,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56266,7 +56267,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56404,7 +56405,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56516,7 +56517,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56623,7 +56624,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56750,7 +56751,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56894,7 +56895,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -56976,7 +56977,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -57067,7 +57068,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -57206,7 +57207,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -57371,7 +57372,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -57470,7 +57471,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -57678,7 +57679,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -57768,7 +57769,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -57889,7 +57890,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -58020,7 +58021,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -58168,7 +58169,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -58257,7 +58258,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -58366,7 +58367,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -58528,7 +58529,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -58680,7 +58681,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -58759,7 +58760,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -58869,7 +58870,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59002,7 +59003,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59123,7 +59124,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59251,7 +59252,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59433,7 +59434,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -59599,7 +59600,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59688,7 +59689,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59777,7 +59778,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59866,7 +59867,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -59990,7 +59991,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Desktop Apps Search",
@@ -60117,7 +60118,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -60221,7 +60222,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -60305,7 +60306,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -60383,7 +60384,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -60524,7 +60525,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -60632,7 +60633,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -60760,7 +60761,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -60856,7 +60857,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -60953,7 +60954,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61038,7 +61039,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61148,7 +61149,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61233,7 +61234,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61323,7 +61324,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61433,7 +61434,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -61686,7 +61687,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -61792,7 +61793,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -61869,7 +61870,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -61960,7 +61961,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -62097,7 +62098,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Ticket",
@@ -62172,7 +62173,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke Ticket",
@@ -62237,7 +62238,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -62368,7 +62369,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Classification",
@@ -62458,7 +62459,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Classification",
@@ -62579,7 +62580,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Profile",
@@ -62670,7 +62671,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Profile",
@@ -62797,7 +62798,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -62886,7 +62887,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -62987,7 +62988,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -63214,7 +63215,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Discard",
@@ -63315,7 +63316,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Release",
@@ -63359,7 +63360,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Grants",
@@ -63485,7 +63486,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke Grant",
@@ -63894,7 +63895,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Requests",
@@ -63940,7 +63941,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Request",
@@ -64011,7 +64012,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Approve",
@@ -64060,7 +64061,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Cancel",
@@ -64131,7 +64132,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Deny",
@@ -64357,7 +64358,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -64544,7 +64545,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -64635,7 +64636,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
@@ -64886,7 +64887,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Tus Delete",
@@ -64930,7 +64931,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Upload Status",
@@ -64989,7 +64990,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Tus Head",
@@ -65089,7 +65090,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "460": {
             "description": "tus checksum mismatch: the chunk was discarded"
@@ -65190,7 +65191,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -65355,7 +65356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -65626,7 +65627,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -65973,7 +65974,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -66095,7 +66096,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -66207,7 +66208,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -66414,7 +66415,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -66495,7 +66496,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Grants",
@@ -66586,7 +66587,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request",
@@ -66658,7 +66659,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke",
@@ -66820,7 +66821,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -66862,7 +66863,7 @@
                 }
               }
             },
-            "description": "No such resource (not_found)"
+            "description": "Caller is outside the local kiosk account (not_found), including owner API clients"
           }
         },
         "summary": "Kiosk Screen",
@@ -66981,7 +66982,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67119,7 +67120,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -67304,7 +67305,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67403,7 +67404,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67489,7 +67490,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67575,7 +67576,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67699,7 +67700,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -67810,7 +67811,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -68048,7 +68049,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -68191,7 +68192,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -68298,7 +68299,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -68437,7 +68438,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -68537,7 +68538,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -68922,7 +68923,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -69026,7 +69027,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -69274,7 +69275,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -69513,7 +69514,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Machines Get",
@@ -69594,7 +69595,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Machines Console",
@@ -69657,7 +69658,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Machines Devices",
@@ -69718,7 +69719,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Machines Snapshots",
@@ -69811,7 +69812,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -69896,7 +69897,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70046,7 +70047,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70145,7 +70146,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70266,7 +70267,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70444,7 +70445,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70567,7 +70568,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70697,7 +70698,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70791,7 +70792,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -70972,7 +70973,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71061,7 +71062,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71315,7 +71316,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71446,7 +71447,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71566,7 +71567,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71682,7 +71683,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Update Me",
@@ -71740,7 +71741,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71811,7 +71812,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -71888,7 +71889,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -72013,7 +72014,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Save Card",
@@ -72151,7 +72152,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -72276,7 +72277,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Remove My Device",
@@ -72407,7 +72408,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "428": {
             "content": {
@@ -72535,7 +72536,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -72622,7 +72623,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -72748,7 +72749,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -72848,7 +72849,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -72951,7 +72952,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -73126,7 +73127,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -73287,7 +73288,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "428": {
             "content": {
@@ -73355,7 +73356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Mesh View",
@@ -73437,7 +73438,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -73613,7 +73614,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -73742,7 +73743,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -73843,7 +73844,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -73944,7 +73945,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -74116,7 +74117,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -74280,7 +74281,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Mesh Settings",
@@ -74388,7 +74389,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -74549,7 +74550,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -74681,7 +74682,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -74868,7 +74869,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Plan",
@@ -74938,7 +74939,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Plan",
@@ -75055,7 +75056,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request Copy",
@@ -75172,7 +75173,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request Cutover",
@@ -75252,7 +75253,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Helper Preview",
@@ -75369,7 +75370,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request Import",
@@ -75486,7 +75487,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request Revert",
@@ -75706,7 +75707,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -75816,7 +75817,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -75926,7 +75927,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -76036,7 +76037,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -76164,7 +76165,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -76253,7 +76254,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -76400,7 +76401,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -76548,7 +76549,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Network Check",
@@ -76702,7 +76703,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -76793,7 +76794,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Network Firewall Allow Remove",
@@ -76874,7 +76875,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Network Firewall Allow Confirm",
@@ -77005,7 +77006,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -77118,7 +77119,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Network Confirm",
@@ -77215,7 +77216,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Node",
@@ -77310,7 +77311,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Node Metrics",
@@ -77372,7 +77373,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Wake Capability",
@@ -77522,7 +77523,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Inbox",
@@ -77628,7 +77629,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Add Channel",
@@ -77693,7 +77694,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Delete Channel",
@@ -77781,7 +77782,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Patch Channel",
@@ -77851,7 +77852,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "description": "rate_limited (Retry-After)"
@@ -78100,7 +78101,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Preferences",
@@ -78208,7 +78209,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "description": "rate_limited (Retry-After)"
@@ -78338,7 +78339,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Set Source",
@@ -78507,7 +78508,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Notification",
@@ -78577,7 +78578,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Read One",
@@ -78687,7 +78688,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -78789,7 +78790,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -78891,7 +78892,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -79018,7 +79019,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Save",
@@ -79292,7 +79293,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Os Rollout",
@@ -79373,7 +79374,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Os Rollout Cancel",
@@ -79485,7 +79486,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -79684,7 +79685,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -79753,7 +79754,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -79850,7 +79851,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -80025,7 +80026,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -80103,7 +80104,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Asset Content",
@@ -80174,7 +80175,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -80278,7 +80279,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -80379,7 +80380,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Library",
@@ -80478,7 +80479,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -80572,7 +80573,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Register Source",
@@ -80664,7 +80665,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Check",
@@ -80736,7 +80737,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Coverage",
@@ -80836,7 +80837,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Receipts",
@@ -81020,7 +81021,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Upload",
@@ -81111,7 +81112,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Upload Offset",
@@ -81243,7 +81244,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Append",
@@ -81355,7 +81356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Set Lockout",
@@ -81468,7 +81469,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Plan",
@@ -81590,7 +81591,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Enroll",
@@ -81692,7 +81693,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke",
@@ -81811,7 +81812,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Plugin",
@@ -81893,7 +81894,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Settings",
@@ -81993,7 +81994,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Request Settings",
@@ -82070,7 +82071,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Tools",
@@ -82183,7 +82184,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -82337,7 +82338,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Add Device",
@@ -82402,7 +82403,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Delete Device",
@@ -82583,7 +82584,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Confirm Radio",
@@ -82664,7 +82665,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -82803,7 +82804,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -82923,7 +82924,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -83194,7 +83195,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -83341,7 +83342,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -83451,7 +83452,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -83614,7 +83615,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -83694,7 +83695,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -83852,7 +83853,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -84052,7 +84053,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Query",
@@ -84211,7 +84212,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -84340,7 +84341,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Share Send",
@@ -84414,7 +84415,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Share Targets",
@@ -84546,7 +84547,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Open Share",
@@ -84660,7 +84661,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Download Share Item",
@@ -84831,7 +84832,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Shares Stop",
@@ -84955,7 +84956,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Site",
@@ -85044,7 +85045,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Source",
@@ -85203,7 +85204,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -85379,7 +85380,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -85523,7 +85524,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -85632,7 +85633,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -85864,7 +85865,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -85964,7 +85965,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -86105,7 +86106,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Storage Request",
@@ -86275,7 +86276,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Storage Operation",
@@ -86355,7 +86356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Storage Plan",
@@ -86553,7 +86554,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -86652,7 +86653,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -86839,7 +86840,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -87557,7 +87558,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -87777,7 +87778,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -87866,7 +87867,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -88102,7 +88103,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -88315,7 +88316,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "503": {
             "content": {
@@ -88520,7 +88521,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -88706,7 +88707,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -88920,7 +88921,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -89068,7 +89069,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -89239,7 +89240,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -89504,7 +89505,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -89593,7 +89594,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -89702,7 +89703,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -89849,7 +89850,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Tips",
@@ -90033,7 +90034,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Tip",
@@ -90135,7 +90136,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Set State",
@@ -90214,7 +90215,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Ca Cert",
@@ -90343,7 +90344,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Token",
@@ -90408,7 +90409,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Revoke Token",
@@ -90515,7 +90516,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Rotate Token",
@@ -90613,7 +90614,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Update Policy",
@@ -90745,7 +90746,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -90852,7 +90853,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Resume Auto Update",
@@ -91008,7 +91009,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create User",
@@ -91109,7 +91110,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91188,7 +91189,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91295,7 +91296,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Update User",
@@ -91375,7 +91376,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Disable User",
@@ -91475,7 +91476,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91576,7 +91577,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91685,7 +91686,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91797,7 +91798,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -91937,7 +91938,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           },
           "429": {
             "content": {
@@ -92122,7 +92123,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Put Window",
@@ -92236,7 +92237,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Capture",
@@ -92308,7 +92309,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92459,7 +92460,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Create Project",
@@ -92534,7 +92535,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92611,7 +92612,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92718,7 +92719,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92801,7 +92802,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92892,7 +92893,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -92971,7 +92972,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93054,7 +93055,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93162,7 +93163,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93243,7 +93244,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93349,7 +93350,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93452,7 +93453,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Delete Task",
@@ -93531,7 +93532,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Get Task",
@@ -93652,7 +93653,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "Change Task",
@@ -93738,7 +93739,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93831,7 +93832,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -93948,7 +93949,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -94038,7 +94039,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -94159,7 +94160,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "security": [
@@ -94323,7 +94324,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request for schema failures, with the bad fields in message)"
           }
         },
         "summary": "List Tasks",
