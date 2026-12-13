@@ -7,6 +7,7 @@ import Default from '@astrojs/starlight/components/SiteTitle.astro';
 const base = import.meta.env.BASE_URL;
 const links: [string, string][] = [
   ['os', 'The OS'],
+  ['features', 'Features'],
   ['apps', 'Apps'],
   ['docs', 'Docs'],
   ['learn', 'Learn'],
@@ -19,4 +20,14 @@ const here = Astro.url.pathname;
 <Default />
 <nav class="om-topnav" aria-label="Site">
   {links.map(([slug, label]) => <a href={`${base}${slug}/`} aria-current={here.startsWith(`${base}${slug}/`) ? 'page' : undefined}>{label}</a>)}
+  <a href={`${base}fields/`}>Fields</a>
 </nav>
+
+<script>
+  import '../scripts/scroll-focus';
+  // Starlight displays a platform-specific keyboard shortcut inside Search.
+  // Include the visible keys in the accessible name for voice commands.
+  const search = document.querySelector<HTMLButtonElement>('button[data-open-modal]');
+  const keys = search?.querySelector('kbd')?.textContent;
+  if (search && keys) search.setAttribute('aria-label', `${search.getAttribute('aria-label')} ${keys}`);
+</script>

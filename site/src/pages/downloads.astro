@@ -1,20 +1,20 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Downloads. Lists signed release artefacts from src/data/releases.json, which release.yml's
-// check-signed.py produces (scripts/release/check-signed.py). Empty until the first signed release:
-// signing is founder item F-27, so no download link is ever shown for an unsigned file.
+import { PRODUCT_NAME } from '../brand.mjs';
+// Signing and publication are separate. Signed testing builds stay off this page.
+import { isStable } from '../lib/stable.mjs';
 import Site from '../layouts/Site.astro';
 import data from '../data/releases.json';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
 const base = import.meta.env.BASE_URL;
-const releases = (data.releases as any[]).filter((r) => r.signed === true);
+const releases = (data.releases as any[]).filter((r) => r.signed === true && isStable(r));
 // Artefact classes, as scripts/release/collect.py names them (every release has each of them).
 const kinds: [string, string][] = [
   ['image', 'Disk images (PC, VM, Raspberry Pi, Jetson, ARM)'],
   ['installer', 'USB installer stick (x86_64)'],
   ['cloud', 'Cloud images (AWS, Google Cloud, Azure, Hetzner, Proxmox)'],
-  ['rauc-bundle', 'Update bundles (RAUC; for boxes that already run OneMind OS)'],
+  ['rauc-bundle', `Update bundles (RAUC; for boxes that already run ${PRODUCT_NAME})`],
   ['imager-list', 'Raspberry Pi Imager list'],
 ];
 const byKind = (r: any, k: string) => r.artefacts.filter((a: any) => (a.kind ?? 'image') === k);
@@ -27,78 +27,102 @@ const boards = [
 ];
 ---
 
-<Site title="Downloads" description="OneMind OS images, with checksums and signatures." current="downloads">
-  <section class="hero page-hero">
-    <div class="wrap">
-      <div class="hero-copy">
-        <p class="eyebrow"><span>Downloads</span><span>{releases.length === 0 ? 'No stable release yet' : `${releases.length} signed`}</span></p>
-        <h1 class="display">Images you can <span class="act">check.</span></h1>
-        <p class="lede">OneMind OS only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="sec">
-    <div class="wrap"><div class="prose">
-      <h2 id="releases" style="margin-top:0">Releases</h2>
-      {releases.length === 0 ? (
-        <>
-          <p>
-            <strong>No stable release yet.</strong> The release keys were made at the key ceremony on 7 December 2026.
-            Signed alpha builds from the nightly security channel are published as <a href={`${REPO}/releases`}>pre-releases on GitHub</a>;
-            they are for testing, not for daily use. Development images from the <a href={`${REPO}/actions/workflows/image.yml`}>image workflow page</a>
-            are signed with throwaway keys.
-          </p>
+<Site title="Downloads" description={releases.length ? `Signed ${PRODUCT_NAME} downloads and verification instructions.` : `${PRODUCT_NAME} downloads are coming soon. Get notified when the stable release is ready.`} current="downloads">
+  {releases.length === 0 ? (
+    <section class="hero release" id="releases">
+      <div class="wrap">
+        <div class="hero-copy">
+          <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Downloads</span></p>
+          <h1 class="display">Coming <span class="act">soon.</span></h1>
+          <p class="lede">We’re building the first stable release of {PRODUCT_NAME}. Join the list to hear when it’s ready for your box.</p>
           <div class="actions">
-            <a class="btn btn-act" href={`${base}docs/getting-started/install/`}>Use the developer install today <span class="arr" aria-hidden="true">→</span></a>
+            <a class="btn btn-act" href={`${base}subscribe/`}>Get notified <span aria-hidden="true">→</span></a>
+            <a class="btn btn-line" href={`${base}docs/`}>What works today</a>
           </div>
-        </>
-      ) : (
-        releases.map((r) => (
-          <section class="prose">
-            <h3>OneMind OS {r.version}</h3>
-            {kinds.filter(([k]) => byKind(r, k).length > 0).map(([k, label]) => (
-              <>
-                <h3>{label}</h3>
-                <div class="table">
-                  <table>
-                    <thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
-                    <tbody>
-                      {byKind(r, k).map((a: any) => (
-                        <tr>
-                          <td><a href={`${REPO}/releases/download/v${r.version}/${a.name}`}>{a.name}</a></td>
-                          <td>{(a.bytes / 1e6).toFixed(0)} MB</td>
-                          <td><code>{a.sha256}</code></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            ))}
-            <p>
-              <a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS`}>SHA256SUMS</a> and
-              {' '}<a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS.sig`}> SHA256SUMS.sig</a>
-            </p>
-          </section>
-        ))
-      )}
-
-      <h2 id="images">Which image</h2>
-      <div class="table">
-        <table>
-          <thead><tr><th>Board</th><th>For</th></tr></thead>
-          <tbody>{boards.map(([b, d]) => <tr><td><code>{b}</code></td><td>{d}</td></tr>)}</tbody>
-        </table>
+        </div>
+        <svg class="drop" viewBox="0 0 440 400" aria-hidden="true" fill="none" stroke="currentColor">
+          {Array.from({length: 16}, (_, i) =>
+            <rect x={42 + i * 3} y={22 + i * 3} width={356 - i * 6} height={356 - i * 6}
+              rx={106 - i * 3} transform={`rotate(${i * 3} 220 200)`} opacity={.13 + i * .031} />
+          )}
+          <g stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+            <path class="arrow" d="M220 122v100m-44-42 44 44 44-44"/>
+            <path d="M143 232v24q0 17 17 17h120q17 0 17-17v-24"/>
+          </g>
+        </svg>
       </div>
+    </section>
+  ) : (
+    <>
+      <section class="hero page-hero">
+        <div class="wrap">
+          <div class="hero-copy">
+            <p class="eyebrow"><span>Downloads</span><span>{releases.length} signed</span></p>
+            <h1 class="display">Images you can <span class="act">check.</span></h1>
+            <p class="lede">{PRODUCT_NAME} only publishes images signed with the project's release key. Every file comes with a SHA-256 checksum and a signature you can verify yourself.</p>
+          </div>
+        </div>
+      </section>
 
-      <h2 id="verify">Check what you downloaded</h2>
-      <p>
-        Compare the file's SHA-256 with the table, and verify the signature on <code>SHA256SUMS</code> with the release
-        public key (<code>os/release/release-pubkey.pem</code> in the repository):
-      </p>
-      <pre><code>openssl dgst -sha256 -verify release-pubkey.pem -signature SHA256SUMS.sig SHA256SUMS
+      <section class="sec">
+        <div class="wrap"><div class="prose">
+          <h2 id="releases" style="margin-top:0">Releases</h2>
+          {releases.map((r) => (
+              <section class="prose">
+                <h3>{PRODUCT_NAME} {r.version}</h3>
+                {kinds.filter(([k]) => byKind(r, k).length > 0).map(([k, label]) => (
+                  <>
+                    <h3>{label}</h3>
+                    <div class="table">
+                      <table>
+                        <thead><tr><th>File</th><th>Size</th><th>SHA-256</th></tr></thead>
+                        <tbody>
+                          {byKind(r, k).map((a: any) => (
+                            <tr>
+                              <td><a href={`${REPO}/releases/download/v${r.version}/${a.name}`}>{a.name}</a></td>
+                              <td>{(a.bytes / 1e6).toFixed(0)} MB</td>
+                              <td><code>{a.sha256}</code></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                ))}
+                <p>
+                  <a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS`}>SHA256SUMS</a> and
+                  {' '}<a href={`${REPO}/releases/download/v${r.version}/SHA256SUMS.sig`}> SHA256SUMS.sig</a>
+                </p>
+              </section>
+          ))}
+
+          <h2 id="images">Which image</h2>
+          <div class="table">
+            <table>
+              <thead><tr><th>Board</th><th>For</th></tr></thead>
+              <tbody>{boards.map(([b, d]) => <tr><td><code>{b}</code></td><td>{d}</td></tr>)}</tbody>
+            </table>
+          </div>
+
+          <h2 id="verify">Check what you downloaded</h2>
+          <p>
+            Compare the file's SHA-256 with the table, and verify the signature on <code>SHA256SUMS</code> with the release
+            public key (<code>os/release/release-pubkey.pem</code> in the repository):
+          </p>
+          <pre><code>openssl dgst -sha256 -verify release-pubkey.pem -signature SHA256SUMS.sig SHA256SUMS
 sha256sum -c SHA256SUMS</code></pre>
-    </div></div>
-  </section>
+        </div></div>
+      </section>
+    </>
+  )}
 </Site>
+
+<style>
+  .release .wrap { min-height: min(75svh, 48rem); }
+  .drop { color: var(--accent); width: min(100%, 28rem); justify-self: center; }
+  .arrow { animation: settle 1.4s ease-in-out 2; }
+  @keyframes settle { 50% { transform: translateY(12px); } }
+  @media (max-width: 1040px) {
+    .drop { width: min(70%, 19rem); }
+  }
+</style>

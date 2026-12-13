@@ -1,0 +1,113 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Site from '../../layouts/Site.astro';
+import { features } from '../../data/features';
+import { fields } from '../../data/fields';
+import { PRODUCT_NAME } from '../../brand.mjs';
+import { stateLabel } from '../../data/status';
+import Box from '../../components/Box.astro';
+import Signal from '../../components/Signal.astro';
+import Scene from '../../components/Scene.astro';
+
+export function getStaticPaths() {
+  return fields.map((field, i) => ({ params: { slug: field.slug }, props: { field, next: fields[(i+1)%fields.length] } }));
+}
+const { field, next } = Astro.props;
+const base = import.meta.env.BASE_URL;
+---
+<Site title={field.name} description={field.lead} current="fields">
+  <article style={`--field:var(--field-${field.slug});--gel:var(--light-${field.slug})`}>
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-copy">
+          <a href={base + 'fields/'}>All fields</a>
+          <h1 class="display">{field.name}</h1>
+          <p class="lede">{field.lead}</p>
+          <a class="btn btn-act" href="#example">{field.headline}</a>
+        </div>
+        <div class="illustration"><Scene name={field.slug} interactive/></div>
+      </div>
+    </section>
+    <section class="sec sec-stone" id="example">
+      <div class="wrap field-steps">
+        <div class="stack">
+          <h2 class="display">{field.example}</h2>
+          <p class="sub">{PRODUCT_NAME} developer build</p>
+          <Signal map={['security','agriculture'].includes(field.slug)} icon={field.icon}/>
+        </div>
+        <ol>
+          {field.steps.map(([title, state, text])=>(
+            <li data-state={state}><span>{stateLabel[state]}</span><h3>{title}</h3><p>{text}</p></li>
+          ))}
+        </ol>
+      </div>
+      <nav class="wrap in-use" aria-label="Features in this example">
+        <strong>Features in this example</strong>
+        {field.features.map(id => <a href={base + 'features/' + id + '/'}>{features[id].name}</a>)}
+      </nav>
+    </section>
+    <section class="sec">
+      <div class="wrap field-steps">
+        <Box lazy />
+        <div class="stack">
+          <h2 class="display">What we’re building</h2>
+          <p class="lede">{field.work}</p>
+          <nav aria-label="Related resources">
+            {field.links.map(([label,path])=><a href={base + path}>{label}</a>)}
+          </nav>
+        </div>
+      </div>
+    </section>
+    <section class="sec sec-stone">
+      <div class="wrap field-steps">
+        <div class="stack">
+          <h2 class="display">{field.ask}</h2>
+          <div class="actions">
+            <a class="btn btn-act" href={base + 'contact/'}>Work with us</a>
+            <a class="btn btn-line" href="https://zeusdelacruz.com">Meet the founder</a>
+          </div>
+        </div>
+        <a class="next" style={`--field:var(--field-${next.slug})`} href={base + 'fields/' + next.slug + '/'}>
+          <Scene name={next.slug} lazy/>
+          <span>Next field<strong>{next.name}</strong></span>
+        </a>
+      </div>
+    </section>
+  </article>
+</Site>
+<style>
+  .hero::after { background: linear-gradient(110deg,var(--night) 20%,color-mix(in srgb,var(--night) 89%,transparent)); }
+  .illustration { display: grid; position: relative; background: radial-gradient(ellipse closest-side,color-mix(in srgb,var(--field) 22%,transparent),transparent); }
+  .hero-copy > a:first-child, nav a, li span { color: var(--field); }
+  .hero-copy > a:first-child { min-height: 44px; display: inline-flex; align-items: center; }
+  li span { display: block; font: 500 .92rem/1.45 var(--body); margin-bottom: .4rem; }
+  h1.display { font-size: clamp(2.2rem, 6.1vw, 5rem); }
+  .hero .wrap { padding-block: 2rem; }
+  .hero .btn { line-height: 1.35; border-radius: 1.4rem; }
+  .field-steps { display: grid; gap: clamp(2rem,5vw,5rem); align-items: center; }
+  .stack { gap: 1.4rem; }
+  section { scroll-margin-top: 4.5rem; }
+  ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  li { padding: 1.5rem 0 1.5rem 3.3rem; border-top: 1px solid var(--line); position: relative; }
+  li::before { counter-increment: step; content: counter(step,decimal-leading-zero); position: absolute; left: 0; color: var(--field); font: 500 1.2rem var(--body); }
+  h3, strong { font: 700 1.65rem/1.1 var(--display); margin-bottom: .5rem; }
+  li p { color: var(--soft); }
+  nav { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; }
+  .in-use { margin-top: 2.5rem; padding-top: 1.4rem; border-top: 1px solid var(--line); align-items: center; }
+  .in-use strong { font-size: 1.05rem; margin: 0 auto 0 0; }
+  nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  .next { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1fr); gap: .8rem; align-items: center; color: var(--field); text-decoration: none; }
+  strong { color: var(--text); display: block; margin: .4rem 0 0; overflow-wrap: anywhere; font-size: clamp(1.25rem,2.2vw,1.9rem); }
+  .next:hover strong { color: var(--accent); }
+  @media (max-width: 899px) {
+    .illustration { width: min(100%,30rem); justify-self: center; }
+    .field-steps { grid-template-columns: minmax(0,1fr); }
+    .field-steps :global(.cutaway) { width: min(100%,31rem); justify-self: center; }
+  }
+  @media (min-width: 900px) {
+    .hero .wrap { min-height: min(77svh,49rem); grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: 1rem; }
+    .hero h1 { font-size: clamp(2.5rem,5.6vw,5rem); line-height: 1.02; }
+    .field-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #example .stack { position: sticky; top: 5.5rem; align-self: start; }
+  }
+</style>

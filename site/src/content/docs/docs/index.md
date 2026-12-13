@@ -1,12 +1,12 @@
 ---
 title: What works today
-description: An honest list of what OneMind OS does today, what is in review, and what is still a plan.
+description: An honest list of what PRODUCT_NAME does today, what is in review, and what is still a plan.
 status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-OneMind OS is a local-first home and edge cloud OS. You run it on machines you own: a mini PC, a Raspberry Pi 5, a GPU box, a cloud VM. Apps, backups, updates and AI agents run on them, and **every change a person, app or AI agent asks for waits for a human yes**. OS security updates install on their own inside your maintenance window unless you turn that off.
+PRODUCT_NAME is a local-first home and edge cloud OS. You run it on machines you own: a mini PC, a Raspberry Pi 5, a GPU box, a cloud VM. Apps, backups, updates and AI agents run on them, and **every change a person, app or AI agent asks for waits for a human yes**. OS security updates install on their own inside your maintenance window unless you turn that off.
 
 This page is the single source of truth for status. The landing page repeats it. Both are updated in the same pull request that changes a status.
 
@@ -30,7 +30,7 @@ New here? Start with the [user guides](guides/).
 | Apps catalog: every app in `apps/`. Each one can be installed only while its latest scan passes; see its trust card | <span class="om-tag om-tag--ok">works today</span> | [Apps catalog](../apps/), [`apps/`](https://github.com/onemindos/ONEMINDOS/tree/main/apps) |
 | App intake: scaffolder, generated READMEs, CI gate (licence, pins, Trivy, ClamAV, smoke test), daily rescan | <span class="om-tag om-tag--ok">works today</span> | [Apps and trust cards](concepts/apps-and-trust-cards/) |
 | OS update client: signed channel (TUF), policy, pre-update snapshot, RAUC install, `onemind update`. The security channel (signed under the root from the key ceremony of 2026-12-07) publishes alpha bundles; no stable channel yet | <span class="om-tag om-tag--unknown">being built</span> | [Updates and rollback](guides/updates/) |
-| OneMind image on Debian 13: read-only root, RAUC A/B slots, health gate, boot tests in QEMU in CI | <span class="om-tag om-tag--unknown">being built</span> | [`os/`](https://github.com/onemindos/ONEMINDOS/tree/main/os) |
+| PRODUCT_NAME image on Debian 13: read-only root, RAUC A/B slots, health gate, boot tests in QEMU in CI | <span class="om-tag om-tag--unknown">being built</span> | [`os/`](https://github.com/onemindos/ONEMINDOS/tree/main/os) |
 | Nightly security rebuilds of the image (CVE scan, ClamAV, signed security channel). The pipeline is on `main`; nothing is published yet | <span class="om-tag om-tag--unknown">being built</span> | [Security](concepts/security/) |
 
 ## Not yet
@@ -48,7 +48,7 @@ New here? Start with the [user guides](guides/).
 | Notifications: alerts for waiting approvals, blocked apps and failed backups, inbox, email, webhook, ntfy and SMS channels, encrypted push that carries no message text, quiet hours, app health monitoring. On `main`; Matrix and Telegram channels are still open | <span class="om-tag om-tag--unknown">being built</span> | [Approvals and agents](concepts/approvals-and-agents/) |
 | Phone push that says only "something needs you": on Android through UnifiedPush and the ntfy app, on `main`; the iPhone relay is not built yet | <span class="om-tag om-tag--unknown">being built</span> | [Phone app](guides/phone-app/#notifications) |
 | Plugin UI extension points: five defined places (home tile, map layer, settings panel, commands, dock item) and a Plugins screen. On `main` | <span class="om-tag om-tag--unknown">being built</span> | headless operation stays first-class |
-| Downloadable, signed OneMind images. Signed alpha builds are published as [GitHub pre-releases](https://github.com/onemindos/ONEMINDOS/releases) for testing; no stable release yet | <span class="om-tag om-tag--unknown">being built</span> | a stable release after the image passes its hardware gates |
+| Downloadable, signed PRODUCT_NAME images. Signed alpha builds are published as [GitHub pre-releases](https://github.com/onemindos/ONEMINDOS/releases) for testing; no stable release yet | <span class="om-tag om-tag--unknown">being built</span> | a stable release after the image passes its hardware gates |
 
 ## Where to go next
 
