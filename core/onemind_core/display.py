@@ -9,11 +9,18 @@ write, like the kiosk flag). From them the gateway renders the three small files
                     M minutes, wake it on the first input (wlopm)
     kanshi.conf     a profile per remembered monitor, and one for all of them when several are saved
     brightness      the backlight percent for brightnessctl, or empty
+    main-screen     the monitor the owner chose as the main screen (issue #2347), or empty for automatic
 
 Monitors are remembered by what kanshi matches on, "make model serial" (the connector name only when the monitor
 reports none), so the same monitor on another port, or after a hot-plug, comes back as the owner set it. The list of
 monitors and their modes comes from the session, which writes `wlr-randr --json` to a file the gateway reads here.
 A mode is accepted only when a connected monitor lists it, so a typo can never blank the panel.
+
+Issue #2347 (docs/learning/box-screen-design.md): the dashboard always opens on one main screen. Automatic is the
+owner's choice when connected, else an external monitor while a laptop's lid is closed, else the built-in panel, else
+the first output; the session decides and reports the main screen now in `main.json`. The owner's choice must be a
+monitor that is connected when it is picked (or the one already saved), and it is kept in /data, so it survives reboots
+and updates.
 
 Nothing here runs a program or opens a socket; the gateway holds no privilege over the screen.
 """
@@ -48,6 +55,7 @@ LOCK_COMMAND = "/usr/lib/onemind/onemind-display lock"
 class DisplaySettings:
     dir: Path = Path("/data/onemind/display")                      # ONEMIND_DISPLAY_DIR: written by the gateway
     outputs_file: Path = Path("/run/onemind-display/outputs.json")  # ONEMIND_DISPLAY_OUTPUTS_FILE: written by the session
+    main_file: Path = Path("/run/onemind-display/main.json")        # ONEMIND_DISPLAY_MAIN_FILE: the main screen now
 
 
 class OutputSetting(JsonBody):
@@ -67,6 +75,10 @@ class DisplayChange(JsonBody):
                                                 "on it is refused until someone unlocks it with their password; 0 never locks it")
     brightness_percent: int | None = Field(default=None, ge=5, le=100, description="backlight level for a built-in panel; null leaves it as the hardware has it")
     outputs: list[OutputSetting] = Field(default_factory=list, max_length=MAX_OUTPUTS)
+    main_screen: str | None = Field(default=None, pattern=OUTPUT_RE.pattern,
+                                    description="the monitor the dashboard opens on, as GET /v1/system/display lists it (its `id`); "
+                                                "null is automatic: an external monitor while a laptop's lid is closed, else the "
+                                                "built-in panel, else the first one")
 
 
 class Mode(BaseModel):
@@ -91,6 +103,9 @@ class DisplayView(BaseModel):
     outputs: list[OutputSetting]
     monitors: list[Monitor] = Field(description="the monitors connected now; empty when the box has no screen session running")
     monitors_known: bool = Field(description="false when the screen session has not reported its monitors, so modes cannot be offered")
+    main_screen: str | None = Field(default=None, description="the owner's choice of main screen; null is automatic")
+    main_now: str | None = Field(default=None, description="the connector the dashboard is on now (the session's choice by the rule); "
+                                                           "null when the screen session has not reported it")
     apply: str = "The screen picks the change up within a few seconds."
 
 
@@ -132,9 +147,27 @@ def monitors(path: Path) -> list[Monitor] | None:
     return out
 
 
-def problems(change: DisplayChange, connected: list[Monitor] | None) -> list[str]:
-    """Why this setting cannot be saved, in plain words; [] when it can."""
+def main_now(path: Path) -> str | None:
+    """The connector the session made the main screen (`main.json`), or None when it has not reported one."""
+    try:
+        if path.stat().st_size > 4096:
+            return None
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    name = doc.get("connector") if isinstance(doc, dict) else None
+    return name if isinstance(name, str) and CONNECTOR_RE.match(name) else None
+
+
+def problems(change: DisplayChange, connected: list[Monitor] | None, saved: str | None = None) -> list[str]:
+    """Why this setting cannot be saved, in plain words; [] when it can. `saved` is the main screen saved before: it may
+    stay while its monitor is unplugged."""
     out: list[str] = []
+    if change.main_screen is not None and change.main_screen != saved:
+        if connected is None:
+            out.append(f"cannot choose {change.main_screen} as the main screen: the screen session has not reported its monitors")
+        elif not any(change.main_screen in (m.id, m.connector) for m in connected):
+            out.append(f"{change.main_screen} is not connected, so it cannot be the main screen")
     seen: set[str] = set()
     for o in change.outputs:
         if o.output in seen:
@@ -181,7 +214,8 @@ def kanshi_conf(change: DisplayChange) -> str:
 def files(change: DisplayChange) -> dict[str, str]:
     return {"settings.json": json.dumps(change.model_dump(), indent=2) + "\n", "swayidle.conf": swayidle_conf(change),
             "kanshi.conf": kanshi_conf(change),
-            "brightness": f"{change.brightness_percent}\n" if change.brightness_percent is not None else "\n"}
+            "brightness": f"{change.brightness_percent}\n" if change.brightness_percent is not None else "\n",
+            "main-screen": f"{change.main_screen}\n" if change.main_screen is not None else "\n"}
 
 
 def load(folder: Path) -> DisplayChange:
@@ -200,7 +234,8 @@ def save(folder: Path, change: DisplayChange) -> None:
         os.replace(tmp, folder / name)
 
 
-def view(change: DisplayChange, connected: list[Monitor] | None) -> DisplayView:
+def view(change: DisplayChange, connected: list[Monitor] | None, now: str | None = None) -> DisplayView:
     return DisplayView(blank_after_minutes=change.blank_after_minutes, lock_after_minutes=change.lock_after_minutes,
                        brightness_percent=change.brightness_percent,
-                       outputs=change.outputs, monitors=connected or [], monitors_known=connected is not None)
+                       outputs=change.outputs, monitors=connected or [], monitors_known=connected is not None,
+                       main_screen=change.main_screen, main_now=now)

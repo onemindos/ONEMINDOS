@@ -7,6 +7,7 @@ package cli
 // and brightness and keeps every remembered monitor as it is (the PUT replaces the whole setting).
 // Worklist 60: `display set --lock-after` sets when the screen locks; `display lock` locks the screen and every session
 // signed in on it now (an owner, from anywhere); `display unlock` unlocks it with a password, at the box only.
+// Issue #2347: `display set --main-screen` picks the monitor the dashboard opens on (its id or connector, or "auto").
 
 import (
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 func displayCommand(a *App) *cobra.Command {
 	var blank, brightness, lockAfter int
+	var mainScreen string
 	var fromStdin bool
 	cmd := &cobra.Command{
 		Use:   "display",
@@ -32,8 +34,9 @@ func displayCommand(a *App) *cobra.Command {
 		Short: "Change when the screen locks and blanks (minutes, 0 never) and its brightness (5-100 percent)",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if !c.Flags().Changed("blank-after") && !c.Flags().Changed("brightness") && !c.Flags().Changed("lock-after") {
-				return usageErr(c, "give --lock-after, --blank-after and/or --brightness")
+			if !c.Flags().Changed("blank-after") && !c.Flags().Changed("brightness") && !c.Flags().Changed("lock-after") &&
+				!c.Flags().Changed("main-screen") {
+				return usageErr(c, "give --lock-after, --blank-after, --brightness and/or --main-screen")
 			}
 			cur, err := a.gwDo(http.MethodGet, "/v1/system/display", nil)
 			if err != nil {
@@ -43,6 +46,16 @@ func displayCommand(a *App) *cobra.Command {
 			body := map[string]any{"blank_after_minutes": m["blank_after_minutes"], "brightness_percent": m["brightness_percent"], "outputs": m["outputs"]}
 			if v, ok := m["lock_after_minutes"]; ok {
 				body["lock_after_minutes"] = v // the PUT replaces the whole setting: keep the owner's lock time
+			}
+			if v, ok := m["main_screen"]; ok {
+				body["main_screen"] = v // and the owner's main screen
+			}
+			if c.Flags().Changed("main-screen") {
+				if mainScreen == "auto" || mainScreen == "" {
+					body["main_screen"] = nil
+				} else {
+					body["main_screen"] = mainScreen
+				}
 			}
 			if c.Flags().Changed("lock-after") {
 				body["lock_after_minutes"] = lockAfter
@@ -63,6 +76,7 @@ func displayCommand(a *App) *cobra.Command {
 	set.Flags().IntVar(&blank, "blank-after", 0, "minutes without input before the screen goes dark; 0 never")
 	set.Flags().IntVar(&brightness, "brightness", 100, "backlight percent for a built-in panel")
 	set.Flags().IntVar(&lockAfter, "lock-after", 10, "minutes without input before the screen locks (its sessions too); 0 never")
+	set.Flags().StringVar(&mainScreen, "main-screen", "auto", "the monitor the dashboard opens on: its id or port as `display` lists it, or auto")
 	lock := &cobra.Command{
 		Use:   "lock",
 		Short: "Lock the box's screen and every session signed in on it now (an owner, from anywhere)",
@@ -128,6 +142,14 @@ func printDisplay(w io.Writer, v any) error {
 		fmt.Fprintf(w, "Blanks      after %.0f minutes without input\n", n)
 	}
 	fmt.Fprintf(w, "Brightness  %s\n", dash(pct(m["brightness_percent"])))
+	if ms := str(m["main_screen"]); ms != "" {
+		fmt.Fprintf(w, "Main screen %s\n", sanitize(ms))
+	} else {
+		fmt.Fprintln(w, "Main screen automatic")
+	}
+	if now := str(m["main_now"]); now != "" {
+		fmt.Fprintf(w, "Showing on  %s\n", sanitize(now))
+	}
 	mons, _ := m["monitors"].([]any)
 	if m["monitors_known"] != true {
 		_, err := io.WriteString(w, "Monitors    not reported: the box's screen session is not running.\n")

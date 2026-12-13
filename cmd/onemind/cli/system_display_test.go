@@ -34,6 +34,7 @@ func displayHub(t *testing.T, puts *[]map[string]any) {
 			return
 		}
 		jsonOut(w, 200, map[string]any{"blank_after_minutes": 10, "lock_after_minutes": 5, "brightness_percent": 70, "monitors_known": true,
+			"main_screen": "Dell U2720Q 123", "main_now": "HDMI-A-1",
 			"outputs":  []any{map[string]any{"output": "Dell U2720Q 123", "mode": "1920x1080", "rotation": "90"}},
 			"monitors": []any{map[string]any{"id": "Dell U2720Q 123", "connector": "HDMI-A-1"}}})
 	}))
@@ -65,6 +66,32 @@ func TestSystemDisplaySetKeepsRememberedMonitors(t *testing.T) {
 	}
 	if r := run(t, "", false, "system", "display", "set"); r.code == 0 {
 		t.Fatalf("set with no flag must be a usage error: %+v", r)
+	}
+}
+
+// Issue #2347: the main screen. `set` keeps the owner's choice unless --main-screen changes it; "auto" clears it.
+func TestSystemDisplayMainScreen(t *testing.T) {
+	var puts []map[string]any
+	displayHub(t, &puts)
+	r := run(t, "", false, "system", "display")
+	if r.code != 0 || !strings.Contains(r.out, "Main screen Dell U2720Q 123") || !strings.Contains(r.out, "Showing on  HDMI-A-1") {
+		t.Fatalf("%+v", r)
+	}
+	for _, c := range []struct {
+		args []string
+		want any
+	}{
+		{[]string{"--blank-after", "5"}, "Dell U2720Q 123"},
+		{[]string{"--main-screen", "eDP-1"}, "eDP-1"},
+		{[]string{"--main-screen", "auto"}, nil},
+	} {
+		puts = nil
+		if r := run(t, "", false, append([]string{"system", "display", "set"}, c.args...)...); r.code != 0 {
+			t.Fatalf("%v: %+v", c.args, r)
+		}
+		if v, ok := puts[0]["main_screen"]; len(puts) != 1 || !ok || v != c.want {
+			t.Fatalf("%v: puts %v, want main_screen %v", c.args, puts, c.want)
+		}
 	}
 }
 

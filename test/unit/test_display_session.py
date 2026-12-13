@@ -281,6 +281,13 @@ class MainScreen(unittest.TestCase):
                 json.dump({"connector": "../x", "compositor": "k"}, f)
             self.assertIsNone(disp.previous_main("k", path))
 
+    def test_the_gateway_writes_the_file_the_session_reads(self):
+        src = rd("core", "onemind_core", "display.py")
+        self.assertIn('"main-screen": f"{change.main_screen}\\n"', src)
+        self.assertEqual(disp.MAIN_SCREEN, "main-screen")
+        self.assertIn('main_file: Path = Path("/run/onemind-display/main.json")', src)
+        self.assertEqual(disp.MAIN_NOW, "/run/onemind-display/main.json")
+
     def test_the_owners_choice_file(self):
         with tempfile.TemporaryDirectory() as conf:
             self.assertIsNone(disp.choice(conf))

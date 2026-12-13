@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """I17: the box's own screen settings (display.py): when it blanks, its brightness, each monitor's mode and rotation.
 
-GET /v1/system/display   owner: the saved settings and the monitors connected now (with the modes each lists)
+GET /v1/system/display   owner: the saved settings, the monitors connected now (with the modes each lists) and the
+                         main screen the dashboard is on (issue #2347)
 PUT /v1/system/display   owner: replaces the settings; the gateway only writes files in /data/onemind/display, and
                          the screen session (onemind-display.service) picks them up within seconds
 
@@ -37,7 +38,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def get_display(p: Principal = Depends(gw.principal)):
         """The screen's saved settings and the monitors connected now with the modes each lists."""
         owner_only(p, "read the screen settings")
-        return display.view(display.load(cfg.dir), display.monitors(cfg.outputs_file))
+        return display.view(display.load(cfg.dir), display.monitors(cfg.outputs_file), display.main_now(cfg.main_file))
 
     @app.put("/v1/system/display", tags=["system"], operation_id="system.display.set", response_model=display.DisplayView,
              responses=error_responses(401, 403, 422, 503), openapi_extra={"security": [{"bearer": ["users:admin"]}]})
@@ -45,7 +46,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         """Replace the screen settings. A mode must be one a connected monitor lists; the screen applies it within seconds."""
         owner_only(p, "change the screen settings")
         connected = display.monitors(cfg.outputs_file)
-        why = display.problems(body, connected)
+        why = display.problems(body, connected, display.load(cfg.dir).main_screen)
         if why:
             raise ApiError(422, "conflict", "; ".join(why), reason="invalid_display")
         try:
@@ -54,5 +55,6 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(503, "unavailable", f"the screen settings cannot be saved on this box: {e.strerror}") from e
         gw.audit.append("display.set", p.as_dict(), None, {"blank_after_minutes": body.blank_after_minutes,
                                                            "brightness_percent": body.brightness_percent,
-                                                           "monitors": len(body.outputs)})
-        return display.view(body, connected)
+                                                           "monitors": len(body.outputs),
+                                                           "main_screen": "chosen" if body.main_screen else "automatic"})
+        return display.view(body, connected, display.main_now(cfg.main_file))
