@@ -93,6 +93,8 @@ Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without
 
 **Undo.** `undo` removes every `90-onemind-lab-dev.conf` drop-in the script wrote, restarts those units on the image's code and deletes `/data/onemind/dev`. A reboot also returns to the image's code, because the drop-ins live in `/run` (the root filesystem is read-only, so `/etc/systemd` is not an option anyway).
 
+**Clearly marked, and gone after a reboot or update.** While `/data/onemind/dev` exists, every dashboard (the box's own screen, the sign-in page, any browser) shows an amber **DEV CODE** strip in the bottom-left corner naming the parts (gateway, daemon, dashboard). It reads the open `GET /v1/instance/dev-layer`, which only says whether that folder exists and which part folders it holds. At every boot, including the reboot after a RAUC update, `systemd-tmpfiles` deletes `/data/onemind/dev` (`usr/lib/tmpfiles.d/onemind-lab-dev.conf`), so no dev code is left behind and the strip goes away with it.
+
 **When the dev layer is not enough (build an image instead):**
 - a new or changed Python dependency (`core/uv.lock`) or native module;
 - a changed systemd unit, AppArmor profile, sandbox setting, file under `os/`, or the dashboard bundle the box serves (for UI, use the dev server above);
