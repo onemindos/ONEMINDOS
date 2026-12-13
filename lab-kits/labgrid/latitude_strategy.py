@@ -76,14 +76,18 @@ class LatitudeStrategy(Strategy):
         if status is Status.pxe:
             self.prepare_pxe()
             try:
-                subprocess.run([CONTROL, "pxe-boot"], check=True, timeout=75)
+                self.power.cycle()
                 self.check_boot()
             except (subprocess.SubprocessError, OSError, ExecutionError):
                 self.close_pxe()
                 raise
         elif status is Status.booted:
+            was_in_pxe = self.status is Status.pxe
             self.close_pxe()
             self.require_powered()
+            if was_in_pxe:
+                self.check_boot(preflight=True)
+                self.power.cycle()
             self.check_boot()
         else:
             raise ValueError(f"Unsupported Latitude status {status}")
