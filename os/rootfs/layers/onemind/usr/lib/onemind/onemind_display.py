@@ -182,11 +182,16 @@ def boot_lock(env, run=subprocess.run, is_configured=configured):
     return 0
 
 
-def own_swaylocks(proc="/proc", uid=None):
-    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise)."""
+def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
+    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise), or of the
+    program `name`."""
     uid = os.getuid() if uid is None else uid
     pids = []
-    for entry in os.listdir(proc):
+    try:
+        entries = os.listdir(proc)
+    except OSError:
+        return pids
+    for entry in entries:
         if not entry.isdigit():
             continue
         try:
@@ -195,7 +200,7 @@ def own_swaylocks(proc="/proc", uid=None):
             owner = os.stat(os.path.join(proc, entry)).st_uid
         except OSError:
             continue
-        if comm == "swaylock" and owner == uid:
+        if comm == name and owner == uid:
             pids.append(int(entry))
     return pids
 
@@ -454,9 +459,10 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
     return main
 
 
-def is_kiosk(env):
-    """cage (kiosk mode) runs in onemind-kiosk.service's runtime directory; labwc in the user's."""
-    return env.get("XDG_RUNTIME_DIR") == RUNTIMES[0]
+def is_kiosk(env, find=lambda: own_swaylocks(name="cage")):
+    """True when the compositor is cage (one window, stretched over every screen): onemind-kiosk.service's, in its own
+    runtime directory, or the desktop session's kiosk mode (onemind-desktop kiosk), which runs cage as this user."""
+    return env.get("XDG_RUNTIME_DIR") == RUNTIMES[0] or bool(find())
 
 
 def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=0.5, base=None):

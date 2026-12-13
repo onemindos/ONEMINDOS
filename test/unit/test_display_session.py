@@ -344,8 +344,20 @@ class MainScreen(unittest.TestCase):
             self.assertEqual(disp.arrange(find=lambda: None, run=run, sleep=lambda s: None, tries=3,
                                           base={"XDG_RUNTIME_DIR": "/run/user/965", "WAYLAND_DISPLAY": "wayland-1"}), 0)
         self.assertEqual(sum(c == ["/usr/bin/wlr-randr", "--json"] for c in calls), 3)
-        self.assertTrue(disp.is_kiosk({"XDG_RUNTIME_DIR": "/run/onemind-kiosk"}))
-        self.assertFalse(disp.is_kiosk({"XDG_RUNTIME_DIR": "/run/user/965"}))
+        self.assertTrue(disp.is_kiosk({"XDG_RUNTIME_DIR": "/run/onemind-kiosk"}, find=lambda: []))
+        self.assertFalse(disp.is_kiosk({"XDG_RUNTIME_DIR": "/run/user/965"}, find=lambda: []))
+        # The desktop session's kiosk mode runs cage as this user in its own runtime folder: still the kiosk rule.
+        self.assertTrue(disp.is_kiosk({"XDG_RUNTIME_DIR": "/run/user/965"}, find=lambda: [4242]))
+
+    def test_cage_is_found_among_this_users_processes_only(self):
+        with tempfile.TemporaryDirectory() as proc:
+            for pid, comm in (("10", "cage"), ("11", "labwc"), ("self", "cage")):
+                os.makedirs(os.path.join(proc, pid))
+                with open(os.path.join(proc, pid, "comm"), "w") as f:
+                    f.write(comm + "\n")
+            self.assertEqual(disp.own_swaylocks(proc, name="cage"), [10])
+            self.assertEqual(disp.own_swaylocks(proc, uid=os.getuid() + 1, name="cage"), [])
+        self.assertEqual(disp.own_swaylocks("/nonexistent/proc", name="cage"), [])
 
     def test_serve_follows_the_screens_each_poll_and_republishes_on_a_new_main_screen(self):
         sock = ("/run/user/965", "wayland-0")
