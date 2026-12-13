@@ -59,6 +59,12 @@ MAX_WEB_ATTEMPTS = 5
 
 # Same rules as onemind-firstboot's validate() (test/unit/test_installer.py checks they agree).
 ROLES = ("hub", "worker", "leaf")
+# D-047 (founder, 2026-12-12): every box installs the same way and comes up unassigned; its job (start a new OneMind
+# as the hub, or join one as a worker or leaf) is chosen after install on the box's setup page. A role typed here is
+# for unattended installs only. The prompt keeps its "Role: " start (test/qemu/installer.py answers it).
+DEFAULT_ROLE = "setup"
+ROLE_PROMPT = ("Role: setup (decide on the box after install: start a new OneMind or join one), "
+               "or hub, worker, leaf for an unattended install")
 # The hub's join code (`onemind fabric ticket`); onemind-firstboot checks every field at first boot.
 JOIN_CODE_RE = re.compile(r"^onemind-join:v1\?[A-Za-z0-9%=&._:/-]{20,620}$")
 IPV4_RE = re.compile(r"^([0-9]{1,3}\.){3}[0-9]{1,3}$")
@@ -521,7 +527,7 @@ def tui_once(ui, payload, scan=scan_disks, do_install=install, lock=None, offer=
     if not a.isdigit() or not 1 <= int(a) <= len(targets):
         return None
     disk = targets[int(a) - 1]
-    role = ui.ask("Role: hub, worker, leaf, or setup (choose later in the browser)", "hub").lower()
+    role = ui.ask(ROLE_PROMPT, DEFAULT_ROLE).lower()
     try:
         if role in ("worker", "leaf"):
             settings = make_settings(role, join_code=ui.ask("Join code (on the hub: onemind fabric ticket --ttl 1h)"),
@@ -618,8 +624,9 @@ def render_page(payload: dict, targets: list, skipped: list, status: str, sb: di
     rows += "".join(f"<p>Not offered: {e(describe(d))} ({e(d['reason'])})</p>" for d in skipped)
     body = ("<p>No disk to install to.</p>" if not targets else
             f'<form method="post" action="/install"><fieldset><legend>Disk</legend>{rows}</fieldset>'
-            '<label>Role <select name="role"><option>hub</option><option>worker</option><option>leaf</option>'
-            '<option value="setup">setup (choose at first boot)</option></select></label>'
+            '<label>Role <select name="role"><option value="setup" selected>decide on the box after install '
+            '(start a new OneMind or join one)</option><option>hub</option><option>worker</option><option>leaf</option>'
+            '</select></label>'
             '<label>Name (hub) <input name="name" value="OneMind"></label>'
             '<label>Join code (worker, leaf; on the hub: onemind fabric ticket --ttl 1h) <input name="join_code" autocomplete="off"></label>'
             '<label>Hub IP address (worker, leaf; optional) <input name="hub_addr"></label>'

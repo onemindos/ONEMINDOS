@@ -1430,6 +1430,21 @@ class Wizard(Box):
         self.assertIn("onemind fabric ticket", page)
         self.assertNotIn("join_token", page)
 
+    def test_form_offers_start_or_join_and_picks_no_hub_in_advance(self):
+        # D-047: the box comes up unassigned; "Start a new OneMind" makes the hub, "Join one" a worker or leaf.
+        page = urllib.request.urlopen(self.serve() + "/").read().decode()
+        self.assertIn("Start a new OneMind", page)
+        self.assertIn("Join one", page)
+        self.assertEqual(page.count('<form method="post" action="/setup">'), 2)
+        start, join = page.split('id="join-h"')
+        self.assertIn('<input type="hidden" name="role" value="hub">', start)
+        self.assertNotIn('name="join_code"', start)
+        self.assertNotIn('value="hub"', join)                     # joining never makes a hub
+        self.assertIn('name="role" value="worker" checked', join)
+        self.assertIn('name="role" value="leaf"', join)
+        self.assertIn('name="join_code"', join)
+        self.assertNotIn('type="radio" name="role" value="hub"', page)
+
     @needs_core
     def test_wizard_configures_hub_and_shows_token_once(self):
         base = self.serve()
@@ -2021,6 +2036,15 @@ class WizardOnTheBoxScreen(Box):
         self.assertIn("<svg", page)
         self.assertNotIn('name="code"', page)                # the box itself needs no code
         self.assertIn('name="kiosk" value="on" checked', page)
+
+    def test_both_choices_ask_the_lan_for_the_setup_code_and_only_start_asks_about_the_monitor(self):
+        base, code = self.serve(local=False)
+        page = urllib.request.urlopen(base + "/").read().decode()
+        start, join = page.split('id="join-h"')
+        self.assertIn('name="code"', start)
+        self.assertIn('name="code"', join)
+        self.assertIn('name="kiosk"', start)
+        self.assertNotIn('name="kiosk"', join)
 
     def test_the_lan_never_sees_the_code(self):
         base, code = self.serve(local=False)

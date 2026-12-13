@@ -52,25 +52,38 @@ STYLE = ("body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto
          "label{display:block;margin:.6rem 0}input[type=text]{width:100%;padding:.4rem}"
          "code{word-break:break-all;background:#eee;padding:.2rem .4rem}button{padding:.5rem 1rem}"
          ".phone{border:1px solid #ccc;border-radius:.5rem;padding:.5rem 1rem;margin:1rem 0}"
-         ".phone svg{width:9rem;height:9rem;float:right;margin-left:1rem}.phone strong{letter-spacing:.1em}")
+         ".phone svg{width:9rem;height:9rem;float:right;margin-left:1rem}.phone strong{letter-spacing:.1em}"
+         ".choice{border:1px solid #ccc;border-radius:.5rem;padding:0 1rem 1rem;margin:1rem 0}")
 
+# D-047 (founder, 2026-12-12): the box comes up unassigned and offers two choices, never a hub picked in advance.
+# Each choice is its own form posting the same fields as before (role, name, join_code, hub_addr, kiosk), so the
+# helper, onemind_firstboot.validate() and every script that posts to /setup are unchanged.
 FORM = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
 <h1>Set up this OneMind box</h1>{error}{phone}
+<p>Choose what this box does. You can change a worker or leaf later without erasing it.</p>
+<section class="choice" aria-labelledby="start-h"><h2 id="start-h">Start a new OneMind</h2>
+<p>This box becomes the <strong>hub</strong>: the brain of your OneMind, with the dashboard, sign-in and the
+message bus. Choose this for your first box.</p>
 <form method="post" action="/setup">
 {code_field}
-<fieldset><legend>Role</legend>
-<label><input type="radio" name="role" value="hub" checked> Hub: the box that runs the dashboard and the bus</label>
-<label><input type="radio" name="role" value="worker"> Worker: joins a hub and runs workloads</label>
-<label><input type="radio" name="role" value="leaf"> Leaf: an edge device that forwards to a hub</label>
+<input type="hidden" name="role" value="hub">
+<label>Name <input type="text" name="name" value="OneMind" maxlength="64"></label>
+{kiosk_field}
+<button type="submit">Start a new OneMind</button></form></section>
+<section class="choice" aria-labelledby="join-h"><h2 id="join-h">Join one</h2>
+<p>This box joins a OneMind you already have. On the hub, open Add a device (or run <code>onemind fabric ticket</code>)
+and copy the join code. The owner then approves this box on the hub.</p>
+<form method="post" action="/setup">
+{code_field}
+<fieldset><legend>Its job</legend>
+<label><input type="radio" name="role" value="worker" checked> Worker: adds capacity and runs apps</label>
+<label><input type="radio" name="role" value="leaf"> Leaf: a small or remote device that reports in</label>
 </fieldset>
 <label>Name <input type="text" name="name" value="OneMind" maxlength="64"></label>
-<p>Worker and leaf only. On the hub, run <code>onemind fabric ticket</code> (or Add a device on the
-dashboard) and copy the join code. The owner then approves this box on the hub.</p>
-<label>Join code <input type="text" name="join_code" autocomplete="off" placeholder="onemind-join:v1?code=..."></label>
+<label>Join code <input type="text" name="join_code" autocomplete="off" placeholder="onemind-join:v1?code=..." required></label>
 <label>Hub IP address (optional: only if this box cannot find the hub by name) <input type="text" name="hub_addr" placeholder="192.0.2.10"></label>
-{kiosk_field}
-<button type="submit">Set up</button></form></body></html>"""
+<button type="submit">Join</button></form></section></body></html>"""
 
 DONE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
@@ -82,7 +95,7 @@ CODE_FIELD = ('<label>Setup code shown on the box screen <input type="text" name
               'autocomplete="off" maxlength="16" required></label>')
 
 
-KIOSK_FIELD = """<fieldset><legend>This box's own monitor (hub only)</legend>
+KIOSK_FIELD = """<fieldset><legend>This box's own monitor</legend>
 <label><input type="radio" name="kiosk" value="on" checked> Show the OneMind desktop full screen</label>
 <label><input type="radio" name="kiosk" value="off"> Show a text screen with the address only</label>
 </fieldset>"""

@@ -47,6 +47,7 @@ class Disks(unittest.TestCase):
         self.assertIn("erased", page)
         self.assertIn('value="/dev/nvme0n1"', page)
         self.assertNotIn('value="/dev/sda"', page)
+        self.assertIn('<option value="setup" selected>decide on the box after install', page)   # D-047 default
 
 
 class Settings(unittest.TestCase):
@@ -228,6 +229,17 @@ class Menu(unittest.TestCase):
             res, calls, text = self.run_menu(["1", "hub", "", word])
             self.assertEqual((res, calls), (None, []), word)
             self.assertIn("nothing was written", text)
+
+    def test_default_is_decide_later_on_the_box(self):
+        # D-047: Enter at the role prompt installs an unassigned box (no onemind.conf); the setup page decides.
+        res, calls, text = self.run_menu(["1", "", "ERASE"])
+        self.assertEqual(calls, [("/dev/nvme0n1", None, self.PAYLOAD)])
+        self.assertEqual(ins.DEFAULT_ROLE, "setup")
+        self.assertTrue(ins.ROLE_PROMPT.startswith("Role: "))     # test/qemu/installer.py answers "Role: ...: "
+
+    def test_typed_roles_still_work_for_unattended_installs(self):
+        self.assertEqual(self.run_menu(["1", "worker", JOIN, "", "ERASE"])[1][0][1]["role"], "worker")
+        self.assertEqual(self.run_menu(["1", "hub", "Home", "ERASE"])[1][0][1], {"role": "hub", "name": "Home"})
 
     def test_bad_choice_and_lock_busy(self):
         self.assertEqual(self.run_menu(["9"])[1], [])
