@@ -48,12 +48,16 @@ async function keys(page, device, sequence) {
 
 async function attachSerial(page, device) {
   let remainder = "";
+  let sawBootMarker = false;
   await page.exposeFunction("latitudeSerial", data => {
     const entries = (remainder + data).split("\n");
     remainder = entries.pop().slice(-512);
     for (const line of entries) {
       const match = line.match(bootMarker);
-      if (match) console.log(JSON.stringify({ marker: match[0] }));
+      if (match) {
+        sawBootMarker = true;
+        console.log(JSON.stringify({ marker: match[0] }));
+      }
     }
   });
   await page.evaluate(id => {
@@ -67,6 +71,7 @@ async function attachSerial(page, device) {
     serial.Start(id, 16994, "*", "*", 0);
     window.latitudeNightlySerial = serial;
   }, device);
+  return () => sawBootMarker;
 }
 
 async function startNetworkBoot(page, device) {
@@ -84,7 +89,7 @@ async function install(page, device, menuOnly) {
       !/^[a-zA-Z0-9 ._-]{6,64}$/.test(disk_model)) throw new Error("Invalid build manifest");
 
   const model = normalize(disk_model);
-  await attachSerial(page, device);
+  const sawBootMarker = await attachSerial(page, device);
   await page.evaluate(id => gotoDevice(id, 11), device);
   const matchMenu = rows => {
     const offered = rows.filter(row => /^\s*[\[({]?\d+[\])}]?\s+\/dev\//.test(row.text));
@@ -97,7 +102,15 @@ async function install(page, device, menuOnly) {
   let menu = await screenUntil(page, label, matchMenu, 12000, { optional: true });
   if (!menu) {
     await startNetworkBoot(page, device);
-    menu = await screenUntil(page, label, matchMenu, 42 * 60_000, { poll: 4000 });
+    const started = await screenUntil(page, "Latitude network boot to start", rows => {
+      const ready = matchMenu(rows);
+      if (ready) return { menu: ready };
+      if (sawBootMarker() || rows.some(row => row.text.includes("onemind-netboot:"))) return {};
+      return null;
+    }, 180000);
+    menu = started.selected.menu
+      ? { png: started.png, selected: started.selected.menu }
+      : await screenUntil(page, label, matchMenu, 42 * 60_000, { poll: 4000 });
   }
   await screenEvidence(page, "disk-menu", menu.png, menu.selected);
   console.error("Verified the expected installer version and Latitude NVMe at the disk menu");
