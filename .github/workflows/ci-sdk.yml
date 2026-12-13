@@ -25,7 +25,7 @@ jobs:
   stale:
     if: ${{ !github.event.pull_request.draft }}
     name: generated code is current
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
@@ -48,7 +48,7 @@ jobs:
   test:
     if: ${{ !github.event.pull_request.draft }}
     name: SDKs, CLI and bridge
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0

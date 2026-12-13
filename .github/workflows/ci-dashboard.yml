@@ -36,7 +36,7 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     # Stays on main's routing (not the droplets): its vitest timing tests failed on droplets twice in train/ci run 47347202486
     # (KioskCard, then OwnerControls.live and screens.test at 6-17 s), so CI speed-up 2 keeps this job hosted.
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     defaults:
       run:
         working-directory: dashboard
