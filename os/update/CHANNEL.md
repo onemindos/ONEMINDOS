@@ -122,8 +122,8 @@ A bundle target also carries `"rollout"` (§5.1). It is the one optional field: 
 - The SBOM and CVE-report targets carry `{"board", "version", "kind": "sbom" | "cve_report"}`.
 
 **Versions:**
-- Format: `<base_version>.<YYYYMMDDHHMMSS>`, where the last part is the snapshot.debian.org timestamp and `base_version` comes from `os/update/channel.json`.
-- They are monotonic with the snapshot. The same value is written to `ONEMIND_VERSION` in the bundle's `/usr/lib/os-release` and to the RAUC manifest.
+- Format: `<base_version>.<YYYYMMDDHHMMSS>`, with `base_version` from `os/update/channel.json`. Use the Debian snapshot timestamp when it gives a version newer than every security release tag. Otherwise, advance the last tagged version's timestamp by one second. The release records the actual Debian snapshot separately.
+- The same release version is written to `ONEMIND_VERSION` in the bundle's `/usr/lib/os-release` and to the RAUC manifest.
 - Compare them as dot-separated integers.
 
 **Client selection:**
