@@ -21,6 +21,13 @@ swaylock cannot lock, the session ends to the safe screen. `boot-open` then asks
 lifts the lock only on its word that no account has a password yet (the first owner is made on this screen, and
 nobody could unlock it then). A gateway that does not answer keeps the lock; the password opens it once it is up.
 
+Issue #1952, a laptop with its lid closed: the compositor keeps the closed panel on (wlroots does not read the lid), so
+the desktop spans a panel nobody can see and new windows, the dashboard and its setup code first, open on it (labwc
+places a window on the output under the pointer, which starts on the panel). `follow_lid` asks logind (LidClosed) every
+poll: while the lid is closed and another monitor is on, it turns the built-in panel (eDP, LVDS or DSI) off with
+wlr-randr, which moves its windows to that monitor; when the lid opens, or the last other monitor goes, it turns back
+on only the panels it turned off. Monitor layouts the owner saved (kanshi profiles) are left alone.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
@@ -31,7 +38,8 @@ STATE = "/run/onemind-display"
 RUNTIMES = ("/run/onemind-kiosk", "/run/user/965")  # cage's runtime directory; the greetd desktop session of the same user
 POLL = 3.0
 BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr": "/usr/bin/wlr-randr",
-       "brightnessctl": "/usr/bin/brightnessctl", "grim": "/usr/bin/grim", "swaylock": "/usr/bin/swaylock"}
+       "brightnessctl": "/usr/bin/brightnessctl", "grim": "/usr/bin/grim", "swaylock": "/usr/bin/swaylock",
+       "busctl": "/usr/bin/busctl"}
 GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
 SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14"]  # daemonize once locked, show failed attempts, OneMind dark
@@ -245,9 +253,63 @@ def stop(children):
             c.kill()
 
 
-def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None):
-    """Follow the settings until stopped. rounds limits the loop for tests."""
+# Issue #1952: the built-in panel of a laptop or all-in-one, by its DRM connector type (eDP, LVDS, DSI).
+BUILT_IN = ("eDP", "LVDS", "DSI")
+LID_CLOSED = [BIN["busctl"], "get-property", "org.freedesktop.login1", "/org/freedesktop/login1",
+              "org.freedesktop.login1.Manager", "LidClosed"]
+
+
+def lid_closed(run=subprocess.run):
+    """logind's LidClosed: True or False, or None when logind cannot be asked (then nothing changes)."""
+    try:
+        r = run(LID_CLOSED, capture_output=True, text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    answer = r.stdout.split() if r.returncode == 0 else []
+    return {"true": True, "false": False}.get(answer[1]) if answer[:1] == ["b"] and len(answer) == 2 else None
+
+
+def lid_plan(closed, outputs, turned_off):
+    """(panel, on) changes for the lid state and the monitors (`wlr-randr --json`): while the lid is closed and another
+    monitor is on, the built-in panels go off; otherwise only the panels this program turned off come back on."""
+    panels = {o["name"]: bool(o.get("enabled")) for o in outputs if str(o.get("name", "")).startswith(BUILT_IN)}
+    others_on = any(o.get("enabled") for o in outputs if o.get("name") and o["name"] not in panels)
+    if closed and others_on:
+        return [(name, False) for name, enabled in sorted(panels.items()) if enabled]
+    return [(name, True) for name in sorted(turned_off) if name in panels and not panels[name]]
+
+
+def follow_lid(env, turned_off, conf=CONF, run=subprocess.run):
+    """One poll of the lid (issue #1952). turned_off is the set of panels this program switched off; updated here."""
+    if has_rule(f"{conf}/kanshi.conf", "profile"):
+        return                                   # the owner's saved monitor layouts decide
+    closed = lid_closed(run)
+    if closed is None or (not closed and not turned_off):
+        return
+    try:
+        r = run([BIN["wlr-randr"], "--json"], env=env, capture_output=True, text=True, timeout=10, check=False)
+        outputs = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return
+    if not isinstance(outputs, list):
+        return
+    for name, on in lid_plan(closed, [o for o in outputs if isinstance(o, dict)], turned_off):
+        try:
+            done = run([BIN["wlr-randr"], "--output", name, "--on" if on else "--off"], env=env,
+                       capture_output=True, timeout=10, check=False).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            done = False
+        if done:
+            (turned_off.discard if on else turned_off.add)(name)
+            print(f"display: lid {'open' if not closed else 'closed'}: built-in panel {name} turned "
+                  f"{'on' if on else 'off'}", file=sys.stderr, flush=True)
+
+
+def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None, lid=None):
+    """Follow the settings until stopped. rounds limits the loop for tests; lid replaces follow_lid in them."""
     children, last, seen, n = [], object(), None, 0
+    lid = lid or (lambda env, turned_off: follow_lid(env, turned_off, conf))
+    turned_off = set()   # built-in panels switched off for a closed lid (issue #1952)
     asked = lock_requested(conf)  # a request from before this service started is not a new one
     try:
         while rounds is None or n < rounds:
@@ -255,6 +317,7 @@ def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.ru
             sock = find()
             if sock is None:
                 stop(children), children.clear()
+                turned_off.clear()  # a new compositor starts with every panel on
                 last = object()  # the compositor went away: start over when it comes back
             else:
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
@@ -268,6 +331,7 @@ def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.ru
                     for argv in once:
                         run(argv, env=env, check=False, timeout=10)
                     children.extend(spawn(argv, env=env) for argv in running)
+                lid(env, turned_off)
                 now = lock_requested(conf)
                 if now != asked:
                     asked = now
