@@ -234,3 +234,27 @@ func TestAutomaticOfferDoesNotOverrideDisabledImage(t *testing.T) {
 	}
 	wantCalls(t, f.calls)
 }
+
+func TestWorkerWaitsForRenewedOfferAfterSlowInstall(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=notify\nwindow=02:00-05:00\n")
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	now := f.eng.Now()
+	f.eng.Now = func() time.Time {
+		if len(f.calls.log) >= 2 {
+			return now.Add(2 * time.Minute)
+		}
+		return now
+	}
+	ctx := context.Background()
+	res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, now.Add(time.Minute))
+	if err != nil || res.Decision != DecideInstall || res.Rebooted {
+		t.Fatalf("wanted a staged install without reboot after expiry: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb")
+	res, err = f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, now.Add(3*time.Minute))
+	if err != nil || !res.Rebooted {
+		t.Fatalf("fresh authorization did not reboot the staged update: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+}

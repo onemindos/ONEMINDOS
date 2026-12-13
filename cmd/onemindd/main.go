@@ -133,9 +133,9 @@ func runUpdate(args []string) int {
 	}
 	log.Info("update service starting", "version", version.Version, "channel", c.Channel, "url", c.URL,
 		"policy", c.Policy, "window", c.Window.String(), "restic", c.ResticConfigured())
-	mode := update.ModeCheck
-	if os.Getenv("ONEMIND_NODE_ROLE") == "hub" || c.Channel == update.ChannelDev {
-		mode = update.ModeScheduled
+	mode := update.ModeScheduled
+	if os.Getenv("ONEMIND_NODE_ROLE") == "node" && c.Channel != update.ChannelDev {
+		mode = update.ModeCheck
 	}
 	update.New(c, log).Daemon(ctx, mode)
 	return 0
