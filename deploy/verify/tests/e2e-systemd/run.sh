@@ -263,7 +263,20 @@ except sqlite3.OperationalError:
     n = 0  # no table yet: nothing was ever scanned on this box
 db.commit()
 print("%d pinned image(s); %d earlier box scan row(s) removed" % (len(pins), n))' "$APP"
-on "$HUB" sh -c 'rm -rf /var/lib/rancher/k3s/storage/*_onemind-scan_trivy-cache/clamav'
+# The scan volume is a k3s local-path volume: a folder on whichever machine (hub or node) its first scan pod ran on.
+# scanvol prints "<machine> <folder>" from the PersistentVolume, or nothing before the first scan made it.
+scanvol() {
+  # shellcheck disable=SC2016  # expanded by the hub's shell
+  on "$HUB" sh -c 'pv=$(k3s kubectl -n onemind-scan get pvc trivy-cache -o "jsonpath={.spec.volumeName}" 2>/dev/null) && [ -n "$pv" ] &&
+    k3s kubectl get pv "$pv" -o "jsonpath={.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]} {.spec.hostPath.path}{.spec.local.path}"' 2>/dev/null || true
+}
+read -r VOL_ON VOL_DIR <<EOF_VOL || true
+$(scanvol)
+EOF_VOL
+if [ -n "${VOL_ON:-}" ] && [ -n "${VOL_DIR:-}" ]; then
+  echo "scan volume from verify.sh: $VOL_ON:$VOL_DIR (its clamav folder is removed)"
+  on "$VOL_ON" rm -rf "$VOL_DIR/clamav"
+fi
 on "$HUB" sh -c "sed -i '/^ONEMIND_APPSTORE_CLAMAV_MIRROR=/d' /etc/onemind/gateway.env && echo 'ONEMIND_APPSTORE_CLAMAV_MIRROR=http://$CVDM_IP:8080' >> /etc/onemind/gateway.env && systemctl start onemind-gateway"
 OS_T0=$(on "$HUB" date -u +%Y-%m-%dT%H:%M:%SZ)
 HEALTHY=0
@@ -325,7 +338,16 @@ hits = [r for r in map(json.loads, open("/var/lib/onemind/audit.jsonl")) if r.ge
         and (r.get("data") or {}).get("app_id") == app and (r.get("data") or {}).get("result") == "pass"
         and str(r.get("ts", "")) >= t0]
 sys.exit(0 if hits else "no app.scanned pass line for %s since %s" % (app, t0))' "$APP" "$OS_T0"
-on "$HUB" sh -c 'cd /var/lib/rancher/k3s/storage/*_onemind-scan_trivy-cache/clamav 2>/dev/null && sha256sum main.cvd daily.cvd bytecode.cvd; ls -l' > "$WORK/cvd.box" 2>&1 || true
+read -r VOL_ON VOL_DIR <<EOF_VOL || true
+$(scanvol)
+EOF_VOL
+echo "scan volume: ${VOL_ON:-?}:${VOL_DIR:-?}"
+if [ -n "${VOL_ON:-}" ] && [ -n "${VOL_DIR:-}" ]; then
+  # shellcheck disable=SC2016  # $1 is the folder, expanded by the machine's shell
+  on "$VOL_ON" sh -c 'cd "$1/clamav" && sha256sum main.cvd daily.cvd bytecode.cvd && ls -l' sh "$VOL_DIR" > "$WORK/cvd.box" 2>&1 || true
+else
+  echo "no PersistentVolume for onemind-scan/trivy-cache" > "$WORK/cvd.box"
+fi
 check "OS4 freshclam filled the scan volume's clamav folder with exactly the verified files" \
   sh -c "[ -s '$WORK/cvd.sha256' ] && grep -F -f '$WORK/cvd.sha256' '$WORK/cvd.box' | wc -l | grep -qx 3 && grep -q ' freshclam.dat\$' '$WORK/cvd.box'"
 docker logs "$CVDM" > "$WORK/mirror.log" 2>&1 || true
@@ -351,7 +373,7 @@ sys.exit(0 if pins and not bad else "pins=%d %s" % (len(pins), "; ".join(bad)[:4
 if [ "$FAILED" != 0 ]; then
   echo "--- on-box scan: gateway journal (scan lines), the scan volume, the mirror log"
   on "$HUB" journalctl -u onemind-gateway --no-pager -o cat 2>/dev/null | grep -iE 'scan|clam|fresh' | tail -30 || true
-  cat "$WORK/cvd.box" 2>/dev/null | tail -12 || true
+  tail -12 "$WORK/cvd.box" 2>/dev/null || true
   tail -12 "$WORK/mirror.log" 2>/dev/null || true
 fi
 
