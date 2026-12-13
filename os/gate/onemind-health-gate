@@ -156,11 +156,11 @@ trial)
         if [ "$ok" -ge "$STABLE" ]; then
           if commit "$deadline"; then
             decided=$(uptime_seconds)
+            clear_pending
             apps=$(KUBECONFIG=/run/k3s/k3s.yaml timeout --kill-after=1 5 /usr/local/bin/k3s kubectl --request-timeout=5s -n apps get pods --no-headers 2>/dev/null | awk '{printf "%s %s %s; ", $1, $2, $3}')
             log "APPS (excluded from gate): ${apps:-none}"
             log "G8 n/a: no extensions in v0"
             report_host
-            clear_pending
             log "RESULT mark-good slot=$SLOT version=$VER after $((decided - t0))s"; notify_ready mark-good; exit 0
           fi
           ok=0   # refused commit: keep trying until the deadline [C-LAB-debian-rugix-024]
