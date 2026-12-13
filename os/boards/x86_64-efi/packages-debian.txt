@@ -21,6 +21,10 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 thunar thunar-archive-plugin tumbler ffmpegthumbnailer xarchiver xfconf gvfs gvfs-backends gvfs-daemons gvfs-fuse
 glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils xdg-utils xdg-desktop-portal-gtk
 adwaita-icon-theme unzip zip 7zip foot
+# The bar's icons (vendored Phosphor SVGs, waybar image modules) and every SVG icon GTK draws are read through the
+# gdk-pixbuf SVG loader, which librsvg2-common ships. It is only a Recommends of GTK and the icon theme, and Recommends
+# are off, so without it the bar drew no icons on the Latitude 5540 (issue #2340). The build checks the loader.
+librsvg2-common
 # I17: the screen that blanks, wakes and remembers monitors. All seven are small Wayland tools (measured 1.9 MB with
 # --no-install-recommends; Recommends turned that into 425 MB, and the image's apt config keeps Recommends off,
 # os/rootfs/sources/configure-apt.sh): kanshi (monitor profiles on hot-plug), wlr-randr (modes and rotation, and the

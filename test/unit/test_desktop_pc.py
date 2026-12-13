@@ -305,6 +305,10 @@ class EverydayApps(unittest.TestCase):
         self.assertLessEqual({"thunar", "tumbler", "xfconf", "gvfs", "gvfs-backends", "gvfs-daemons", "gvfs-fuse",
                               "glib-networking", "libnss-mdns", "xdg-desktop-portal-gtk", "foot", "xdg-utils"}, pkgs)
         self.assertNotIn("thunar-volman", pkgs)      # plugged-in drives never open by themselves
+        # Issue #2340: the bar's SVG icons are drawn by gdk-pixbuf's SVG loader, a Recommends only (Recommends are off).
+        self.assertIn("librsvg2-common", pkgs)
+        self.assertIn("grep -q 'image/svg+xml' /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+                      (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text().splitlines())
         portals = configparser.ConfigParser()
         portals.read(LAYER / "etc/xdg/xdg-desktop-portal/labwc-portals.conf")
         self.assertEqual(dict(portals["preferred"]), {"default": "none", "org.freedesktop.impl.portal.filechooser": "gtk"})
