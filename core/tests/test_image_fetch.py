@@ -214,8 +214,25 @@ def test_freshclam_reason_keeps_the_cause_and_drops_the_version_nag(out, want):
 
 
 def test_the_signature_update_clears_a_killed_run_and_writes_only_to_the_volume():
-    assert f"rm -rf {im.CLAM_DIR}/tmp.* " in im.FRESHCLAM
-    assert f"DatabaseDirectory {im.CLAM_DIR}" in im.FRESHCLAM and "DatabaseMirror database.clamav.net" in im.FRESHCLAM
+    assert f"rm -rf {im.CLAM_SYNC_DIR}/tmp.* " in im.FRESHCLAM
+    assert f"DatabaseDirectory {im.CLAM_SYNC_DIR}" in im.FRESHCLAM and "DatabaseMirror database.clamav.net" in im.FRESHCLAM
+
+
+def test_freshclam_writes_where_a_hosts_apparmor_profile_allows_and_clamscan_reads_the_same_folder():
+    # #2399: on a host with clamav-freshclam installed, the profile /usr/bin/freshclam allows writes only under
+    # /var/lib/clamav/** and refused /cache/clamav/freshclam.dat ("Initialization error!" on every R530 runner).
+    assert im.CLAM_SYNC_DIR.startswith("/var/lib/clamav/")
+    doc = im.clamsync_doc("clamsync-x")
+    pod = doc["spec"]["template"]["spec"]
+    mounts = {m["mountPath"]: m["name"] for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["/cache"] == mounts[im.CLAM_MOUNT] == "cache"  # one volume, two paths
+    claim = next(v for v in pod["volumes"] if v["name"] == "cache")["persistentVolumeClaim"]["claimName"]
+    assert claim == im.CACHE_PVC
+    # the same folder: CLAM_SYNC_DIR under CLAM_MOUNT is CLAM_DIR under /cache, where clamscan reads it
+    assert im.CLAM_SYNC_DIR[len(im.CLAM_MOUNT):] == im.CLAM_DIR[len("/cache"):]
+    assert f"--database={im.CLAM_DIR}" in im.CLAMSCAN
+    sc = pod["containers"][0]["securityContext"]
+    assert sc["readOnlyRootFilesystem"] and sc["runAsNonRoot"] and sc["capabilities"] == {"drop": ["ALL"]}
 
 
 def test_first_use_fetches_the_trivy_database_then_scans_offline_again():

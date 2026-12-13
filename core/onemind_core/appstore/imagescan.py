@@ -94,9 +94,17 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CLAMSCAN = ('clamscan --stdout --recursive --infected --alert-exceeds-max=yes --database=' + CLAM_DIR
             + ' --tempdir=/tmp --max-filesize=4000M --max-scansize=4000M --max-files=1000000 "$1"; rc=$?; '
             + 'rm -rf ' + IMAGES_DIR + '/*; [ "$rc" -le 1 ] && exit 0; exit "$rc"')
+# freshclam writes the signatures through a second mount of the same volume at /var/lib/clamav (#2399). A host that
+# has Debian/Ubuntu's clamav-freshclam package enforces the AppArmor profile /usr/bin/freshclam on every process that
+# runs that path from an unconfined container, ours included. That profile only lets freshclam write under
+# /var/lib/clamav/**, so at /cache/clamav it is denied creating freshclam.dat and stops with "Initialization error!"
+# (seen on every R530 CI runner: apparmor="DENIED" operation="mknod" profile="/usr/bin/freshclam"
+# name="/cache/clamav/freshclam.dat"). CLAM_SYNC_DIR is the same folder as CLAM_DIR, where clamscan reads it.
 # A run that was killed leaves its download folder (tmp.<random>) behind on the volume: drop those first.
-FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && rm -rf ' + CLAM_DIR + '/tmp.* && printf "DatabaseDirectory ' + CLAM_DIR
-             + '\\nDatabaseMirror database.clamav.net\\n" > /tmp/freshclam.conf'
+CLAM_MOUNT = "/var/lib/clamav"
+CLAM_SYNC_DIR = CLAM_MOUNT + "/clamav"
+FRESHCLAM = ('mkdir -p ' + CLAM_SYNC_DIR + ' && rm -rf ' + CLAM_SYNC_DIR + '/tmp.* && printf "DatabaseDirectory '
+             + CLAM_SYNC_DIR + '\\nDatabaseMirror database.clamav.net\\n" > /tmp/freshclam.conf'
              + ' && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
 
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
@@ -212,6 +220,14 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
             },
         },
     }
+
+
+def clamsync_doc(name: str) -> dict:
+    """The ClamAV signature update: the cache volume is also mounted at CLAM_MOUNT, where a host's freshclam
+    AppArmor profile lets freshclam write (see FRESHCLAM)."""
+    doc = job_doc(name, "clamsync", CLAMAV_IMAGE, [], command=["sh", "-c", FRESHCLAM], deadline_s=900)
+    doc["spec"]["template"]["spec"]["containers"][0]["volumeMounts"].append({"name": "cache", "mountPath": CLAM_MOUNT})
+    return doc
 
 
 def vex_args(vex: tuple[str, ...] | list[str] = ()) -> list[str]:
@@ -686,8 +702,7 @@ class KubeJobImageScanner:
         CLAM_SYNC_ATTEMPTS, except when the CDN put this address on cool-down or the run hit its deadline."""
         why, tries = "no output", 0
         for tries in range(1, CLAM_SYNC_ATTEMPTS + 1):
-            ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
-                                            command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
+            ok, out = self._run_job(clamsync_doc(self._job_name("clamsync", ref)), 900)
             if ok:
                 self._clam_at = self._clock()
                 return
