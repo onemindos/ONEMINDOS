@@ -105,7 +105,7 @@ describe('the action ring', () => {
   });
 
   it('a click on a field says only what kind of field it is', () => {
-    document.body.innerHTML = '<input type="email" value="me@example.com" aria-label="Email">';
+    document.body.innerHTML = '<input type="email" value="typed-address-value" aria-label="Email">';
     expect(describeClick(document.querySelector('input'))).toBe('email field');
   });
 });
