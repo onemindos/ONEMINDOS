@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F83 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2799,8 +2799,9 @@ def f83_judge(got):
 
 
 def f81_to_f83(vm, work, token):
-    """Section 55. Each test is recorded once; a harness failure is a FAIL with its reason."""
-    shots = {}
+    """Section 55. Each test is recorded once; a harness failure is a FAIL with its reason. Returns True when F81's
+    precondition was met (an owner with a password exists on this disk), which F84 needs."""
+    shots, owner = {}, False
     try:
         vm.mark("F81 an owner's lock from anywhere covers an open window on the desktop (#2384)")
         if not token:
@@ -2817,6 +2818,7 @@ def f81_to_f83(vm, work, token):
         time.sleep(3)
         shots["after"] = f8x_shot(work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
+        owner = ok_pre
         detail = f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots}"
         record("F81", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (first owner not made): " + detail)
@@ -2841,6 +2843,47 @@ def f81_to_f83(vm, work, token):
         record("F83", all(checks.values()), f"checks={checks} facts={got}")
     except Exception as exc:  # noqa: BLE001
         record("F83", False, str(exc))
+    return owner
+
+
+# F84 (section 56): after a reboot, with an owner who has a password, the desktop starts locked (#2330; the landing
+# rule of #2389). The start-up lock and its swaylock are `onemind-display boot-lock`, then `boot-open` keeps it.
+F84_BOOT = SCREEN_ENV + r"""
+wait_for "pgrep -u $u -x labwc" 300
+p=$(pgrep -u $u -x labwc | head -n1)
+ok A "$p"
+wait_for "pgrep -u $u -x swaylock" 60
+ok B "$(pgrep -u $u -x swaylock | wc -l)"
+r=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^ONEMIND_SCREEN_READY=//p' | head -n1)
+ok C "$(head -n1 "$r" 2>/dev/null)"
+sleep 90
+ok D "$(pgrep -u $u -x swaylock | wc -l)"
+"""
+
+
+def f84_judge(owner, got, shot):
+    """F84's checks (a pure function: test/unit tests it)."""
+    return owner, {"a_desktop_up": got.get("A", "").isdigit(),
+                   "b_locked_at_start": got.get("B") not in (None, "", "0"),
+                   "c_ready_says_locked": got.get("C") == "locked",
+                   "d_still_locked_after_boot_open": got.get("D") not in (None, "", "0"),
+                   "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE}
+
+
+def f84(vm, work, owner):
+    try:
+        vm.mark("F84 after a reboot, with an owner who has a password, the desktop starts locked (#2330)")
+        if not owner:
+            record("F84", False, "harness precondition not met: F81 made no owner with a password on this disk")
+            return
+        reboot_and_wait(vm)
+        vm.shell_ready()
+        got = probe_facts(run_probe(vm, F84_BOOT, timeout=600), ("A", "B", "C", "D"))
+        shot = f8x_shot(work, "f84-boot-locked")
+        ok_pre, checks = f84_judge(owner, got, shot)
+        record("F84", ok_pre and all(checks.values()), f"checks={checks} facts={got} shot={shot}")
+    except Exception as exc:  # noqa: BLE001
+        record("F84", False, str(exc))
 
 def desktop_firstboot(vm, args, env):
     try:
@@ -2863,7 +2906,8 @@ def desktop_firstboot(vm, args, env):
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
         tokens = TOKEN.findall(vm.since(0))
-        f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
+        owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
+        f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
@@ -3448,7 +3492,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68, F81-F83)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68, F81-F84)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

@@ -457,3 +457,12 @@ class F81F83ScreenLock(unittest.TestCase):
         for key, value in (("A", "1"), ("B", "600:signed-out"), ("B", ":"), ("CSAFE", "0"), ("CSIGNED", "0"),
                            ("CFAILED", "1")):
             self.assertFalse(all(self.fb.f83_judge({**self.GOOD83, key: value}).values()), (key, value))
+
+    def test_f84_needs_the_lock_at_start_and_still_after_boot_open(self):
+        good = {"A": "812", "B": "1", "C": "locked", "D": "1"}
+        pre, checks = self.fb.f84_judge(True, good, (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        for key, value in (("A", ""), ("B", "0"), ("C", "open: the box has no role yet"), ("D", "0")):
+            self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, (0.99, False))[1].values()), key)
+        self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
+        self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
