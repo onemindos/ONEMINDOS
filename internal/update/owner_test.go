@@ -223,3 +223,14 @@ func TestWorkerFollowsExactAuthorizedTarget(t *testing.T) {
 	}
 	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
 }
+
+func TestAutomaticOfferDoesNotOverrideDisabledImage(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=off\nwindow=any\n")
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	res, err := f.eng.FollowTarget(context.Background(), "0.1.1", ChannelSecurity, f.eng.Now().Add(time.Minute))
+	if err != nil || res.Decision != DecideOff {
+		t.Fatalf("worker ignored off mode: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls)
+}

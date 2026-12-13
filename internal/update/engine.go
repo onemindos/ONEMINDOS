@@ -628,7 +628,7 @@ func (e *Engine) settings(st *Status) (Policy, Window) {
 		if err != nil || !e.Now().Before(e.followUntil) {
 			return PolicyOff, w
 		}
-		if src == SourceImage {
+		if src == SourceImage && p == PolicyNotify {
 			return PolicyAuto, Window{Any: true}
 		}
 	}
