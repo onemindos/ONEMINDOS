@@ -63,16 +63,26 @@ pxe-service=tag:latitude,X86-64_EFI,"OneMind Latitude lab",onemind-lab-pxe.efi,$
 CONFIG
 
 dnsmasq --test --conf-file="$directory/dnsmasq.conf"
-nft -f - <<RULES
+if [[ -n $(ss -H -lnu '( sport = :67 or sport = :69 or sport = :4011 )') ||
+      -n $(ss -H -lnt 'sport = :18080') ]]; then
+    echo 'CT 100 PXE ports are in use. The Latitude offer was not started.' >&2
+    exit 1
+fi
+
+python3 -m http.server 18080 --bind "$ip" --directory "$root/http" &
+http_pid=$!
+dnsmasq --no-daemon --conf-file="$directory/dnsmasq.conf" &
+pxe_pid=$!
+for _ in {1..20}; do
+    kill -0 "$http_pid" "$pxe_pid" || exit 1
+    if ss -H -lntp 'sport = :18080' | grep -Fq "pid=$http_pid," &&
+       ss -H -lnup 'sport = :67' | grep -Fq "pid=$pxe_pid,"; then
+        nft -f - <<RULES
 insert rule inet meshcentral input iifname eth0 ether saddr $mac udp dport { 67, 69, 4011 } accept comment "$unit"
 insert rule inet meshcentral input iifname eth0 ether saddr $mac tcp dport 18080 accept comment "$unit"
 insert rule inet meshcentral input iifname eth0 ether saddr != $mac tcp dport 18080 drop comment "$unit"
 insert rule inet meshcentral input iifname eth0 ether saddr != $mac udp dport { 69, 4011 } drop comment "$unit"
 RULES
-python3 -m http.server 18080 --bind "$ip" --directory "$root/http" &
-dnsmasq --no-daemon --conf-file="$directory/dnsmasq.conf" &
-for _ in {1..20}; do
-    if ss -H -lnt 'sport = :18080' | grep -q . && ss -H -lnu 'sport = :67' | grep -q .; then
         systemd-notify --ready
         wait -n
         exit 1
