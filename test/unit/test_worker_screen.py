@@ -54,8 +54,10 @@ class Status(unittest.TestCase):
             card = ws.status(facts)
             head, lines, _ = ws.screen.view(facts)
             self.assertEqual(head, card["title"].upper())
+            flat = " ".join(" ".join(line.split()) for line in lines)
             for step in card["steps"]:
-                self.assertTrue(any(step in line for line in lines), step)
+                self.assertIn(step, flat)
+            self.assertTrue(all(len(line) <= 76 for line in lines), lines)   # fits the 80-column console
         _, safe = ws.screen.worker_view({**BASE, "match_code": "7K-9QX2"}, show_match=False)[:2]
         self.assertFalse(any("7K-9QX2" in line for line in safe))     # the safe screen never shows the code
 

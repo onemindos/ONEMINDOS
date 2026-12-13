@@ -18,7 +18,7 @@ row 60): byte mode, error level L or M, versions 1-7 (up to 154 bytes). It print
 draws it with terminal blocks; the setup wizard draws the same matrix as SVG (onemind_setup.qr_svg). Without
 qrencode the screen shows the address as text only. test/unit/test_screen.py pins what qrencode prints.
 """
-import json, os, re, select, socket, subprocess, sys, time, urllib.parse, urllib.request
+import json, os, re, select, socket, subprocess, sys, textwrap, time, urllib.parse, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import onemind_firstboot as fb  # noqa: E402  (same folder; -I does not add it)
@@ -241,7 +241,10 @@ def worker_view(info, show_match=True):
     if show_match and code:
         lines += [f"Match code: {code}", ""]
     steps = [s for s in card["steps"] if show_match or not code or code not in s]
-    lines += ["Next:", *(f"  {i}. {step}" for i, step in enumerate(steps, 1))]
+    lines.append("Next:")
+    for i, step in enumerate(steps, 1):  # the console is 80 columns and render() indents by 2
+        lines += textwrap.wrap(step, 76, initial_indent=f"  {i}. ", subsequent_indent="     ",
+                               break_on_hyphens=False)
     return card["title"].upper(), lines, None
 
 
