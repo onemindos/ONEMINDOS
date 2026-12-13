@@ -128,10 +128,21 @@ def _leaf_link_up():
     return type(count) is int and count > 0 and isinstance(leafs, list) and bool(leafs)
 
 
-def _worker_status(paths, role):
+def _hub_label(*hosts):
+    """"name, address" for the hub from every place the worker knows it (the join code's address, the owner's
+    hub_addr, fabric.json's hub_url): a name without ".local", then an IP; one of them when that is all it knows."""
+    found = [h for h in (_hub_name(x if "://" in str(x) else f"https://{x}/") for x in hosts if x) if h]
+    ips = [h for h in found if fb._is_ip(h)]
+    names = [h.removesuffix(".local") for h in found if not fb._is_ip(h)]
+    return ", ".join(x for x in (names[:1] + ips[:1])) or None
+
+
+def _worker_status(paths, role, state=None):
     fabric = _read_object(paths.fabric_state)
+    state = state or {}
     if fabric.get("schema") == "onemind.fabric.state/v1" and fabric.get("role") == role:
-        return {"joined": True, "hub": _hub_name(fabric.get("hub_url")), "link_up": _leaf_link_up()}
+        return {"joined": True, "hub": _hub_label(fabric.get("hub_url"), state.get("hub"), state.get("hub_addr")),
+                "link_up": _leaf_link_up()}
     try:
         with open(paths.join_match_code, encoding="ascii") as f:
             code = f.read(16).strip()
@@ -148,7 +159,7 @@ def gather(root="/"):
     state = _read_object(paths.state)
     info = {"host": socket.gethostname(), "addrs": addresses(), "role": state.get("role"), "name": state.get("name")}
     if info["role"] in ("worker", "leaf"):
-        return {**info, **_worker_status(paths, info["role"])}
+        return {**info, **_worker_status(paths, info["role"], state)}
     tls = False
     try:
         with open(j("data", "onemind", "etc", "gateway.env")) as f:
@@ -199,7 +210,7 @@ def worker_card(info):
     if info.get("joined") and info.get("link_up"):
         out.update(state="connected", title="Connected to the hub",
                    steps=["Nothing to do here: this box works for its hub.",
-                          f"Manage it from the hub's dashboard{' at ' + out['hub'] if out['hub'] else ''}: Devices."])
+                          f"Manage it from the hub's dashboard{' at ' + out['hub'].split(', ')[0] if out['hub'] else ''}: Devices."])
     elif info.get("joined"):
         out.update(state="unreachable", title="The hub cannot be reached",
                    steps=["Check this box's network cable or Wi-Fi, and that the hub is on.",

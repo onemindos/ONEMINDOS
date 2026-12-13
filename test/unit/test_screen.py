@@ -277,6 +277,15 @@ class WorkerScreen(unittest.TestCase):
                 self.assertIn("Hub: hub.example.test", text)
                 self.assertNotIn("CONNECTED", text)
 
+    def test_the_hub_is_shown_by_name_and_address_when_the_worker_knows_both(self):
+        self.write(self.paths.state, json.dumps({"role": "worker", "name": "Workshop box",
+                                                 "hub": "https://onemind-qh79et.local:443", "hub_addr": "192.168.1.236"}))
+        self.joined(hub="https://192.168.1.236:443/")
+        self.assertIn("Hub: onemind-qh79et, 192.168.1.236", sc.render(self.gather()))
+        self.joined(hub="https://onemind-qh79et.local/")        # by name only: the name alone
+        self.write(self.paths.state, json.dumps({"role": "worker", "name": "Workshop box"}))
+        self.assertIn("Hub: onemind-qh79et\n", sc.render(self.gather()))
+
     def test_joined_leaf(self):
         self.role("leaf")
         self.joined("leaf", hub="https://192.0.2.20/")
