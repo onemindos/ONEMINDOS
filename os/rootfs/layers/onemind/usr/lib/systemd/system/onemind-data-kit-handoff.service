@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# #2341: a hub restarted before its first owner finished setup lost the disk recovery key, which the first boot keeps
+# in RAM only for the setup kit; setup then stopped at disk_recovery_key_missing and the box had to be reinstalled.
+# While the gateway says setup is not finished and the TPM opened the disk, `data-encrypt kit-handoff` makes a new
+# recovery key with the TPM, keeps it in RAM like the first boot and restarts the gateway (data_encrypt.py
+# kit_handoff). After setup it does nothing. The gateway pulls this in (Wants=); RemainAfterExit=yes keeps that
+# restart from running it again. The leading '-': nothing here may fail the boot.
+[Unit]
+Description=OneMind: give an unfinished setup its disk recovery key again after a restart
+After=onemind-gateway.service onemind-data-encrypt.service
+RequiresMountsFor=/data
+ConditionPathExists=/data/onemind/etc/gateway.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The gateway may take a few minutes to answer on a first start (data_encrypt.py SETUP_STATUS_WAIT_S).
+TimeoutStartSec=420
+ExecStart=-/usr/lib/onemind/data-encrypt kit-handoff
+# Root, because systemd-cryptenroll writes a key slot into the LUKS2 header of the data partition and asks the TPM.
+# It needs the block device, /dev/tpmrm0, the device-mapper ioctls (CAP_SYS_ADMIN), locked key memory (CAP_IPC_LOCK),
+# /run/onemind for the RAM handoff, the gateway on loopback and systemd on D-Bus to restart it. Nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_IPC_LOCK
+ProtectSystem=strict
+# /run/cryptsetup: libcryptsetup's device locks (made by cryptsetup's tmpfiles.d at boot).
+ReadWritePaths=/run/onemind -/run/cryptsetup
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
