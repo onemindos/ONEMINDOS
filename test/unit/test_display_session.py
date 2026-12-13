@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, os, re, subprocess, tempfile, unittest, unittest.mock
+import importlib.util, json, os, re, subprocess, tempfile, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -678,6 +678,53 @@ class SessionLoop(unittest.TestCase):
         self.assertEqual(argvs[1:], [disp.SWAYLOCK])                       # the owner's lock, once
         self.assertEqual((spawned[1][1]["XDG_RUNTIME_DIR"], spawned[1][1]["WAYLAND_DISPLAY"]), sock)
         self.assertEqual(len(seen), 4)                                     # it ended when the socket went
+
+    def test_the_session_loop_publishes_the_monitor_list_for_the_gateway(self):
+        # Live bug 2026-12-13 (Latitude 5540): GET /v1/system/display said outputs [] and monitors_known false, because
+        # /run/onemind-display/outputs.json was never written (the service cannot see /run/user). The gateway's
+        # display.monitors() reads that file: a JSON list of wlr-randr heads means monitors_known true. The desktop's
+        # own loop (`onemind-display session`) must write it.
+        heads = [{"name": "eDP-1", "make": "AU Optronics", "model": "0x1E9F", "serial": "", "enabled": True,
+                  "modes": [{"width": 1920, "height": 1080, "refresh": 60.0, "preferred": True, "current": True}]}]
+        ran = []
+
+        def wlr(argv, **kw):
+            ran.append((argv, kw.get("env", {}).get("WAYLAND_DISPLAY")))
+            return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(heads), stderr="")
+
+        real = disp.publish
+        with tempfile.TemporaryDirectory() as run, tempfile.TemporaryDirectory() as state, \
+                tempfile.TemporaryDirectory() as conf:
+            open(os.path.join(run, "wayland-0"), "w").close()
+            out = os.path.join(state, "outputs.json")
+            disp.publish = lambda env: real(env, out=out, run=wlr)
+            try:
+                code = disp.session({"XDG_RUNTIME_DIR": run, "WAYLAND_DISPLAY": "wayland-0"},
+                                    serve=lambda **kw: disp.serve(conf, sleep=lambda s: None, spawn=lambda a, env: FakeProc(a),
+                                                                  run=lambda *a, **k: None, rounds=2,
+                                                                  screens=lambda env: None, running=lambda: [], **kw))
+            finally:
+                disp.publish = real
+            self.assertEqual(code, 0)
+            with open(out) as f:
+                self.assertEqual(json.load(f), heads)                     # what display.monitors() turns into monitors
+            self.assertEqual(ran[0], (["/usr/bin/wlr-randr", "--json"], "wayland-0"))   # asked this session's compositor
+
+    def test_the_start_up_lock_looks_like_a_lock_screen(self):
+        # Live bug 2026-12-13 (Latitude 5540): the start-up lock was the plain dark colour (swaylock shows its ring only
+        # after a key), so Zeus and the AMT KVM saw a black, dead-looking screen. The ring stays visible at rest.
+        a = disp.SWAYLOCK
+        self.assertEqual(a[:5], ["/usr/bin/swaylock", "-f", "-F", "-c", "0b0f14"])
+        self.assertIn("--indicator-idle-visible", a)
+        opt = {a[i]: a[i + 1] for i in range(5, len(a)) if a[i].startswith("--") and i + 1 < len(a)
+               and not a[i + 1].startswith("--")}
+        self.assertEqual(opt["--inside-color"][:6], "0b0f14")             # inside and line stay the locked colour
+        self.assertEqual(opt["--line-color"][:6], "0b0f14")
+        self.assertNotEqual(opt["--ring-color"][:6], "0b0f14")            # the ring itself is seen
+        # The QEMU check (test/qemu/firstboot.py LOCKED_SHARE) counts 98 % locked-colour pixels: the whole disc of the
+        # indicator stays under 2 % of a 1024x768 screen, the smallest the VM uses.
+        r = int(opt["--indicator-radius"]) + int(opt["--indicator-thickness"])
+        self.assertLess(3.1416 * r * r / (1024 * 768), 0.02)
 
     def test_a_screen_that_is_already_locked_is_not_locked_twice(self):
         marks = iter([None, (1, 1)])

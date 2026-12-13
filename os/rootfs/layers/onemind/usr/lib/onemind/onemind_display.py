@@ -58,7 +58,14 @@ BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr"
        "busctl": "/usr/bin/busctl"}
 GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
-SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14"]  # daemonize once locked, show failed attempts, OneMind dark
+# Daemonize once locked, show failed attempts, OneMind dark. Live bug 2026-12-13 (Latitude 5540): the start-up lock
+# showed only the plain dark colour (swaylock draws its ring only after a key), so a locked box looked dead or broken.
+# --indicator-idle-visible (swaylock 1.8.2, swaylock(1)) keeps the ring on screen at rest: a lock screen at a glance.
+# The ring is OneMind teal; its inside and line are the background colour, so the screen stays the locked colour
+# outside one thin ring (test/qemu/firstboot.py LOCKED_SHARE: 98 % of the pixels, which the ring does not reach).
+SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14", "--indicator-idle-visible", "--indicator-radius", "60",
+            "--indicator-thickness", "8", "--ring-color", "4cad98ff", "--inside-color", "0b0f14ff",
+            "--line-color", "0b0f14ff", "--separator-color", "00000000", "--text-color", "eaf5f3ff"]
 MAX_PASSWORD = 1024
 # Issue #2330: written by onemind-firstboot once the box has a role (0644 in a 0711 folder); until then the setup
 # wizard, not the gateway, answers on loopback.
