@@ -75,7 +75,8 @@ class Following(unittest.TestCase):
         disp.commands = lambda conf: ([["swayidle", "-w"]], [["brightnessctl", "set", "50%"]])
         try:
             disp.serve("/c", sleep=lambda s: None, spawn=lambda argv, env: spawned.append(FakeProc(argv)) or spawned[-1],
-                       run=lambda argv, env, check, timeout: ran.append(argv), find=find, rounds=len(steps))
+                       run=lambda argv, env, check, timeout: ran.append(argv), find=find, rounds=len(steps),
+                       lid=lambda env, turned_off: None)
         finally:
             disp.signature, disp.publish, disp.commands = orig
         return spawned, ran, published
@@ -109,6 +110,102 @@ class Following(unittest.TestCase):
             self.assertFalse(disp.publish({}, out=d + "/outputs.json", run=bad))
             self.assertEqual(disp._read(d + "/outputs.json"), "[]")      # the old file stays
         self.assertEqual(calls, [["/usr/bin/grim", "/tmp/s.png"], ["/usr/bin/wlr-randr", "--json"]])
+
+
+class LidClosed(unittest.TestCase):
+    """Issue #1952 (tested on the Latitude 5540, lid closed, HDMI monitor): labwc kept eDP-1 on at 0,0, so the dashboard
+    and its setup code opened on the dark panel. The session turns the built-in panel off while the lid is closed."""
+    PANEL_ON = {"name": "eDP-1", "enabled": True}
+    PANEL_OFF = {"name": "eDP-1", "enabled": False}
+    HDMI = {"name": "HDMI-A-1", "enabled": True}
+
+    def test_closed_lid_with_a_monitor_turns_the_panel_off(self):
+        self.assertEqual(disp.lid_plan(True, [self.HDMI, self.PANEL_ON], set()), [("eDP-1", False)])
+        for name in ("LVDS-1", "DSI-1"):
+            self.assertEqual(disp.lid_plan(True, [self.HDMI, {"name": name, "enabled": True}], set()), [(name, False)])
+
+    def test_the_only_screen_is_never_turned_off(self):
+        self.assertEqual(disp.lid_plan(True, [self.PANEL_ON], set()), [])
+        self.assertEqual(disp.lid_plan(True, [self.PANEL_ON, {"name": "HDMI-A-1", "enabled": False}], set()), [])
+        self.assertEqual(disp.lid_plan(True, [self.HDMI, {"name": "DP-1", "enabled": True}], set()), [])
+
+    def test_opening_the_lid_or_losing_the_monitor_brings_back_only_our_panel(self):
+        self.assertEqual(disp.lid_plan(False, [self.HDMI, self.PANEL_OFF], {"eDP-1"}), [("eDP-1", True)])
+        self.assertEqual(disp.lid_plan(True, [self.PANEL_OFF], {"eDP-1"}), [("eDP-1", True)])
+        self.assertEqual(disp.lid_plan(False, [self.HDMI, self.PANEL_OFF], set()), [])   # the owner turned it off
+
+    def test_lid_state_from_logind(self):
+        answers = {"b true\n": True, "b false\n": False, "": None, "s x\n": None}
+        for out, want in answers.items():
+            run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+            self.assertEqual(disp.lid_closed(run), want, out)
+        fail = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, stdout="b true\n", stderr="")
+        self.assertIsNone(disp.lid_closed(fail))
+
+        def missing(argv, **kw):
+            raise FileNotFoundError(argv[0])
+        self.assertIsNone(disp.lid_closed(missing))
+        self.assertEqual(disp.LID_CLOSED[:2], ["/usr/bin/busctl", "get-property"])
+        self.assertEqual(disp.LID_CLOSED[-2:], ["org.freedesktop.login1.Manager", "LidClosed"])
+
+    def fake(self, lid, outputs, ok=True):
+        calls = []
+
+        def run(argv, **kw):
+            calls.append(argv)
+            if argv[0] == "/usr/bin/busctl":
+                return subprocess.CompletedProcess(argv, 0, stdout=lid, stderr="")
+            if argv[1:] == ["--json"]:
+                return subprocess.CompletedProcess(argv, 0, stdout=outputs, stderr="")
+            return subprocess.CompletedProcess(argv, 0 if ok else 1, stdout="", stderr="")
+        return calls, run
+
+    def test_follow_lid_runs_wlr_randr_and_remembers(self):
+        import json
+        with tempfile.TemporaryDirectory() as conf:
+            calls, run = self.fake("b true\n", json.dumps([self.HDMI, self.PANEL_ON]))
+            turned_off = set()
+            with unittest.mock.patch("sys.stderr"):
+                disp.follow_lid({}, turned_off, conf, run=run)
+            self.assertIn(["/usr/bin/wlr-randr", "--output", "eDP-1", "--off"], calls)
+            self.assertEqual(turned_off, {"eDP-1"})
+            calls, run = self.fake("b false\n", json.dumps([self.HDMI, self.PANEL_OFF]))
+            with unittest.mock.patch("sys.stderr"):
+                disp.follow_lid({}, turned_off, conf, run=run)
+            self.assertIn(["/usr/bin/wlr-randr", "--output", "eDP-1", "--on"], calls)
+            self.assertEqual(turned_off, set())
+            # An open lid with nothing switched off asks logind only, and a failed switch is not remembered.
+            calls, run = self.fake("b false\n", "[]")
+            disp.follow_lid({}, turned_off, conf, run=run)
+            self.assertEqual(len(calls), 1)
+            calls, run = self.fake("b true\n", json.dumps([self.HDMI, self.PANEL_ON]), ok=False)
+            disp.follow_lid({}, turned_off, conf, run=run)
+            self.assertEqual(turned_off, set())
+
+    def test_saved_monitor_layouts_win(self):
+        with tempfile.TemporaryDirectory() as conf:
+            with open(os.path.join(conf, "kanshi.conf"), "w") as f:
+                f.write("profile onemind-0 {\n}\n")
+            calls, run = self.fake("b true\n", "[]")
+            disp.follow_lid({}, set(), conf, run=run)
+            self.assertEqual(calls, [])
+
+    def test_serve_follows_the_lid_each_poll_and_forgets_on_a_new_compositor(self):
+        sock = ("/run/user/965", "wayland-0")
+        steps = iter([sock, sock, None, sock])
+        seen = []
+
+        def lid(env, turned_off):
+            seen.append(set(turned_off))
+            turned_off.add("eDP-1")
+        orig = (disp.signature, disp.publish, disp.commands)
+        disp.signature, disp.publish, disp.commands = (lambda conf: 1), (lambda env: True), (lambda conf: ([], []))
+        try:
+            disp.serve("/c", sleep=lambda s: None, spawn=lambda argv, env: FakeProc(argv),
+                       run=lambda *a, **k: None, find=lambda: next(steps), rounds=4, lid=lid)
+        finally:
+            disp.signature, disp.publish, disp.commands = orig
+        self.assertEqual(seen, [set(), {"eDP-1"}, set()])
 
 
 class Image(unittest.TestCase):
