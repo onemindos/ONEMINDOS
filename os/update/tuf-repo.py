@@ -540,6 +540,29 @@ def verify_existing(root_md, tmd, smd, xmd, snapshot_path):
         raise SystemExit("existing timestamp.json does not match snapshot.json")
 
 
+def valid_source_sha(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value) is not None
+
+
+def last_dev_source(repo, root_path):
+    """Identify the current dev source from the signed channel, even after timestamp expiry."""
+    root = Metadata[Root].from_file(root_path)
+    snapshot_path = os.path.join(repo, "snapshot.json")
+    targets = Metadata[Targets].from_file(os.path.join(repo, "targets.json"))
+    snapshot = Metadata[Snapshot].from_file(snapshot_path)
+    timestamp = Metadata[Timestamp].from_file(os.path.join(repo, "timestamp.json"))
+    verify_existing(root, targets, snapshot, timestamp, snapshot_path)
+    bundles = [target.custom or {} for path, target in targets.signed.targets.items() if path.endswith(".raucb")]
+    if not bundles or any(c.get("compatible") != DEV_COMPAT or c.get("board") != "x86_64-efi"
+                          or c.get("security") is not False for c in bundles):
+        raise SystemExit("previous metadata must describe the dev lab channel")
+    latest = max(bundles, key=lambda c: _vkey(c["version"]))
+    source = latest.get("source_sha")
+    if not valid_source_sha(source):
+        raise SystemExit("latest dev target has no valid source SHA; refusing to advance the channel")
+    return source
+
+
 def copy_roots(src, dst, root_md):
     if src:
         for f in os.listdir(src):
@@ -683,6 +706,8 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
         if (dev_only != dev_bundle or dev_only != dev_channel or
                 (dev_only and (record.get("board") != "x86_64-efi" or record.get("security") is not False))):
             raise SystemExit(f"{rel_path}: dev lab releases need the dedicated dev channel")
+        if "source_sha" in record and (not dev_only or not valid_source_sha(record["source_sha"])):
+            raise SystemExit(f"{rel_path}: source_sha requires a full lowercase SHA on the dev channel")
         if record.get("dry_run") is not False and not allow_dry_run:
             raise SystemExit(f"{rel_path}: a dry-run (throwaway-key) bundle or no dry_run field; "
                              f"only --allow-dry-run (throwaway TUF keys) may list it")
@@ -714,6 +739,8 @@ def build(repo, root_path, prev, releases, tk, sk, xk, keep=None, allow_dry_run=
                     "min_from_version": rel.get("min_from_version", CONF["min_from_version"]),
                     "security": bool(rel.get("security", True)), "built_from_snapshot": rel["snapshot"],
                     **reports, "rollout": dict(rollout)}
+                if "source_sha" in rel:
+                    tf.unrecognized_fields["custom"]["source_sha"] = rel["source_sha"]
             else:
                 tf.unrecognized_fields["custom"] = {"board": board, "version": ver, "kind": kind}
             t.targets[tpath] = tf
@@ -892,6 +919,8 @@ def verify(repo, root_path, metadata_only=False, allow_absent=False, dev_only=Fa
                     problems.append(f"{path}: bundle is from a different trust channel")
                 if path != f"{b}/{v}/onemind-{b}-{v}.raucb":
                     problems.append(f"{path}: path does not match board/version {b}/{v}")
+                if "source_sha" in c and (not dev_only or not valid_source_sha(c["source_sha"])):
+                    problems.append(f"{path}: source_sha must be a full lowercase SHA on the dev channel")
                 problems += [f"{path}: {p}" for p in rollout_problems(c.get("rollout"))]
                 if not dev_only:
                     for ref in ("sbom", "cve_report"):
@@ -957,6 +986,8 @@ def main(argv=None):
     b.add_argument("--rollout-paused", action="store_true", help="publish the new bundles paused (only an owner's "
                    "explicit update installs them until `rollout --resume`)")
     b.add_argument("--rollout-start", help="ISO 8601 time the rollout begins (default: now)")
+    ds = sub.add_parser("dev-source", help="read the last source SHA from the signed dev channel")
+    ds.add_argument("--repo", required=True); ds.add_argument("--root", required=True)
     ro = sub.add_parser("rollout")
     ro.add_argument("--repo", required=True); ro.add_argument("--root", required=True)
     ro.add_argument("--version", required=True); ro.add_argument("--board", action="append")
@@ -1015,6 +1046,8 @@ def main(argv=None):
         res = build(a.repo, a.root, a.prev, a.release, a.targets_key, a.snapshot_key, a.timestamp_key, a.keep,
                     a.allow_dry_run, a.dev_only, rollout_spec(a.rollout_percent, a.rollout_paused, a.rollout_start))
         print(json.dumps(res, indent=1))
+    elif a.cmd == "dev-source":
+        print(last_dev_source(a.repo, a.root))
     elif a.cmd == "rollout":
         print(json.dumps(rollout(a.repo, a.root, a.version, a.targets_key, a.snapshot_key, a.timestamp_key,
                                  a.percent, a.paused, a.start, a.board), indent=1))
