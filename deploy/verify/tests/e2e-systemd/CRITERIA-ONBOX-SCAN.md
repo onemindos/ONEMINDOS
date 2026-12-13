@@ -1,0 +1,44 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# e2e-systemd: the on-box scan of an app whose shipped record is older than 7 days (pre-registered)
+
+**Status:** PRE-REGISTERED 2026-12-13, before the harness steps that judge it (`run.sh`, section "on-box scan")
+were written or run. Its sha256 is in `test/qemu/PREREGISTRATION.sha256`. Nothing here changes afterwards except
+typo fixes; any other change is a new, dated section at the end. Results live in CI logs, never here.
+
+**Serves:** issue #2399 (the on-box scan had never run end to end; the Latitude hub's scanner had no signature
+files) and Market 3.0 task 3 (`core/onemind_core/appstore/boxscan.py`). **Why:** every shipped `apps/*/scan.json`
+goes stale 7 days after its scan. On a box whose image is older than that, every install needs the box to scan the
+app itself: resolve and copy the image (regctl), download the ClamAV signatures (freshclam) into the scan volume,
+then scan the copy with no network (Trivy, ClamAV). Before this check, that path had never been proven anywhere.
+
+## 1. Starting state and rules
+
+- The hub is the one `run.sh` installs from the bundle (k3s, kubernetes executor, `ONEMIND_APPSTORE_SCANNER=auto`).
+  The app is `E2E_APP` (default ntfy).
+- **The image is older than 7 days.** The hub's copy of `apps/<app>/scan.json` keeps every field, and only its
+  `scanned_at` is set to 8 days before the check. The repository record is not touched.
+- **Signatures, once per run, verified.** Before the hub starts, the runner obtains `main.cvd`, `daily.cvd` and
+  `bytecode.cvd` once (from `E2E_CLAMAV_CACHE` when it holds them, else freshclam from the ClamAV CDN with the
+  scanner's pinned image, at most 3 tries). Each file must pass `sigtool --info` with `Verification OK` (the ClamAV
+  signing key) in that same pinned image, and its sha256 is recorded. A file that fails is discarded and fetched
+  again; a run where the three cannot be verified is a FAIL of OS1, never a skip.
+- The files are served read-only over plain HTTP by a mirror container on the test network, and the hub's gateway
+  gets `ONEMIND_APPSTORE_CLAMAV_MIRROR=http://<mirror address>:8080`. On the box, freshclam downloads from the
+  mirror (`PrivateMirror`) and checks the ClamAV signing key again on every file, as it does from the CDN.
+- Trivy's databases and the app's image still come from the internet registries, exactly as on a real box.
+- A step that cannot run because the environment is missing something (no Docker, no network) is a FAIL with the
+  reason, never a PASS.
+
+## 2. Checks
+
+| ID | Check | PASS if | FAIL if |
+|---|---|---|---|
+| OS1 | Verified signatures for the run | `main.cvd`, `daily.cvd` and `bytecode.cvd` each print `Verification OK` under `sigtool --info` in the scanner's pinned ClamAV image, and their sha256 are recorded | Any of the three missing or not verified after the tries |
+| OS2 | The hub has a stale record and a mirror | The hub's `apps/<app>/scan.json` says `result` `pass` with `scanned_at` more than 7 days ago, and the gateway answers `/healthz` after its restart with the mirror setting | Otherwise |
+| OS3 | The install goes through the on-box scan | The owner's `app.install` request and approval end with the action `succeeded` (the existing e2e check, unchanged), and the hub's audit log has an `app.scanned` line for the app with `result` `pass` written after OS2 | No such line, a refusal, or another end state |
+| OS4 | freshclam filled the real database folder | In the scan volume of namespace `onemind-scan` (claim `trivy-cache`, folder `clamav`, read on the hub's disk), `main.cvd`, `daily.cvd` and `bytecode.cvd` exist and each has exactly the sha256 recorded in OS1, and `freshclam.dat` exists | A file missing, or any sha256 different |
+| OS5 | The signatures came over the network, from the mirror | The mirror's access log has a `GET` answered `200` for each of `/main.cvd`, `/daily.cvd` and `/bytecode.cvd` | Any of the three not requested, or not answered 200 |
+| OS6 | The stored scan is a finished ClamAV and Trivy scan | The hub's database (`appstore_image_scans`) has a row with `result` `pass` for every image the app pins, scanned after OS2, and each row's `entry.clamav` has `infected` 0 and `signatures` of the form `clamav-<engine>-<N>` with N greater than 0 (ClamAV loaded signatures; the only database folder the offline scan reads is the one OS4 checked) | A pinned image without such a row, a row with another result, or no loaded signatures |
+| OS7 | The app runs | The existing check `<app> becomes Available in k3s` passes after OS3 | It does not |
+
+All of OS1 to OS7 must pass for the on-box scan path to count as proven in that run.
