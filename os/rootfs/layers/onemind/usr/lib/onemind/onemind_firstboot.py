@@ -161,6 +161,7 @@ class Paths:
         self.kiosk_dir = j("data", "onemind", "kiosk")                   # the gateway owns it (onemind-gateway.service)
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
         self.kiosk_marker = j("data", "onemind", "firstboot", "kiosk-default")
+        self.worker_screen_marker = j("data", "onemind", "firstboot", "worker-screen-default")  # #2347, once per box
         self.trial_flag = j("data", "onemind", "firstboot", "trial.json")  # the gateway reads it (ONEMIND_TRIAL_FILE)
         self.trial_light = j("data", "onemind", "firstboot", "trial-light")  # exists = heavy optional units stay off (drop-ins test it)
         self.trial_full = j("data", "onemind", "firstboot", "trial-full")    # the owner's switch: everything on, as on a real box
@@ -1433,6 +1434,18 @@ def kiosk_default(p: Paths) -> bool:
     return True
 
 
+def worker_screen_default(p: Paths, st: dict) -> bool:
+    """#2347: a worker or leaf set up before its screen page existed gets it once, on the first boot of an image
+    that has it (an update, never a reinstall). The marker keeps an owner's later "off" off. True when it turned the
+    screen on."""
+    if st.get("role") not in ("worker", "leaf") or os.path.exists(p.worker_screen_marker) \
+            or not os.path.exists(p.compositor):
+        return False
+    set_kiosk(p, True)
+    write(p.worker_screen_marker, "worker screen switched on by an update (default); the owner may turn it off\n", 0o644)
+    return True
+
+
 def configure(p: Paths, cfg: dict, source: str) -> str | None:
     """Write role, secrets and service settings. Returns the owner token (hub) or None.
     state.json is written last: until it exists, the next boot configures again from scratch."""
@@ -1499,9 +1512,14 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         if cfg.get("hub_addr"):
             st["hub_addr"] = cfg["hub_addr"]
         st["hub"] = parse_join_code(cfg["join_code"])["hub"]
-    # The desktop is the hub's (it serves the dashboard); a worker or leaf screen shows the text screen, which
-    # says to manage it from the hub. On a hub an explicit choice wins; without one the default stays.
-    kiosk = cfg.get("kiosk") if role == "hub" else "off"
+    # The desktop is the hub's (it serves the dashboard). A worker or leaf shows its own screen page instead
+    # (#2347, onemind-worker-screen in the one-window kiosk) on an image with the compositor, else the text
+    # screen; both say to manage it from the hub. An explicit choice wins; without one a hub keeps the default.
+    if role == "hub":
+        kiosk = cfg.get("kiosk")
+    else:
+        kiosk = cfg.get("kiosk") or ("on" if os.path.exists(p.compositor) else "off")
+        write(p.worker_screen_marker, "worker screen set at join; the owner may turn it off\n", 0o644)
     if kiosk:
         set_kiosk(p, kiosk == "on")
         st["kiosk"] = kiosk
@@ -1829,6 +1847,9 @@ def apply(p: Paths) -> int:
     if st:
         msg = f"ONEMIND-FIRSTBOOT: already configured role={st['role']} node_id={st.get('node_id', '?')}"
         log(msg); console(p, msg)
+        if worker_screen_default(p, st):
+            msg = "ONEMIND-FIRSTBOOT: a monitor on this box shows its worker screen (`onemind kiosk disable` turns it off)"
+            log(msg); console(p, msg)
         if not st.get("mesh"):
             msg = ("ONEMIND-FIRSTBOOT: this box was set up before the mesh (IMG-MESH-01) and keeps running as it is; "
                    "to put it on the mesh, reinstall it (docs/leap/core/IMAGES.md §3)")
