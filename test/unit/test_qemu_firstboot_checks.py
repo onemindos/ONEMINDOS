@@ -392,3 +392,68 @@ class F66F67NativeApps(unittest.TestCase):
     def test_f66_runs_after_f47_with_the_token(self):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
         self.assertLess(src.index("; f47(vm, token)\n"), src.index("\n        f66(vm, token)"))
+
+
+class F81F83ScreenLock(unittest.TestCase):
+    """Section 55 (#2384, #2385): the verdicts of F81-F83 from canned guest facts and screenshots. No VM."""
+
+    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201}
+    OPENED = {"A": "1", "FOOT": "4242", "LOCKS": "0"}
+    LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
+    GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
+    GOOD83 = {"A": "0", "B": "644:signed-out", "CSAFE": "1", "CSIGNED": "1", "CFAILED": "0"}
+
+    def setUp(self):
+        import base64
+        self.fb = load_firstboot()
+        self.GOOD82 = dict(self.GOOD82, A=base64.b64encode(
+            b"timeout 600 '/usr/lib/onemind/onemind-display lock'\nbefore-sleep '/usr/lib/onemind/onemind-display lock'\n"
+        ).decode())
+
+    def ppm(self, colours):
+        import tempfile
+        f = tempfile.NamedTemporaryFile("wb", suffix=".ppm", delete=False)
+        self.addCleanup(os.unlink, f.name)
+        f.write(b"P6\n%d 1\n255\n" % len(colours) + b"".join(bytes(c) for c in colours))
+        f.close()
+        return f.name
+
+    def test_the_locked_colour_share_reads_the_screenshot(self):
+        lock, desk = (0x0B, 0x0F, 0x14), (200, 200, 200)
+        self.assertEqual(self.fb.locked_share(self.ppm([lock] * 99 + [desk])), 0.99)
+        self.assertEqual(self.fb.locked_share(self.ppm([(0x0D, 0x0C, 0x17)] * 4)), 1.0)   # within 3 per channel
+        self.assertEqual(self.fb.locked_share(self.ppm([(0x0F, 0x0F, 0x14)] * 4)), 0.0)   # 4 off: not the lock
+        with self.assertRaises(ValueError):
+            self.fb.locked_share(self.ppm([]))
+
+    def test_f81_passes_only_when_the_lock_comes_over_the_open_window(self):
+        pre, checks = self.fb.f81_judge(self.PRE, self.OPENED, self.LOCKED, (0.10, False), (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        bad = {"no session loop": (self.PRE, {**self.OPENED, "A": "0"}, self.LOCKED, (0.1, False), (0.99, False)),
+               "already locked": (self.PRE, {**self.OPENED, "LOCKS": "1"}, self.LOCKED, (0.1, False), (0.99, False)),
+               "flat before": (self.PRE, self.OPENED, self.LOCKED, (0.1, True), (0.99, False)),
+               "lock refused": (self.PRE, self.OPENED, {**self.LOCKED, "D": "200:false"}, (0.1, False), (0.99, False)),
+               "no swaylock (the Latitude, #2384)": (self.PRE, self.OPENED, {**self.LOCKED, "E": "0"}, (0.1, False),
+                                                    (0.10, False)),
+               "window closed": (self.PRE, self.OPENED, {**self.LOCKED, "FOOT": ""}, (0.1, False), (0.99, False)),
+               "not covered": (self.PRE, self.OPENED, self.LOCKED, (0.1, False), (0.90, False))}
+        for why, args in bad.items():
+            pre, checks = self.fb.f81_judge(*args)
+            self.assertFalse(pre and all(checks.values()), why)
+        self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, (0.1, False),
+                                           (0.99, False))[0])
+
+    def test_f82_needs_the_default_the_owner_timer_and_the_idle_lock(self):
+        pre, checks = self.fb.f82_judge(self.GOOD82, (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        for key, value in (("A", ""), ("BSAVED", "yes"), ("B", "0"), ("C", "403"), ("CCONF", "bad"), ("CRUN", "0"),
+                           ("D", "0")):
+            self.assertFalse(all(self.fb.f82_judge({**self.GOOD82, key: value}, (0.99, False))[1].values()), key)
+        self.assertFalse(all(self.fb.f82_judge(self.GOOD82, (0.5, False))[1].values()))
+        self.assertFalse(self.fb.f82_judge({**self.GOOD82, "PRE": "1"}, (0.99, False))[0])
+
+    def test_f83_needs_the_mark_and_the_sign_out_wording(self):
+        self.assertTrue(all(self.fb.f83_judge(self.GOOD83).values()))
+        for key, value in (("A", "1"), ("B", "600:signed-out"), ("B", ":"), ("CSAFE", "0"), ("CSIGNED", "0"),
+                           ("CFAILED", "1")):
+            self.assertFalse(all(self.fb.f83_judge({**self.GOOD83, key: value}).values()), (key, value))

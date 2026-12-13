@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67 and F68 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F83 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2628,6 +2628,220 @@ def f68(vm):
     record("F68", all(checks.values()), f"checks={checks} facts={got}")
 
 
+# F81-F83 (CRITERIA-FIRSTBOOT.md section 55, issues #2384 and #2385): on the desktop first-boot run, after F68 on the
+# same boot. F81: an owner's remote lock covers an open window; F82: the idle lock fires (the image's default, then
+# the owner's one-minute timer); F83: a sign-out is worded as one on greetd's safe screen. F83 ends the session.
+LOCKED_RGB = (0x0B, 0x0F, 0x14)   # swaylock -c 0b0f14 (onemind_display.py SWAYLOCK)
+LOCKED_SHARE = 0.98
+SCREEN_ENV = r"""
+u=onemind-kiosk; uid=$(id -u $u); rt=/run/user/$uid
+w=$(ls "$rt" 2>/dev/null | grep -E '^wayland-[0-9]+$' | head -n1)
+as_screen() { setpriv --reuid=$u --regid=$u --clear-groups "$@"; }
+in_session() { as_screen env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u "$@"; }
+ok() { echo "$1=$2"; }
+wait_for() { s=$SECONDS; until eval "$1" >/dev/null 2>&1 || [ $((SECONDS - s)) -ge "$2" ]; do sleep 1; done; }
+"""
+
+# The precondition: the first owner, made the way the box's own screen makes one (section 55).
+F81_OWNER = r"""
+import json, re, subprocess, sys
+GW, PASSWORD = "http://127.0.0.1:8080", sys.argv[1]
+AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
+def curl(method, path, body=None):
+    cmd = AS_SCREEN + ["curl", "-s", "-o", "-", "-w", "\n%{http_code}", "-X", method,
+                       "-H", "Content-Type: application/json", *(["--data", json.dumps(body)] if method == "POST" else []),
+                       GW + path]
+    out = subprocess.run(cmd, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
+    body_text, _, code = out.rpartition("\n")
+    try:
+        return int(code), json.loads(body_text or "{}")
+    except ValueError:
+        return int(code) if code.isdigit() else 0, {}
+st_opts, opts = curl("POST", "/v1/auth/setup/options", {})
+st_scr, scr = curl("GET", "/v1/instance/kiosk/screen")
+code = (scr.get("box_code") or {}).get("code") or ""
+st_setup, _ = curl("POST", "/v1/auth/setup", {"username": "f81owner", "password": PASSWORD,
+                                               "challenge_id": opts.get("challenge_id"), "box_code": code, "client": "cli"})
+print("F81PRE " + json.dumps({"options": st_opts, "challenge": bool(opts.get("challenge_id")), "screen": st_scr,
+                              "six_digits": bool(re.fullmatch(r"\d{6}", code)), "setup": st_setup}), flush=True)
+"""
+
+F81_OPEN = SCREEN_ENV + r"""
+ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
+setsid -f setpriv --reuid=$u --regid=$u --clear-groups \
+  env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u /usr/bin/foot </dev/null >/dev/null 2>&1
+wait_for "pgrep -u $u -x foot" 20
+ok FOOT "$(pgrep -u $u -x foot | head -n1)"
+ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
+"""
+
+F81_LOCK = SCREEN_ENV + r"""
+code=$(curl -s -o /run/f81-lock.json -w '%{http_code}' -X POST -H "Authorization: Bearer $1" \
+  -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
+ok D "$code:$(tr -d ' \n' < /run/f81-lock.json | grep -o '"lock_screen":[a-z]*' | cut -d: -f2)"
+rm -f /run/f81-lock.json
+wait_for "pgrep -u $u -x swaylock" 15
+ok E "$(pgrep -u $u -x swaylock | wc -l)"
+ok FOOT "$(pgrep -u $u -x foot | head -n1)"
+"""
+
+F82_IDLE = SCREEN_ENV + r"""
+pkill -USR1 -u $u -x swaylock
+s=$SECONDS; while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - s)) -lt 10 ]; do sleep 1; done
+ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
+ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
+test -e /data/onemind/display/swayidle.conf && ok BSAVED yes || ok BSAVED no
+ok B "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /usr/share/onemind/display/swayidle.conf')"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+  --data '{"blank_after_minutes": 0, "lock_after_minutes": 1, "outputs": []}' http://127.0.0.1:8080/v1/system/display)
+ok C "$code"
+grep -qx "timeout 60 '/usr/lib/onemind/onemind-display lock'" /data/onemind/display/swayidle.conf && \
+  grep -qx "before-sleep '/usr/lib/onemind/onemind-display lock'" /data/onemind/display/swayidle.conf && ok CCONF ok || ok CCONF bad
+wait_for "pgrep -u $u -a -x swayidle | grep -q -- '-C /data/onemind/display/swayidle.conf'" 15
+ok CRUN "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /data/onemind/display/swayidle.conf')"
+wait_for "pgrep -u $u -x swaylock" 150
+ok D "$(pgrep -u $u -x swaylock | wc -l)"
+"""
+
+F83_SIGNOUT = SCREEN_ENV + r"""
+p=$(pgrep -u $u -x labwc | head -n1)
+in_session env LABWC_PID="$p" /usr/bin/labwc --exit
+s=$SECONDS; while pgrep -u $u -x labwc >/dev/null && [ $((SECONDS - s)) -lt 20 ]; do sleep 1; done
+ok A "$(pgrep -u $u -x labwc | wc -l)"
+ok B "$(stat -c %a /run/onemind-session/ended 2>/dev/null):$(head -n1 /run/onemind-session/ended 2>/dev/null)"
+wait_for "pgrep -f 'onemind_screen.py --safe --sign-in'" 30
+ok CSAFE "$(pgrep -f 'onemind_screen.py --safe --sign-in' | wc -l)"
+wait_for "grep -aq \"SIGNED OUT OF THE BOX'S SCREEN\" /dev/vcs7" 30
+ok CSIGNED "$(grep -ac "SIGNED OUT OF THE BOX'S SCREEN" /dev/vcs7)"
+ok CFAILED "$(grep -ac 'COULD NOT START' /dev/vcs7)"
+"""
+
+
+def locked_share(image, rgb=LOCKED_RGB, tol=3):
+    """The share of a binary PPM's pixels within `tol` per channel of `rgb` (a pure function: test/unit tests it)."""
+    with open(image, "rb") as f:
+        if f.readline() != b"P6\n":
+            raise ValueError("screenshot is not a binary PPM")
+        width, height = map(int, f.readline().split())
+        if f.readline() != b"255\n":
+            raise ValueError("screenshot has an odd depth")
+        pixels = f.read()
+    if width <= 0 or height <= 0 or len(pixels) != width * height * 3:
+        raise ValueError("screenshot is incomplete")
+    near = [bytes(range(max(0, c - tol), min(255, c + tol) + 1)) for c in rgb]
+    hits = sum(1 for i in range(0, len(pixels), 3)
+               if pixels[i] in near[0] and pixels[i + 1] in near[1] and pixels[i + 2] in near[2])
+    return hits / (width * height)
+
+
+def probe_facts(out, keys):
+    return dict(re.findall(rf"^({'|'.join(keys)})=(.*?)\s*$", out, re.M))
+
+
+def run_probe(vm, script, args="", timeout=120):
+    encoded = base64.b64encode(script.strip().encode()).decode()
+    _, out = vm.run(f"echo {encoded} | base64 -d > /run/f8x-probe.sh; bash /run/f8x-probe.sh {args}; "
+                    "rm -f /run/f8x-probe.sh", timeout)
+    return out
+
+
+def f8x_shot(work, name):
+    """(share of the locked colour, flat) of a QMP screenshot of the guest's display, or raises."""
+    image = os.path.abspath(os.path.join(work, f"{name}.ppm"))
+    if os.path.lexists(image):
+        os.unlink(image)
+    qmp_screenshot(os.path.abspath(os.path.join(work, "f36.qmp")), image)
+    try:
+        screenshot_size(image)
+        flat = False
+    except ValueError:
+        flat = True
+    return locked_share(image), flat
+
+
+def f81_judge(pre, opened, locked, before, after):
+    """F81's checks (a pure function: test/unit tests it). before/after: (locked share, flat) of the screenshots."""
+    precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
+                    and pre.get("six_digits") is True and pre.get("setup") == 201)
+    foot = opened.get("FOOT", "")
+    return precondition, {
+        "a_session_loop": opened.get("A") == "1",
+        "b_window_open_unlocked": foot.isdigit() and opened.get("LOCKS") == "0",
+        "c_screen_shows_it": before is not None and not before[1] and before[0] < LOCKED_SHARE,
+        "d_owner_lock": locked.get("D") == "200:true",
+        "e_lock_over_the_window": locked.get("E") not in (None, "", "0") and locked.get("FOOT") == foot,
+        "f_locked_colour": after is not None and after[0] >= LOCKED_SHARE,
+    }
+
+
+def f82_judge(got, shot):
+    """F82's checks (a pure function: test/unit tests it)."""
+    try:
+        default = base64.b64decode(got.get("A", "")).decode().splitlines()
+    except ValueError:
+        default = []
+    return got.get("PRE") == "0", {
+        "a_image_default": default == ["timeout 600 '/usr/lib/onemind/onemind-display lock'",
+                                       "before-sleep '/usr/lib/onemind/onemind-display lock'"],
+        "b_default_runs": got.get("BSAVED") == "no" and got.get("B") == "1",
+        "c_owner_timer": got.get("C") == "200" and got.get("CCONF") == "ok" and got.get("CRUN") == "1",
+        "d_idle_lock": got.get("D") not in (None, "", "0"),
+        "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE,
+    }
+
+
+def f83_judge(got):
+    """F83's checks (a pure function: test/unit tests it)."""
+    return {"a_session_ended": got.get("A") == "0",
+            "b_sign_out_mark": got.get("B") == "644:signed-out",
+            "c_worded_as_sign_out": got.get("CSAFE") not in (None, "", "0") and got.get("CSIGNED") not in (None, "", "0")
+            and got.get("CFAILED") == "0"}
+
+
+def f81_to_f83(vm, work, token):
+    """Section 55. Each test is recorded once; a harness failure is a FAIL with its reason."""
+    shots = {}
+    try:
+        vm.mark("F81 an owner's lock from anywhere covers an open window on the desktop (#2384)")
+        if not token:
+            raise RuntimeError("harness precondition not met: no owner token on the console")
+        password = base64.b32encode(os.urandom(15)).decode().lower()[:24]
+        send_file(vm, "/run/f81-owner.py", F81_OWNER.strip() + "\n")
+        _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
+        found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
+        pre = json.loads(found[-1]) if found else {}
+        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS"))
+        time.sleep(3)   # let the window paint
+        shots["before"] = f8x_shot(work, "f81-before")
+        locked = probe_facts(run_probe(vm, F81_LOCK, token, timeout=60), ("D", "E", "FOOT"))
+        time.sleep(3)
+        shots["after"] = f8x_shot(work, "f81-locked")
+        ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
+        detail = f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots}"
+        record("F81", ok_pre and all(checks.values()),
+               detail if ok_pre else "harness precondition not met (first owner not made): " + detail)
+    except Exception as exc:  # noqa: BLE001
+        record("F81", False, f"{exc} shots={shots}")
+    try:
+        vm.mark("F82 the idle lock fires: the image's default, then the owner's one-minute timer (#2384)")
+        got = probe_facts(run_probe(vm, F82_IDLE, token, timeout=240),
+                          ("PRE", "A", "BSAVED", "B", "C", "CCONF", "CRUN", "D"))
+        time.sleep(3)
+        shot = f8x_shot(work, "f82-idle-locked")
+        ok_pre, checks = f82_judge(got, shot)
+        detail = f"checks={checks} facts={got} shot={shot}"
+        record("F82", ok_pre and all(checks.values()),
+               detail if ok_pre else "harness precondition not met (F81's lock not lifted): " + detail)
+    except Exception as exc:  # noqa: BLE001
+        record("F82", False, str(exc))
+    try:
+        vm.mark("F83 a sign-out on the box's screen is worded as one (#2385)")
+        got = probe_facts(run_probe(vm, F83_SIGNOUT, timeout=120), ("A", "B", "CSAFE", "CSIGNED", "CFAILED"))
+        checks = f83_judge(got)
+        record("F83", all(checks.values()), f"checks={checks} facts={got}")
+    except Exception as exc:  # noqa: BLE001
+        record("F83", False, str(exc))
+
 def desktop_firstboot(vm, args, env):
     try:
         f36(vm, args.work)
@@ -2643,9 +2857,16 @@ def desktop_firstboot(vm, args, env):
         record("F67", False, str(exc))
     try:
         f68(vm)
-        vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
+    try:
+        # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
+        # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
+        tokens = TOKEN.findall(vm.since(0))
+        f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
+        vm.poweroff()
+    except (TimeoutError, RuntimeError) as exc:
+        record("F83", False, str(exc))
     finally:
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
@@ -3227,7 +3448,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68, F81-F83)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
