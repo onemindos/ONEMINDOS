@@ -350,7 +350,7 @@ if [ $DO_DASH -eq 1 ]; then
       || die "npm run build failed in dashboard/ (a fresh clone first needs: cd dashboard && npm ci, and make -C sdk gen-code)"
     dist=$ROOT/dashboard/dist
   fi
-  [ -d "$dist" ] && [ ! -L "$dist" ] || die "$dist is not a dashboard build folder"
+  if [ ! -d "$dist" ] || [ -L "$dist" ]; then die "$dist is not a dashboard build folder"; fi
   [ -f "$dist/index.html" ] || die "$dist has no index.html (not a dashboard build)"
   [ -z "$(find "$dist" ! -type f ! -type d -print -quit)" ] || die "$dist holds a link or special file; push plain files only"
   echo "== dashboard: copying $dist"
