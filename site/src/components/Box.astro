@@ -1,0 +1,185 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Concept drawing, not a hardware specification. Each deck uses the same projection.
+import mark from '../assets/brand/onemind-mark-on-dark.svg';
+const { lazy = false } = Astro.props;
+// site/src/data/status.ts, site/src/content/docs/docs/concepts/{approvals-and-agents,backups}.md.
+const still = import.meta.env.BASE_URL + 'scenes/';
+---
+<figure class="cutaway" id="computer" data-lazy={lazy || undefined}>
+  <div class="model">
+    <img width="1280" height="1082" src={still + 'box.webp'} alt="Concept illustration of a home computer with four layers under the lid" fetchpriority={lazy ? 'auto' : 'high'} loading={lazy ? 'lazy' : 'eager'}/>
+    <img width="1280" height="1082" src={still + 'closed.webp'} alt="Concept illustration of the assembled home computer" loading="lazy"/>
+    <canvas aria-hidden="true" data-mark={mark.src}></canvas>
+  </div>
+  <figcaption>
+    <div class="controls" hidden>
+      <button type="button" data-open>Assemble box</button>
+      <button type="button" data-load hidden>Rotate in 3D</button>
+      <button type="button" data-turn="-1" aria-label="Rotate left" hidden>↶</button>
+      <button type="button" data-turn="1" aria-label="Rotate right" hidden>↷</button>
+    </div>
+    <small role="status">Concept illustration<span hidden data-drag>. Drag to rotate.</span></small>
+    <details>
+      <summary>Explore the layers</summary>
+      <div class="layers">
+        {[
+          ['Apps', 'Run apps on your own computer. Check each trust card before installing.'],
+          ['AI', 'An agent can ask the gateway for permission to act.'],
+          ['Approvals', 'AI can ask. Only you approve. Check the decision in the audit log.'],
+          ['Storage and backups', 'Keep files on your drive. Choose and approve a backup destination.'],
+        ].map(([name, text],i) => (
+          <details name="layer" data-layer={i}>
+            <summary>{name}</summary>
+            <p>{text}</p>
+          </details>
+        ))}
+        <div class="route">
+          <span>Home device</span>
+          <svg width="76" height="24" viewBox="0 0 76 24" aria-hidden="true">
+            <path d="M2 12H74" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3" />
+            <circle r="5" cx="8" cy="12" fill="currentColor"/>
+          </svg>
+          <span>Your box</span>
+        </div>
+        <p class="explain">A photo on your home network can stay inside your walls.</p>
+      </div>
+    </details>
+  </figcaption>
+</figure>
+
+<script>
+  const box = document.querySelector<HTMLElement>('.cutaway')!;
+  const canvas = box.querySelector('canvas')!;
+  const button = box.querySelector<HTMLButtonElement>('[data-open]')!;
+  const controls = box.querySelector<HTMLElement>('.controls')!;
+  const layers = box.querySelectorAll<HTMLDetailsElement>('[data-layer]');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  type Model = Awaited<ReturnType<typeof import('../scripts/box').mountBox>>;
+  let model: Model;
+  let selected = 1;
+  let manual = false;
+  function open(value: boolean) {
+    manual = true;
+    delete box.dataset.auto;
+    box.classList.toggle('closed', !value);
+    button.textContent = value ? 'Assemble box' : 'Open box';
+    model?.open(value);
+  }
+  const reel = box.closest<HTMLElement>('.reel');
+  if (reel) {
+    // On touch devices the scroll cut uses the two pre-rendered views.
+    // Match the manual control to the visible pose even before loading WebGL.
+    box.dataset.auto = '';
+    new MutationObserver(() => {
+      if (manual) return;
+      const closed = !reduced.matches && Number(reel.style.getPropertyValue('--a')) < .5;
+      if (box.classList.contains('closed') === closed) return;
+      box.classList.toggle('closed', closed);
+      button.textContent = closed ? 'Open box' : 'Assemble box';
+    }).observe(reel, { attributes:true, attributeFilter:['style'] });
+  }
+  const info = box.querySelector('small')!;
+  function fallback() {
+    if (document.activeElement === turn) button.focus();
+    turn.hidden = true;
+    canvas.hidden = true;
+    box.querySelectorAll<HTMLButtonElement>('[data-turn]').forEach(b => b.hidden=true);
+    info.textContent = 'Concept illustration. 3D unavailable. You can still open the box.';
+  }
+  canvas.addEventListener('webglcontextlost',fallback);
+  const turn = box.querySelector<HTMLButtonElement>('[data-load]')!;
+  let loading = false;
+  async function load() {
+    if (loading) return;
+    turn.textContent = "Loading 3D…";
+    loading = true;
+    try {
+      const { mountBox } = await import('../scripts/box');
+      model = await mountBox(canvas, canvas.dataset.mark!, reduced);
+      if (!model) return fallback();
+      const focusTurn = document.activeElement === turn;
+      turn.hidden=true;
+      if (manual || !box.hasAttribute('data-lazy')) model.open(!box.classList.contains('closed'));
+      model.select(selected);
+      box.querySelector<HTMLElement>('[data-drag]')!.hidden = false;
+      box.querySelectorAll<HTMLButtonElement>('[data-turn]').forEach(b=>{
+        b.hidden=false;
+        b.onclick=()=>model?.rotate(Number(b.dataset.turn)*Math.PI/4);
+      });
+      if (focusTurn) box.querySelector<HTMLButtonElement>('[data-turn]')!.focus();
+    } catch { fallback(); }
+  }
+  controls.hidden = false;
+  button.onclick = () => { open(box.classList.contains('closed')); void load(); };
+  layers.forEach((panel,i)=>panel.ontoggle=()=>{
+    if (!panel.open) return;
+    selected=i;
+    open(true);
+    model?.select(i);
+    void load();
+  });
+  // Keep the scale chapter as the no-script destination. With a working
+  // model, the first stop is the actual computer and its four layers.
+  document.querySelector('[data-explore]')?.addEventListener('click', event => {
+    if (!(event instanceof MouseEvent) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const guide = box.querySelector<HTMLDetailsElement>('figcaption > details')!;
+    guide.open = true;
+    layers[selected].open = true;
+    open(true);
+    layers[selected].querySelector('summary')!.focus({ preventScroll: true });
+    requestAnimationFrame(() => box.scrollIntoView({ block: 'end' }));
+  });
+  const saver=(navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (!saver && !reduced.matches && matchMedia('(min-width: 900px)').matches) {
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      if ('requestIdleCallback' in window) requestIdleCallback(load);
+      else setTimeout(load,220);
+    }, { rootMargin: '160px' });
+    observer.observe(box);
+  }
+  if (saver || reduced.matches || matchMedia('(max-width: 899px)').matches) {
+    turn.hidden=false;
+    turn.onclick=()=>void load();
+  }
+  canvas.addEventListener('click', load, { once: true });
+</script>
+
+<style>
+  .cutaway { margin: 0; position: relative; }
+  .model { position: relative; aspect-ratio: 6.2/5.24; width: 100%; }
+  canvas, img { display: block; width: 100%; }
+  canvas { position: absolute; inset:0; height: 100%; touch-action: pan-y; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  canvas[hidden] { display: none; }
+  .cutaway:not(.closed) img:nth-of-type(2), .closed img:first-child { display: none; }
+  .model:has(canvas[data-ready]) img { opacity: 0; }
+  figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem .85rem; font: 500 .875rem var(--body); color: var(--soft); position: relative; }
+  small { width: 100%; text-align: center; order: 2; font-size: .8rem; }
+  .controls:not([hidden]) { display: flex; gap: .35rem; }
+  button, summary { min-width: 44px; min-height: 44px; border: 1px solid var(--muted); color: var(--text); background: var(--night); border-radius: var(--pill); font: inherit; cursor: pointer; padding: .7rem .95rem; }
+  button:hover, summary:hover, details[open] > summary { border-color: var(--accent); color: var(--accent); }
+  [data-turn] { font-size: 1.4rem; padding: 0; }
+  .layers { display: grid; margin-top: .6rem; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .4rem; padding: .6rem; border-radius: var(--radius); background: var(--night); border: 1px solid var(--line); }
+  .layers summary { border: 0; padding: .6rem; text-align: left; border-radius: var(--radius); }
+  .layers details[open] { grid-column: 1/-1; }
+  .layers p { padding: 0 .6rem .6rem; line-height: 1.5; }
+  .route, .explain { grid-column: 1/-1; }
+  .route { display: flex; align-items: center; justify-content: center; gap: .6rem; border: 1px solid var(--sea); border-radius: .6rem; color: var(--sea); padding: .6rem; font-size: .8rem; }
+  .route svg { width: 18%; }
+  details[open] .route circle { animation: transmit 1.3s ease-in-out 3; }
+  @keyframes transmit { to { transform: translateX(60px); } }
+  .explain { text-align: center; }
+  @media (min-width: 761px) {
+    figcaption > details[open] { width: 100%; }
+    figcaption > details[open] > summary { width: max-content; margin: auto; }
+  }
+  @media (max-width: 760px) {
+    figcaption { gap: .45rem; }
+    summary, button { padding: .75rem .6rem; font-size: .81rem; }
+    figcaption > details[open] { width: 100%; }
+  }
+</style>

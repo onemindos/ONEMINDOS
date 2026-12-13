@@ -122,8 +122,9 @@ func runUpdate(args []string) int {
 		verifier := gated(backup.NewNodeJobVerifier(os.Getenv("ONEMIND_NODE_ID"), key, filepath.Join(c.StateDir, "update-jobs.json")), gate)
 		go runImageFetch(ctx, key, c.StateDir, gate, log)
 		go runNodeBackup(ctx, key, c.StateDir, gate, log)
+		engine := update.New(c, log)
 		err := update.ListenJobs(ctx, os.Getenv("ONEMIND_NATS_URL"), os.Getenv("ONEMIND_NATS_NKEY_SEED"),
-			os.Getenv("ONEMIND_NODE_ID"), verifier, update.New(c, log).RunTarget, log)
+			os.Getenv("ONEMIND_NODE_ID"), verifier, engine.RunTarget, engine.FollowTarget, log)
 		if err != nil && ctx.Err() == nil {
 			log.Error("update job listener stopped", "err", err)
 			return 1
@@ -132,7 +133,11 @@ func runUpdate(args []string) int {
 	}
 	log.Info("update service starting", "version", version.Version, "channel", c.Channel, "url", c.URL,
 		"policy", c.Policy, "window", c.Window.String(), "restic", c.ResticConfigured())
-	update.New(c, log).Daemon(ctx)
+	mode := update.ModeScheduled
+	if os.Getenv("ONEMIND_NODE_ROLE") == "node" && c.Channel != update.ChannelDev {
+		mode = update.ModeCheck
+	}
+	update.New(c, log).Daemon(ctx, mode)
 	return 0
 }
 

@@ -1,0 +1,69 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+import { bookingUrl, contactZeus } from '../data/experience.mjs';
+import Site from '../layouts/Site.astro';
+import ZohoForm from '../components/ZohoForm.astro';
+
+export function getStaticPaths() {
+  const tools = [
+    {
+      tool: 'subscribe', title: 'Subscribe', headline: 'Join the list.',
+      description: `Get notified when the first stable ${PRODUCT_NAME} download is ready.`,
+      form: 'Release notification form', status: 'Signup opens soon', fallback: 'Follow the build on the blog while the mailing list is being set up.',
+      path: 'blog/', link: 'Read the blog',
+      icon: 'M4 8h40v32H4z M4 9l20 16L44 9',
+    },
+    {
+      tool: 'contact', title: 'Contact', headline: `Talk to ${PRODUCT_NAME}.`,
+      description: 'Tell us what you’re trying to build, who it’s for and where you could use a hand.',
+      form: 'Contact form', status: 'Signup opens soon', fallback: 'The contact form is in progress. You can reach the founder directly in the meantime.',
+      path: contactZeus, link: 'Contact Zeus',
+      icon: 'M5 7h38v28H20L9 43v-8H5z M14 17h20 M14 25h12',
+    },
+    {
+      tool: 'book-a-call', title: 'Book a call', headline: 'Book a call.',
+      description: `Bring an idea for your home or community. Let’s talk about where ${PRODUCT_NAME} could fit.`,
+      form: 'Booking calendar', status: 'Booking opens soon', fallback: 'Paid consulting calls are with Zeus Delacruz, founder of OneMind.',
+      path: contactZeus, link: 'Contact Zeus',
+      icon: 'M5 9h38v34H5z M14 4v10 M34 4v10 M5 21h38 M17 32l5 5 10-11',
+    },
+  ] as const;
+  return tools.map(props => ({ params: { tool: props.tool }, props }));
+}
+
+const { tool, title, headline, description, form, status, fallback, path, link, icon } = Astro.props;
+const base = import.meta.env.BASE_URL;
+---
+<Site title={title} description={description} current={tool}>
+  <section class="hero connect">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Work with us</span></p>
+        <h1 class="display">{headline}</h1>
+        <p class="lede">{description}</p>
+        <a href={`${base}#work`}>← All ways to work with us</a>
+      </div>
+      <ZohoForm tool={tool} title={form}>
+        <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d={icon}/>
+        </svg>
+        <h2>{tool === 'book-a-call' && bookingUrl ? 'Consulting with Zeus' : status}</h2>
+        <p class="sub">{fallback}</p>
+        <div class="actions">
+          {tool === 'book-a-call' && bookingUrl && <a class="btn btn-act" href={bookingUrl}>Book a call ↗</a>}
+          <a class="btn btn-line" href={path.startsWith('https:') ? path : base + path}>{link} →</a>
+        </div>
+      </ZohoForm>
+    </div>
+  </section>
+</Site>
+<style>
+  .connect .wrap { min-height: min(68svh, 46rem); }
+  .connect .btn { justify-self: start; }
+  .connect svg { color: var(--accent); }
+  .connect h2 { font: 700 1.6rem/1.1 var(--display); }
+  @media (max-width: 1040px) {
+    .connect .wrap { gap: 2rem; }
+  }
+</style>

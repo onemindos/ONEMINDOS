@@ -1,0 +1,191 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { features, featureIds } from '../data/features';
+import { fields } from '../data/fields';
+import { bookingUrl } from '../data/experience.mjs';
+const base = import.meta.env.BASE_URL;
+const grid = 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z';
+const cube = 'M12 2 2 7v10l10 5 10-5V7z M2 7l10 5 10-5 M12 12v10';
+const book = 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14';
+const people = 'M12 12a4 4 0 1 1 .01 0 M4 21a8 7 0 0 1 16 0';
+const groups = [
+  { title: 'Product', picture: 'box', links: [
+    ['The OS', 'Tour the operating system', 'os/', cube],
+    ['Apps', 'Inspect the catalog and trust cards', 'apps/', grid],
+    ['Downloads', 'Check release availability', 'downloads/', 'M12 2v14m-6-6 6 6 6-6 M3 16v5h18v-5'],
+    ['Inside the box', 'From one home to a village', '#box', cube],
+    ['What works today', 'Follow progress on the build', '#works', 'M3 12l6 6L21 5'],
+  ] },
+  { title: 'Features', picture: 'box', links: featureIds.map(id => {
+    const { name, short, icon } = features[id];
+    return [name, short, 'features/' + id + '/', icon];
+  }) },
+  { title: 'Fields', picture: fields[0].slug, links: fields.map(f => [f.name, f.short, 'fields/' + f.slug + '/', f.icon]) },
+  { title: 'Resources', picture: 'agriculture', links: [
+    ['Docs', 'Get started with the developer build', 'docs/', book],
+    ['Learn', 'Study how the system is built', 'learn/', grid],
+    ['Blog', 'Read development notes', 'blog/', book],
+    ['Community', 'Ask a question or report an issue', 'community/', people],
+    ['GitHub', 'Browse the source code', 'https://github.com/onemindos/ONEMINDOS', 'M8 5 1 12l7 7 M16 5l7 7-7 7'],
+  ] },
+  { title: 'Connect', picture: 'homesteading', links: [
+    ['About', 'Meet the company behind the software', 'about/', cube],
+    ['Zeus Delacruz', 'Read the founder’s story', 'https://zeusdelacruz.com', people],
+    ['Join the list', 'Get release updates', 'subscribe/', 'M2 4h20v16H2z M2 5l10 8L22 5'],
+    ['Contact', 'Bring us a project', 'contact/', 'M2 4h20v13H9l-5 4v-4H2z'],
+    ['Book a call', 'Consult with Zeus', bookingUrl || 'book-a-call/', 'M3 5h18v16H3z M7 2v6 M17 2v6 M3 11h18'],
+  ] },
+];
+const href = (path: string) => path.startsWith('https:') ? path : base + path;
+---
+<nav class="mega" aria-label="Main">
+  {groups.map(({ title, picture, links }) => (
+    <details name="group">
+      <summary>{title}</summary>
+      <div class:list={['flyout', { directory: title === 'Features' }]}>
+        <div class="entries">
+          {title === 'Features' && (
+            <a class="overview" href={base + 'features/'} aria-current={Astro.url.pathname === base + 'features/' ? 'page' : undefined}>
+              All features
+            </a>
+          )}
+          {title === 'Fields' && (
+            <a class="overview" href={base + 'fields/'} aria-current={Astro.url.pathname === base + 'fields/' ? 'page' : undefined}>
+              All fields
+            </a>
+          )}
+          {links.map(([label, description, path, icon], i) => (
+            <a href={href(path)} aria-current={Astro.url.pathname === href(path) ? 'page' : undefined}
+              style={title === 'Fields' ? `--field:var(--field-${fields[i].slug})` : undefined}
+              data-scene={title === 'Fields' ? fields[i].slug : undefined}>
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6" aria-hidden="true"><path d={icon}/></svg>
+              <span>{label}<small>{description}</small></span>
+            </a>
+          ))}
+        </div>
+        <div class="feature" aria-hidden="true">
+          <img loading="lazy" width="880" height="680" src={base + 'scenes/' + picture + '.webp'} alt=""/>
+          <span>{title === 'Features' ? 'Inside the box' : links[0][0]}</span>
+        </div>
+      </div>
+    </details>
+  ))}
+</nav>
+<button class="open-menu" aria-haspopup="dialog" aria-controls="drawer" hidden>Menu</button>
+<dialog id="drawer" aria-label="Site menu">
+  <div class="drawer-top"><a href={base}>Home</a><button type="button">Close</button></div>
+  <nav aria-label="Mobile"></nav>
+  <a href={base + '#work'} class="btn btn-act">Work with us</a>
+</dialog>
+
+<script>
+  // Move a single set of native disclosures into the modal on narrow screens.
+  const mega = document.querySelector<HTMLElement>('.mega')!;
+  const opener = document.querySelector<HTMLButtonElement>('.open-menu')!;
+  const drawer = document.querySelector<HTMLDialogElement>('#drawer')!;
+  const mobile = drawer.querySelector('nav')!;
+  const narrow = matchMedia('(max-width: 1040px)');
+  const groups = Array.from(mega.querySelectorAll('details'));
+  function collapse(restore = false) {
+    for (const group of groups) if (group.open) {
+      group.open = false;
+      if (restore) group.querySelector('summary')!.focus();
+    }
+  }
+  function adapt() {
+    drawer.close();
+    collapse();
+    opener.hidden = !narrow.matches;
+    (narrow.matches ? mobile : mega).append(...groups);
+  }
+  adapt();
+  narrow.addEventListener('change', adapt);
+  opener.onclick = () => drawer.showModal();
+  drawer.querySelector('button')!.onclick = () => drawer.close();
+  drawer.addEventListener('close', () => collapse());
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !drawer.open) collapse(true);
+  });
+  document.addEventListener('focusin', e => {
+    if (!narrow.matches && !mega.contains(e.target as Node)) collapse();
+  });
+  document.addEventListener('click', e => {
+    const target = e.target as Element;
+    if (!target.closest('.mega, #drawer') || target.closest('a')) collapse();
+    if (target.closest('#drawer a')) drawer.close();
+  });
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[data-scene]')) {
+    const show = () => {
+      if (narrow.matches) return;
+      const panel = link.closest<HTMLElement>('.flyout')!;
+      const picture = panel.querySelector('img')!;
+      picture.src = import.meta.env.BASE_URL + 'scenes/' + link.dataset.scene + '.webp';
+      panel.style.setProperty('--rim', 'var(--field-' + link.dataset.scene + ')');
+      if (matchMedia('(prefers-reduced-motion:no-preference)').matches) {
+        picture.animate([{transform:'perspective(900px) rotateY(-14deg) scale(.91)'}, {transform:'none'}], {duration:220, easing:'ease-out'});
+      }
+      panel.querySelector('.feature span')!.textContent = link.querySelector('span')!.firstChild!.textContent;
+    };
+    link.onfocus = link.onmouseenter = show;
+  }
+</script>
+
+<style>
+  .mega, .drawer-top { display: flex; align-items: center; }
+  summary, button { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .6rem .95rem; min-height: 44px; font: 500 .91rem var(--body); cursor: pointer; list-style: none; color: var(--text); }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: ''; width: .44rem; height: .44rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); transition: transform var(--motion); }
+  details[open] summary::after { transform: rotate(225deg); }
+  details[open] summary, summary:hover, .entries a:hover, .entries a:focus-visible, .entries a[aria-current] { color: var(--accent); }
+  .flyout { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 2rem; position: absolute; top: 100%; inset-inline: 0; margin: auto; max-width: 51rem; max-height: calc(100dvh - 7rem); overflow: auto; padding: 1.4rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); box-shadow: 0 22px 54px var(--shadow); animation: unfold var(--motion); }
+  .entries a { display: flex; gap: 1.1rem; align-items: center; min-height: 4.4rem; color: var(--text); text-decoration: none; font-weight: 500; padding: .6rem; }
+  .entries a.overview { min-height: 44px; color: var(--accent); text-decoration: underline; }
+  .entries a + a { border-top: 1px solid var(--line); }
+  .entries a:focus-visible { outline-offset: -2px; }
+  .entries svg { flex: none; color: var(--field, var(--sea)); }
+  .entries [data-scene] { color: var(--field); }
+  .entries [data-scene]:is(:focus-visible,:hover,[aria-current]) { text-decoration: underline; text-underline-offset: .25em; }
+  .entries small { display: block; font: 400 .85rem/1.55 var(--body); color: var(--soft); }
+  .feature { display: grid; align-content: center; justify-items: center;
+    background: radial-gradient(ellipse closest-side, color-mix(in srgb,var(--rim,var(--field-security)) 24%,var(--stone)),var(--stone)); border-radius: var(--radius); font: 700 1.6rem var(--display); }
+  @media (min-width:1041px) {
+    .directory { max-width: 61rem; grid-template-columns: minmax(0,2.5fr) minmax(0,1fr); }
+    .directory .entries { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 1.1rem; }
+    .directory .overview { grid-column: 1/-1; }
+    .directory .entries a { gap: .7rem; }
+    .directory .feature { text-align: center; font-size: 1.2rem; }
+  }
+  @media (min-width:1041px) and (max-width:1140px) {
+    .mega summary { padding-inline: .5rem; }
+  }
+  .feature img { width: 100%; object-fit: contain; aspect-ratio: 22/17; }
+  button { border: 1px solid var(--muted); border-radius: var(--pill); background: transparent; }
+  button[hidden] { display: none; }
+  #drawer { margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; padding: 1rem 1.3rem 3rem; border: 0; color: var(--text); background: var(--night); }
+  #drawer[open] { animation: slide var(--motion); }
+  :global(html:has(#drawer[open])) { overflow-y: hidden; }
+  .drawer-top { justify-content: space-between; padding-bottom: 1.2rem; }
+  #drawer details { border-top: 1px solid var(--line); }
+  #drawer summary { padding: 1.1rem .2rem; font: 700 1.8rem var(--display); }
+  #drawer .flyout { position: static; display: block; border: none; padding: 0; box-shadow: none; background: none; max-height: none; }
+  #drawer .feature { display: none; }
+  #drawer .btn { margin-top: 1rem; }
+  @keyframes slide { from { transform: translateX(100%); } }
+  @keyframes unfold { from { transform: translateY(-10px); opacity: .4; } }
+  /* Reserve one header row before the menu script moves the disclosures.
+     With scripting off they stay visible in normal document flow. */
+  @media (max-width:1040px) and (scripting: enabled) {
+    .mega { display: none; }
+  }
+  @media (max-width:1040px) and (scripting: none) {
+    :global(.site-header) { position: relative; }
+    :global(.chapters) { top: 0; }
+  }
+  @media (max-width:1040px) {
+    .mega:not(:has(details)) { display: none; }
+    .mega { flex-wrap: wrap; }
+    .mega summary { font-size: .78rem; padding: .3rem; }
+    .feature { display:none; }
+    .flyout { grid-template-columns: minmax(0,1fr); }
+  }
+</style>

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# /etc/default/onemind-health-gate: gate tuning. The deadline is wall-clock time; on
-# hardware set it to about 3x the good-commit time measured by LT-X86-01 (brief 30 B5).
+# Fresh-health budget after k3s first answers, and the report-only/leaf deadline.
 ONEMIND_GATE_TIMEOUT=300
+# Absolute elapsed trial limit, including k3s air-gap image imports before kubelet.
+ONEMIND_GATE_TRIAL_TIMEOUT=900
 ONEMIND_GATE_STABLE=3
 ONEMIND_GATE_INTERVAL=10

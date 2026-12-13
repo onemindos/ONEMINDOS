@@ -16,12 +16,14 @@ A security rebuild therefore means "move the pinned timestamp forward", as a rev
   apply    --snapshot TS [--root .]    rewrite SNAPSHOT= in os/rootfs/debian.args and
            base.debian.snapshot in os/versions.lock.yaml (the generated change; both must agree,
            test/unit/test_versions_lock.py)
-  version  [--root .]                  print the release version for the committed snapshot:
-           <base_version>.<YYYYMMDDHHMMSS> (os/update/channel.json), monotonic with the snapshot
+  version  [--root .] [--security-tags FILE]
+           Print <base_version>.<YYYYMMDDHHMMSS>. Use the committed snapshot when newer than the
+           tagged security releases, otherwise advance the last tagged timestamp by one second.
 
   python3 -I os/update/pick-snapshot.py pick --report out/check-x86_64-efi.json --out pick.json
 """
 import argparse, importlib.util, json, lzma, os, re, sys, urllib.request
+from datetime import datetime, timedelta
 
 _spec = importlib.util.spec_from_file_location(
     "check_security", os.path.join(os.path.dirname(os.path.abspath(__file__)), "check-security.py"))
@@ -189,10 +191,29 @@ def current_snapshot(root=ROOT):
     return m.group(1)
 
 
-def release_version(root=ROOT):
-    conf = json.load(open(os.path.join(root, "os", "update", "channel.json")))
+def release_version(root=ROOT, security_tags=()):
+    with open(os.path.join(root, "os", "update", "channel.json"), encoding="utf-8") as f:
+        conf = json.load(f)
+    base = conf["base_version"]
     ts = current_snapshot(root)
-    return f"{conf['base_version']}.{ts[:8]}{ts[9:15]}"
+    version = f"{base}.{ts[:8]}{ts[9:15]}"
+    candidate = tuple(map(int, version.split(".")))
+    prefix = "refs/tags/" + conf["channels"]["security"]["build_release_tag_prefix"]
+    pattern = re.compile(re.escape(prefix) + r"([0-9]+)\.([0-9]+)\.([0-9]{14})")
+    latest = None
+    for line in security_tags:
+        _, _, ref = line.strip().partition("\t")  # git ls-remote --refs --tags
+        match = pattern.fullmatch(ref)
+        if not match:
+            raise ValueError(f"bad security release ref: {ref!r}")
+        parts = tuple(map(int, match.groups()))
+        latest = parts if latest is None else max(latest, parts)
+    if latest is None or candidate > latest:
+        return version
+    if candidate[:2] != latest[:2]:
+        raise ValueError(f"release base {base} is older than the latest security tag's base {latest[0]}.{latest[1]}")
+    stamp = datetime.strptime(f"{latest[2]:014d}", "%Y%m%d%H%M%S")
+    return f"{base}.{stamp + timedelta(seconds=1):%Y%m%d%H%M%S}"
 
 
 def main(argv=None):
@@ -209,13 +230,15 @@ def main(argv=None):
     s.add_argument("--root", default=ROOT)
     v = sub.add_parser("version")
     v.add_argument("--root", default=ROOT)
+    v.add_argument("--security-tags", type=argparse.FileType("r"),
+                   help="immutable security refs from git ls-remote --refs --tags")
     a = ap.parse_args(argv)
     if a.cmd == "apply":
         changed = apply(a.snapshot, a.root)
         print(f"snapshot {a.snapshot}: {'written' if changed else 'unchanged'}", file=sys.stderr)
         return 0
     if a.cmd == "version":
-        print(release_version(a.root))
+        print(release_version(a.root, a.security_tags if a.security_tags is not None else ()))
         return 0
     reports = [json.load(open(r)) for r in a.report]
     res = pick(reports, a.current or current_snapshot(), a.archs.split(","), override=a.timestamp)

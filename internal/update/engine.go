@@ -32,6 +32,8 @@ const (
 // Engine runs update cycles. Every outside effect is an interface or a
 // field so tests can replace it.
 type Engine struct {
+	// followUntil limits one authenticated, scheduled worker request.
+	followUntil time.Time
 	Cfg         *Config
 	Installer   Installer
 	Snapshotter Snapshotter // nil = restic not configured
@@ -209,6 +211,18 @@ func (e *Engine) RunTarget(ctx context.Context, version string) (*Result, error)
 	return e.run(ctx, ModeApply, false, version)
 }
 
+// FollowTarget runs the exact target authorized by the hub's automatic policy.
+// It uses the normal scheduled checks, so an offer cannot override TUF, a
+// publisher hold, a local opt-out, postponement, or a pending boot verdict.
+func (e *Engine) FollowTarget(ctx context.Context, version, channel string, until time.Time) (*Result, error) {
+	if channel != e.Cfg.Channel || !jobVersionRE.MatchString(version) || !e.Now().Before(until) {
+		return nil, errors.New("invalid or expired automatic update offer")
+	}
+	follower := *e
+	follower.followUntil = until
+	return follower.run(ctx, ModeScheduled, false, version)
+}
+
 func (e *Engine) run(ctx context.Context, mode Mode, noReboot bool, version string) (*Result, error) {
 	if e.Cfg.Channel == ChannelDev {
 		if err := devUpdateAllowed(); err != nil {
@@ -368,6 +382,9 @@ func (e *Engine) rollout(st *Status, idx *Index, box Box, bad BadReleases, cand 
 	if mode == ModeApply {
 		e.Log.Info("the owner asked to update now: installing ahead of the staged rollout", "version", cand.Meta.Version, "rollout", v.Why)
 		return cand, false, ""
+	}
+	if !e.followUntil.IsZero() {
+		return nil, true, cand.Meta.Version + ": " + v.Why
 	}
 	alt, _ := selectWhere(e.Cfg, idx, box, bad, "", func(t *Target) bool { return CheckRollout(t, id, now).Released })
 	e.Log.Info("staged rollout holds the newest release for this box", "version", cand.Meta.Version, "why", v.Why,
@@ -559,7 +576,7 @@ func (e *Engine) maybeReboot(ctx context.Context, st *Status, mode Mode, noReboo
 		return false
 	}
 	policy, window := e.settings(st)
-	if mode == ModeScheduled && policy == PolicyOff {
+	if mode == ModeScheduled && (policy == PolicyOff || (!e.followUntil.IsZero() && policy != PolicyAuto)) {
 		st.LastResult = "installed " + st.TargetVersion + ", reboot waits for the owner: policy " + string(policy) +
 			" (run `onemind update apply` to restart into it)"
 		e.Log.Info("reboot waits for the owner", "policy", policy)
@@ -607,15 +624,23 @@ func (e *Engine) settings(st *Status) (Policy, Window) {
 		e.Log.Warn("owner update settings unreadable; the image's settings apply", "err", err)
 	}
 	st.Policy, st.Window, st.SettingsSource = string(p), w.String(), src
+	if !e.followUntil.IsZero() {
+		if err != nil || !e.Now().Before(e.followUntil) {
+			return PolicyOff, w
+		}
+		if src == SourceImage && p == PolicyNotify {
+			return PolicyAuto, Window{Any: true}
+		}
+	}
 	return p, w
 }
 
 // Daemon runs scheduled cycles until ctx ends: one at start (which also
 // reports the verdict of the update that may have just booted), then every
 // CheckInterval with up to 10% jitter so a fleet does not hit the channel at once.
-func (e *Engine) Daemon(ctx context.Context) {
+func (e *Engine) Daemon(ctx context.Context, mode Mode) {
 	for {
-		if _, err := e.Run(ctx, ModeScheduled, false); err != nil {
+		if _, err := e.Run(ctx, mode, false); err != nil {
 			e.Log.Warn("update cycle", "err", err)
 		}
 		d := e.Cfg.CheckInterval + time.Duration(rand.Int64N(int64(e.Cfg.CheckInterval/10)+1))

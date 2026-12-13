@@ -90,11 +90,17 @@ class UpdaterInertWithoutRoot(unittest.TestCase):
     """The image ships the place for each channel's TUF root and, since the first key ceremony (D-031), exactly one
     root: the security channel's. A channel without a root stays inert: the update service does not start (and
     `onemindd update` refuses: internal/update TestNoRootRefusesEveryMode)."""
-    def test_unit_needs_a_root_and_is_not_enabled(self):
-        u = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system", "onemind-update.service")
-        self.assertIn("ConditionPathExistsGlob=/usr/lib/onemind/tuf/*/root.json", u)
-        self.assertIn("ConditionPathExists=/etc/onemind/update.conf", u)
-        self.assertNotIn("[Install]", u)          # never enabled by the image; first boot decides
+    def test_boot_watches_firstboot_and_requires_signed_update_configuration(self):
+        units = ("os", "rootfs", "layers", "onemind", "usr", "lib", "systemd", "system")
+        service = rd(*units, "onemind-update.service")
+        path = rd(*units, "onemind-update.path")
+        for unit in (service, path):
+            self.assertIn("ConditionPathExistsGlob=/usr/lib/onemind/tuf/*/root.json", unit)
+            self.assertIn("ConditionPathExists=/etc/onemind/update.conf", unit)
+        self.assertIn("PathExists=/data/onemind/firstboot/state.json", path)
+        self.assertIn("WantedBy=multi-user.target", path)
+        self.assertIn("systemctl enable onemind-data-layout.service onemind-update.path", rd("os", "rootfs", "Containerfile"))
+        self.assertIn("EnvironmentFile=-/data/onemind/etc/onemindd.env", service)
 
     def test_place_is_documented_and_the_updater_reads_only_it(self):
         d = os.path.join(ROOT, "os", "rootfs", "layers", "base", "usr", "lib", "onemind", "tuf")

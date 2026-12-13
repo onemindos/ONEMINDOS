@@ -45,6 +45,16 @@ class VersionOrder(unittest.TestCase):
 
 
 class Checks(Box):
+    def test_same_snapshot_successor_clears_both_real_release_floors(self):
+        successor = "0.1.20261213022944"
+        for shipped in ("0.1.20261212155306", "0.1.20261213022943"):
+            with self.subTest(shipped=shipped):
+                self.floor(shipped)
+                self.assertGreater(c.vkey(successor), c.vkey(shipped))
+                self.assertTrue(self.check("6.12.5-amd64", successor)[0])
+        self.floor(successor)
+        self.assertFalse(self.check("6.12.5-amd64", "0.1.20261213022943")[0])
+
     def test_matching_kernel_and_no_floor_passes(self):
         self.assertTrue(self.check("6.12.5-amd64", "5")[0])
 
