@@ -7,32 +7,33 @@ import { fieldColors } from '../data/field-colors.mjs';
 import { fields } from '../data/fields';
 const { page } = Astro.props as { page:string };
 const field = fields.find(f=>f.links.some(([,url])=>url===page));
-const related: Record<string,string[]> = {
-  docs: ['education', 'Practice an approval', 'Follow one request from the Market to the audit log.', 'fields/education/', 'Explore education'],
-  apps: ['business', 'Who approves an install?', 'Follow a request from a team desktop to the owner’s phone.', 'fields/business/', 'Explore business'],
-  downloads: ['education','What can I run today?', 'Check the build status before you try a developer install.', 'docs/', 'Read the status board'],
-  subscribe: ['education','While you wait', 'Follow the build through the lessons written for the founder.', 'learn/', 'Browse the lessons'],
-  contact: ['agriculture','Start with one question', 'Explore how a local computer could help a grower notice a change in a greenhouse.', 'fields/agriculture/', 'Explore agriculture'],
-  'book-a-call': ['business','Plan the conversation', 'Which records should stay on your own hardware? See how a team could use the box.', 'fields/business/', 'Explore business'],
-  blog: ['education','Learn alongside the build', 'Go from the first install to running apps on your own machine.', 'learn/', 'Browse the lessons'],
-  about: ['homesteading',`${PRODUCT_NAME} in practice`, 'See the computer at work in a household inventory example.', 'fields/homesteading/', 'Explore homesteading'],
-  community: ['security','A shared map', 'How could neighbors share a local observation and keep control of the original records?', 'fields/security/', 'Explore security'],
-  learn: ['education','Try a decision', 'See what happens when an AI agent asks to install a notification app.', '#approval', 'Run the demo'],
-  os: ['agriculture','Beyond one computer', 'Explore what a second computer could do for a grower.', 'fields/agriculture/', 'Explore agriculture'],
+// Default to the field's current URL and label unless the link goes elsewhere.
+const related: Record<string, [keyof typeof fieldColors, string, string, string?, string?]> = {
+  docs: ['home-education', 'Practice an approval', 'Follow one request from the Market to the audit log.'],
+  apps: ['entrepreneurship', 'Who approves an install?', 'Follow a request from a team desktop to the owner’s phone.'],
+  downloads: ['home-education', 'What can I run today?', 'Check the build status before you try a developer install.', 'docs/', 'Read the status board'],
+  subscribe: ['home-education', 'While you wait', 'Follow the build through the lessons written for the founder.', 'learn/', 'Browse the lessons'],
+  contact: ['agriculture', 'Start with one question', 'Explore how a local computer could help a grower notice a change in a greenhouse.'],
+  'book-a-call': ['entrepreneurship', 'Plan the conversation', 'Which records should stay on your own hardware? See how a team could use the box.'],
+  blog: ['home-education', 'Learn alongside the build', 'Go from the first install to running apps on your own machine.', 'learn/', 'Browse the lessons'],
+  about: ['homesteading', `${PRODUCT_NAME} in practice`, 'See the computer at work in a household inventory example.'],
+  community: ['defense', 'A shared map', 'How could neighbors share a local observation and keep control of the original records?'],
+  learn: ['home-education', 'Try a decision', 'See what happens when an AI agent asks to install a notification app.', '#approval', 'Run the demo'],
+  os: ['agriculture', 'Beyond one computer', 'Explore what a second computer could do for a grower.'],
 };
 const [name,title,description,path,label] = field
-  ? [field.slug, field.name, field.short, 'fields/' + field.slug + '/', 'See the example']
+  ? [field.slug, field.name, field.short, undefined, 'See the example']
   : related[page] || (page.startsWith('apps/') ? related.apps : []);
-const scene = fields.find(f => f.slug === name) ?? fields.find(f => f.slug === 'education')!;
-const pair = fieldColors[scene.slug];
+const scene = field ?? fields.find(f => f.slug === name);
+const pair = scene && fieldColors[scene.slug];
 const base = import.meta.env.BASE_URL;
 ---
-{path && <aside class="related" data-pagefind-ignore style={`--field:light-dark(${pair.light},${pair.dark})`} aria-label="Continue exploring">
-  <Signal icon={scene.icon} map={['security','agriculture'].includes(name)}/>
+{scene && pair && <aside class="related" data-pagefind-ignore style={`--field:light-dark(${pair.light},${pair.dark})`} aria-label="Continue exploring">
+  <Signal icon={scene.icon} map={['defense','agriculture'].includes(scene.slug)}/>
   <div>
     <h2>{title}</h2>
     <p>{description}</p>
-    <a href={base+path}>{label}</a>
+    <a href={base + (path ?? 'fields/' + scene.slug + '/')}>{label ?? 'Explore ' + scene.name}</a>
   </div>
 </aside>}
 <style>

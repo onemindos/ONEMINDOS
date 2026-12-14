@@ -2,15 +2,19 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import sitemap from '@astrojs/sitemap';
 import { satteri } from '@astrojs/markdown-satteri';
 import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
 // Share the website's product spelling with Starlight.
 import brand, { productCopy } from './src/brand.mjs';
+import { fieldRedirects } from './src/data/experience.mjs';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
 // Site root with one leading and one trailing slash, whether BASE_PATH is unset, '/x' or '/x/'.
 const ROOT = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}/`.replace(/\/\/+/g, '/');
+
+const oldFieldPaths = new Set(Object.keys(fieldRedirects).map(slug => `${ROOT}fields/${slug}/`));
 
 // The production domain is a founder decision (site/README.md, "Hosting"). Until then the
 // build is domain-agnostic; set SITE_URL (and BASE_PATH for a GitHub Pages project site).
@@ -34,6 +38,7 @@ export default defineConfig({
   },
   integrations: [
     react(),
+    sitemap({ filter: page => !oldFieldPaths.has(new URL(page).pathname) }),
     starlight({
       title: brand.name,
       description: brand.description,
