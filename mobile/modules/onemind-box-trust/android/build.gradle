@@ -19,4 +19,6 @@ android {
 dependencies {
   // React Native's networking (OkHttpClientProvider, and OkHttp itself as its api dependency). Nothing new is downloaded.
   implementation 'com.facebook.react:react-android'
+  // The box-name pin's unit tests (src/test): plain JVM, run by ci-mobile.
+  testImplementation 'junit:junit:4.13.2'
 }
