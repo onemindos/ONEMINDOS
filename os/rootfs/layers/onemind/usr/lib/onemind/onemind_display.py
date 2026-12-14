@@ -8,11 +8,15 @@ sets the backlight through brightnessctl, and restarts them within seconds when 
 files and runs fixed programs with fixed arguments: no owner text ever reaches a shell. `shot PATH` takes a grim
 screenshot of the screen, for the first-boot check.
 
-Worklist 60, the screen lock: `lock` (swayidle's timeout command, and what follows an owner's lock from anywhere, the
-gateway's `lock-request` file) asks the gateway to lock the screen's sessions (POST /v1/auth/screen/lock, loopback) and
-then shows swaylock; `unlock` is swaylock's PAM helper (onemind-screen-unlock): it posts the typed password to
-/v1/auth/screen/unlock and exits 0 only when the gateway accepted it. Before anyone has a password, or when the gateway
-does not answer, the screen does not lock: nobody could unlock it.
+Worklist 60, the screen lock: `lock` (swayidle's timeout and before-sleep command) shows swaylock first, at once, on any
+box with a role, whatever the gateway does; it fails closed (issue #2384). Then a detached `lock-catch-up` asks the
+gateway to lock the screen's sessions too (POST /v1/auth/screen/lock, loopback), retrying with backoff while the gateway
+does not answer, so its lock state catches up (a new hub restarts its gateway once after its mesh setup). The one
+answer that lifts that swaylock is the gateway's word that nobody has a password yet (nobody could unlock it), as
+boot-open's. An owner's lock from anywhere comes the other way: the gateway writes `lock-request` and the loop shows
+swaylock. `unlock` is swaylock's PAM helper (onemind-screen-unlock): it posts the typed password to
+/v1/auth/screen/unlock and exits 0 only when the gateway accepted it. A box with no role yet does not lock: its setup
+wizard runs on this screen.
 
 Issue #2330, the screen starts locked: `boot-lock` runs first in the desktop session (labwc's autostart), before the
 bar, the dashboard and any app. Once the box has a role it shows the same swaylock at once, without waiting for the
@@ -71,6 +75,7 @@ MAX_PASSWORD = 1024
 # wizard, not the gateway, answers on loopback.
 CONFIGURED = "/data/onemind/firstboot/state.json"
 BOOT_TRIES, BOOT_PAUSE = 90, 2.0  # wait up to 3 minutes for the gateway at boot, then lock anyway
+CATCH_UP_FIRST, CATCH_UP_MAX = 1.0, 30.0  # lock-catch-up: the first pause, doubling up to this, until the gateway answers
 # Issue #2384: the image's idle timer, used until the owner saves screen settings (the gateway then writes its own
 # swayidle.conf in CONF, with the same lock command): lock after 10 minutes without input and before the box sleeps.
 DEFAULT_IDLE = "/usr/share/onemind/display/swayidle.conf"
@@ -174,16 +179,60 @@ def post(path, body, opener=urllib.request.urlopen, timeout=10):
         return 0, {}
 
 
-def lock(env, post=post, run=subprocess.run, running=lambda: own_swaylocks()):
-    """Lock the screen's sessions at the gateway, then show swaylock. Only when the gateway says someone can unlock.
-    A screen that is already locked (the start-up lock, an owner's lock) is not locked twice."""
-    status, body = post("/v1/auth/screen/lock", {})
-    if status != 200 or body.get("lock_screen") is not True:
-        print("display: the screen stays unlocked (the gateway did not lock it, or nobody could unlock it)", file=sys.stderr)
+def lock(env, run=subprocess.run, running=lambda: own_swaylocks(), is_configured=None, later=None):
+    """swayidle's lock command (issue #2384): fail closed. On a box with a role, show swaylock at once, before and
+    whatever the gateway answers; a screen that is already locked (the start-up lock, an owner's lock) is not locked
+    twice. Then hand the gateway's side to a detached `lock-catch-up`, so this returns as soon as the screen is locked
+    (swayidle -w waits for its before-sleep command). A box with no role yet stays open: its setup runs on this screen."""
+    if not (is_configured or configured)():
+        print("display: the box has no role yet: its setup runs on this screen, so it does not lock", file=sys.stderr)
         return 0
-    if running():
-        return 0
-    return run(SWAYLOCK, env=env, check=False, timeout=60).returncode
+    code, ours = 0, False
+    if not running():
+        try:
+            code = run(SWAYLOCK, env=env, check=False, timeout=60).returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"display: swaylock did not start: {exc}", file=sys.stderr)
+            code = 1
+        ours = code == 0
+    (later or catch_up_later)(env, ours)
+    return code
+
+
+def catch_up_later(env, ours, spawn=subprocess.Popen):
+    """Start `lock-catch-up` on its own, outside swayidle's wait; it ends by itself."""
+    try:
+        spawn([sys.executable, "-I", os.path.abspath(__file__), "lock-catch-up", "ours" if ours else "theirs"], env=env,
+              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        print(f"display: the gateway's lock was not sent: {exc}", file=sys.stderr)
+
+
+def catch_up(ours, post=post, sleep=time.sleep, running=lambda: own_swaylocks(), kill=os.kill,
+             first=CATCH_UP_FIRST, cap=CATCH_UP_MAX):
+    """`lock-catch-up`: the gateway's side of an idle lock that is already on the screen. Retry while the gateway does
+    not answer (no answer, or a 5xx), doubling the pause up to cap; stop once it answered, or once no swaylock runs any
+    more (it was unlocked, which took the gateway: a late lock would lock the screen again). On the gateway's word that
+    nobody has a password, lift the swaylock this lock showed (`ours`), as boot-open does. Returns the last status."""
+    pause, status = first, 0
+    while True:
+        status, body = post("/v1/auth/screen/lock", {})
+        if status == 200:
+            if body.get("lock_screen") is False and ours:
+                for pid in running():
+                    try:
+                        kill(pid, signal.SIGUSR1)
+                    except OSError:
+                        pass
+                print("display: nobody has a password yet: the idle lock is lifted", file=sys.stderr)
+            return status
+        if status and status < 500:
+            print(f"display: the gateway refused the screen's lock ({status}); the screen stays locked", file=sys.stderr)
+            return status
+        sleep(pause)
+        pause = min(pause * 2, cap)
+        if not running():
+            return status
 
 
 def configured(path=CONFIGURED, stat=os.stat):
@@ -622,6 +671,9 @@ def main(argv):
             print("display: no compositor is running", file=sys.stderr)
             return 1
         return lock(dict(os.environ, XDG_RUNTIME_DIR=found[0], WAYLAND_DISPLAY=found[1]))
+    if argv[:1] == ["lock-catch-up"] and len(argv) == 2 and argv[1] in ("ours", "theirs"):
+        catch_up(argv[1] == "ours")
+        return 0
     if argv == ["unlock"]:
         return unlock()
     if argv == ["arrange"]:
@@ -636,7 +688,7 @@ def main(argv):
             signal.signal(sig, lambda *_: sys.exit(0))
         return session(dict(os.environ))
     if argv:
-        print("usage: onemind-display [shot PATH | lock | unlock | arrange | boot-lock | boot-open | session]",
+        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session]",
               file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children

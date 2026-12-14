@@ -483,16 +483,121 @@ if __name__ == "__main__":
 class ScreenLock(unittest.TestCase):
     """Worklist 60: swayidle's lock command, swaylock's PAM helper, and the owner's lock from anywhere."""
 
-    def test_lock_asks_the_gateway_first_and_locks_only_when_someone_can_unlock(self):
-        for answer, locks in (((200, {"lock_screen": True}), True), ((200, {"lock_screen": False}), False),
-                              ((0, {}), False), ((500, {}), False)):
-            ran, posted = [], []
-            post = lambda path, body, a=answer: posted.append(path) or a
-            disp.lock({"WAYLAND_DISPLAY": "wayland-0"}, post=post,
-                      run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0))
-            self.assertEqual(posted, ["/v1/auth/screen/lock"])
-            self.assertEqual(ran, [disp.SWAYLOCK] if locks else [], answer)
+    # Issue #2384, fail closed (decided 2026-12-14): the idle lock shows swaylock first, whatever the gateway does, and the
+    # gateway's side catches up in the background. Before, a gateway that did not answer left the screen open.
+    def _lock(self, running=lambda: [], configured=True, code=0):
+        ran, later = [], []
+        got = disp.lock({"WAYLAND_DISPLAY": "wayland-0"}, running=running, is_configured=lambda: configured,
+                        run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, code),
+                        later=lambda env, ours: later.append(ours))
+        return got, ran, later
+
+    def test_a_down_gateway_never_keeps_the_idle_lock_off(self):
+        # (a) The lock asks nothing of the gateway before it shows: no post at all on its own path.
+        import inspect
+        self.assertNotIn("post", inspect.signature(disp.lock).parameters)
+        got, ran, later = self._lock()
+        self.assertEqual((got, ran, later), (0, [disp.SWAYLOCK], [True]))
         self.assertEqual(disp.SWAYLOCK[0], "/usr/bin/swaylock")
+        # The catch-up keeps asking a gateway that does not answer, doubling its pause up to the cap, and stops once
+        # no swaylock runs (it was unlocked, which took the gateway).
+        posted, pauses, alive = [], [], iter([[9]] * 7 + [[]])
+        status = disp.catch_up(True, post=lambda p, b: posted.append(p) or (0, {}), sleep=pauses.append,
+                               running=lambda: next(alive), kill=lambda *a: self.fail("nothing to lift"), first=1, cap=30)
+        self.assertEqual(status, 0)
+        self.assertEqual(set(posted), {"/v1/auth/screen/lock"})
+        self.assertEqual(pauses, [1, 2, 4, 8, 16, 30, 30, 30])
+        for answer in ((500, {}), (503, {})):   # a gateway that answers but fails is retried too
+            seq = iter([answer, (200, {"lock_screen": True})])
+            self.assertEqual(disp.catch_up(True, post=lambda p, b: next(seq), sleep=lambda s: None,
+                                           running=lambda: [9], kill=lambda *a: None), 200)
+
+    def test_a_hung_gateway_never_delays_the_idle_lock(self):
+        # (b) A gateway that accepts the connection and never answers: the lock is on at once, and the catch-up's
+        # call times out and is retried instead of hanging.
+        import socket, threading, time as clock
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(8)
+        held = []
+        def hold():
+            try:
+                for _ in range(3):
+                    held.append(srv.accept())   # accepted, never answered
+            except OSError:
+                pass   # closed at the end of the test
+        threading.Thread(target=hold, daemon=True).start()
+        orig = disp.GATEWAY
+        disp.GATEWAY = f"http://127.0.0.1:{srv.getsockname()[1]}"
+        try:
+            t0 = clock.monotonic()
+            got, ran, later = self._lock()
+            self.assertLess(clock.monotonic() - t0, 0.5)
+            self.assertEqual((got, ran, later), (0, [disp.SWAYLOCK], [True]))
+            tries, alive = [], iter([[9], []])
+            hung = lambda p, b: tries.append(p) or disp.post(p, b, timeout=0.3)
+            t0 = clock.monotonic()
+            self.assertEqual(disp.catch_up(True, post=hung, sleep=lambda s: None, running=lambda: next(alive)), 0)
+            self.assertEqual(len(tries), 2)
+            self.assertLess(clock.monotonic() - t0, 5)
+        finally:
+            disp.GATEWAY = orig
+            srv.close()
+            for c, _ in held:
+                c.close()
+
+    def test_a_gateway_that_comes_back_takes_the_lock_and_the_owner_unlocks_as_always(self):
+        # (c) Server side: test_the_screen_timer_locks_and_only_a_password_at_the_box_unlocks (core/tests). Here: the
+        # catch-up stops at the first 200, signals nothing, and the PAM helper unlocks with the owner's password.
+        seq = iter([(0, {}), (0, {}), (200, {"lock_screen": True, "locked_sessions": 1})])
+        posted = []
+        status = disp.catch_up(True, post=lambda p, b: posted.append(p) or next(seq), sleep=lambda s: None,
+                               running=lambda: [9], kill=lambda *a: self.fail("an owner exists: the lock stays"))
+        self.assertEqual((status, len(posted)), (200, 3))
+        import io
+        self.assertEqual(disp.unlock(io.BytesIO(b"correct horse\0"), post=lambda p, b: (200, {})), 0)
+        # A definite refusal is not retried, and the screen stays locked.
+        self.assertEqual(disp.catch_up(True, post=lambda p, b: (401, {}), sleep=lambda s: self.fail("no retry"),
+                                       running=lambda: [9], kill=lambda *a: self.fail("stays locked")), 401)
+
+    def test_the_catch_up_never_shows_a_second_swaylock(self):
+        # (d) The catch-up only posts and, on "nobody has a password", lifts; it never starts a swaylock. The gateway
+        # writes no lock-request for the screen's own lock (core test_the_screen_timers_late_lock_asks_for_no_second_lock),
+        # and a lock-request while a swaylock runs starts none (test_a_screen_that_is_already_locked_is_not_locked_twice).
+        import inspect
+        src = inspect.getsource(disp.catch_up)
+        self.assertNotIn("SWAYLOCK", src)
+        self.assertNotIn("run(", src.replace("running(", ""))
+        # Already locked (the start-up lock, an owner's lock): no second swaylock, and its catch-up is not "ours".
+        got, ran, later = self._lock(running=lambda: [77])
+        self.assertEqual((got, ran, later), (0, [], [False]))
+
+    def test_only_the_gateways_word_that_nobody_has_a_password_lifts_the_idle_lock(self):
+        killed = []
+        self.assertEqual(disp.catch_up(True, post=lambda p, b: (200, {"lock_screen": False}), sleep=lambda s: None,
+                                       running=lambda: [41], kill=lambda pid, sig: killed.append((pid, sig))), 200)
+        self.assertEqual(killed, [(41, disp.signal.SIGUSR1)])
+        killed.clear()   # a lock this command did not show (the start-up lock) is boot-open's, never lifted here
+        disp.catch_up(False, post=lambda p, b: (200, {"lock_screen": False}), sleep=lambda s: None,
+                      running=lambda: [41], kill=lambda pid, sig: killed.append(pid))
+        self.assertEqual(killed, [])
+
+    def test_a_box_without_a_role_does_not_idle_lock_and_a_failed_swaylock_is_reported(self):
+        self.assertEqual(self._lock(configured=False), (0, [], []))
+        got, ran, later = self._lock(code=1)
+        self.assertEqual((got, ran, later), (1, [disp.SWAYLOCK], [False]))
+
+    def test_the_catch_up_runs_detached_so_before_sleep_is_not_held(self):
+        spawned = []
+        disp.catch_up_later({"WAYLAND_DISPLAY": "w"}, True, spawn=lambda argv, **kw: spawned.append((argv, kw)))
+        argv, kw = spawned[0]
+        self.assertEqual(argv[-2:], ["lock-catch-up", "ours"])
+        self.assertTrue(argv[2].endswith("onemind_display.py") and argv[1] == "-I")
+        self.assertTrue(kw["start_new_session"])
+        with unittest.mock.patch.object(disp, "catch_up") as cu:
+            self.assertEqual(disp.main(["lock-catch-up", "theirs"]), 0)
+            cu.assert_called_once_with(False)
+        self.assertEqual(disp.main(["lock-catch-up", "maybe"]), 2)
 
     def test_the_pam_helper_sends_the_typed_password_and_succeeds_only_on_200(self):
         import io
@@ -740,8 +845,8 @@ class SessionLoop(unittest.TestCase):
             disp.signature, disp.publish, disp.commands, disp.lock_requested = orig
         self.assertEqual(spawned, [])
         ran = []
-        disp.lock({}, post=lambda p, b: (200, {"lock_screen": True}), run=lambda argv, **kw: ran.append(argv),
-                  running=lambda: [77])
+        disp.lock({}, run=lambda argv, **kw: ran.append(argv), running=lambda: [77], is_configured=lambda: True,
+                  later=lambda env, ours: None)
         self.assertEqual(ran, [])                                          # idle while locked: no second swaylock
 
 
