@@ -432,3 +432,304 @@ class F74ForeignInstall(unittest.TestCase):
         with open(os.path.join(ROOT, "test", "qemu", "PREREGISTRATION.sha256")) as f:
             reg = f.read()
         self.assertIn(hashlib.sha256(crit).hexdigest() + "  CRITERIA-FIRSTBOOT.md", reg)
+
+
+class F81F83ScreenLock(unittest.TestCase):
+    """Section 55 (#2384, #2385): the verdicts of F81-F83 from canned guest facts and screenshots. No VM."""
+
+    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201, "token": True,
+           "kit": 200, "finish": 204}
+    OPENED = {"A": "1", "FOOT": "4242", "FOOTLATER": "4242", "LOCKS": "0"}
+    LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
+    GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
+    GOOD83 = {"A": "0", "B": "644:signed-out", "CSAFE": "1", "CSIGNED": "1", "CFAILED": "0"}
+
+    def setUp(self):
+        import base64
+        self.fb = load_firstboot()
+        self.GOOD82 = dict(self.GOOD82, A=base64.b64encode(
+            b"timeout 600 '/usr/lib/onemind/onemind-display lock'\nbefore-sleep '/usr/lib/onemind/onemind-display lock'\n"
+        ).decode())
+
+    def ppm(self, colours):
+        import tempfile
+        f = tempfile.NamedTemporaryFile("wb", suffix=".ppm", delete=False)
+        self.addCleanup(os.unlink, f.name)
+        f.write(b"P6\n%d 1\n255\n" % len(colours) + b"".join(bytes(c) for c in colours))
+        f.close()
+        return f.name
+
+    def test_the_locked_colour_share_reads_the_screenshot(self):
+        lock, desk = (0x0B, 0x0F, 0x14), (200, 200, 200)
+        self.assertEqual(self.fb.locked_share(self.ppm([lock] * 99 + [desk])), 0.99)
+        self.assertEqual(self.fb.locked_share(self.ppm([(0x0D, 0x0C, 0x17)] * 4)), 1.0)   # within 3 per channel
+        self.assertEqual(self.fb.locked_share(self.ppm([(0x0F, 0x0F, 0x14)] * 4)), 0.0)   # 4 off: not the lock
+        with self.assertRaises(ValueError):
+            self.fb.locked_share(self.ppm([]))
+
+    def test_f81_passes_only_when_the_lock_comes_over_the_open_window(self):
+        pre, checks = self.fb.f81_judge(self.PRE, self.OPENED, self.LOCKED, (0.10, False), (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        bad = {"no session loop": (self.PRE, {**self.OPENED, "A": "0"}, self.LOCKED, (0.1, False), (0.99, False)),
+               "already locked": (self.PRE, {**self.OPENED, "LOCKS": "1"}, self.LOCKED, (0.1, False), (0.99, False)),
+               # Section 62 (R530 run of 7a127955c): a terminal that closed by itself before the lock is no open window.
+               "window closed by itself": (self.PRE, {**self.OPENED, "FOOTLATER": ""}, self.LOCKED, (0.1, False),
+                                           (0.99, False)),
+               "another window later": (self.PRE, {**self.OPENED, "FOOTLATER": "4243"}, self.LOCKED, (0.1, False),
+                                        (0.99, False)),
+               "flat before": (self.PRE, self.OPENED, self.LOCKED, (0.1, True), (0.99, False)),
+               "lock refused": (self.PRE, self.OPENED, {**self.LOCKED, "D": "200:false"}, (0.1, False), (0.99, False)),
+               "no swaylock (the Latitude, #2384)": (self.PRE, self.OPENED, {**self.LOCKED, "E": "0"}, (0.1, False),
+                                                    (0.10, False)),
+               "window closed": (self.PRE, self.OPENED, {**self.LOCKED, "FOOT": ""}, (0.1, False), (0.99, False)),
+               "not covered": (self.PRE, self.OPENED, self.LOCKED, (0.1, False), (0.90, False))}
+        for why, args in bad.items():
+            pre, checks = self.fb.f81_judge(*args)
+            self.assertFalse(pre and all(checks.values()), why)
+        self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, (0.1, False),
+                                           (0.99, False))[0])
+        # Section 58: without the first owner's own bearer token the precondition is not met.
+        # Section 59: and setup is finished with the recovery kit (a pending owner gets 403 on the lock and the PUT).
+        for pre in ({**self.PRE, "token": False}, {k: v for k, v in self.PRE.items() if k != "token"},
+                    {**self.PRE, "kit": 403}, {**self.PRE, "finish": 422}, {**self.PRE, "finish": 0}):
+            self.assertFalse(self.fb.f81_judge(pre, self.OPENED, self.LOCKED, (0.1, False), (0.99, False))[0])
+
+    def test_f81_and_f82_use_the_owners_own_token_not_the_retired_first_boot_one(self):
+        # R530 FDESKTOP run of 5013a65ab: the first-boot token is retired once F81's owner exists (auth.py
+        # retire_on_setup), so the lock went in as the screen's own idle timer (no lock-request) and the PUT got 401.
+        owner = self.fb.F81_OWNER
+        self.assertIn('"client": "cli"', owner)
+        self.assertIn('made.get("access_token")', owner)
+        self.assertIn("0o600", owner)
+        self.assertIn("O_NOFOLLOW", owner)
+        self.assertNotIn("print(access", owner)
+        # Section 59: as the box's own screen (a password-only session is home-only), never as forwarded.
+        for script in (self.fb.F81_LOCK, self.fb.F82_IDLE):
+            self.assertIn('as_screen curl', script)
+            self.assertIn('Authorization: Bearer $(cat /run/f81-owner-token)', script)
+            self.assertNotIn("Bearer $1", script)
+            self.assertNotIn("X-Forwarded-For", script)
+        self.assertIn('"/v1/auth/setup/kit"', owner)
+        self.assertIn('"/v1/auth/setup/finish"', owner)
+        self.assertNotIn("print(kit", owner)
+        self.assertNotIn("print(recovery", owner)
+
+    def test_f84_evidence_starts_at_its_marker_not_at_the_echoed_command(self):
+        # R530 run of 97734ca11: the evidence field held the serial echo of the base64 probe, not its output.
+        out = "root@onemind:~# echo aGVsbG8= | base64 -d > /run/f8x-probe.sh; bash /run/f8x-probe.sh\n" \
+              "== F84 evidence\n== versions\nswaylock 1.8.2-1\n== processes\n 1715 1 x\n== end\n"
+        got = self.fb.f84_evidence(out)
+        self.assertTrue(got.startswith("== F84 evidence"), got)
+        self.assertNotIn("base64", got)
+        self.assertIn("swaylock 1.8.2-1", got)
+        self.assertEqual(self.fb.f84_evidence("nothing"), "no evidence marker in the probe output")
+        self.assertLessEqual(len(self.fb.f84_evidence(out, limit=20)), 20)
+        self.assertIn("wayland_connections=", self.fb.F84_EVIDENCE)
+
+    def test_f81_starts_after_the_hubs_mesh_setup_restarted_the_gateway(self):
+        # Section 60 (R530 run of 912152c59): `onemind-firstboot mesh` try-restarts the gateway once on a new hub, and
+        # F81's lock call fell into that restart (no HTTP answer). F81 waits for it, then for the gateway, first.
+        import inspect
+        src = inspect.getsource(self.fb.f81_to_f83)
+        self.assertLess(src.index("MESH_SETTLED"), src.index("F81_OWNER"))
+        settled = self.fb.MESH_SETTLED
+        self.assertIn("onemind-mesh-setup.service", settled)
+        self.assertIn("= activating ] && [ $((SECONDS - s)) -lt 600 ]", settled)
+        self.assertIn("-ge 60 ]", settled)
+        self.assertIn("http://127.0.0.1:8080/healthz)\" = 200", settled)
+        self.assertIn("timeout=720", src)
+        # Evidence that tells a session or gateway restart apart, recorded at the window and after the lock.
+        for script in (self.fb.F81_OPEN, self.fb.F81_LOCK):
+            self.assertIn("ok LW ", script)
+            self.assertIn("ok GWSINCE ", script)
+
+    def test_the_compositor_picture_is_evidence_and_never_judged(self):
+        # Section 60: grim's picture is recorded next to each QMP screenshot; every PASS still uses the QMP one.
+        import inspect
+        shot = self.fb.COMPOSITOR_SHOT
+        self.assertIn("in_session /usr/bin/grim -t ppm", shot)
+        self.assertEqual(self.fb.LOCKED_RGB, (11, 15, 20))
+        self.assertIn("abs(d[i] - 11) <= 3 and abs(d[i + 1] - 15) <= 3 and abs(d[i + 2] - 20) <= 3", shot)
+        self.assertIn('echo "CSHARE=none"', shot)
+        for judge in (self.fb.f81_judge, self.fb.f82_judge, self.fb.f84_judge):
+            self.assertNotIn("compositor", inspect.signature(judge).parameters)
+            self.assertNotIn("CSHARE", inspect.getsource(judge))
+        self.assertEqual(inspect.getsource(self.fb.f81_to_f83).count("compositor_share(vm, work, "), 3)
+        self.assertEqual(inspect.getsource(self.fb.f84).count("compositor_share(vm, work, "), 2)
+
+        class Broken:
+            def run(self, *a, **k):
+                raise RuntimeError("serial gone")
+        self.assertEqual(self.fb.compositor_share(Broken()), "none")
+
+    def test_the_desktop_run_uses_standard_vga_so_qmp_shows_what_is_scanned_out(self):
+        # Section 61 (R530 run of 7853949ad): with virtio-vga the QMP picture stayed 0.7302 while the compositor's was
+        # 1.0. The judged picture is still the QMP one.
+        class V:
+            extra_args = []
+        v = V()
+        self.fb.desktop_display(v, "/w/f36.qmp")
+        self.fb.desktop_display(v, "/w/f36.qmp")   # once only
+        self.assertEqual(v.extra_args, ["-device", "VGA,edid=on,xres=1280,yres=800", "-qmp", "unix:/w/f36.qmp,server=on,wait=off"])
+        import inspect
+        self.assertNotIn("virtio-vga", inspect.getsource(self.fb.desktop_display))
+        self.assertIn("qmp_screenshot(", inspect.getsource(self.fb.f8x_shot))
+
+    def test_the_compositor_picture_is_kept_and_its_data_never_logged(self):
+        import base64, importlib.util, os
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(200)) + b"IEND\xaeB`\x82"
+        body = base64.encodebytes(png).decode()
+        out = f"CSHARE=1.0\nCDRV=bochs-drm \n== QUIET BEGIN\n{body}== QUIET END\n__RC=0__\n"
+        self.assertEqual(self.fb.compositor_picture(out), png)
+        self.assertIsNone(self.fb.compositor_picture("CSHARE=none\n"))
+        self.assertIsNone(self.fb.compositor_picture("== QUIET BEGIN\nbm90IGEgcG5n\n== QUIET END\n"))  # not a PNG
+        # Section 63 (run on fb82ea676): a console message in the middle of the block is skipped, and a cut picture
+        # (no IEND chunk) is not kept.
+        whole = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4 + b"IEND\xaeB`\x82"
+        lines = base64.encodebytes(whole).decode().splitlines()
+        noisy = "\n".join(lines[:3] + ["ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced"] + lines[3:])
+        self.assertEqual(self.fb.compositor_picture(f"== QUIET BEGIN\n{noisy}\n== QUIET END\n"), whole)
+        cut = "\n".join(base64.encodebytes(whole[:-12]).decode().splitlines())
+        self.assertIsNone(self.fb.compositor_picture(f"== QUIET BEGIN\n{cut}\n== QUIET END\n"))
+        shot = self.fb.COMPOSITOR_SHOT
+        spec = importlib.util.spec_from_file_location(
+            "rt_quiet", os.path.join(os.path.dirname(os.path.abspath(self.fb.__file__)), "run-tests.py"))
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+        self.assertIn(f'echo "{rt.QUIET_BEGIN}"', shot)
+        self.assertIn(f'echo "{rt.QUIET_END}"', shot)
+        logged, rest = rt.log_lines("", out, set())
+        self.assertEqual(rest, "")
+        self.assertNotIn(body.splitlines()[0], logged)
+        self.assertIn("CSHARE=1.0", logged)
+        self.assertIn("<data block not logged>", logged)
+        self.assertIn("__RC=0__", logged)
+
+    def test_f81_opens_the_desktops_own_terminal(self):
+        # Section 62: bare foot ran onemind-kiosk's login shell (/usr/sbin/nologin) and closed at once.
+        import os, re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(self.fb.__file__))))
+        launcher = open(os.path.join(root, "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind-desktop")).read()
+        config = re.search(r'^FOOT_CONFIG = "([^"]+)"', launcher, re.M).group(1)
+        self.assertIn('return ["/usr/bin/foot", f"--config={FOOT_CONFIG}"]', launcher)
+        ini = open(os.path.join(root, "os/rootfs/layers/desktop-pc", config.lstrip("/"))).read()
+        self.assertIn("shell=/usr/lib/onemind/onemind-shell", ini)
+        self.assertIn("sleep 3", self.fb.F81_OPEN)
+        self.assertIn('ok FOOTLATER', self.fb.F81_OPEN)
+        # Section 63: as the bar's terminal button: the launcher, with the bar's own environment.
+        bar = open(os.path.join(root, "os/rootfs/layers/desktop-pc/etc/xdg/waybar/onemind.conf")).read()
+        self.assertIn('"on-click": "/usr/lib/onemind/onemind-desktop terminal"', bar)
+        self.assertIn('env -i "${senv[@]}" /usr/lib/onemind/onemind-desktop terminal', self.fb.F81_OPEN)
+        self.assertIn("pgrep -u $u -x waybar", self.fb.F81_OPEN)
+        self.assertIn("mapfile -d '' senv < /proc/$src/environ", self.fb.F81_OPEN)
+        # The direct foot in the evidence runs only after FOOTLATER is recorded, and only when it is empty.
+        o = self.fb.F81_OPEN
+        self.assertLess(o.index('ok FOOTLATER'), o.index('if [ -z "$later" ]'))
+        self.assertLess(o.index('if [ -z "$later" ]'), o.index(f"/usr/bin/foot --config={config}"))
+
+    def test_f81_terminal_evidence_is_kept_from_its_markers(self):
+        out = ("FOOTLATER=\n== F81 terminal evidence\nfoot: wayland: failed to connect\n"
+               "== direct foot exit 1 (124: still running after 5 s)\n== F81 terminal evidence end\n__RC=0__\n")
+        got = self.fb.f81_terminal_evidence(out)
+        self.assertIn("failed to connect", got)
+        self.assertIn("direct foot exit 1", got)
+        self.assertNotIn("__RC", got)
+        self.assertEqual(self.fb.f81_terminal_evidence("FOOTLATER=5221\n"), "")
+
+    def test_the_starting_page_probe_is_evidence_only(self):
+        # Section 64: after F36, never judged, never a test result; any failure is kept as text.
+        import inspect, tempfile, os
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f36(vm, args.work)"), src.index("starting_probe(vm, args.work)"))
+        self.assertLess(src.index("starting_probe(vm, args.work)"), src.index("f44(vm)"))
+        self.assertNotIn("record(", inspect.getsource(self.fb.starting_probe))
+        p = self.fb.STARTING_PROBE
+        for part in ('nsenter --target "$lw" --mount setpriv --reuid=$u', "env -i HOME=/home/$u",
+                     "file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26f8xprobe%3D$n",
+                     "timeout 20 /usr/bin/chromium", "--dump-dom", "--version", 'grep -c "f8xprobe=$n"',
+                     "GET /healthz"):
+            self.assertIn(part, p)
+        self.assertNotIn("Authorization", p)       # no sign-in
+        self.assertNotIn("f81-owner-token", p)
+
+        class Broken:
+            def run(self, *a, **k):
+                raise RuntimeError("serial gone")
+        with tempfile.TemporaryDirectory() as work:
+            text = self.fb.starting_probe(Broken(), work)
+            self.assertIn("probe did not run", text)
+            self.assertTrue(os.path.exists(os.path.join(work, "starting-probe.txt")))
+        out = "echo x\n== starting probe\nVERSION=Chromium 1\nNAVIGATED=0\n== starting probe end\n__RC=0__\n"
+        self.assertEqual(self.fb.starting_probe_text(out), "VERSION=Chromium 1\nNAVIGATED=0")
+        self.assertEqual(self.fb.starting_probe_text("nothing"), "")
+
+    def test_f84_evidence_says_where_the_session_writes_its_errors(self):
+        # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
+        ev = self.fb.F84_EVIDENCE
+        for part in ("== power", "/usr/bin/wlopm", "readlink /proc/$p/fd/2", '/dev/vcs${e#/dev/tty}',
+                     "journalctl -b _UID=$uid"):
+            self.assertIn(part, ev)
+        self.assertLess(ev.index("== F84 evidence"), ev.index("== power"))
+
+    def test_f36_shoots_after_the_start_up_lock_lifts(self):
+        import inspect
+        src = inspect.getsource(self.fb.f36)
+        self.assertLess(src.index("pgrep -u onemind-kiosk -x swaylock"), src.index("qmp_screenshot("))
+        self.assertIn("-lt 240", src)
+
+    def test_f84_keeps_its_judgement_and_only_adds_evidence(self):
+        import inspect
+        src = inspect.getsource(self.fb.f84)
+        self.assertIn('("A", "B", "C")', src)
+        self.assertIn('("D",)', src)
+        self.assertIn("f84_judge(owner, got, shot)", src)
+        self.assertIn("sleep 90", self.fb.F84_LATER)
+        self.assertNotIn("sleep", self.fb.F84_BOOT.split("ok C")[1])   # (b) and (c) are read before the early shot
+
+    def test_f82_needs_the_default_the_owner_timer_and_the_idle_lock(self):
+        pre, checks = self.fb.f82_judge(self.GOOD82, (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        for key, value in (("A", ""), ("BSAVED", "yes"), ("B", "0"), ("C", "403"), ("CCONF", "bad"), ("CRUN", "0"),
+                           ("D", "0")):
+            self.assertFalse(all(self.fb.f82_judge({**self.GOOD82, key: value}, (0.99, False))[1].values()), key)
+        self.assertFalse(all(self.fb.f82_judge(self.GOOD82, (0.5, False))[1].values()))
+        self.assertFalse(self.fb.f82_judge({**self.GOOD82, "PRE": "1"}, (0.99, False))[0])
+
+    def test_f83_needs_the_mark_and_the_sign_out_wording(self):
+        self.assertTrue(all(self.fb.f83_judge(self.GOOD83).values()))
+        for key, value in (("A", "1"), ("B", "600:signed-out"), ("B", ":"), ("CSAFE", "0"), ("CSIGNED", "0"),
+                           ("CFAILED", "1")):
+            self.assertFalse(all(self.fb.f83_judge({**self.GOOD83, key: value}).values()), (key, value))
+
+    def test_f84_needs_the_lock_at_start_and_still_after_boot_open(self):
+        good = {"A": "812", "B": "1", "C": "locked", "D": "1"}
+        pre, checks = self.fb.f84_judge(True, good, (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        for key, value in (("A", ""), ("B", "0"), ("C", "open: the box has no role yet"), ("D", "0")):
+            self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, (0.99, False))[1].values()), key)
+        self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
+        self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
+
+    def test_f85_a_fresh_box_shows_the_setup_page_and_never_locks(self):
+        good = {"A": "812:ready", "B": "open: the box has no role yet", "CMODE": "711",
+                "CSTAT": "No such file or directory", "D": "0", "ECODE": "yes", "E": "1"}
+        pre, checks = self.fb.f85_judge(True, good, (0.02, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        self.assertTrue(all(self.fb.f85_judge(True, {**good, "CMODE": "absent"}, (0.02, False))[1].values()))
+        # What the R530 VM 733 run of #2387 saw: the folder root 0700, the stat refused, swaylock up, the screen flat.
+        for key, value in (("A", "812:"), ("A", ""), ("B", "locked"), ("B", ""), ("CMODE", "700"),
+                           ("CSTAT", "Permission denied"), ("CSTAT", ""), ("D", "1"), ("D", ""), ("ECODE", "no"),
+                           ("E", "0"), ("E", "")):
+            self.assertFalse(all(self.fb.f85_judge(True, {**good, key: value}, (0.02, False))[1].values()), (key, value))
+        self.assertFalse(all(self.fb.f85_judge(True, good, (1.0, True))[1].values()))    # the flat lock colour
+        self.assertFalse(all(self.fb.f85_judge(True, good, None)[1].values()))
+        self.assertFalse(self.fb.f85_judge(False, good, (0.02, False))[0])
+
+    def test_f85_boots_without_the_seed_first_and_puts_it_back(self):
+        import inspect
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f85(vm, args.work)"), src.index("f36(vm, args.work)"))
+        f85 = inspect.getsource(self.fb.f85)
+        self.assertLess(f85.index("os.replace(seed, aside)"), f85.index("vm.start()"))
+        self.assertIn("finally:", f85)
+        self.assertGreater(f85.index("os.replace(aside, seed)"), f85.index("finally:"))

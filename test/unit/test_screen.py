@@ -404,6 +404,48 @@ class SafeScreen(unittest.TestCase):
             self.assertNotIn(secret, text)
         execv.assert_not_called()
 
+    def test_after_a_sign_out_it_says_signed_out_not_could_not_start(self):
+        """Issue #2385: greetd shows this page after a sign-out too; a fresh mark from the session tells the two apart."""
+        waits = []
+        code, text, _ = self.run_safe(["--for", "6"], lambda r, w, x, t: waits.append(t) or ([], [], []))
+        self.assertIn(sc.SAFE_HEAD, text)
+        out_text = sc.render_safe(self.info(), ended_by_sign_out=True, sign_in=True)
+        self.assertIn(sc.SIGNED_OUT_HEAD, out_text)
+        self.assertNotIn("COULD NOT START", out_text)
+        self.assertIn(sc.SIGNED_OUT_LINE, out_text)
+        self.assertIn("Press Enter to sign in on this screen.", out_text)
+        self.assertIn("   https://192.0.2.10/", out_text)                 # still how to reach the box
+        self.assertNotIn(sc.SIGN_IN_LINE, sc.render_safe(self.info(), ended_by_sign_out=True, sign_in=False))
+        self.assertNotIn("SIGNED OUT", sc.render_safe(self.info()))
+
+    def test_only_a_fresh_sign_out_mark_counts(self):
+        stat = lambda age: (lambda p: type("S", (), {"st_mtime": 1000.0 - age})())
+        read = lambda text: (lambda p: text)
+        self.assertTrue(sc.signed_out("/m", now=lambda: 1000.0, stat=stat(2), read=read("signed-out\n")))
+        self.assertFalse(sc.signed_out("/m", now=lambda: 1000.0, stat=stat(61), read=read("signed-out\n")))
+        self.assertFalse(sc.signed_out("/m", now=lambda: 1000.0, stat=stat(-5), read=read("signed-out\n")))
+        self.assertFalse(sc.signed_out("/m", now=lambda: 1000.0, stat=stat(2), read=read("crashed\n")))
+
+        def missing(p):
+            raise FileNotFoundError(p)
+        self.assertFalse(sc.signed_out("/m", stat=missing))
+        self.assertEqual(sc.SESSION_ENDED, "/run/onemind-session/ended")
+
+    def test_the_greeter_reads_the_mark_once_and_words_the_page_by_it(self):
+        import tempfile
+        out = tempfile.NamedTemporaryFile("r", delete=False)
+        self.addCleanup(os.unlink, out.name)
+        ticks, asked = iter(range(0, 10_000, 5)), []
+        with mock.patch.dict(os.environ, ONEMIND_SCREEN_TTY=out.name), \
+                mock.patch.object(sc.sys, "stdin", mock.Mock(isatty=lambda: False)):
+            sc.safe_main(["--for", "12"], gather=lambda: self.info(), clock=lambda: next(ticks),
+                         wait=lambda r, w, x, t: ([], [], []), execv=mock.Mock(),
+                         ended=lambda: asked.append(1) or True)
+        text = open(out.name).read()
+        self.assertEqual(len(asked), 1)
+        self.assertIn(sc.SIGNED_OUT_HEAD, text)
+        self.assertNotIn("COULD NOT START", text)
+
     def test_enter_opens_the_sign_in_for_a_console_account(self):
         stdin = mock.Mock(isatty=lambda: True, readline=lambda: "\n")
         code, _, execv = self.run_safe(["--sign-in", "/usr/bin/tuigreet", "--cmd", "x"],
