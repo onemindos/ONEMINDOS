@@ -66,6 +66,9 @@ table inet onemind_host {
     iifname "flannel*" jump pods
     ip saddr @pod4 jump pods
 
+    # Remote access by router port: empty unless the owner turned it on with that method (see chain remote_port).
+    jump remote_port
+
     # The LAN, and only the LAN.
     ip saddr @lan4 jump lan
     ip6 saddr @lan6 jump lan
@@ -88,6 +91,13 @@ table inet onemind_host {
   chain relay {
     tcp dport { 443, 8444 } accept
     drop
+  }
+
+  # Empty on purpose. While the owner has Remote access on with the home router's port, onemindd host serve has
+  # onemind-firewall-remote.service add exactly "tcp dport 8444 accept" (the mesh coordinator: joining needs an approved
+  # one-time key) and "udp dport 3478 accept" (STUN) here, for any source; off flushes it. Pods and the relay link never
+  # reach it (their chains end in drop). The gateway, rescue console, SSH and every other port stay closed to the internet.
+  chain remote_port {
   }
 
   # What an app pod may reach on the host, besides the k3s ports accepted in input: the gateway (an agent app calls it

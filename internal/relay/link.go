@@ -76,6 +76,7 @@ type Link struct {
 	AllowedIPs []string `json:"allowed_ips"`           // what may come from the peer, CIDR
 	Keepalive  int      `json:"keepalive,omitempty"`   // seconds; 25 on the dialing side
 	KeyFile    string   `json:"key_file"`
+	URL        string   `json:"url,omitempty"` // hub side: where the apps dial the relay (from its pairing text); not rendered
 }
 
 var keyB64Len = base64.StdEncoding.EncodedLen(32)
@@ -122,6 +123,9 @@ func (l *Link) Validate() error {
 		if homeOrMesh(p) {
 			return fmt.Errorf("allowed IP %q is in a home, mesh or loopback range: the peer could pass itself off as a home device", a)
 		}
+	}
+	if strings.ContainsAny(l.URL, "\n\r\x00 ") {
+		return errors.New("url must be one https address with no spaces or line breaks")
 	}
 	if !filepath.IsAbs(l.KeyFile) || strings.ContainsAny(l.KeyFile, "\n\r\x00 ") {
 		return fmt.Errorf("key file must be an absolute path with no spaces or line breaks, got %q", l.KeyFile)

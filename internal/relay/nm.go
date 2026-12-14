@@ -107,6 +107,9 @@ func applyLinkNM(path, dir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if _, err := EnsureKey(l.KeyFile); err != nil { // the first apply after the gateway saved a link makes the key
+		return err
+	}
 	changed, err := l.RenderNM(dir)
 	if err != nil {
 		return err

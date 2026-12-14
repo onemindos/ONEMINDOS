@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +29,8 @@ const cliUsage = `usage:
   onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--config FILE]
   onemindd relay serve [--config FILE]
   onemindd relay status [--config FILE]
+  onemindd relay pair --host PUBLIC_IP_OR_NAME [--port 51821] [--url https://NAME]
+                          on the relay: print the pairing text for the hub's Remote access setting
   onemindd relay link key                      print this side's WireGuard public key (made once)
   onemindd relay link set --address CIDR --peer-key KEY --allowed CIDR [--allowed ...]
                           (--endpoint HOST:PORT | --listen-port N) [--keepalive S]
@@ -66,6 +69,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		err = cliStatus(args[1:], stdout)
 	case "link":
 		err = cliLink(args[1:], stdout)
+	case "pair":
+		err = cliPair(args[1:], stdout)
 	default:
 		fmt.Fprint(stderr, cliUsage)
 		return 2
@@ -307,8 +312,8 @@ func applyLink(path, dir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(l.KeyFile); err != nil {
-		return fmt.Errorf("the link's key file is missing (%v): run `onemindd relay link key`, then give the new public key to the other side", err)
+	if _, err := EnsureKey(l.KeyFile); err != nil { // the first apply after the gateway saved a link makes the key
+		return err
 	}
 	changed, err := l.Render(dir)
 	if err != nil {
@@ -322,5 +327,36 @@ func applyLink(path, dir string, out io.Writer) error {
 		_, _ = runCmd("networkctl", "reconfigure", LinkInterface)
 	}
 	fmt.Fprintf(out, "Link %s rendered into %s and applied.\n", LinkInterface, dir)
+	return nil
+}
+
+// cliPair runs on the relay: it makes the relay's link key once and prints the pairing text the owner pastes into
+// the hub's Remote access setting. Nothing in it is secret.
+func cliPair(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("relay pair", flag.ContinueOnError)
+	host := fs.String("host", "", "this relay's public IP address or public DNS name")
+	port := fs.Int("port", DefaultLinkPort, "UDP port the hub dials for the link")
+	u := fs.String("url", "", "where the apps reach this relay (default https://HOST)")
+	key := fs.String("key", DefaultKeyPath, "this side's private key file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *u == "" {
+		*u = "https://" + *host
+		if a, err := netip.ParseAddr(*host); err == nil && a.Is6() {
+			*u = "https://[" + *host + "]"
+		}
+	}
+	p := PairingV2{Host: strings.ToLower(*host), Port: *port, URL: *u}
+	pub, err := EnsureKey(*key)
+	if err != nil {
+		return err
+	}
+	p.Key = pub
+	if _, err := ParsePairingV2(p.String()); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "On your hub, open Settings, Remote access, choose Your own relay and paste this text:")
+	fmt.Fprintln(out, p.String())
 	return nil
 }
