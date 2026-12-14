@@ -437,7 +437,7 @@ class F74ForeignInstall(unittest.TestCase):
 class F81F83ScreenLock(unittest.TestCase):
     """Section 55 (#2384, #2385): the verdicts of F81-F83 from canned guest facts and screenshots. No VM."""
 
-    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201}
+    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201, "token": True}
     OPENED = {"A": "1", "FOOT": "4242", "LOCKS": "0"}
     LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
     GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
@@ -482,6 +482,38 @@ class F81F83ScreenLock(unittest.TestCase):
             self.assertFalse(pre and all(checks.values()), why)
         self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, (0.1, False),
                                            (0.99, False))[0])
+        # Section 58: without the first owner's own bearer token the precondition is not met.
+        for pre in ({**self.PRE, "token": False}, {k: v for k, v in self.PRE.items() if k != "token"}):
+            self.assertFalse(self.fb.f81_judge(pre, self.OPENED, self.LOCKED, (0.1, False), (0.99, False))[0])
+
+    def test_f81_and_f82_use_the_owners_own_token_not_the_retired_first_boot_one(self):
+        # R530 FDESKTOP run of 5013a65ab: the first-boot token is retired once F81's owner exists (auth.py
+        # retire_on_setup), so the lock went in as the screen's own idle timer (no lock-request) and the PUT got 401.
+        owner = self.fb.F81_OWNER
+        self.assertIn('"client": "cli"', owner)
+        self.assertIn('made.get("access_token")', owner)
+        self.assertIn("0o600", owner)
+        self.assertIn("O_NOFOLLOW", owner)
+        self.assertNotIn("print(access", owner)
+        for script in (self.fb.F81_LOCK, self.fb.F82_IDLE):
+            self.assertIn('Authorization: Bearer $(cat /run/f81-owner-token)', script)
+            self.assertNotIn("Bearer $1", script)
+        self.assertIn("X-Forwarded-For: 192.0.2.10", self.fb.F81_LOCK)   # an owner's lock from anywhere
+
+    def test_f36_shoots_after_the_start_up_lock_lifts(self):
+        import inspect
+        src = inspect.getsource(self.fb.f36)
+        self.assertLess(src.index("pgrep -u onemind-kiosk -x swaylock"), src.index("qmp_screenshot("))
+        self.assertIn("-lt 240", src)
+
+    def test_f84_keeps_its_judgement_and_only_adds_evidence(self):
+        import inspect
+        src = inspect.getsource(self.fb.f84)
+        self.assertIn('("A", "B", "C")', src)
+        self.assertIn('("D",)', src)
+        self.assertIn("f84_judge(owner, got, shot)", src)
+        self.assertIn("sleep 90", self.fb.F84_LATER)
+        self.assertNotIn("sleep", self.fb.F84_BOOT.split("ok C")[1])   # (b) and (c) are read before the early shot
 
     def test_f82_needs_the_default_the_owner_timer_and_the_idle_lock(self):
         pre, checks = self.fb.f82_judge(self.GOOD82, (0.99, False))

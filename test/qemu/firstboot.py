@@ -2532,6 +2532,10 @@ def f36(vm, work):
                "echo CHOICES=$(grep -E '^Name=OneMind (Desktop|Kiosk)$' "
                "/usr/share/wayland-sessions/onemind-{desktop,kiosk}.desktop | wc -l)")
     _, out = vm.run(command, 115)
+    # Section 58: a box with a role and no owner starts under the start-up lock until boot-open hears the gateway.
+    _, lifted = vm.run("s=$SECONDS; while pgrep -u onemind-kiosk -x swaylock >/dev/null && "
+                       "[ $((SECONDS - s)) -lt 240 ]; do sleep 2; done; "
+                       "echo STARTLOCK=$(pgrep -u onemind-kiosk -x swaylock | wc -l)", 260)
     checks = dict(re.findall(r"^(GREETD|LABWC|CHROMIUM|CHOICES)=(\S+)\s*$", out, re.M))
     ok = (checks.get("GREETD") == "active" and checks.get("LABWC") == "1"
           and int(checks.get("CHROMIUM", "0")) > 0 and checks.get("CHOICES") == "2")
@@ -2546,7 +2550,8 @@ def f36(vm, work):
         screenshot = f"{width}x{height} {os.path.basename(image)}"
     except (OSError, ValueError, RuntimeError) as exc:
         ok, screenshot = False, f"unavailable: {exc}"
-    record("F36", ok, f"session={checks} screenshot={screenshot}")
+    startlock = (re.findall(r"^STARTLOCK=(\d+)\s*$", lifted, re.M) or ["?"])[-1]
+    record("F36", ok, f"session={checks} screenshot={screenshot} start_lock_processes_before_shot={startlock}")
 
 
 # F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
@@ -2651,7 +2656,7 @@ wait_for() { s=$SECONDS; until eval "$1" >/dev/null 2>&1 || [ $((SECONDS - s)) -
 
 # The precondition: the first owner, made the way the box's own screen makes one (section 55).
 F81_OWNER = r"""
-import json, re, subprocess, sys
+import json, os, re, subprocess, sys
 GW, PASSWORD = "http://127.0.0.1:8080", sys.argv[1]
 AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
 def curl(method, path, body=None):
@@ -2667,10 +2672,18 @@ def curl(method, path, body=None):
 st_opts, opts = curl("POST", "/v1/auth/setup/options", {})
 st_scr, scr = curl("GET", "/v1/instance/kiosk/screen")
 code = (scr.get("box_code") or {}).get("code") or ""
-st_setup, _ = curl("POST", "/v1/auth/setup", {"username": "f81owner", "password": PASSWORD,
-                                               "challenge_id": opts.get("challenge_id"), "box_code": code, "client": "cli"})
+st_setup, made = curl("POST", "/v1/auth/setup", {"username": "f81owner", "password": PASSWORD,
+                                                  "challenge_id": opts.get("challenge_id"), "box_code": code, "client": "cli"})
+# Section 58: the first-boot owner token is retired once this owner exists, so F81 and F82 use the owner's own bearer
+# session from this answer. Kept root-only on the guest, never printed.
+access = made.get("access_token") if isinstance(made, dict) else None
+if isinstance(access, str) and access:
+    fd = os.open("/run/f81-owner-token", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(access)
 print("F81PRE " + json.dumps({"options": st_opts, "challenge": bool(opts.get("challenge_id")), "screen": st_scr,
-                              "six_digits": bool(re.fullmatch(r"\d{6}", code)), "setup": st_setup}), flush=True)
+                              "six_digits": bool(re.fullmatch(r"\d{6}", code)), "setup": st_setup,
+                              "token": bool(access)}), flush=True)
 """
 
 F81_OPEN = SCREEN_ENV + r"""
@@ -2683,8 +2696,8 @@ ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
 """
 
 F81_LOCK = SCREEN_ENV + r"""
-code=$(curl -s -o /run/f81-lock.json -w '%{http_code}' -X POST -H "Authorization: Bearer $1" \
-  -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
+code=$(curl -s -o /run/f81-lock.json -w '%{http_code}' -X POST -H "Authorization: Bearer $(cat /run/f81-owner-token)" \
+  -H 'X-Forwarded-For: 192.0.2.10' -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
 ok D "$code:$(tr -d ' \n' < /run/f81-lock.json | grep -o '"lock_screen":[a-z]*' | cut -d: -f2)"
 rm -f /run/f81-lock.json
 wait_for "pgrep -u $u -x swaylock" 15
@@ -2699,7 +2712,7 @@ ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
 ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
 test -e /data/onemind/display/swayidle.conf && ok BSAVED yes || ok BSAVED no
 ok B "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /usr/share/onemind/display/swayidle.conf')"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $1" -H 'Content-Type: application/json' \
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(cat /run/f81-owner-token)" -H 'Content-Type: application/json' \
   --data '{"blank_after_minutes": 0, "lock_after_minutes": 1, "outputs": []}' http://127.0.0.1:8080/v1/system/display)
 ok C "$code"
 grep -qx "timeout 60 '/usr/lib/onemind/onemind-display lock'" /data/onemind/display/swayidle.conf && \
@@ -2769,7 +2782,7 @@ def f8x_shot(work, name):
 def f81_judge(pre, opened, locked, before, after):
     """F81's checks (a pure function: test/unit tests it). before/after: (locked share, flat) of the screenshots."""
     precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
-                    and pre.get("six_digits") is True and pre.get("setup") == 201)
+                    and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True)
     foot = opened.get("FOOT", "")
     return precondition, {
         "a_session_loop": opened.get("A") == "1",
@@ -2821,7 +2834,7 @@ def f81_to_f83(vm, work, token):
         opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS"))
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
-        locked = probe_facts(run_probe(vm, F81_LOCK, token, timeout=60), ("D", "E", "FOOT"))
+        locked = probe_facts(run_probe(vm, F81_LOCK, timeout=60), ("D", "E", "FOOT"))
         time.sleep(3)
         shots["after"] = f8x_shot(work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
@@ -2833,7 +2846,7 @@ def f81_to_f83(vm, work, token):
         record("F81", False, f"{exc} shots={shots}")
     try:
         vm.mark("F82 the idle lock fires: the image's default, then the owner's one-minute timer (#2384)")
-        got = probe_facts(run_probe(vm, F82_IDLE, token, timeout=240),
+        got = probe_facts(run_probe(vm, F82_IDLE, timeout=240),
                           ("PRE", "A", "BSAVED", "B", "C", "CCONF", "CRUN", "D"))
         time.sleep(3)
         shot = f8x_shot(work, "f82-idle-locked")
@@ -2863,8 +2876,16 @@ wait_for "pgrep -u $u -x swaylock" 60
 ok B "$(pgrep -u $u -x swaylock | wc -l)"
 r=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^ONEMIND_SCREEN_READY=//p' | head -n1)
 ok C "$(head -n1 "$r" 2>/dev/null)"
+"""
+F84_LATER = SCREEN_ENV + r"""
 sleep 90
 ok D "$(pgrep -u $u -x swaylock | wc -l)"
+"""
+# Section 58: reported only when F84 fails, never judged.
+F84_EVIDENCE = SCREEN_ENV + r"""
+echo "== outputs"; in_session /usr/bin/wlr-randr 2>&1 | head -n 30
+echo "== swaylock"; ps -o pid,ppid,lstart,args -u $u | grep -E '[s]waylock|[s]wayidle|[o]nemind_display' 
+echo "== journal"; journalctl -b _UID=$uid --no-pager -o short-monotonic 2>/dev/null | grep -iE 'swaylock|display:|labwc|lock|output' | tail -n 60
 """
 
 
@@ -2885,10 +2906,21 @@ def f84(vm, work, owner):
             return
         reboot_and_wait(vm)
         vm.shell_ready()
-        got = probe_facts(run_probe(vm, F84_BOOT, timeout=600), ("A", "B", "C", "D"))
+        got = probe_facts(run_probe(vm, F84_BOOT, timeout=420), ("A", "B", "C"))
+        try:
+            early = f8x_shot(work, "f84-boot-early")   # section 58: evidence only
+        except (OSError, ValueError, RuntimeError) as exc:
+            early = f"unavailable: {exc}"
+        got.update(probe_facts(run_probe(vm, F84_LATER, timeout=150), ("D",)))
         shot = f8x_shot(work, "f84-boot-locked")
         ok_pre, checks = f84_judge(owner, got, shot)
-        record("F84", ok_pre and all(checks.values()), f"checks={checks} facts={got} shot={shot}")
+        ok = ok_pre and all(checks.values())
+        detail = f"checks={checks} facts={got} shot={shot} early_shot={early}"
+        if not ok:
+            evidence = run_probe(vm, F84_EVIDENCE, timeout=60)
+            print("F84 evidence:\n" + evidence[-4000:], flush=True)
+            detail += " evidence=" + " | ".join(line.strip() for line in evidence.splitlines()[-40:])[:3000]
+        record("F84", ok, detail)
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
 
