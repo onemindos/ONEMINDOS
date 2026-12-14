@@ -32,11 +32,11 @@ const brand = { red: '#FF333A', deep: '#ED1C24', black: '#171717', white: '#FFFF
 const palette = {
   dark: {
     night: '#060913', 'night-2': '#080c19', stone: '#0b1020', surface: '#111928', raise: '#1d2438', line: '#38445b',
-    text: brand.white, soft: '#dedede', muted: '#b8b8b8', accent: fieldColors.education.dark,
+    text: brand.white, soft: '#dedede', muted: '#b8b8b8', accent: fieldColors['home-education'].dark,
   },
   light: {
     night: brand.white, 'night-2': '#fafafa', stone: '#f5f5f5', surface: '#eeeeee', raise: '#ffffff', line: '#d3d3d3',
-    text: brand.black, soft: '#383838', muted: '#595959', accent: fieldColors.education.light,
+    text: brand.black, soft: '#383838', muted: '#595959', accent: fieldColors['home-education'].light,
   },
 };
 const stopsByTheme: Record<LookTheme, Stops> = {

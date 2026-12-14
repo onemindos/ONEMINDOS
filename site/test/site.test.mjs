@@ -8,13 +8,17 @@ import path from 'node:path';
 import { fieldColors } from '../src/data/field-colors.mjs';
 import { PRODUCT_NAME } from '../src/brand.mjs';
 import { isStable } from '../src/lib/stable.mjs';
-import { embeds, founder, bookingUrl, communityUrl } from '../src/data/experience.mjs';
+import { embeds, founder, bookingUrl, communityUrl, PERSONAL_FIELD_LABEL, fieldVideos } from '../src/data/experience.mjs';
 
 const site = path.resolve(import.meta.dirname, '..');
 const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
-const fields = ['security','agriculture','homesteading','business','personal-optimization','education'];
+const fieldNames = {
+  defense: 'Defense', agriculture: 'Agriculture', homesteading: 'Homesteading',
+  entrepreneurship: 'Entrepreneurship', 'personal-performance': PERSONAL_FIELD_LABEL, 'home-education': 'Home Education',
+};
+const fields = Object.keys(fieldNames);
 const features = ['gateway','onemap','approvals','desktop','market','backups','fabric','notifications','phone','ai','activity','updates'];
 const pages = ['features', ...features.map(id => 'features/' + id), 'fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
 
@@ -147,7 +151,54 @@ test('the box, both sites and each field remain discoverable without scripts', (
     assert.ok(story.includes('scenes/' + slug + '.webp'));
     assert.ok(story.includes('/contact/') && story.includes('Related resources'));
   }
-  assert.match(page('fields/security'), /installation block/);
+  assert.match(page('fields/defense'), /installation block/);
+});
+
+test('field names agree across the menu, home story, directory and individual pages', () => {
+  const home = page('');
+  const menu = home.split('aria-label="Main"')[1].split('</nav>')[0];
+  const story = home.split('id="worlds"')[1].split('</section>')[0];
+  const links = home.split('id="fields"')[1].split('</section>')[0];
+  const directory = page('fields').split('aria-label="All fields"')[1].split('</nav>')[0];
+  assert.equal(count(menu, 'data-scene='), fields.length);
+  for (const [slug, name] of Object.entries(fieldNames)) {
+    for (const nav of [menu, links, directory]) {
+      const link = nav.split('/fields/' + slug + '/"')[1]?.split('</a>')[0];
+      assert.ok(link?.includes('>' + name + '<'), slug);
+    }
+    assert.ok(story.includes('<b>' + name + '</b>'), slug);
+    const html = page('fields/' + slug);
+    assert.ok(html.includes('<title>' + name + ' | ' + PRODUCT_NAME + '</title>'), slug);
+    assert.equal(html.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], name, slug);
+    const hero = html.split('<section class="hero')[1].split('</section>')[0];
+    assert.ok(hero.includes('/scenes/' + slug + '.webp'), slug);
+    const video = fieldVideos[slug];
+    assert.equal(hero.includes('<video '), Boolean(video?.src), slug);
+    if (video?.src) assert.ok(hero.includes(video.src), slug);
+    else assert.ok(hero.includes('data-scene="' + slug + '"'), slug);
+  }
+});
+
+test('old field URLs redirect and no page links to a retired field', () => {
+  const redirects = {
+    security: 'defense', education: 'home-education', business: 'entrepreneurship',
+    'personal-optimization': 'personal-performance',
+  };
+  const sitemap = path.join(dist, 'sitemap-0.xml');
+  const urls = existsSync(sitemap) ? readFileSync(sitemap, 'utf8') : null;
+  for (const [old, slug] of Object.entries(redirects)) {
+    const redirect = page('fields/' + old);
+    assert.ok(redirect.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1].endsWith('/fields/' + slug + '/'), old);
+    assert.match(redirect, /name="robots" content="noindex"/);
+    if (urls) {
+      assert.ok(urls.includes('/fields/' + slug + '/</loc>'), slug);
+      assert.ok(!urls.includes('/fields/' + old + '/</loc>'), old);
+    }
+  }
+  for (const file of readdirSync(dist, { recursive: true }).filter(f => f.endsWith('.html'))) {
+    assert.doesNotMatch(readFileSync(path.join(dist, file), 'utf8'), /href="[^"]*\/fields\/(security|education|business|personal-optimization|real-estate)\//, file);
+  }
+  assert.ok(page('docs/concepts/security').includes('<title>Security'));
 });
 
 test('the shared wordmarks carry the product name and the footer identifies the company', () => {
@@ -188,9 +239,9 @@ test('one palette drives six field previews and their status-labelled examples',
     assert.ok(story.includes('class="signal ') && story.includes('class="cutaway '), slug);
     assert.ok(existsSync(path.join(dist, 'scenes', slug + '.webp')));
   }
-  assert.match(page('fields/security'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Team positions from ATAK/);
+  assert.match(page('fields/defense'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Team positions from ATAK/);
   assert.match(page('fields/agriculture'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Greenhouse on OneMap/);
-  assert.ok(page('fields/education').includes('#approval'));
+  assert.ok(page('fields/home-education').includes('#approval'));
 });
 
 test('the field example stays available after reference material and forms', () => {

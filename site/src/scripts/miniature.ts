@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fieldColors } from '../data/field-colors.mjs';
 
 function build(name: keyof typeof fieldColors | 'learn') {
-  const accent = fieldColors[name === 'learn' ? 'education' : name];
+  const accent = fieldColors[name === 'learn' ? 'home-education' : name];
   const groups = new Map<number, { obj: T.Object3D; geo: T.BufferGeometry }[]>();
   const s = new T.Scene();
 
@@ -117,7 +117,7 @@ function build(name: keyof typeof fieldColors | 'learn') {
   box(0, -0.56, 0, 10, 0.24, 8.5, ink);
   box(0, -0.37, 0, 9.96, 0.14, 8.46, tone);
   box(0, -0.17, 0, 10, 0.34, 8.5, new T.Color(0xd4dbd9).lerp(new T.Color(accent.dark), 0.25));
-  if (['security', 'agriculture', 'homesteading'].includes(name)) {
+  if (['defense', 'agriculture', 'homesteading'].includes(name)) {
     for (let i = 0; i < 4; i++) {
       box(
         -2 - i * 0.4,
@@ -143,7 +143,7 @@ function build(name: keyof typeof fieldColors | 'learn') {
     box(0, 0.02, 2.3, 10, 0.03, 0.58, white);
     box(0.4, 0.02, 0, 0.65, 0.04, 8.5, white);
     for (let i = 0; i < 24; i++) box(-4.8 + i * 0.413, 0.046, 2.28, 0.2, 0.016, 0.034, steel);
-    if (name === 'security') {
+    if (name === 'defense') {
       box(-1.1, 0.031, 0, 0.83, 0.035, 8.5, teal);
       box(-1.1, 0.11, 2.3, 1.5, 0.12, 0.74, steel);
       hut(2, -1, 0.8);
@@ -171,7 +171,7 @@ function build(name: keyof typeof fieldColors | 'learn') {
       if (name === 'agriculture') pin(-3.37, 1.32);
     }
   } else {
-    if (name === 'business') {
+    if (name === 'entrepreneurship') {
       for (let j = 0; j < 2; j++)
         for (let i = 0; i < 3; i++) {
           let x = -3.1 + 1.95 * i;
@@ -185,7 +185,7 @@ function build(name: keyof typeof fieldColors | 'learn') {
         box(2 + i * 0.36, 1.25, -1.8, 0.33, 2.49, 2.6, [ink, tone, teal, steel, ink, tone][i]).rotation.z = -0.1;
       hub(3.56, 2.9);
       notebook(-1.62, 0.36, 2.34, 3.65, 2.69, tone);
-    } else if (name === 'education') {
+    } else if (name === 'home-education') {
       for (let i = 0; i < 4; i++) notebook(-2.45, 0.36 + i * 0.7, 0.5, 3.2, 5, [ink, tone, steel, teal][i]);
       box(1.25, 2.74, -2.38, 5.9, 3.65, 0.3, ink);
       box(1.25, 2.74, -2.18, 5.6, 3.36, 0.11, teal);
