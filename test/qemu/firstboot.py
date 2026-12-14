@@ -2699,6 +2699,41 @@ print("F81PRE " + json.dumps({"options": st_opts, "challenge": bool(opts.get("ch
                               "token": bool(access), "kit": st_kit, "finish": st_finish}), flush=True)
 """
 
+# Section 60: a new hub's mesh setup (onemind-mesh-setup.service) try-restarts the gateway once at its end; F81 starts
+# after it, and after the gateway answers again. Out of time: F81 runs and is judged as before.
+MESH_SETTLED = r"""
+s=$SECONDS
+st() { systemctl show -p ActiveState --value onemind-mesh-setup.service; }
+while [ "$(st)" = activating ] && [ $((SECONDS - s)) -lt 600 ]; do sleep 2; done
+echo "MESH=$(st):$(systemctl show -p Result --value onemind-mesh-setup.service)"
+g=$SECONDS
+until [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)" = 200 ] || [ $((SECONDS - g)) -ge 60 ]; do
+  sleep 1
+done
+echo "GW=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz)"
+echo "WAITED=$((SECONDS - s))"
+"""
+# Section 60, evidence only: the compositor's own copy of the output (grim, in the session), next to a QMP screenshot.
+COMPOSITOR_SHOT = SCREEN_ENV + r"""
+f="$rt/f8x-compositor.ppm"
+rm -f "$f"
+if in_session /usr/bin/grim -t ppm "$f" 2>/dev/null && [ -s "$f" ]; then
+  echo "CSHARE=$(PY_PPM="$f" /usr/lib/onemind/gateway/venv/bin/python3 -I -c '
+import os
+with open(os.environ["PY_PPM"], "rb") as f:
+    assert f.readline() == b"P6\n"
+    w, h = map(int, f.readline().split())
+    assert f.readline() == b"255\n"
+    d = f.read(w * h * 3)
+n = sum(1 for i in range(0, len(d), 3) if abs(d[i] - 11) <= 3 and abs(d[i + 1] - 15) <= 3 and abs(d[i + 2] - 20) <= 3)
+print(round(n / (w * h), 4))
+' 2>/dev/null || echo none)"
+else
+  echo "CSHARE=none"
+fi
+rm -f "$f"
+"""
+
 F81_OPEN = SCREEN_ENV + r"""
 ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
 setsid -f setpriv --reuid=$u --regid=$u --clear-groups \
@@ -2706,6 +2741,9 @@ setsid -f setpriv --reuid=$u --regid=$u --clear-groups \
 wait_for "pgrep -u $u -x foot" 20
 ok FOOT "$(pgrep -u $u -x foot | head -n1)"
 ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
+# Section 60, evidence only: the session's compositor and the gateway's start, to tell a restart apart.
+ok LW "$(pgrep -u $u -x labwc | head -n1)"
+ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-gateway.service)"
 """
 
 F81_LOCK = SCREEN_ENV + r"""
@@ -2717,6 +2755,8 @@ ok D "$code:$(printf '%s\n' "$answer" | head -n -1 | tr -d ' \n' | grep -o '"loc
 wait_for "pgrep -u $u -x swaylock" 15
 ok E "$(pgrep -u $u -x swaylock | wc -l)"
 ok FOOT "$(pgrep -u $u -x foot | head -n1)"
+ok LW "$(pgrep -u $u -x labwc | head -n1)"
+ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-gateway.service)"
 """
 
 F82_IDLE = SCREEN_ENV + r"""
@@ -2793,6 +2833,14 @@ def f8x_shot(work, name):
     return locked_share(image), flat
 
 
+def compositor_share(vm):
+    """Section 60, evidence only: the share of the locked colour in the compositor's own picture (grim), or 'none'."""
+    try:
+        return probe_facts(run_probe(vm, COMPOSITOR_SHOT, timeout=60), ("CSHARE",)).get("CSHARE", "none")
+    except Exception:  # noqa: BLE001  (evidence never fails a test)
+        return "none"
+
+
 def f81_judge(pre, opened, locked, before, after):
     """F81's checks (a pure function: test/unit tests it). before/after: (locked share, flat) of the screenshots."""
     precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
@@ -2841,20 +2889,24 @@ def f81_to_f83(vm, work, token):
         vm.mark("F81 an owner's lock from anywhere covers an open window on the desktop (#2384)")
         if not token:
             raise RuntimeError("harness precondition not met: no owner token on the console")
+        settled = probe_facts(run_probe(vm, MESH_SETTLED, timeout=720), ("MESH", "GW", "WAITED"))
         password = base64.b32encode(os.urandom(15)).decode().lower()[:24]
         send_file(vm, "/run/f81-owner.py", F81_OWNER.strip() + "\n")
         _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
-        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS"))
+        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS", "LW", "GWSINCE"))
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
-        locked = probe_facts(run_probe(vm, F81_LOCK, timeout=60), ("D", "E", "FOOT"))
+        compositor = {"before": compositor_share(vm)}
+        locked = probe_facts(run_probe(vm, F81_LOCK, timeout=60), ("D", "E", "FOOT", "LW", "GWSINCE"))
         time.sleep(3)
         shots["after"] = f8x_shot(work, "f81-locked")
+        compositor["after"] = compositor_share(vm)
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
         owner = ok_pre
-        detail = f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots}"
+        detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
+                  f"compositor={compositor}")
         record("F81", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (first owner not made): " + detail)
     except Exception as exc:  # noqa: BLE001
@@ -2866,7 +2918,7 @@ def f81_to_f83(vm, work, token):
         time.sleep(3)
         shot = f8x_shot(work, "f82-idle-locked")
         ok_pre, checks = f82_judge(got, shot)
-        detail = f"checks={checks} facts={got} shot={shot}"
+        detail = f"checks={checks} facts={got} shot={shot} compositor={compositor_share(vm)}"
         record("F82", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (F81's lock not lifted): " + detail)
     except Exception as exc:  # noqa: BLE001
@@ -2910,6 +2962,17 @@ for p in $(pgrep -u $u -x swaylock); do
   conns=$(comm -12 <(printf '%s\n' "$lin") <(printf '%s\n' "$peers") | grep -c .)
   echo "swaylock $p parent=$(ps -o ppid= -p $p | tr -d ' ') wayland_connections=$conns"
 done
+echo "== power"; in_session /usr/bin/wlopm 2>&1 | head -n 10
+echo "== stderr"
+for p in $lw $(pgrep -u $u -x swaylock); do
+  e=$(readlink /proc/$p/fd/2 2>/dev/null)
+  echo "$(cat /proc/$p/comm 2>/dev/null) $p stderr=${e:-none}"
+  case "$e" in /dev/tty[0-9]*) [ -n "$(printf '%s\n' "$seen" | grep -x "$e")" ] || {
+    seen="$seen
+$e"; echo "-- ${e} (last 40 lines)"; fold -w 160 "/dev/vcs${e#/dev/tty}" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 40; } ;;
+  esac
+done
+echo "== screen account journal"; journalctl -b _UID=$uid --no-pager -o short-monotonic 2>/dev/null | tail -n 40
 echo "== journal"; journalctl -b -u greetd.service --no-pager -o short-monotonic 2>/dev/null | grep -iE 'swaylock|labwc|lock|output|display:' | tail -n 60
 echo "== end"
 """
@@ -2924,7 +2987,7 @@ def f84_judge(owner, got, shot):
                    "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE}
 
 
-def f84_evidence(out, limit=3000):
+def f84_evidence(out, limit=8000):
     """The probe's own output, from its first marker on (the serial echo of the command comes before it)."""
     lines = out.splitlines()
     start = next((i for i, line in enumerate(lines) if line.strip() == "== F84 evidence"), None)
@@ -2946,14 +3009,16 @@ def f84(vm, work, owner):
             early = f8x_shot(work, "f84-boot-early")   # section 58: evidence only
         except (OSError, ValueError, RuntimeError) as exc:
             early = f"unavailable: {exc}"
+        compositor = {"early": compositor_share(vm)}   # section 60: evidence only
         got.update(probe_facts(run_probe(vm, F84_LATER, timeout=150), ("D",)))
         shot = f8x_shot(work, "f84-boot-locked")
+        compositor["later"] = compositor_share(vm)
         ok_pre, checks = f84_judge(owner, got, shot)
         ok = ok_pre and all(checks.values())
-        detail = f"checks={checks} facts={got} shot={shot} early_shot={early}"
+        detail = f"checks={checks} facts={got} shot={shot} early_shot={early} compositor={compositor}"
         if not ok:
-            evidence = run_probe(vm, F84_EVIDENCE, timeout=60)
-            print("F84 evidence:\n" + evidence[-4000:], flush=True)
+            evidence = run_probe(vm, F84_EVIDENCE, timeout=90)
+            print("F84 evidence:\n" + evidence[-8000:], flush=True)
             detail += " evidence=" + f84_evidence(evidence)
         record("F84", ok, detail)
     except Exception as exc:  # noqa: BLE001
