@@ -67,3 +67,25 @@ class RemoteAccessImage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeshReachFollowsTheRelay(unittest.TestCase):
+    """While the hub has a relay link, the DERP map must not name the hub's LAN address (an away device on an
+    overlapping 192.168.1.x network would dial a stranger's machine): the path unit reruns the mesh setup on a change."""
+
+    def test_the_path_unit_watches_the_link_and_reruns_the_mesh_setup(self):
+        d = directives(rd(UNITS, "onemind-mesh-reach.path"))
+        self.assertEqual(d["PathChanged"], ["/data/onemind/relay/link.json"])
+        self.assertEqual(d["Unit"], ["onemind-mesh-setup.service"])
+        self.assertEqual(d["RequiresMountsFor"], ["/data"])
+        self.assertEqual(d["WantedBy"], ["paths.target"])
+        self.assertIn("    systemctl enable onemind-mesh-reach.path >/dev/null; \\\n", rd("os/rootfs/Containerfile"))
+
+    def test_the_mesh_setup_it_runs_is_the_idempotent_every_boot_one(self):
+        d = directives(rd(UNITS, "onemind-mesh-setup.service"))
+        self.assertEqual(d["Type"], ["oneshot"])
+        self.assertEqual(d["ExecStart"], ["/usr/lib/onemind/onemind-firstboot mesh"])
+        fb = rd("os/rootfs/layers/onemind/usr/lib/onemind/onemind_firstboot.py")
+        self.assertIn('self.relay_link = j("data", "onemind", "relay", "link.json")', fb)
+        self.assertIn("reach_mode(st, os.path.exists(p.relay_link))", fb)
+        self.assertIn('DefaultLinkPath = "/data/onemind/relay/link.json"', rd("internal/relay/link.go"))

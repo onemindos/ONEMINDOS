@@ -26,7 +26,7 @@ import (
 )
 
 const cliUsage = `usage:
-  onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--config FILE]
+  onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--control-listen :8444] [--config FILE]
   onemindd relay serve [--config FILE]
   onemindd relay status [--config FILE]
   onemindd relay pair --host PUBLIC_IP_OR_NAME [--port 51821] [--url https://NAME]
@@ -89,6 +89,7 @@ func cliInit(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("relay init", flag.ContinueOnError)
 	addr := fs.String("addr", "", "this machine's public IP address")
 	listen := fs.String("listen", ":443", "address to listen on")
+	control := fs.String("control-listen", ":8444", "second address for the same routes: the mesh coordinator's port (empty: none)")
 	path := fs.String("config", DefaultConfigPath, "config file to write")
 	var routes routeFlags
 	fs.Var(&routes, "route", "NAME=HOST:PORT: pass TLS for NAME to HOST:PORT without decrypting (repeatable)")
@@ -106,7 +107,7 @@ func cliInit(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg := &Config{Listen: *listen, Routes: routes, CodeHash: HashCode(code), SetupFP: fp}
+	cfg := &Config{Listen: *listen, ControlListen: *control, Routes: routes, CodeHash: HashCode(code), SetupFP: fp}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -148,15 +149,52 @@ func cliServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
+	lns, err := listenAll(cfg)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := slog.Default()
-	log.Info("relay: serving", "listen", cfg.Listen, "routes", len(cfg.Routes))
-	return NewRouter(cfg, log).Serve(ctx, ln)
+	log.Info("relay: serving", "listen", cfg.Listen, "control_listen", cfg.ControlListen, "routes", len(cfg.Routes))
+	return serveAll(ctx, NewRouter(cfg, log), lns)
+}
+
+// listenAll opens Listen and, when set, ControlListen; it closes what it opened if one fails.
+func listenAll(cfg *Config) ([]net.Listener, error) {
+	var lns []net.Listener
+	for _, a := range []string{cfg.Listen, cfg.ControlListen} {
+		if a == "" {
+			continue
+		}
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			for _, l := range lns {
+				l.Close()
+			}
+			return nil, err
+		}
+		lns = append(lns, ln)
+	}
+	return lns, nil
+}
+
+// serveAll serves the same routes (default deny) on every listener; the first failure stops them all.
+func serveAll(ctx context.Context, r *Router, lns []net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(lns))
+	for _, ln := range lns {
+		go func(ln net.Listener) { errs <- r.Serve(ctx, ln) }(ln)
+	}
+	var first error
+	for range lns {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+			cancel()
+		}
+	}
+	return first
 }
 
 func cliStatus(args []string, out io.Writer) error {
@@ -173,6 +211,9 @@ func cliStatus(args []string, out io.Writer) error {
 		return err
 	default:
 		fmt.Fprintf(out, "relay: listening on %s, paired: %t\n", cfg.Listen, cfg.Paired)
+		if cfg.ControlListen != "" {
+			fmt.Fprintf(out, "relay: also listening on %s (the mesh coordinator's port)\n", cfg.ControlListen)
+		}
 		for _, r := range cfg.Routes {
 			fmt.Fprintf(out, "  %s -> %s (passed through encrypted)\n", r.Name, r.Upstream)
 		}

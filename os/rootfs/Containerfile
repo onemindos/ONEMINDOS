@@ -475,9 +475,10 @@ RUN set -eu; \
       if systemctl is-enabled systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null | grep -qx enabled; then \
         echo "ERROR: systemd-networkd is enabled on a NetworkManager board" >&2; exit 1; fi; \
     else systemctl enable systemd-networkd.service systemd-resolved.service onemind-relay-link.service >/dev/null; fi; \
-    # The relay link on NetworkManager boards, and its keep-up check on every board (NETWORKING.md §4.4). \
+    # The relay link on NetworkManager boards, its keep-up check, and the mesh reach that follows it, on every board (NETWORKING.md §4.4). \
     if [ "$(cat /usr/lib/onemind/network-stack)" = networkmanager ]; then systemctl enable onemind-relay-link-nm.service >/dev/null; fi; \
     systemctl enable onemind-relay-link-check.timer >/dev/null; \
+    systemctl enable onemind-mesh-reach.path >/dev/null; \
     rm -f /etc/ssh/ssh_host_*; systemctl mask ssh.socket >/dev/null 2>&1 || true; \
     if getent passwd admin >/dev/null; then \
       rm -f /usr/lib/systemd/system/ssh.service.d/20-onemind-owner-key.conf; \

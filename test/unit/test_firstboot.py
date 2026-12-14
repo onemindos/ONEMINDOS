@@ -1042,6 +1042,26 @@ class Mesh(Box):
         self.assertNotIn(f"ipv4: {LAN}", self.read(self.p.hs_conf))
         self.assertIn("reach mode relay", self.out.getvalue())
 
+    def test_a_relay_link_turns_a_lan_box_to_relay_mode_and_back(self):
+        # Remote access through the owner's relay (NETWORKING.md §4.4): while the hub has a relay link, devices away
+        # from home are never told the hub's LAN address for DERP; onemind-mesh-reach.path reruns this on a change.
+        os.makedirs(os.path.dirname(self.p.relay_link), exist_ok=True)
+        open(self.p.relay_link, "w").write("{}")
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN, "relay"))
+        self.assertNotIn(f"ipv4: {LAN}", self.read(self.p.hs_conf))
+        self.assertIn(("restart", "onemind-headscale.service"), self.started)
+        os.remove(self.p.relay_link)
+        self.started.clear()
+        self.assertEqual(fb.mesh(self.p), 0)
+        self.assertEqual(self.read(self.p.hs_conf), fb.headscale_config(LAN))
+        self.assertIn(("restart", "onemind-headscale.service"), self.started)
+
+    def test_a_relay_link_never_overrides_direct_mode(self):
+        self.assertEqual(fb.reach_mode({"reach": "direct", "public_addr": "198.51.100.7"}, True), ("direct", "198.51.100.7"))
+        self.assertEqual(fb.reach_mode({}, True), ("relay", None))
+        self.assertEqual(fb.reach_mode({}, False), ("lan", None))
+
     def test_direct_mode_advertises_the_public_address(self):
         self.set_reach(reach="direct", public_addr="198.51.100.7")
         self.assertEqual(fb.mesh(self.p), 0)

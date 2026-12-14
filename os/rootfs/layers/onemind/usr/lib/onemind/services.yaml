@@ -66,6 +66,8 @@ services:
      description: "Connects this machine to the private mesh. Remote access and joined machines need it."}
   - {unit: onemind-mesh-setup.service, name: Mesh setup, docs: docs/learning/11-mesh-headscale-derp-nats-leaf.md, restartable: false, risk: medium,
      depends_on: [onemind-headscale.service, tailscaled.service], description: "Sets up the hub's mesh once at boot: the coordinator, this machine's link and the message bus port."}
+  - {unit: onemind-mesh-reach.path, name: Mesh reach follows the relay, docs: docs/architecture/NETWORKING.md, restartable: false, risk: low, depends_on: [],
+     description: "When Remote access starts or stops using your own relay, runs the mesh setup again so devices away from home are told to reach the box through the relay, never at a home address."}
   - {unit: onemind-fabric-join.service, name: Join a hub, docs: docs/leap/core/FABRIC.md, restartable: false, risk: medium, depends_on: [tailscaled.service],
      description: "Asks the hub to let this machine join and waits until the owner approves it there."}
   # ---- boot, first boot and the screen ----

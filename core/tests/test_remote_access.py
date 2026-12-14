@@ -164,3 +164,9 @@ def test_turning_on_needs_the_passkey_every_time_once_passkeys_are_active(nc, ro
     assert router.calls == [] and host.calls == []  # nothing opened without the passkey
     off = nc.post("/v1/mesh/reach", json={"mode": "off"}, headers=OWNER)
     assert off.status_code == 200  # taking exposure away needs no passkey
+
+
+def test_the_relay_plan_says_devices_are_never_sent_home_and_which_relay_ports_to_open(nc, host):  # noqa: F811
+    r = nc.post("/v1/mesh/reach", json={"mode": "relay", "relay_pairing": PAIRING}, headers=OWNER)
+    steps = " ".join(r.json()["plan"]["steps"])
+    assert "never at your home address" in steps and "TCP 443 and 8444 on the relay machine" in steps

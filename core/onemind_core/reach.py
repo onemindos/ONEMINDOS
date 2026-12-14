@@ -449,6 +449,9 @@ def plan_for(params: dict) -> dict:
             steps.insert(1, "Through the relay the internet reaches only this box's sign-in page (443, a passkey or "
                             "authenticator needed away from home) and the mesh coordinator (8444, a one-time key you "
                             "approved needed to join). The box reads everything that comes through the relay as the internet.")
+            steps.insert(2, "While the relay is on, the mesh tells devices away from home to reach this box through the "
+                            "relay, never at your home address, so a phone on another network that also "
+                            "uses 192.168.1.x still finds this box. Open TCP 443 and 8444 on the relay machine.")
     return {"summary": summary, "steps": steps + ["Turn it off at any time; off applies at once."]}
 
 
@@ -620,7 +623,8 @@ class ReachService:
                             f"{pair['port']} --peer-key {link['hub_key']} --allowed {RELAY_LINK_NET[0].split('/')[0]}/32 ; "
                             "and give it its two names: onemindd relay init --addr <its public IP> --route "
                             f"hub.onemind.internal={RELAY_LINK_NET[0].split('/')[0]}:443 --route "
-                            f"control.onemind.internal={RELAY_LINK_NET[0].split('/')[0]}:8444 , then onemindd relay serve.")
+                            f"control.onemind.internal={RELAY_LINK_NET[0].split('/')[0]}:8444 , then onemindd relay serve (it listens on "
+                            "TCP 443 and 8444).")
         finish(ExecResult("succeeded", message, steps=[{"step": "mesh.reach.saved", "mode": params["mode"],
                                                         "router": (router or {}).get("state"),
                                                         "relay_link": (link or {}).get("state")}]))
