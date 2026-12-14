@@ -750,3 +750,21 @@ What this does not prove: that the service never reboots while RAUC is mid-copy 
 | ID | Test | PASS if | FAIL if |
 |---|---|---|---|
 | F85 | A fresh box shows the setup page on its screen and does not lock | Precondition: the console shows `ONEMIND-FIRSTBOOT: not configured; waiting for the setup wizard` within **900 s**. Then: (a) within **300 s** of the shell answering, a `labwc` process of `onemind-kiosk` runs and the file named by `ONEMIND_SCREEN_READY` in its environment exists; (b) that file holds `open`; (c) `/data/onemind/firstboot` is mode `711` or does not exist, and `stat` of `/data/onemind/firstboot/state.json` run as `onemind-kiosk` fails with "No such file or directory" (not "Permission denied"); (d) **60 s** after (a), no `swaylock` process of `onemind-kiosk` runs; (e) the setup page answers on loopback and holds the setup code from `/run/onemind/setup-code`; (f) a screenshot taken after (d) is not the locked colour (under half of its pixels within 3 of `#0b0f14`) | Any of (a)-(f) not met, the precondition not met, or any value unreadable |
+
+## 58. Amendment (2026-12-14): the credential F81 (d) and F82 (c) use, F36's moment, and F84's evidence (R530 FDESKTOP run of #2387 head 5013a65ab)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-57 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** the first `FDESKTOP=1` run of #2387 (R530 builder VM 734, 2026-12-14) failed F81 (e)-(f), F82 (c)-(e), F36 and F84 (e).
+- F81 and F82 used the first-boot owner token. `onemind-firstboot` writes it with `retire_on_setup: true`, so the gateway stops accepting it once the first owner account exists (`core/onemind_core/auth.py`, SECURITY.md 3.2). Section 55's precondition makes that owner first, so the token was retired by then.
+  - F81 (d) still answered 200: an unknown credential from loopback is the screen's own idle timer (`routers/identity.py` `screen_lock`, `by="screen"`), which by design writes no `lock-request`, so (e) could never pass.
+  - F82 (c) answered 401.
+  - Section 55 as written cannot be met by a correct product, and the product rule that retires the token is a security rule that stays.
+- F36 took its screenshot about 5 s after Chromium started. Since #2330 a box with a role but no owner starts its desktop under the start-up lock, which `boot-open` lifts only once the gateway says nobody has a password (up to 180 s). The screenshot was therefore the flat lock.
+
+**Changes:**
+- **F81 and F82, the credential.** "The owner token" in F81 (d) and F82 (c) means the bearer access token from the 201 answer of the precondition's `POST /v1/auth/setup` (sent with `client: "cli"`, so the gateway issues a bearer session, never a screen session). The harness keeps that token in a root-only file on the guest and never prints it. The precondition adds: that answer holds an `access_token`.
+  - F81 (d) also sends the request as from off the box: header `X-Forwarded-For: 192.0.2.10`, a documentation address. The gateway then requires an owner, which is section 55's "an owner's lock from anywhere".
+  - Everything else in F81 and F82 is unchanged.
+- **F36, the moment of the screenshot.** "After the desktop starts" means after the start-up lock is lifted: the harness waits up to **240 s** for no `swaylock` process of `onemind-kiosk`, then waits 5 s and takes the screenshot. If the lock is not lifted by then, the screenshot is still taken and judged as before (a flat lock fails). PASS and FAIL text unchanged.
+- **F84, evidence only.** The harness also takes a screenshot right after (b) and, when F84 fails, records the session's outputs (`wlr-randr` in the session), the `swaylock` processes with their start times, and the screen account's journal for this boot. These are reported, never judged; F84's (a)-(e) are unchanged.
