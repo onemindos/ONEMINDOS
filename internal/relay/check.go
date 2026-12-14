@@ -32,6 +32,10 @@ const (
 type CheckState struct {
 	Failures int       `json:"failures"`
 	NextTry  time.Time `json:"next_try"`
+	// LastHandshake is the kernel's last handshake as the check saw it (zero: never). The host service reads it
+	// here: asking the kernel itself needs CAP_NET_ADMIN, which only this check holds.
+	LastHandshake time.Time `json:"last_handshake"`
+	CheckedAt     time.Time `json:"checked_at"`
 }
 
 // Backoff is the wait after the n-th failed try in a row (n >= 1): 1, 2, 4, 8, 16, 30, 30 ... minutes.
@@ -96,11 +100,12 @@ func checkLink(now time.Time, linkPath, statePath string, nm bool, out io.Writer
 		} else {
 			fmt.Fprintf(out, "Relay link is up (handshake %s ago).\n", now.Sub(last).Round(time.Second))
 		}
-		return saveCheckState(statePath, CheckState{})
+		return saveCheckState(statePath, CheckState{LastHandshake: last, CheckedAt: now})
 	}
+	st.LastHandshake, st.CheckedAt = last, now
 	if now.Before(st.NextTry) {
 		fmt.Fprintf(out, "Relay link is down; next try in %s (try %d failed).\n", st.NextTry.Sub(now).Round(time.Second), st.Failures)
-		return nil
+		return saveCheckState(statePath, st)
 	}
 	if nm {
 		_, err = nmcli("connection", "up", LinkInterface)

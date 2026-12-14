@@ -138,7 +138,8 @@ func runHost(args []string) int {
 			log.Error("remote access ports not opened again after start", "err", err)
 		}
 	}
-	relayLink := &relay.HostLink{LinkPath: relay.DefaultLinkPath, KeyPath: relay.DefaultKeyPath, Restart: restartUnit}
+	relayLink := &relay.HostLink{LinkPath: relay.DefaultLinkPath, KeyPath: relay.DefaultKeyPath, StatePath: relay.DefaultCheckState,
+		Restart: restartUnit}
 	err = (&host.Server{S: svc, AllowUID: uid, AllowGID: -1, Ctx: ctx, Network: networkView, Mtr: connectionCheck, Firewall: firewallView(allow), FirewallAllow: allow,
 		RelayLink: relayLink, RemotePort: remotePort,
 		Services: serviceCards, ServiceLogs: units.Logs, SystemJournal: units.SystemJournal,

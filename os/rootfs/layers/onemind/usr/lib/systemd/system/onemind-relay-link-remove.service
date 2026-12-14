@@ -17,7 +17,7 @@ NoNewPrivileges=yes
 # Score gate (test_unit_security). It deletes files it owns under /data/onemind/relay and the rendered link under /run,
 # and asks NetworkManager or systemd-networkd over D-Bus to drop the interface.
 ProtectSystem=strict
-ReadWritePaths=/data/onemind/relay /run/NetworkManager /run/systemd/network /run/onemind-relay
+ReadWritePaths=/data/onemind/relay -/run/NetworkManager -/run/systemd/network -/run/onemind-relay
 CapabilityBoundingSet=CAP_DAC_OVERRIDE
 PrivateDevices=yes
 ProtectKernelTunables=yes

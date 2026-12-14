@@ -195,3 +195,5 @@ research-output/competitors-2026-12/groups/*.md	/home/(smart-home|amazons-alexa-
 internal/relay/link.go	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.0\.0)	B-FP-9
 internal/relay/linknet_test.go	(10\.[0-9]+|172\.16|192\.168|100\.(64|100))\.[0-9]+\.[0-9]+	B-FP-9
 core/tests/test_relay_link_path.py	(192\.168\.1\.236|10\.0\.0\.0)	B-FP-9
+# B-FP-7 too: the relay pairing text must refuse home, mesh and private hosts and a user@host URL (internal/relay ParsePairingV2); its tests feed them and assert the refusal.
+internal/relay/hostlink_test.go	(192\.168\.1\.[0-9]+|100\.64\.0\.9|10\.0\.0\.1|a@relay\.example\.org)	B-FP-7

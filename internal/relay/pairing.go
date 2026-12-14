@@ -130,9 +130,22 @@ func (p PairingV2) Endpoint() string {
 	return p.Host + ":" + fmt.Sprint(p.Port)
 }
 
+// notPublic are global-looking ranges that never reach the internet: documentation (RFC 5737, RFC 3849), benchmarking
+// (RFC 2544, which holds the relay link itself) and the IETF protocol block. Python's is_global refuses the same.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2002::/16"),
+}
+
 // publicHost: a public IP address, or a DNS name that can resolve on the internet.
 func publicHost(h string) bool {
 	if a, err := netip.ParseAddr(h); err == nil {
+		for _, n := range notPublic {
+			if n.Contains(a) {
+				return false
+			}
+		}
 		return a.IsGlobalUnicast() && !a.IsPrivate() && !cgnat.Contains(a) && !homeOrMesh(netip.PrefixFrom(a, a.BitLen()))
 	}
 	if !hostRe.MatchString(h) {

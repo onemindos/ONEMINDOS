@@ -26,6 +26,9 @@ const (
 // HostLink is the hub side, set up from a relay's pairing text.
 type HostLink struct {
 	LinkPath, KeyPath string
+	// StatePath is the link check's state (DefaultCheckState): the last handshake it saw. The host service has no
+	// CAP_NET_ADMIN, so `wg show` fails there and this is what it reads.
+	StatePath string
 	// Restart has systemd (re)start a unit and waits for it (systemctl restart; tests replace it).
 	Restart func(ctx context.Context, unit string) error
 	Now     func() time.Time
@@ -66,17 +69,25 @@ func (h *HostLink) View() LinkView {
 		v.HubKey, _ = PublicKey(strings.TrimSpace(string(raw)))
 	}
 	v.State, v.Detail = "connecting", "The box is dialing your relay; no handshake yet. Check that the relay runs `onemindd relay link set` with this box's key and that its UDP port is open."
-	hs, _ := runCmd("wg", "show", LinkInterface, "latest-handshakes")
-	for _, p := range ParseWG(hs, "", "") {
-		if p.PublicKey != l.PeerKey || p.Handshake.IsZero() {
-			continue
+	var last time.Time
+	if hs, err := runCmd("wg", "show", LinkInterface, "latest-handshakes"); err == nil {
+		for _, p := range ParseWG(hs, "", "") {
+			if p.PublicKey == l.PeerKey {
+				last = p.Handshake
+			}
 		}
-		v.LastHandshake = p.Handshake.UTC().Format(time.RFC3339)
-		if h.now().Sub(p.Handshake) <= FreshHandshake {
-			v.State, v.Detail = "on", "The link to your relay is up."
-		} else {
-			v.Detail = "The link to your relay has gone quiet; the box keeps trying (every 1 to 30 minutes)."
-		}
+	} else if h.StatePath != "" {
+		last = loadCheckState(h.StatePath).LastHandshake
+	}
+	if last.IsZero() {
+		return v
+	}
+	v.LastHandshake = last.UTC().Format(time.RFC3339)
+	// The check runs every minute, so a handshake it saw is at most a minute older than the kernel's.
+	if h.now().Sub(last) <= FreshHandshake+time.Minute {
+		v.State, v.Detail = "on", "The link to your relay is up."
+	} else {
+		v.Detail = "The link to your relay has gone quiet; the box keeps trying (every 1 to 30 minutes)."
 	}
 	return v
 }
