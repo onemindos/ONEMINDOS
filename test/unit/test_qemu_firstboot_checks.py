@@ -392,3 +392,43 @@ class F66F67NativeApps(unittest.TestCase):
     def test_f66_runs_after_f47_with_the_token(self):
         src = open(os.path.join(ROOT, "test", "qemu", "firstboot.py")).read()
         self.assertLess(src.index("; f47(vm, token)\n"), src.index("\n        f66(vm, token)"))
+
+
+class F74ForeignInstall(unittest.TestCase):
+    """F74 (CRITERIA-FIRSTBOOT.md section 54, PR #2383): the update service leaves a foreign install to the owner."""
+    BEFORE = ('F74 STATE="state": "pending_reboot"\n'
+              'F74 RESULT="last_result": "installed 2 outside the update service, reboot waits for the owner (run `onemind update apply` to restart into it)"\n'
+              "F74 UNIT=active\n")
+    GATE = ("mark-good", "B", "2")
+
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def test_pass(self):
+        self.assertTrue(all(self.fb.f74_judge(self.BEFORE, "rebooting into 2\n", self.GATE).values()))
+
+    def test_each_failure_is_caught(self):
+        unknown = self.BEFORE.replace("outside the update service, reboot waits for the owner",
+                                      "reboot deferred: cannot ask RAUC whether an install is running")
+        for before, console, gate in [
+            (unknown, "", self.GATE),
+            (self.BEFORE.replace("pending_reboot", "idle"), "", self.GATE),
+            (self.BEFORE, "F74-FALLBACK\n", self.GATE),
+            (self.BEFORE, "", ("mark-bad", "B", "2")),
+            (self.BEFORE, "", None),
+        ]:
+            self.assertFalse(all(self.fb.f74_judge(before, console, gate).values()), (before, console, gate))
+        self.assertFalse(any(self.fb.f74_judge("", "F74-FALLBACK", None).values()))
+
+    def test_typed_command_never_matches_the_fallback_marker(self):
+        self.assertNotIn("F74-FALLBACK", self.fb.F74_APPLY)
+        self.assertIn("onemind update apply --local", self.fb.F74_APPLY)
+
+    def test_f74_is_preregistered(self):
+        import hashlib
+        with open(os.path.join(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md"), "rb") as f:
+            crit = f.read()
+        self.assertIn("## 54. Amendment (2026-12-13): F74", crit.decode())
+        with open(os.path.join(ROOT, "test", "qemu", "PREREGISTRATION.sha256")) as f:
+            reg = f.read()
+        self.assertIn(hashlib.sha256(crit).hexdigest() + "  CRITERIA-FIRSTBOOT.md", reg)
