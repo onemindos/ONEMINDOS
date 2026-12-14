@@ -44,6 +44,50 @@ ENV = slotstate.GRUB.env_cmd      # GRUB route; harnesses read the fixtures' rou
 # the machine booted with this systemd credential (rv7 OS-03, CRITERIA-FIRSTBOOT.md section 34). The battery reads
 # them from the serial log, so every test VM opts in; the image itself is booted unmodified.
 SECRETS_SERIAL = ["-smbios", "type=11,value=io.systemd.credential:onemind.secrets-serial=yes"]
+# Those secrets reach the harness (VM.buf, in memory) but never its log file: every line written to the serial log has
+# them, and any secret the harness registered (VM.secret), replaced (issue #2384: the R530 lab runs keep serial.log raw;
+# CI's trim-log.sh masks only the owner token line). The values a secret line shows are also masked wherever they recur,
+# for example in a command the harness typed.
+SECRET_LINE = re.compile(r"ONEMIND OWNER TOKEN: (\S+)|ONEMIND BOOT MENU PASSWORD \([^)]*\): (\S+)|ONEMIND SETUP CODE: (\S+)")
+SECRET_MIN = 6           # shorter values are never masked (they would mask unrelated text)
+PENDING_MAX = 65536      # a line longer than this without a newline is written (masked) as it is
+
+
+def redact(line, known):
+    """The line with every known secret, and every secret it shows itself (added to known), replaced."""
+    for m in SECRET_LINE.finditer(line):
+        known.update(v for v in m.groups() if v and len(v) >= SECRET_MIN)
+    for v in sorted(known, key=len, reverse=True):
+        line = line.replace(v, "<secret>")
+    return line
+
+
+# A block of data the harness reads but the log does not keep (firstboot.py: the compositor's picture, base64).
+QUIET_BEGIN, QUIET_END = "== QUIET BEGIN", "== QUIET END"
+
+
+def log_lines(pending, text, known, flush=False, quiet=None):
+    """(text to write to the log, new pending): only whole lines are written, masked, so a secret split between two
+    reads is still masked; the rest waits for its newline (or for flush, at the end). quiet ([bool], kept by the
+    caller): lines from a QUIET_BEGIN line to its QUIET_END line are left out, with one line saying so."""
+    quiet = [False] if quiet is None else quiet
+    pending += text
+    cut = pending.rfind("\n") + 1
+    if flush or len(pending) - cut > PENDING_MAX:
+        cut = len(pending)
+    out = []
+    for line in pending[:cut].splitlines(keepends=True):
+        word = line.strip()
+        if quiet[0]:
+            if word == QUIET_END:
+                quiet[0] = False
+            continue
+        if word == QUIET_BEGIN:
+            quiet[0] = True
+            out.append("<data block not logged>\n")
+            continue
+        out.append(redact(line, known))
+    return "".join(out), pending[cut:]
 B = "/run/onemind-test/bundles"
 ORDER = ["T1", "TC1", "T2", "T11", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"]
 # Data disk failure (CRITERIA-DATAFAIL.md): the GPT name the box mounts /data by, and the renamed one.
@@ -90,6 +134,7 @@ class VM:
             if os.environ.get(f"ONEMIND_FW_{k.upper()}"):
                 self.cfg[k] = os.environ[f"ONEMIND_FW_{k.upper()}"]
         self.buf, self.pos, self.lock, self.proc = "", 0, threading.Lock(), None
+        self.secrets, self._pending, self._quiet = set(), "", [False]   # never written to the log (redact)
         self.route = slotstate.for_fixtures(fx)   # where slot state lives and how many trial boots a slot gets
         self.accel, self.cpu = accel_for(self.cfg)
         # Opt-in fail-fast (failfast.py): the boot harnesses set it; the T-battery must not (T6/T7 panic on purpose).
@@ -123,18 +168,27 @@ class VM:
                                      stderr=subprocess.STDOUT, bufsize=0)
         threading.Thread(target=self._reader, daemon=True).start()
 
+    def secret(self, value):
+        """A value the harness made (a password, a key) that the serial echo must never write to the log."""
+        if value and len(value) >= SECRET_MIN:
+            with self.lock:
+                self.secrets.add(value)
+
     def _reader(self):
         while True:
             b = self.proc.stdout.read(4096)
-            if not b:
-                break
-            t = ANSI.sub(b"", b).decode("utf-8", "replace")
+            t = ANSI.sub(b"", b).decode("utf-8", "replace") if b else ""
             with self.lock:
                 self.buf += t
-            self.logf.write(t); self.logf.flush()
+                out, self._pending = log_lines(self._pending, t, self.secrets, flush=not b, quiet=self._quiet)
+            self.logf.write(out); self.logf.flush()
+            if not b:
+                break
 
     def mark(self, msg):
         line = f"\n##### [{time.strftime('%H:%M:%S')}] {msg}\n"
+        with self.lock:
+            line = redact(line, self.secrets)
         self.logf.write(line); self.logf.flush(); print(line.strip(), flush=True)
 
     def here(self):
