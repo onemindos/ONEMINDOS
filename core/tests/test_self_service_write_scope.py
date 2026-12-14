@@ -126,7 +126,7 @@ def test_every_self_service_write_family_refuses_a_read_only_token_and_audits_it
             continue  # the route takes its own credential (invite, contact proof, WOPI token), never an API token
         assert denied_for_scope(r), f"{method} {path}: {r.status_code} {r.text[:200]}"
     reasons = [e for e in audit_events(settings) if e["event"] == "authz.denied"
-               and e["data"]["payload"].get("write_scope") == "missing"]
+               and e["data"].get("payload", {}).get("write_scope") == "missing"]
     assert {family(e["data"]["payload"]["attempted"].split(" ", 1)[1]) for e in reasons} >= {
         "/v1/me/map-scenes", "/v1/notifications/read-all", "/v1/auth/screen", "/v1/me", "/v1/auth/app-session"}
 
@@ -258,7 +258,7 @@ def test_a_limited_token_ends_none_of_its_persons_sessions(idc, settings):
             assert r.status_code == 404, (scopes[:1], sid, r.text)
     assert idc.get("/v1/me").status_code == 200                        # the dashboard is still signed in
     assert phone.get("/v1/me", headers=phone_h).status_code == 200      # and so is the phone
-    assert any(e["event"] == "authz.denied" and e["data"]["payload"].get("attempted") == "revoke a session"
+    assert any(e["event"] == "authz.denied" and e["data"].get("payload", {}).get("attempted") == "revoke a session"
                for e in audit_events(settings))
 
 
@@ -271,6 +271,38 @@ def test_a_token_with_write_rights_still_ends_its_persons_session(idc):
     r = anon(idc).delete(f"/v1/auth/sessions/{phone_sid}", headers=bearer(mint(idc)))  # the owner's own (*)
     assert r.status_code == 204, r.text
     assert phone.get("/v1/me", headers=phone_h).status_code == 401
+
+
+def test_a_requester_agent_token_still_files_its_own_types_over_mcp(idc, settings):
+    """The requester bundle's narrowed grants (actions:request:app.install, actions:request:app.remove) still file
+    their own request types through MCP request_action, at this fix; another type is refused. REST POST
+    /v1/actions names only the broad actions:request, so a narrowed token was already refused there before this
+    fix (scope table, reason "scope"), and still is, not by the new write check."""
+    from test_identity import audit_events
+
+    setup_owner(idc)
+    token = mint(idc, ["requester"], principal={"kind": "agent", "id": "agent:asker"})
+    h = {**bearer(token), "Accept": "application/json, text/event-stream"}
+    out = anon(idc)
+
+    def ask(typ: str, n: int):
+        return out.post("/mcp", json={"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {
+            "name": "request_action", "arguments": {"type": typ, "app_id": "whoami", "reason": "asked"}}}, headers=h)
+
+    r = ask("app.install", 1)
+    assert r.status_code == 200 and not r.json().get("result", {}).get("isError"), r.text
+    filed = [a for a in idc.get("/v1/actions").json() if a["type"] == "app.install"]
+    assert len(filed) == 1 and filed[0]["state"] == "awaiting_approval", filed
+    assert filed[0]["requested_by"]["id"] == "agent:asker"
+    r = ask("app.start", 2)
+    assert "error" in r.json() or r.json().get("result", {}).get("isError") is True, r.text
+    assert [a["type"] for a in idc.get("/v1/actions").json()] == ["app.install"]
+    rest = out.post("/v1/actions", json={"type": "app.install", "params": {"app_id": "whoami"},
+                                          "idempotency_key": "k-rest"}, headers=bearer(token))
+    assert rest.status_code == 403, rest.text
+    denied = [e["data"].get("payload", {}) for e in audit_events(settings) if e["event"] == "authz.denied"]
+    denied = [d for d in denied if d.get("attempted") == "POST /v1/actions"]
+    assert denied and denied[-1].get("reason") == "scope" and "write_scope" not in denied[-1], denied
 
 
 # ---- the person's own sessions keep working --------------------------------------------------------------
