@@ -172,14 +172,30 @@ def post(path, body, opener=urllib.request.urlopen, timeout=10):
         return 0, {}
 
 
-def lock(env, run=subprocess.run, running=lambda: own_swaylocks(), is_configured=None, later=None):
+NO_ROLE_ASK = 3.0  # lock with no role file: how long to ask the gateway whether an owner exists anyway
+
+
+def lock(env, run=subprocess.run, running=lambda: own_swaylocks(), is_configured=None, later=None, ask=None):
     """swayidle's lock command (issue #2384): fail closed. On a box with a role, show swaylock at once, before and
     whatever the gateway answers; a screen that is already locked (the start-up lock, an owner's lock) is not locked
     twice. Then hand the gateway's side to a detached `lock-catch-up`, so this returns as soon as the screen is locked
-    (swayidle -w waits for its before-sleep command). A box with no role yet stays open: its setup runs on this screen."""
+    (swayidle -w waits for its before-sleep command). A box with no role yet stays open: its setup runs on this screen.
+    Unless the gateway says someone has a password: a box with an owner whose role file is lost never idles open.
+    That one question waits at most NO_ROLE_ASK seconds; only on a box without the role file, and never before the
+    setup screen (this runs after idle time only)."""
     if not (is_configured or configured)():
-        print("display: the box has no role yet: its setup runs on this screen, so it does not lock", file=sys.stderr)
-        return 0
+        status, body = (ask or (lambda: post("/v1/auth/screen/lock", {}, timeout=NO_ROLE_ASK)))()
+        if not (status == 200 and body.get("lock_screen") is True):
+            print("display: the box has no role yet: its setup runs on this screen, so it does not lock", file=sys.stderr)
+            return 0
+        print("display: no role file, but the gateway says someone has a password: the screen locks", file=sys.stderr)
+        if running():
+            return 0
+        try:
+            return run(SWAYLOCK, env=env, check=False, timeout=60).returncode   # the gateway's side is already done
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"display: swaylock did not start: {exc}", file=sys.stderr)
+            return 1
     code, ours = 0, False
     if not running():
         try:
