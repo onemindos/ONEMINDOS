@@ -97,8 +97,8 @@ def may_write_self(granted: Iterable[str]) -> bool:
 # - reads carried over POST: JSON-RPC on POST /mcp (the catalogue checks each tool's exact scope) and a plugin tool
 #   call (a read tool needs apps:read, a mutating one the exact actions:request:plugin.invoke grant and an owner
 #   approval; routers/plugin_tools.py);
-# - signing out: revoking one of the token's own person's sign-ins only ever takes access away (the handler
-#   answers 404 for anyone else's session).
+# - revoking a sign-in: the handler answers 404 for every session to a token without a write scope (it has no
+#   sign-in of its own) and for anyone else's session, so the status never says which ids exist.
 _HANDLER_CHECKED = (("POST", re.compile(r"/mcp\Z")), ("POST", re.compile(r"/v1/plugins/[^/]+/tools/[^/]+\Z")),
                     ("DELETE", re.compile(r"/v1/auth/sessions/[^/]+\Z")))
 

@@ -17,6 +17,8 @@ from onemind_core.identity import scopes as sc
 from onemind_core.identity.service import SAFE_METHODS
 from onemind_core.scope_rules import BASE_SCOPES, allowed_for_kind
 from test_identity import PASSWORD, LOCAL_PEER, csrf, idc, setup_owner  # noqa: F401 - idc is a pytest fixture
+from test_plugin_tools import tools  # noqa: F401 - pytest fixture
+from test_plugin_workload import plugin_settings  # noqa: F401 - pytest fixture
 
 # Every read scope a person's API token can hold: the nightly lab walk's token (test/lab-walk).
 READ_ONLY = sorted(s for s in BASE_SCOPES if s.endswith(":read") and allowed_for_kind(s, "person"))
@@ -195,6 +197,80 @@ def test_self_service_refusal_tells_the_caller_to_sign_in(idc):
     setup_owner(idc)
     r = anon(idc).patch("/v1/me", json={"display_name": "x"}, headers=bearer(mint(idc, READ_ONLY)))
     assert r.status_code == 403 and r.json()["reason"] == "session_required", r.text
+
+
+# ---- the three handler-checked write routes refuse a limited token's writes ------------------------------
+
+def test_mcp_refuses_a_write_tool_to_a_reader_token(idc):
+    """POST /mcp stays open to a reader-bundle token for reads; a tool that files a request is refused and no
+    action is created."""
+    setup_owner(idc)
+    token = mint(idc, principal={"kind": "agent", "id": "agent:reader"})  # the reader bundle
+    h = {**bearer(token), "Accept": "application/json, text/event-stream"}
+    out = anon(idc)
+    listed = out.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers=h)
+    assert listed.status_code == 200 and "request_action" not in {t["name"] for t in listed.json()["result"]["tools"]}
+    r = out.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "request_action", "arguments": {"type": "app.install", "app_id": "whoami", "reason": "x"}}}, headers=h)
+    body = r.json()
+    assert r.status_code in (200, 403), r.text
+    assert "error" in body or body.get("result", {}).get("isError") is True, r.text
+    assert idc.get("/v1/actions").json() == [], "a refused tool call must not file an action"
+
+
+def test_plugin_write_tools_refuse_a_read_only_owner_token(tools):
+    """POST /v1/plugins/{id}/tools/{tool} with the owner's read-only token: a read tool runs, a writing or
+    destructive tool is refused and nothing is filed or sent to the plugin."""
+    from test_plugin_tools import call as tool_call
+
+    client, calls, _ = tools
+    setup_owner(client)
+    token = mint(client, READ_ONLY)
+    h = bearer(token)
+    out = anon(client)
+    before = len(calls)
+    assert tool_call(out, "status", headers=h).status_code == 200
+    assert len(calls) == before + 1
+    for name in ("change", "erase"):
+        r = tool_call(out, name, headers=h)
+        assert r.status_code == 403 and r.json()["error"] == "permission_denied", (name, r.text)
+    assert len(calls) == before + 1
+    assert not [a for a in client.get("/v1/actions", headers=csrf(client)).json() if a["type"] == "plugin.invoke"]
+
+
+def test_a_limited_token_ends_none_of_its_persons_sessions(idc, settings):
+    """A token has no sign-in of its own: a read-only token (and the reader bundle) ends no session, neither the
+    owner's dashboard session nor the phone's, and cannot tell existing ids from made-up ones."""
+    from test_identity import audit_events
+
+    setup_owner(idc)
+    phone = anon(idc)
+    signed = phone.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
+    assert signed.status_code == 200, signed.text
+    phone_h = bearer(signed.json()["access_token"])
+    mine = idc.get("/v1/me").json()["session"]["id"]
+    phone_sid = phone.get("/v1/me", headers=phone_h).json()["session"]["id"]
+    out = anon(idc)
+    for scopes in (READ_ONLY, ["reader"]):
+        h = bearer(mint(idc, scopes))
+        for sid in (mine, phone_sid, "ses_made_up"):
+            r = out.delete(f"/v1/auth/sessions/{sid}", headers=h)
+            assert r.status_code == 404, (scopes[:1], sid, r.text)
+    assert idc.get("/v1/me").status_code == 200                        # the dashboard is still signed in
+    assert phone.get("/v1/me", headers=phone_h).status_code == 200      # and so is the phone
+    assert any(e["event"] == "authz.denied" and e["data"]["payload"].get("attempted") == "revoke a session"
+               for e in audit_events(settings))
+
+
+def test_a_token_with_write_rights_still_ends_its_persons_session(idc):
+    setup_owner(idc)
+    phone = anon(idc)
+    signed = phone.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
+    phone_h = bearer(signed.json()["access_token"])
+    phone_sid = phone.get("/v1/me", headers=phone_h).json()["session"]["id"]
+    r = anon(idc).delete(f"/v1/auth/sessions/{phone_sid}", headers=bearer(mint(idc)))  # the owner's own (*)
+    assert r.status_code == 204, r.text
+    assert phone.get("/v1/me", headers=phone_h).status_code == 401
 
 
 # ---- the person's own sessions keep working --------------------------------------------------------------

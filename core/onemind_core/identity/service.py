@@ -567,6 +567,13 @@ class IdentityService:
 
     def revoke_session(self, ctx: AuthContext | None, p: Principal, session_id: str) -> None:
         s = self.repo.get(SessionRow, session_id)
+        if ctx is not None and ctx.token is not None and not sc.may_write_self(ctx.scopes):
+            # GHSA-m356-822w-276x: an API token has no sign-in of its own, so one without a write scope ends none,
+            # not even its person's other sessions (signing them out is a write). Answered as "no such session",
+            # as for anyone else's, so the token learns nothing about which ids exist.
+            self.emit("authz", "denied", {"attempted": "revoke a session", "reason": "read_only_token",
+                                          "write_scope": "missing"}, p, severity="warning")
+            raise ApiError(404, "not_found", "no such session")
         mine = s is not None and ctx is not None and ctx.user is not None and s.user_id == ctx.user.id
         if s is None or not (mine or self._owner_wide(ctx, p)):
             raise ApiError(404, "not_found", "no such session")
