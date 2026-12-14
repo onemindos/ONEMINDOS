@@ -42,11 +42,14 @@ type Engine struct {
 	// none wired (tests); New wires onemind-data-snapshot.service.
 	Local    LocalSnapshotter
 	Rebooter Rebooter
-	HTTP     *http.Client
-	Log      *slog.Logger
-	Now      func() time.Time             // local time
-	Free     func(string) (uint64, error) // free bytes on the download filesystem
-	TUFTime  time.Time                    // tests only: TUF reference time instead of now
+	// RAUCOperation reports RAUC's own operation state ("idle" or "installing", the
+	// de.pengutronix.rauc.Installer Operation property). nil = not wired (tests): idle.
+	RAUCOperation func(ctx context.Context) (string, error)
+	HTTP          *http.Client
+	Log           *slog.Logger
+	Now           func() time.Time             // local time
+	Free          func(string) (uint64, error) // free bytes on the download filesystem
+	TUFTime       time.Time                    // tests only: TUF reference time instead of now
 	// Mirror, when set, is a directory (USB stick or mounted LAN share) laid
 	// out like the channel (CHANNEL.md section 3: TUF metadata files and the
 	// bundles side by side). Metadata and bundle are verified exactly as online:
@@ -154,13 +157,14 @@ func (e *Engine) fetchOne(s source) (*Index, error) {
 // New returns an Engine wired to the real rauc, restic and reboot command.
 func New(c *Config, log *slog.Logger) *Engine {
 	e := &Engine{
-		Cfg:       c,
-		Installer: RAUC{Binary: c.RAUCBinary},
-		Rebooter:  Command{Argv: c.RebootCommand},
-		HTTP:      &http.Client{Timeout: 30 * time.Minute},
-		Log:       log,
-		Now:       boxclock.Now, // the box zone as it is now, not as it was at boot (C-07)
-		Free:      freeBytes,
+		Cfg:           c,
+		Installer:     RAUC{Binary: c.RAUCBinary},
+		Rebooter:      Command{Argv: c.RebootCommand},
+		RAUCOperation: raucOperation,
+		HTTP:          &http.Client{Timeout: 30 * time.Minute},
+		Log:           log,
+		Now:           boxclock.Now, // the box zone as it is now, not as it was at boot (C-07)
+		Free:          freeBytes,
 	}
 	e.Local = localSnapshotOff{}
 	if c.LocalSnapshot {
@@ -410,11 +414,14 @@ func (e *Engine) reconcile(st *Status, box Box, bad BadReleases, prev string) {
 			st.LastResult = "installed " + box.MarkerVersion + ", reboot pending"
 		}
 		st.State = heartbeat.UpdatePendingReboot
-		if st.TargetVersion == "" {
+		if st.TargetVersion == "" || (box.MarkerVersion != "" && box.MarkerVersion != "?") {
+			// The marker names what the next boot tries; an install made outside this
+			// engine (CI, `rauc install` by hand, USB) wrote it, so report that version.
 			st.TargetVersion = box.MarkerVersion
 		}
 	case st.State == heartbeat.UpdateTrial || st.State == heartbeat.UpdatePendingReboot:
 		from := st.TargetVersion
+		st.EngineInstalled = ""
 		if box.Version == st.TargetVersion {
 			st.State, st.LastResult = heartbeat.UpdateCommitted, "committed "+box.Version+" (health gate passed)"
 			st.PreviousVersion, st.PreviousData = "", ""
@@ -463,6 +470,7 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	st.State, st.TargetVersion, st.FromVersion, st.Warnings, st.Snapshot = heartbeat.UpdateDownloading, to, from, nil, ""
 	st.LocalSnapshot, st.LocalSnapshotSkipped = "", ""
 	st.PreviousVersion, st.PreviousData = "", "" // the install is about to overwrite the other slot
+	st.EngineInstalled = ""
 	st.LastResult = "downloading " + to
 	if err := st.Save(e.Cfg); err != nil {
 		return err
@@ -536,6 +544,7 @@ func (e *Engine) install(ctx context.Context, st *Status, srcs []source, idx *In
 	}
 	_ = os.Remove(bundle) // RAUC wrote it into the slot; free /data
 	st.State, st.LastResult = heartbeat.UpdatePendingReboot, "installed "+to+", reboot pending"
+	st.EngineInstalled = to // RAUC returned: this engine's own install is complete
 	return st.Save(e.Cfg)
 }
 
@@ -573,6 +582,32 @@ func (e *Engine) clearTrialMarker(to string) error {
 func (e *Engine) maybeReboot(ctx context.Context, st *Status, mode Mode, noReboot bool) bool {
 	switch {
 	case mode == ModeApply && noReboot:
+		return false
+	}
+	// The trial marker is written by RAUC's pre-install handler, before the copy
+	// (os/rauc/handlers/rauc-pre-install), so "marker present" also means "an install
+	// may still be running". Rebooting then cuts the copy and the gate marks the slot
+	// bad. Never reboot while RAUC says it is installing, in any mode.
+	own := st.EngineInstalled != "" && st.EngineInstalled == st.TargetVersion
+	if op, err := e.raucOperation(ctx); err != nil || op != "idle" {
+		if err == nil || !own { // our own install finished under the lock; anyone else's must be proven done
+			why := "RAUC is still installing"
+			if err != nil {
+				why = "cannot ask RAUC whether an install is running: " + err.Error()
+			}
+			st.LastResult = "installed " + st.TargetVersion + ", reboot deferred: " + why
+			e.Log.Info("reboot deferred: RAUC busy or unknown", "operation", op, "err", err)
+			return false
+		}
+		e.Log.Warn("cannot ask RAUC its operation; this engine's own install finished", "err", err)
+	}
+	if mode == ModeScheduled && !own {
+		// Installed by something else (CI, `rauc install` by hand, a USB or hub
+		// install): whoever installed it reboots, or the owner does. The daemon only
+		// reboots for an install it made itself.
+		st.LastResult = "installed " + st.TargetVersion + " outside the update service, reboot waits for the owner" +
+			" (run `onemind update apply` to restart into it)"
+		e.Log.Info("reboot waits for the owner: the pending install was not made by this engine", "target", st.TargetVersion)
 		return false
 	}
 	policy, window := e.settings(st)
@@ -650,4 +685,12 @@ func (e *Engine) Daemon(ctx context.Context, mode Mode) {
 		case <-time.After(d):
 		}
 	}
+}
+
+// raucOperation asks the engine's RAUC hook, idle when none is wired.
+func (e *Engine) raucOperation(ctx context.Context) (string, error) {
+	if e.RAUCOperation == nil {
+		return "idle", nil
+	}
+	return e.RAUCOperation(ctx)
 }

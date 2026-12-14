@@ -18,4 +18,5 @@ Refs #
 - [ ] `make lint`, `scripts/changes.py check`, `scripts/hygiene.py`, gitleaks pass
 - [ ] `changes/<branch>.md` fragment added; CHANGELOG.md and STATUS.md untouched
 - [ ] Every commit signed off (`git commit -s`)
+- [ ] Touches sign-in or the box screen (greetd, auto-login, desktop session/autostart, `onemind-desktop` launchers, kiosk, swaylock/PAM/`screenlock`, unlock or auth endpoints)? Written security review ("what can a person at the screen, or on the LAN, do before signing in?") and R530 VM boot-lock check in this PR; Latitude KVM locked-at-boot check before release
 - [ ] No locked decision broken (D-001 to D-031); AI never actuates without human approval
