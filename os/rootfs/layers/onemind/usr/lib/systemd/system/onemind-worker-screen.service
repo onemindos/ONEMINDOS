@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Issue #2347: the screen page of a worker or leaf box (onemind_worker_screen.py). A worker runs no gateway, so this
+# takes its place on loopback :8080 for the screen's browser only: the box's name, address and live state (joining
+# with the match code, connected, hub unreachable) and the next steps. Read-only, loopback-only, no secret; skipped
+# on a hub and before first boot has given the box a role.
+[Unit]
+Description=OneMind: the worker's screen page (loopback only)
+After=onemind-firstboot.service
+Before=onemind-kiosk.service greetd.service
+ConditionPathExists=/data/onemind/kiosk/enabled
+
+[Service]
+ExecCondition=/usr/lib/onemind/onemind-worker-screen check
+ExecStart=/usr/lib/onemind/onemind-worker-screen serve
+Restart=on-failure
+RestartSec=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+# Loopback only: it listens on 127.0.0.1:8080 and asks loopback NATS (:8222) whether the hub link is up. Netlink
+# lists the box's own addresses (ip -j addr), as the text screen does.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=96M
+
+[Install]
+WantedBy=multi-user.target

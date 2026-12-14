@@ -1794,7 +1794,8 @@ class PimDavOwner(unittest.TestCase):
 
 class KioskDefault(Box):
     """Founder decision 2026-11-28: a monitor on a fresh box shows the OneMind desktop (kiosk on), once, on an image
-    that has the compositor; the owner's "off" sticks; a worker or leaf screen stays on the text screen."""
+    that has the compositor; the owner's "off" sticks. A worker or leaf shows its own screen page (decision D-048,
+    2026-12-12, #2347): on at join, once on the next update for a box joined before, and the owner's "off" sticks."""
 
     def with_compositor(self):
         self.put(fb.KIOSK_COMPOSITOR.lstrip("/"), "")
@@ -1818,10 +1819,28 @@ class KioskDefault(Box):
 
     def test_a_box_set_up_before_keeps_its_screen(self):
         self.with_compositor()
-        self.put("data/onemind/firstboot/state.json", json.dumps({"role": "worker", "node_id": "n1", "mesh": 1}))
+        self.put("data/onemind/firstboot/state.json", json.dumps({"role": "hub", "node_id": "n1", "mesh": 1}))
         fb.apply(self.p)
         self.assertFalse(os.path.exists(self.p.kiosk_flag))
         self.assertFalse(os.path.exists(self.p.kiosk_marker))
+
+    def test_a_worker_joined_before_gets_its_screen_once_on_the_update(self):
+        self.with_compositor()
+        self.put("data/onemind/firstboot/state.json", json.dumps({"role": "worker", "node_id": "n1", "mesh": 1}))
+        fb.apply(self.p)
+        self.assertTrue(os.path.exists(self.p.kiosk_flag))
+        self.assertTrue(os.path.exists(self.p.worker_screen_marker))
+        self.assertFalse(os.path.exists(self.p.kiosk_marker))
+        self.assertIn("worker screen", self.console())
+        os.unlink(self.p.kiosk_flag)                         # the owner turned it off
+        fb.apply(self.p)
+        self.assertFalse(os.path.exists(self.p.kiosk_flag))  # never turned back on
+
+    def test_a_worker_without_the_compositor_keeps_the_text_screen(self):
+        self.put("data/onemind/firstboot/state.json", json.dumps({"role": "leaf", "node_id": "n1", "mesh": 1}))
+        fb.apply(self.p)
+        self.assertFalse(os.path.exists(self.p.kiosk_flag))
+        self.assertFalse(os.path.exists(self.p.worker_screen_marker))
 
     def test_kiosk_setting_is_on_or_off(self):
         self.assertEqual(fb.parse_conf("role = hub\nkiosk = off\n")["kiosk"], "off")
@@ -1832,13 +1851,24 @@ class KioskDefault(Box):
         with self.assertRaises(fb.ConfigError):
             fb.validate({"role": "hub", "kiosk": "maybe"})
 
-    def test_a_worker_screen_shows_the_text_screen(self):
+    def test_a_worker_screen_shows_the_worker_page(self):
         self.with_compositor()
         fb.apply(self.p)
         self.assertTrue(os.path.exists(self.p.kiosk_flag))
-        fb.configure(self.p, fb.validate({"role": "worker", "join_code": JOIN, "kiosk": "on"}), "wizard")
+        fb.configure(self.p, fb.validate({"role": "worker", "join_code": JOIN}), "wizard")
+        self.assertTrue(os.path.exists(self.p.kiosk_flag))
+        self.assertEqual(json.load(open(self.p.state))["kiosk"], "on")
+        self.assertTrue(os.path.exists(self.p.worker_screen_marker))   # the update path never runs again
+
+    def test_a_worker_seed_with_kiosk_off_or_no_compositor_shows_the_text_screen(self):
+        self.with_compositor()
+        fb.apply(self.p)
+        fb.configure(self.p, fb.validate({"role": "worker", "join_code": JOIN, "kiosk": "off"}), "wizard")
         self.assertFalse(os.path.exists(self.p.kiosk_flag))
         self.assertEqual(json.load(open(self.p.state))["kiosk"], "off")
+        os.unlink(self.p.compositor)
+        fb.configure(self.p, fb.validate({"role": "worker", "join_code": JOIN}), "wizard")
+        self.assertFalse(os.path.exists(self.p.kiosk_flag))
 
     @needs_core
     def test_a_hub_seed_with_kiosk_off_turns_it_off(self):

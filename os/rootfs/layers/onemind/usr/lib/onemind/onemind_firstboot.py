@@ -47,6 +47,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -123,6 +124,7 @@ LAN_WAIT_S = 60          # how long `mesh` waits for a LAN IPv4 address (a slow 
 # network-online.target, so without the wait a lease a few seconds late left the CA with no LAN subnet for life.
 CA_LAN_WAIT_S = 60
 JOIN_TIMEOUT = "20m"      # how long `onemind fabric join` waits for the owner's approval
+MATCH_CODE = r"[0-9A-HJKMNP-TV-Z]{2}-[0-9A-HJKMNP-TV-Z]{4}"  # core/onemind_core/fabric.py
 
 
 class ConfigError(ValueError):
@@ -159,6 +161,7 @@ class Paths:
         self.kiosk_dir = j("data", "onemind", "kiosk")                   # the gateway owns it (onemind-gateway.service)
         self.kiosk_flag = j("data", "onemind", "kiosk", "enabled")
         self.kiosk_marker = j("data", "onemind", "firstboot", "kiosk-default")
+        self.worker_screen_marker = j("data", "onemind", "firstboot", "worker-screen-default")  # #2347, once per box
         self.trial_flag = j("data", "onemind", "firstboot", "trial.json")  # the gateway reads it (ONEMIND_TRIAL_FILE)
         self.trial_light = j("data", "onemind", "firstboot", "trial-light")  # exists = heavy optional units stay off (drop-ins test it)
         self.trial_full = j("data", "onemind", "firstboot", "trial-full")    # the owner's switch: everything on, as on a real box
@@ -173,6 +176,10 @@ class Paths:
         self.cloud_userdata = j("var", "lib", "cloud", "instance", "user-data.txt")
         self.seed_mnt = j("run", "onemind", "seed")
         self.run = j("run", "onemind")
+        self.join_match_code = j("run", "onemind-fabric-join", "match-code")
+        # #2347: the last join attempt ended without approval (0644 in the 0711 firstboot folder): the screens say
+        # the box needs attention instead of "starting". Removed when an attempt starts and when one succeeds.
+        self.join_ended = j("data", "onemind", "firstboot", "join-ended")
         self.console = j("dev", "console")
         self.dev = j("dev")
         self.console_active = j("sys", "class", "tty", "console", "active")    # the kernel console's terminals
@@ -1430,6 +1437,18 @@ def kiosk_default(p: Paths) -> bool:
     return True
 
 
+def worker_screen_default(p: Paths, st: dict) -> bool:
+    """#2347: a worker or leaf set up before its screen page existed gets it once, on the first boot of an image
+    that has it (an update, never a reinstall). The marker keeps an owner's later "off" off. True when it turned the
+    screen on."""
+    if st.get("role") not in ("worker", "leaf") or os.path.exists(p.worker_screen_marker) \
+            or not os.path.exists(p.compositor):
+        return False
+    set_kiosk(p, True)
+    write(p.worker_screen_marker, "worker screen switched on by an update (default); the owner may turn it off\n", 0o644)
+    return True
+
+
 def configure(p: Paths, cfg: dict, source: str) -> str | None:
     """Write role, secrets and service settings. Returns the owner token (hub) or None.
     state.json is written last: until it exists, the next boot configures again from scratch."""
@@ -1496,9 +1515,14 @@ def configure(p: Paths, cfg: dict, source: str) -> str | None:
         if cfg.get("hub_addr"):
             st["hub_addr"] = cfg["hub_addr"]
         st["hub"] = parse_join_code(cfg["join_code"])["hub"]
-    # The desktop is the hub's (it serves the dashboard); a worker or leaf screen shows the text screen, which
-    # says to manage it from the hub. On a hub an explicit choice wins; without one the default stays.
-    kiosk = cfg.get("kiosk") if role == "hub" else "off"
+    # The desktop is the hub's (it serves the dashboard). A worker or leaf shows its own screen page instead
+    # (#2347, onemind-worker-screen in the one-window kiosk) on an image with the compositor, else the text
+    # screen; both say to manage it from the hub. An explicit choice wins; without one a hub keeps the default.
+    if role == "hub":
+        kiosk = cfg.get("kiosk")
+    else:
+        kiosk = cfg.get("kiosk") or ("on" if os.path.exists(p.compositor) else "off")
+        write(p.worker_screen_marker, "worker screen set at join; the owner may turn it off\n", 0o644)
     if kiosk:
         set_kiosk(p, kiosk == "on")
         st["kiosk"] = kiosk
@@ -1826,6 +1850,9 @@ def apply(p: Paths) -> int:
     if st:
         msg = f"ONEMIND-FIRSTBOOT: already configured role={st['role']} node_id={st.get('node_id', '?')}"
         log(msg); console(p, msg)
+        if worker_screen_default(p, st):
+            msg = "ONEMIND-FIRSTBOOT: a monitor on this box shows its worker screen (`onemind kiosk disable` turns it off)"
+            log(msg); console(p, msg)
         if not st.get("mesh"):
             msg = ("ONEMIND-FIRSTBOOT: this box was set up before the mesh (IMG-MESH-01) and keeps running as it is; "
                    "to put it on the mesh, reinstall it (docs/leap/core/IMAGES.md §3)")
@@ -2100,12 +2127,28 @@ def join(p: Paths) -> int:
            f"after checking that the code below matches, within {JOIN_TIMEOUT}")
     log(msg); console(p, msg)
     env = dict(os.environ, ONEMIND_ETC_DIR=p.etc)
+    match_code_file = pathlib.Path(p.join_match_code)
+    with suppress(OSError):
+        pathlib.Path(p.join_ended).unlink(missing_ok=True)
 
     def show(line: str) -> None:
         log("join: " + line)
         console(p, "ONEMIND-JOIN: " + line)
+        # Publish only the CLI's public comparison code to the box's status screen.
+        match = re.fullmatch(rf"Code        ({MATCH_CODE})   <- check this matches the card on your phone", line)
+        try:
+            if match:
+                write(p.join_match_code, match[1] + "\n", 0o644)
+            elif line == "Approved.":
+                match_code_file.unlink(missing_ok=True)
+        except OSError:
+            pass  # Optional display state must never stop the join.
 
-    rc = run_stream(argv, env, show)
+    try:
+        rc = run_stream(argv, env, show)
+    finally:
+        with suppress(OSError):
+            match_code_file.unlink(missing_ok=True)
     if rc == 0:
         os.remove(p.join_code)
         msg = "ONEMIND-FIRSTBOOT: joined the hub"
@@ -2116,6 +2159,8 @@ def join(p: Paths) -> int:
            "/data/onemind/secrets/join-code (one line, mode 0600) and run `systemctl start onemind-fabric-join`, "
            "or reboot. Details: journalctl -u onemind-fabric-join")
     log(msg); console(p, msg)
+    with suppress(OSError):
+        write(p.join_ended, "the last request to join the hub ended without approval\n", 0o644)
     return 1
 
 

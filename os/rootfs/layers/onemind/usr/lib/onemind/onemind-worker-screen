@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# onemind-worker-screen.service: the worker's screen page on loopback :8080 (onemind_worker_screen.py), with the
+# gateway venv's pinned Python, as onemind-screen.
+exec /usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_worker_screen.py "$@"

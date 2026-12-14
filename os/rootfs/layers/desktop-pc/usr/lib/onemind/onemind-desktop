@@ -13,7 +13,8 @@ import time
 
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
+from onemind_kiosk import (  # noqa: E402
+    KIOSK_URL, READY_TRIES, SCREEN_ROLES, box_role, drm_env, keyboard_env, start_url, wait_for_gateway)
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
@@ -236,7 +237,8 @@ NO_RUNTIME_DIR = ("onemind-desktop: no XDG_RUNTIME_DIR, so no logind session: pa
 def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
-    mode = sys.argv[1:] or ["desktop"]
+    # The session greetd starts: the desktop on a hub, the one-window worker screen on a worker or leaf (#2347).
+    mode = sys.argv[1:] or (["kiosk"] if box_role() in SCREEN_ROLES else ["desktop"])
     if mode[:1] == ["open"] and len(mode) == 2:
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
