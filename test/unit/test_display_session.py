@@ -485,12 +485,25 @@ class ScreenLock(unittest.TestCase):
 
     # Issue #2384, fail closed (decided 2026-12-14): the idle lock shows swaylock first, whatever the gateway does, and the
     # gateway's side catches up in the background. Before, a gateway that did not answer left the screen open.
-    def _lock(self, running=lambda: [], configured=True, code=0):
+    def _lock(self, running=lambda: [], configured=True, code=0, ask=None):
         ran, later = [], []
         got = disp.lock({"WAYLAND_DISPLAY": "wayland-0"}, running=running, is_configured=lambda: configured,
                         run=lambda argv, **kw: ran.append(argv) or subprocess.CompletedProcess(argv, code),
-                        later=lambda env, ours: later.append(ours))
+                        later=lambda env, ours: later.append(ours), ask=ask or (lambda: self.fail("no question")))
         return got, ran, later
+
+    def test_a_box_with_an_owner_and_a_lost_role_file_never_idles_open(self):
+        # Hardening (2026-12-14): the role file is missing, but the gateway says someone has a password: lock.
+        got, ran, later = self._lock(configured=False, ask=lambda: (200, {"lock_screen": True}))
+        self.assertEqual((got, ran, later), (0, [disp.SWAYLOCK], []))
+        self.assertEqual(self._lock(configured=False, running=lambda: [5],
+                                    ask=lambda: (200, {"lock_screen": True})), (0, [], []))   # already locked
+        # The question is short: a hung gateway cannot hold swayidle's before-sleep for long.
+        self.assertLessEqual(disp.NO_ROLE_ASK, 3.0)
+        import inspect
+        self.assertIn("timeout=NO_ROLE_ASK", inspect.getsource(disp.lock))
+        # A box with a role never asks before it locks (fail closed stays first).
+        self.assertEqual(self._lock(), (0, [disp.SWAYLOCK], [True]))
 
     def test_a_down_gateway_never_keeps_the_idle_lock_off(self):
         # (a) The lock asks nothing of the gateway before it shows: no post at all on its own path.
@@ -583,7 +596,8 @@ class ScreenLock(unittest.TestCase):
         self.assertEqual(killed, [])
 
     def test_a_box_without_a_role_does_not_idle_lock_and_a_failed_swaylock_is_reported(self):
-        self.assertEqual(self._lock(configured=False), (0, [], []))
+        for answer in ((0, {}), (404, {}), (200, {"lock_screen": False}), (500, {})):   # no gateway, the wizard, no owner
+            self.assertEqual(self._lock(configured=False, ask=lambda a=answer: a), (0, [], []), answer)
         got, ran, later = self._lock(code=1)
         self.assertEqual((got, ran, later), (1, [disp.SWAYLOCK], [False]))
 
