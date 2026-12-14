@@ -663,6 +663,51 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertEqual(self.fb.starting_probe_text(out), "VERSION=Chromium 1\nNAVIGATED=0")
         self.assertEqual(self.fb.starting_probe_text("nothing"), "")
 
+    def test_the_dashboard_start_probe_is_evidence_only_and_masked(self):
+        # Section 65: after section 64, never judged, never a test result; read-only state of the real dashboard, a
+        # 60 s copy of the launcher's own start with stamped stderr; secrets masked in the VM and by the harness.
+        import inspect, tempfile, os
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("starting_probe(vm, args.work)"), src.index("dashboard_probe(vm, args.work)"))
+        self.assertLess(src.index("dashboard_probe(vm, args.work)"), src.index("f44(vm)"))
+        self.assertNotIn("record(", inspect.getsource(self.fb.dashboard_probe))
+        p = self.fb.DASHBOARD_PROBE
+        for part in ("/task/*", "/wchan", "/syscall", "ss -xpn", "/proc/$src/environ", 'nsenter --target "$lw" --mount',
+                     "setsid timeout 60", "--enable-logging=stderr --v=1", "mod.browser_args(", "prof=/tmp/f8x-dash-",
+                     "$EPOCHREALTIME", "} 2>&1 | mask"):
+            self.assertIn(part, p)
+        for never in ("Authorization", "kill ", "gdb", "strace", "rm -", "f81-owner-token"):
+            self.assertNotIn(never, p)   # read only, no sign-in, nothing deleted
+        token = "Zx9" * 12
+        out = ("x\n== dashboard probe\nMAIN=42\nseen " + token + " and box\n== dashboard probe end\n__RC=0__\n")
+        self.assertEqual(self.fb.dashboard_probe_text(out, {token}), "MAIN=42\nseen <secret> and box")
+        self.assertEqual(self.fb.dashboard_probe_text("nothing"), "")
+
+        class Broken:
+            def run(self, *a, **k):
+                raise RuntimeError("serial gone")
+        with tempfile.TemporaryDirectory() as work:
+            text = self.fb.dashboard_probe(Broken(), work)
+            self.assertIn("probe did not run", text)
+            self.assertTrue(os.path.exists(os.path.join(work, "dashboard-probe.txt")))
+
+    def test_the_dashboard_probe_masks_in_the_vm_before_anything_is_printed(self):
+        import re, shutil, subprocess
+        line = next(l for l in self.fb.DASHBOARD_PROBE.splitlines() if l.startswith("mask() {"))
+        sed = shutil.which("gsed") or shutil.which("sed")
+        script = line.replace("sed -E", sed + " -E", 1) + "\nmask"
+        sample = "auth token: abc123def\nsetup code=482913 here\nkey " + "Q" * 40 + " end\nplain line\n"
+        try:
+            got = subprocess.run(["bash", "-c", script], input=sample, capture_output=True, text=True, timeout=10)
+        except OSError:
+            self.skipTest("bash not available")
+        if got.returncode != 0:
+            self.skipTest("this sed has no GNU I flag: " + got.stderr.strip())
+        self.assertNotIn("abc123def", got.stdout)
+        self.assertNotIn("482913", got.stdout)
+        self.assertNotIn("Q" * 40, got.stdout)
+        self.assertIn("plain line", got.stdout)
+
     def test_f84_evidence_says_where_the_session_writes_its_errors(self):
         # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
         ev = self.fb.F84_EVIDENCE

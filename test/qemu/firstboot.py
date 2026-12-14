@@ -3141,6 +3141,100 @@ def starting_probe(vm, work):
     return text
 
 
+# Section 65, evidence only (never judged, never recorded as a test): what the dashboard's Chromium waits on before its
+# first navigation (VM 744: idle for 17-45 min, never asked the gateway). The real one is only read; a copy of the
+# launcher's own start runs for 60 s with verbose stderr. Masked in the VM, and again by the harness (dashboard_probe).
+DASHBOARD_PROBE = SCREEN_ENV + r"""
+mask() { sed -E 's/[A-Za-z0-9_=-]{32,}/<masked>/g; s/((token|code|password|secret|authorization|bearer)[^A-Za-z0-9<]{1,3})[^ "&,;]+/\1<masked>/Ig'; }
+snap() {  # process and thread state of the given pids: read only, nothing signalled or attached to
+  for p in "$@"; do
+    [ -r /proc/$p/stat ] || continue
+    ty=$(tr '\0' '\n' </proc/$p/cmdline | sed -n 's/^--type=//p' | head -n1)
+    echo "PID $p type=${ty:-browser} state=$(sed 's/.*) //' /proc/$p/stat | cut -d' ' -f1) etime=$(ps -o etimes= -p $p | tr -d ' ')"
+    for t in /proc/$p/task/*; do
+      echo "  tid ${t##*/} $(cat $t/comm) $(sed 's/.*) //' $t/stat | cut -d' ' -f1) wchan=$(cat $t/wchan 2>/dev/null) syscall=$(cut -d' ' -f1-3 $t/syscall 2>/dev/null)"
+    done | head -n 40
+  done
+}
+socks() {  # the browser's socket fds and the unix sockets of all the pids
+  echo "-- fds of $1"; ls -l /proc/$1/fd 2>/dev/null | grep -o '[0-9]* -> socket:\[[0-9]*\]' | head -n 40
+  re=$(printf '%s|' "$@"); ss -xpn 2>/dev/null | grep -E "pid=(${re%|})," | head -n 60
+}
+lw=$(pgrep -u $u -x labwc | head -n1)
+src=$(pgrep -u $u -x waybar | head -n1); src=${src:-$lw}
+{
+echo "== dashboard probe"
+echo "== real dashboard"
+real=$(pgrep -u $u -f '^/usr/lib/chromium/chromium' | tr '\n' ' ')
+echo "PIDS=$real"
+main=$(pgrep -u $u -f -- '--class=onemind-dashboard' | head -n1)
+echo "MAIN=$main"
+snap $real
+[ -n "$main" ] && socks $main $real
+echo "== copy"
+# The profile lives in the session's own /tmp (its mount namespace); Chromium makes the folder.
+prof=/tmp/f8x-dash-$(date +%s)
+err=/tmp/f8x-dash-stderr-$(date +%s).log
+mapfile -t args < <(python3 -I - "$prof" <<'PY'
+import importlib.machinery, importlib.util, pathlib, sys
+path = "/usr/lib/onemind/onemind-desktop"
+spec = importlib.util.spec_from_file_location("od", path, loader=importlib.machinery.SourceFileLoader("od", path))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print("\n".join(mod.browser_args(pathlib.Path(sys.argv[1]), False, mod.KIOSK_URL)))
+PY
+)
+echo "ARGS=${args[*]}"
+mapfile -d '' senv < /proc/$src/environ
+echo "START=$EPOCHREALTIME"
+(cd / && exec nsenter --target "$lw" --mount setpriv --reuid=$u --regid=$u --clear-groups env -i "${senv[@]}" \
+  setsid timeout 60 "${args[0]}" --enable-logging=stderr --v=1 "${args[@]:1}" >/dev/null \
+  2> >(while IFS= read -r l; do printf '%s %s\n' "$EPOCHREALTIME" "$l"; done > "$err")) &
+cp=$!
+for at in 10 40; do
+  sleep $(( at == 10 ? 10 : 30 ))
+  echo "== copy at $at s"
+  b=$(pgrep -n -u $u -f -- "--user-data-dir=$prof")
+  sid=$(ps -o sid= -p "${b:-0}" 2>/dev/null | tr -d ' ')
+  c=$( [ -n "$sid" ] && ps -o pid= -s "$sid" | tr '\n' ' ')
+  echo "BROWSER=$b SID=$sid"
+  snap $c
+  [ -n "$b" ] && socks $b $c
+done
+wait $cp; echo "COPY_EXIT=$?"; echo "END=$EPOCHREALTIME"
+sleep 1
+echo "LINES=$(wc -l < "$err")"
+echo "-- stderr first 100"; head -n 100 "$err"
+echo "-- stderr dbus, portal, accessibility, wayland, time-outs, errors (up to 80)"
+grep -iE 'dbus|portal|a11y|atspi|accessib|wayland|timeout|timed out|error' "$err" | head -n 80
+echo "-- stderr last 60"; tail -n 60 "$err"
+echo "== dashboard probe end"
+} 2>&1 | mask
+"""
+
+
+def dashboard_probe_text(out, known=(), limit=20000):
+    """Section 65: the probe's output between its markers, with every secret the harness knows masked, or ''."""
+    m = re.search(r"^== dashboard probe\s*$(.*?)^== dashboard probe end\s*$", out, re.M | re.S)
+    if not m:
+        return ""
+    secrets = set(known)
+    return "\n".join(battery.redact(line, secrets) for line in m.group(1).strip().splitlines())[:limit]
+
+
+def dashboard_probe(vm, work):
+    """Section 65: evidence only, never a test result; any failure is kept as text."""
+    try:
+        out = run_probe(vm, DASHBOARD_PROBE, timeout=180)
+        text = dashboard_probe_text(out, getattr(vm, "secrets", ())) or "no probe output"
+    except Exception as exc:  # noqa: BLE001  (evidence never fails a test)
+        text = f"probe did not run: {exc}"
+    with open(os.path.join(work, "dashboard-probe.txt"), "w") as f:
+        f.write(text + "\n")
+    print("Dashboard start probe (section 65, evidence only):\n" + text, flush=True)
+    return text
+
+
 # F85 (section 57): a fresh box, no seed so no role and no owner, shows the setup page and never locks. The precondition
 # is the console line first boot prints when it waits for the wizard.
 FRESH = r"ONEMIND-FIRSTBOOT: not configured; waiting for the setup wizard"
@@ -3207,6 +3301,7 @@ def desktop_firstboot(vm, args, env):
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
     starting_probe(vm, args.work)   # section 64: evidence only, never judged
+    dashboard_probe(vm, args.work)  # section 65: evidence only, never judged
     try:
         f44(vm)
     except (TimeoutError, RuntimeError) as exc:
