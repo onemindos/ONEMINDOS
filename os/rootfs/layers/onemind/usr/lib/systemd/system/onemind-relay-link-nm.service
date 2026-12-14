@@ -21,9 +21,14 @@ ProtectHome=yes
 PrivateTmp=yes
 NoNewPrivileges=yes
 # Score gate (test_unit_security). It reads the key under /data/onemind/relay and writes one 0600 keyfile into
-# /run/NetworkManager/system-connections; NetworkManager is not running yet, so it talks to nothing.
+# /run/NetworkManager/system-connections. At boot NetworkManager is not running yet, so it talks to nothing; started
+# again later by the host service (Remote access), it asks NetworkManager over D-Bus to load and connect the link.
 ProtectSystem=strict
-ReadWritePaths=/data/onemind/relay /run/NetworkManager
+ReadWritePaths=/data/onemind/relay
+# It runs before NetworkManager, so the folder may not exist yet: systemd makes it (0700) and keeps it.
+RuntimeDirectory=NetworkManager/system-connections
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE
 PrivateDevices=yes
 PrivateNetwork=yes
