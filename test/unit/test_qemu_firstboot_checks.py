@@ -439,7 +439,7 @@ class F81F83ScreenLock(unittest.TestCase):
 
     PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201, "token": True,
            "kit": 200, "finish": 204}
-    OPENED = {"A": "1", "FOOT": "4242", "LOCKS": "0"}
+    OPENED = {"A": "1", "FOOT": "4242", "FOOTLATER": "4242", "LOCKS": "0"}
     LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
     GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
     GOOD83 = {"A": "0", "B": "644:signed-out", "CSAFE": "1", "CSIGNED": "1", "CFAILED": "0"}
@@ -472,6 +472,11 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertTrue(pre and all(checks.values()), checks)
         bad = {"no session loop": (self.PRE, {**self.OPENED, "A": "0"}, self.LOCKED, (0.1, False), (0.99, False)),
                "already locked": (self.PRE, {**self.OPENED, "LOCKS": "1"}, self.LOCKED, (0.1, False), (0.99, False)),
+               # Section 62 (R530 run of 7a127955c): a terminal that closed by itself before the lock is no open window.
+               "window closed by itself": (self.PRE, {**self.OPENED, "FOOTLATER": ""}, self.LOCKED, (0.1, False),
+                                           (0.99, False)),
+               "another window later": (self.PRE, {**self.OPENED, "FOOTLATER": "4243"}, self.LOCKED, (0.1, False),
+                                        (0.99, False)),
                "flat before": (self.PRE, self.OPENED, self.LOCKED, (0.1, True), (0.99, False)),
                "lock refused": (self.PRE, self.OPENED, {**self.LOCKED, "D": "200:false"}, (0.1, False), (0.99, False)),
                "no swaylock (the Latitude, #2384)": (self.PRE, self.OPENED, {**self.LOCKED, "E": "0"}, (0.1, False),
@@ -591,6 +596,19 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertIn("CSHARE=1.0", logged)
         self.assertIn("<data block not logged>", logged)
         self.assertIn("__RC=0__", logged)
+
+    def test_f81_opens_the_desktops_own_terminal(self):
+        # Section 62: bare foot ran onemind-kiosk's login shell (/usr/sbin/nologin) and closed at once.
+        import os, re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(self.fb.__file__))))
+        launcher = open(os.path.join(root, "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind-desktop")).read()
+        config = re.search(r'^FOOT_CONFIG = "([^"]+)"', launcher, re.M).group(1)
+        self.assertIn('return ["/usr/bin/foot", f"--config={FOOT_CONFIG}"]', launcher)
+        self.assertIn(f"/usr/bin/foot --config={config}", self.fb.F81_OPEN)
+        ini = open(os.path.join(root, "os/rootfs/layers/desktop-pc", config.lstrip("/"))).read()
+        self.assertIn("shell=/usr/lib/onemind/onemind-shell", ini)
+        self.assertIn("sleep 3", self.fb.F81_OPEN)
+        self.assertIn('ok FOOTLATER', self.fb.F81_OPEN)
 
     def test_f84_evidence_says_where_the_session_writes_its_errors(self):
         # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
