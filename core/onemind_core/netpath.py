@@ -15,6 +15,9 @@ Paths, from the peer address the socket reports (never from a header the client 
 - mesh: the peer is inside the mesh ranges (100.64.0.0/10, fd7a:115c:a1e0::/48), the address the
   box CA also pins. Checked before LAN because 100.64.0.0/10 is not RFC 1918 but is "private" to
   Python's ipaddress module.
+- relay link: the owner's relay passes internet connections on over its WireGuard link (om-relay, NETWORKING.md §4.4)
+  from its link address in RELAY_LINK_NETS. That peer is the internet, so it reads as public, never home. Checked
+  first, before any other range.
 - lan: an address in an explicit LAN list that is not mesh (RFC 1918, fc00::/7, fe80::/10, 169.254/16).
   Python's "private" is deliberately not used: it admits Teredo, 6to4 and reserved ranges.
 - public: any other global address.
@@ -69,6 +72,12 @@ LAN_NETS = tuple(ipaddress.ip_network(n) for n in (
 POD_NETS = tuple(ipaddress.ip_network(n) for n in ("10.42.0.0/16", "10.43.0.0/16"))
 
 
+# The relay link (internal/relay RelayLinkNet; the hub is .254, the relay .253). A range from RFC 2544 (198.18.0.0/15):
+# never routed on the internet, not a home range, not the mesh. A gateway that did not know it would read it as
+# "unknown" and fail closed; this one reads it as public. The Go side refuses a link address in a home or mesh range.
+RELAY_LINK_NETS = (ipaddress.ip_network("198.18.255.252/30"),)
+
+
 def parse_networks(spec: str | tuple[str, ...] | list[str]) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
     """Comma-separated CIDRs or addresses; raises ValueError on anything else."""
     items = spec.split(",") if isinstance(spec, str) else spec
@@ -92,6 +101,8 @@ def path_of_peer(peer: str | None) -> NetPath:
     ip = _peer_ip(peer)
     if ip is None or ip.is_loopback or ip.is_unspecified or ip.is_multicast:
         return "unknown"
+    if any(ip in n for n in RELAY_LINK_NETS if n.version == ip.version):
+        return "public"
     if any(ip in n for n in POD_NETS if n.version == ip.version):
         return "pod"
     if any(ip in n for n in MESH_NETS if n.version == ip.version):
