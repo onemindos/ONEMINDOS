@@ -304,9 +304,6 @@ dashboard me.phone_node.requests client-apps-own-routes
 dashboard me.phone_node.answer client-apps-own-routes
 cli me.phone_node.report client-apps-own-routes
 cli me.phone_node.answer client-apps-own-routes
-dashboard mesh.reach_get client-apps-own-routes
-dashboard mesh.reach_set client-apps-own-routes
-dashboard mesh.reach_test client-apps-own-routes
 dashboard move.kinds client-apps-own-routes
 dashboard move.list_jobs client-apps-own-routes
 dashboard move.start client-apps-own-routes
