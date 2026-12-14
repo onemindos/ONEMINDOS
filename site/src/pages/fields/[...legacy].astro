@@ -1,0 +1,28 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../../brand.mjs';
+import { fieldRedirects } from '../../data/experience.mjs';
+
+export function getStaticPaths() {
+  return Object.entries(fieldRedirects).map(([legacy, slug]) => ({ params: { legacy }, props: { slug } }));
+}
+
+const to = import.meta.env.BASE_URL + 'fields/' + Astro.props.slug + '/';
+Astro.response.status = 301;
+Astro.response.headers.set('Location', to);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Page moved | {PRODUCT_NAME}</title>
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={Astro.site ? new URL(to, Astro.site) : to} />
+    <!-- Preserve saved links to a specific example on static hosts. -->
+    <script define:vars={{ to }}>
+      location.replace(to + location.search + location.hash);
+    </script>
+    <meta http-equiv="refresh" content={`0;url=${to}`} />
+  </head>
+  <body><a href={to}>Continue to {PRODUCT_NAME}</a></body>
+</html>
