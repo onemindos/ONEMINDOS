@@ -2749,16 +2749,31 @@ rm -f "$g"
 
 F81_OPEN = SCREEN_ENV + r"""
 ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
-# Section 62: the desktop's own terminal (onemind-desktop terminal's argv). Bare foot runs the account's login shell,
-# /usr/sbin/nologin, and closes with it at once.
-setsid -f setpriv --reuid=$u --regid=$u --clear-groups \
-  env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u /usr/bin/foot --config=/etc/xdg/onemind-foot/foot.ini \
-  </dev/null >/dev/null 2>&1
+# Section 63: as the bar's terminal button does: onemind-desktop terminal with the bar's own environment (it starts
+# foot from the session's systemd user manager). Section 62: the same foot must still run 3 s later.
+src=$(pgrep -u $u -x waybar | head -n1)
+[ -n "$src" ] || src=$(pgrep -u $u -x labwc | head -n1)
+mapfile -d '' senv < /proc/$src/environ
+ok LANGSESSION "$(printf '%s\n' "${senv[@]}" | sed -n 's/^LANG=//p' | head -n1)"
+(cd / && setpriv --reuid=$u --regid=$u --clear-groups env -i "${senv[@]}" /usr/lib/onemind/onemind-desktop terminal \
+  </dev/null >/dev/null 2>&1; echo "LAUNCH=$?")
 wait_for "pgrep -u $u -x foot" 20
 first=$(pgrep -u $u -x foot | head -n1)
+ok FOOTCG "$(tr '\n' ' ' < /proc/$first/cgroup 2>/dev/null)"
 sleep 3
 ok FOOT "$first"
-ok FOOTLATER "$(pgrep -u $u -x foot | grep -x "$first")"
+later=$(pgrep -u $u -x foot | grep -x "$first")
+ok FOOTLATER "$later"
+if [ -z "$later" ]; then   # evidence only: why the terminal closed
+  echo "== F81 terminal evidence"
+  journalctl -b _UID=$uid --no-pager -o short-monotonic 2>/dev/null \
+    | grep -E 'foot|onemind-shell|bash|OneMind Desktop' | tail -n 40
+  e=$(mktemp)
+  (cd / && timeout 5 setpriv --reuid=$u --regid=$u --clear-groups env -i "${senv[@]}" \
+    /usr/bin/foot --config=/etc/xdg/onemind-foot/foot.ini </dev/null >/dev/null 2>"$e"; echo "== direct foot exit $? (124: still running after 5 s)")
+  head -c 3000 "$e"; rm -f "$e"
+  echo "== F81 terminal evidence end"
+fi
 ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
 # Section 60, evidence only: the session's compositor and the gateway's start, to tell a restart apart.
 ok LW "$(pgrep -u $u -x labwc | head -n1)"
@@ -2852,16 +2867,27 @@ def f8x_shot(work, name):
     return locked_share(image), flat
 
 
+def f81_terminal_evidence(out, limit=4000):
+    """Section 63: the probe's evidence of why the terminal closed, from its own marker lines, or '' (a pure function)."""
+    m = re.search(r"^== F81 terminal evidence\s*$(.*?)^== F81 terminal evidence end\s*$", out, re.M | re.S)
+    if not m:
+        return ""
+    return " | ".join(l.strip() for l in m.group(1).splitlines() if l.strip())[:limit]
+
+
 def compositor_picture(out):
     """The PNG bytes between the probe's QUIET markers, or None (a pure function: test/unit tests it)."""
     m = re.search(r"^== QUIET BEGIN\s*$(.*?)^== QUIET END\s*$", out, re.M | re.S)
     if not m:
         return None
+    # Section 63: a console message printed in the middle of the block is not base64; only base64 lines are the picture.
+    lines = [l.strip() for l in m.group(1).splitlines() if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", l.strip())]
     try:
-        data = base64.b64decode("".join(m.group(1).split()), validate=True)
+        data = base64.b64decode("".join(lines), validate=True)
     except ValueError:
         return None
-    return data if data.startswith(b"\x89PNG\r\n\x1a\n") else None
+    whole = data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82")
+    return data if whole else None
 
 
 def compositor_share(vm, work=None, name=None):
@@ -2934,7 +2960,10 @@ def f81_to_f83(vm, work, token):
         _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
-        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE"))
+        out_open = run_probe(vm, F81_OPEN, timeout=120)
+        opened = probe_facts(out_open, ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE", "LAUNCH", "LANGSESSION",
+                                        "FOOTCG"))
+        terminal = f81_terminal_evidence(out_open)   # section 63: evidence only
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
         compositor = {"before": compositor_share(vm, work, "f81-before")}
@@ -2945,7 +2974,7 @@ def f81_to_f83(vm, work, token):
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
         owner = ok_pre
         detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
-                  f"compositor={compositor}")
+                  f"compositor={compositor}" + (f" terminal_evidence={terminal}" if terminal else ""))
         record("F81", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (first owner not made): " + detail)
     except Exception as exc:  # noqa: BLE001

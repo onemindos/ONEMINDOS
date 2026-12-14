@@ -577,12 +577,20 @@ class F81F83ScreenLock(unittest.TestCase):
 
     def test_the_compositor_picture_is_kept_and_its_data_never_logged(self):
         import base64, importlib.util, os
-        png = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(200)) + b"IEND\xaeB`\x82"
         body = base64.encodebytes(png).decode()
         out = f"CSHARE=1.0\nCDRV=bochs-drm \n== QUIET BEGIN\n{body}== QUIET END\n__RC=0__\n"
         self.assertEqual(self.fb.compositor_picture(out), png)
         self.assertIsNone(self.fb.compositor_picture("CSHARE=none\n"))
         self.assertIsNone(self.fb.compositor_picture("== QUIET BEGIN\nbm90IGEgcG5n\n== QUIET END\n"))  # not a PNG
+        # Section 63 (run on fb82ea676): a console message in the middle of the block is skipped, and a cut picture
+        # (no IEND chunk) is not kept.
+        whole = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4 + b"IEND\xaeB`\x82"
+        lines = base64.encodebytes(whole).decode().splitlines()
+        noisy = "\n".join(lines[:3] + ["ONEMIND-FIRSTBOOT: k3s finished its first setup and /data is synced"] + lines[3:])
+        self.assertEqual(self.fb.compositor_picture(f"== QUIET BEGIN\n{noisy}\n== QUIET END\n"), whole)
+        cut = "\n".join(base64.encodebytes(whole[:-12]).decode().splitlines())
+        self.assertIsNone(self.fb.compositor_picture(f"== QUIET BEGIN\n{cut}\n== QUIET END\n"))
         shot = self.fb.COMPOSITOR_SHOT
         spec = importlib.util.spec_from_file_location(
             "rt_quiet", os.path.join(os.path.dirname(os.path.abspath(self.fb.__file__)), "run-tests.py"))
@@ -604,11 +612,29 @@ class F81F83ScreenLock(unittest.TestCase):
         launcher = open(os.path.join(root, "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind-desktop")).read()
         config = re.search(r'^FOOT_CONFIG = "([^"]+)"', launcher, re.M).group(1)
         self.assertIn('return ["/usr/bin/foot", f"--config={FOOT_CONFIG}"]', launcher)
-        self.assertIn(f"/usr/bin/foot --config={config}", self.fb.F81_OPEN)
         ini = open(os.path.join(root, "os/rootfs/layers/desktop-pc", config.lstrip("/"))).read()
         self.assertIn("shell=/usr/lib/onemind/onemind-shell", ini)
         self.assertIn("sleep 3", self.fb.F81_OPEN)
         self.assertIn('ok FOOTLATER', self.fb.F81_OPEN)
+        # Section 63: as the bar's terminal button: the launcher, with the bar's own environment.
+        bar = open(os.path.join(root, "os/rootfs/layers/desktop-pc/etc/xdg/waybar/onemind.conf")).read()
+        self.assertIn('"on-click": "/usr/lib/onemind/onemind-desktop terminal"', bar)
+        self.assertIn('env -i "${senv[@]}" /usr/lib/onemind/onemind-desktop terminal', self.fb.F81_OPEN)
+        self.assertIn("pgrep -u $u -x waybar", self.fb.F81_OPEN)
+        self.assertIn("mapfile -d '' senv < /proc/$src/environ", self.fb.F81_OPEN)
+        # The direct foot in the evidence runs only after FOOTLATER is recorded, and only when it is empty.
+        o = self.fb.F81_OPEN
+        self.assertLess(o.index('ok FOOTLATER'), o.index('if [ -z "$later" ]'))
+        self.assertLess(o.index('if [ -z "$later" ]'), o.index(f"/usr/bin/foot --config={config}"))
+
+    def test_f81_terminal_evidence_is_kept_from_its_markers(self):
+        out = ("FOOTLATER=\n== F81 terminal evidence\nfoot: wayland: failed to connect\n"
+               "== direct foot exit 1 (124: still running after 5 s)\n== F81 terminal evidence end\n__RC=0__\n")
+        got = self.fb.f81_terminal_evidence(out)
+        self.assertIn("failed to connect", got)
+        self.assertIn("direct foot exit 1", got)
+        self.assertNotIn("__RC", got)
+        self.assertEqual(self.fb.f81_terminal_evidence("FOOTLATER=5221\n"), "")
 
     def test_f84_evidence_says_where_the_session_writes_its_errors(self):
         # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
