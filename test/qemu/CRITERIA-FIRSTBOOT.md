@@ -768,3 +768,20 @@ What this does not prove: that the service never reboots while RAUC is mid-copy 
   - Everything else in F81 and F82 is unchanged.
 - **F36, the moment of the screenshot.** "After the desktop starts" means after the start-up lock is lifted: the harness waits up to **240 s** for no `swaylock` process of `onemind-kiosk`, then waits 5 s and takes the screenshot. If the lock is not lifted by then, the screenshot is still taken and judged as before (a flat lock fails). PASS and FAIL text unchanged.
 - **F84, evidence only.** The harness also takes a screenshot right after (b) and, when F84 fails, records the session's outputs (`wlr-randr` in the session), the `swaylock` processes with their start times, and the screen account's journal for this boot. These are reported, never judged; F84's (a)-(e) are unchanged.
+
+## 59. Amendment (2026-12-14): F81 and F82 call the gateway as the box's own screen, after finishing setup; F84's evidence (R530 FDESKTOP run of #2387 head 97734ca11)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-58 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** with section 58's owner token, F81 (d) and F82 (c) got 401 (R530 builder VM 737, 2026-12-14). Two gateway rules, both by design, refuse what the harness sent:
+- A session signed in with a password only is accepted outside the home network only with a passkey or an authenticator code (`IdentityService._require_session_path`, reason `remote_factor_required`). Loopback counts as home only for a connection the box's screen account `onemind-kiosk` opened (`screenpeer.py`). The harness called as root, and section 58's `X-Forwarded-For` makes a call forwarded, never home.
+- A first owner stays `setup_pending` until the recovery kit is saved (`onboarding.py`), and then every route but the setup routes answers 403.
+
+**Changes:**
+- **Precondition, added:** as the screen account, with the owner's bearer token, `POST /v1/auth/setup/kit` answers 200 with a `recovery_code`. `POST /v1/auth/setup/finish` with `saved: true`, `method: "download"`, that code and the kit's disk key (when the kit has one) then answers 204. This is what the box's own screen does after setup. The kit is kept on the guest only in memory and never printed.
+- **F81 (d) and F82 (c):** the calls are made as the screen account (the box's own screen), with the owner's bearer token, and without `X-Forwarded-For`. Section 58's "as from off the box" is withdrawn. An owner's lock from off the box is the gateway's unit test `test_an_owner_locks_the_screen_from_anywhere_and_others_cannot` (`core/tests/test_screen_lock.py`) and #2423's planned check. What F81 proves is unchanged: the gateway's answer to an owner's lock reaches the desktop's open window.
+- **F84, evidence only:** reported, never judged; F84's (a)-(e) are unchanged.
+  - For each `swaylock` process of `onemind-kiosk`: its parent, session and start time, and whether it holds a connection to the session's Wayland socket. This tells one lock client and its password helper from two lock clients.
+  - The versions of `swaylock` and `labwc`.
+  - The lines of greetd's journal for this boot (the session's stderr) that mention swaylock, labwc, lock or output.
+  - The recorded evidence starts at the probe's first marker line, not at the echoed command.

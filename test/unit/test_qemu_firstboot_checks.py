@@ -437,7 +437,8 @@ class F74ForeignInstall(unittest.TestCase):
 class F81F83ScreenLock(unittest.TestCase):
     """Section 55 (#2384, #2385): the verdicts of F81-F83 from canned guest facts and screenshots. No VM."""
 
-    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201, "token": True}
+    PRE = {"options": 200, "challenge": True, "screen": 200, "six_digits": True, "setup": 201, "token": True,
+           "kit": 200, "finish": 204}
     OPENED = {"A": "1", "FOOT": "4242", "LOCKS": "0"}
     LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
     GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
@@ -483,7 +484,9 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, (0.1, False),
                                            (0.99, False))[0])
         # Section 58: without the first owner's own bearer token the precondition is not met.
-        for pre in ({**self.PRE, "token": False}, {k: v for k, v in self.PRE.items() if k != "token"}):
+        # Section 59: and setup is finished with the recovery kit (a pending owner gets 403 on the lock and the PUT).
+        for pre in ({**self.PRE, "token": False}, {k: v for k, v in self.PRE.items() if k != "token"},
+                    {**self.PRE, "kit": 403}, {**self.PRE, "finish": 422}, {**self.PRE, "finish": 0}):
             self.assertFalse(self.fb.f81_judge(pre, self.OPENED, self.LOCKED, (0.1, False), (0.99, False))[0])
 
     def test_f81_and_f82_use_the_owners_own_token_not_the_retired_first_boot_one(self):
@@ -495,10 +498,28 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertIn("0o600", owner)
         self.assertIn("O_NOFOLLOW", owner)
         self.assertNotIn("print(access", owner)
+        # Section 59: as the box's own screen (a password-only session is home-only), never as forwarded.
         for script in (self.fb.F81_LOCK, self.fb.F82_IDLE):
+            self.assertIn('as_screen curl', script)
             self.assertIn('Authorization: Bearer $(cat /run/f81-owner-token)', script)
             self.assertNotIn("Bearer $1", script)
-        self.assertIn("X-Forwarded-For: 192.0.2.10", self.fb.F81_LOCK)   # an owner's lock from anywhere
+            self.assertNotIn("X-Forwarded-For", script)
+        self.assertIn('"/v1/auth/setup/kit"', owner)
+        self.assertIn('"/v1/auth/setup/finish"', owner)
+        self.assertNotIn("print(kit", owner)
+        self.assertNotIn("print(recovery", owner)
+
+    def test_f84_evidence_starts_at_its_marker_not_at_the_echoed_command(self):
+        # R530 run of 97734ca11: the evidence field held the serial echo of the base64 probe, not its output.
+        out = "root@onemind:~# echo aGVsbG8= | base64 -d > /run/f8x-probe.sh; bash /run/f8x-probe.sh\n" \
+              "== F84 evidence\n== versions\nswaylock 1.8.2-1\n== processes\n 1715 1 x\n== end\n"
+        got = self.fb.f84_evidence(out)
+        self.assertTrue(got.startswith("== F84 evidence"), got)
+        self.assertNotIn("base64", got)
+        self.assertIn("swaylock 1.8.2-1", got)
+        self.assertEqual(self.fb.f84_evidence("nothing"), "no evidence marker in the probe output")
+        self.assertLessEqual(len(self.fb.f84_evidence(out, limit=20)), 20)
+        self.assertIn("wayland_connections=", self.fb.F84_EVIDENCE)
 
     def test_f36_shoots_after_the_start_up_lock_lifts(self):
         import inspect

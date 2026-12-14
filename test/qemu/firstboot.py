@@ -2659,10 +2659,10 @@ F81_OWNER = r"""
 import json, os, re, subprocess, sys
 GW, PASSWORD = "http://127.0.0.1:8080", sys.argv[1]
 AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
-def curl(method, path, body=None):
+def curl(method, path, body=None, token=None):
     cmd = AS_SCREEN + ["curl", "-s", "-o", "-", "-w", "\n%{http_code}", "-X", method,
                        "-H", "Content-Type: application/json", *(["--data", json.dumps(body)] if method == "POST" else []),
-                       GW + path]
+                       *(["-H", "Authorization: Bearer " + token] if token else []), GW + path]
     out = subprocess.run(cmd, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     body_text, _, code = out.rpartition("\n")
     try:
@@ -2681,9 +2681,22 @@ if isinstance(access, str) and access:
     fd = os.open("/run/f81-owner-token", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         f.write(access)
+else:
+    access = None
+# Section 59: finish setup with the recovery kit, as the box's own screen does (a pending owner gets 403 elsewhere).
+# The kit stays in this process's memory only.
+st_kit, st_finish = 0, 0
+if access:
+    st_kit, kit = curl("POST", "/v1/auth/setup/kit", {}, access)
+    recovery = kit.get("recovery_code") if isinstance(kit, dict) else None
+    if st_kit == 200 and recovery:
+        done = {"saved": True, "method": "download", "recovery_code": recovery}
+        if kit.get("disk_recovery_key"):
+            done["disk_recovery_key"] = kit["disk_recovery_key"]
+        st_finish, _ = curl("POST", "/v1/auth/setup/finish", done, access)
 print("F81PRE " + json.dumps({"options": st_opts, "challenge": bool(opts.get("challenge_id")), "screen": st_scr,
                               "six_digits": bool(re.fullmatch(r"\d{6}", code)), "setup": st_setup,
-                              "token": bool(access)}), flush=True)
+                              "token": bool(access), "kit": st_kit, "finish": st_finish}), flush=True)
 """
 
 F81_OPEN = SCREEN_ENV + r"""
@@ -2696,10 +2709,11 @@ ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
 """
 
 F81_LOCK = SCREEN_ENV + r"""
-code=$(curl -s -o /run/f81-lock.json -w '%{http_code}' -X POST -H "Authorization: Bearer $(cat /run/f81-owner-token)" \
-  -H 'X-Forwarded-For: 192.0.2.10' -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
-ok D "$code:$(tr -d ' \n' < /run/f81-lock.json | grep -o '"lock_screen":[a-z]*' | cut -d: -f2)"
-rm -f /run/f81-lock.json
+# Section 59: as the box's own screen (home), with the owner's own bearer token.
+answer=$(as_screen curl -s -o - -w '\n%{http_code}' -X POST -H "Authorization: Bearer $(cat /run/f81-owner-token)" \
+  -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
+code=$(printf '%s\n' "$answer" | tail -n1)
+ok D "$code:$(printf '%s\n' "$answer" | head -n -1 | tr -d ' \n' | grep -o '"lock_screen":[a-z]*' | cut -d: -f2)"
 wait_for "pgrep -u $u -x swaylock" 15
 ok E "$(pgrep -u $u -x swaylock | wc -l)"
 ok FOOT "$(pgrep -u $u -x foot | head -n1)"
@@ -2712,7 +2726,7 @@ ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
 ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
 test -e /data/onemind/display/swayidle.conf && ok BSAVED yes || ok BSAVED no
 ok B "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /usr/share/onemind/display/swayidle.conf')"
-code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(cat /run/f81-owner-token)" -H 'Content-Type: application/json' \
+code=$(as_screen curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(cat /run/f81-owner-token)" -H 'Content-Type: application/json' \
   --data '{"blank_after_minutes": 0, "lock_after_minutes": 1, "outputs": []}' http://127.0.0.1:8080/v1/system/display)
 ok C "$code"
 grep -qx "timeout 60 '/usr/lib/onemind/onemind-display lock'" /data/onemind/display/swayidle.conf && \
@@ -2782,7 +2796,8 @@ def f8x_shot(work, name):
 def f81_judge(pre, opened, locked, before, after):
     """F81's checks (a pure function: test/unit tests it). before/after: (locked share, flat) of the screenshots."""
     precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
-                    and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True)
+                    and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
+                    and pre.get("kit") == 200 and pre.get("finish") == 204)
     foot = opened.get("FOOT", "")
     return precondition, {
         "a_session_loop": opened.get("A") == "1",
@@ -2883,9 +2898,20 @@ ok D "$(pgrep -u $u -x swaylock | wc -l)"
 """
 # Section 58: reported only when F84 fails, never judged.
 F84_EVIDENCE = SCREEN_ENV + r"""
+echo "== F84 evidence"
+echo "== versions"; dpkg-query -W -f '${Package} ${Version}\n' swaylock labwc 2>&1
 echo "== outputs"; in_session /usr/bin/wlr-randr 2>&1 | head -n 30
-echo "== swaylock"; ps -o pid,ppid,lstart,args -u $u | grep -E '[s]waylock|[s]wayidle|[o]nemind_display' 
-echo "== journal"; journalctl -b _UID=$uid --no-pager -o short-monotonic 2>/dev/null | grep -iE 'swaylock|display:|labwc|lock|output' | tail -n 60
+echo "== processes"; ps -o pid,ppid,sid,pgid,lstart,args -u $u | grep -E '[s]waylock|[s]wayidle|[o]nemind_display'
+# A Wayland client's socket has labwc's end as its peer: count those per swaylock (the password helper has none).
+lw=$(pgrep -u $u -x labwc | head -n1)
+lin=$(ss -xpn 2>/dev/null | awk -v l="pid=$lw," 'index($0, l) {print $6}' | sort -u)
+for p in $(pgrep -u $u -x swaylock); do
+  peers=$(ss -xpn 2>/dev/null | awk -v q="pid=$p," 'index($0, q) {print $8}' | sort -u)
+  conns=$(comm -12 <(printf '%s\n' "$lin") <(printf '%s\n' "$peers") | grep -c .)
+  echo "swaylock $p parent=$(ps -o ppid= -p $p | tr -d ' ') wayland_connections=$conns"
+done
+echo "== journal"; journalctl -b -u greetd.service --no-pager -o short-monotonic 2>/dev/null | grep -iE 'swaylock|labwc|lock|output|display:' | tail -n 60
+echo "== end"
 """
 
 
@@ -2896,6 +2922,15 @@ def f84_judge(owner, got, shot):
                    "c_ready_says_locked": got.get("C") == "locked",
                    "d_still_locked_after_boot_open": got.get("D") not in (None, "", "0"),
                    "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE}
+
+
+def f84_evidence(out, limit=3000):
+    """The probe's own output, from its first marker on (the serial echo of the command comes before it)."""
+    lines = out.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.strip() == "== F84 evidence"), None)
+    if start is None:
+        return "no evidence marker in the probe output"
+    return " | ".join(line.strip() for line in lines[start:] if line.strip())[:limit]
 
 
 def f84(vm, work, owner):
@@ -2919,7 +2954,7 @@ def f84(vm, work, owner):
         if not ok:
             evidence = run_probe(vm, F84_EVIDENCE, timeout=60)
             print("F84 evidence:\n" + evidence[-4000:], flush=True)
-            detail += " evidence=" + " | ".join(line.strip() for line in evidence.splitlines()[-40:])[:3000]
+            detail += " evidence=" + f84_evidence(evidence)
         record("F84", ok, detail)
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
