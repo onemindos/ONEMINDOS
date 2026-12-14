@@ -636,6 +636,33 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertNotIn("__RC", got)
         self.assertEqual(self.fb.f81_terminal_evidence("FOOTLATER=5221\n"), "")
 
+    def test_the_starting_page_probe_is_evidence_only(self):
+        # Section 64: after F36, never judged, never a test result; any failure is kept as text.
+        import inspect, tempfile, os
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f36(vm, args.work)"), src.index("starting_probe(vm, args.work)"))
+        self.assertLess(src.index("starting_probe(vm, args.work)"), src.index("f44(vm)"))
+        self.assertNotIn("record(", inspect.getsource(self.fb.starting_probe))
+        p = self.fb.STARTING_PROBE
+        for part in ('nsenter --target "$lw" --mount setpriv --reuid=$u', "env -i HOME=/home/$u",
+                     "file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26f8xprobe%3D$n",
+                     "timeout 20 /usr/bin/chromium", "--dump-dom", "--version", 'grep -c "f8xprobe=$n"',
+                     "GET /healthz"):
+            self.assertIn(part, p)
+        self.assertNotIn("Authorization", p)       # no sign-in
+        self.assertNotIn("f81-owner-token", p)
+
+        class Broken:
+            def run(self, *a, **k):
+                raise RuntimeError("serial gone")
+        with tempfile.TemporaryDirectory() as work:
+            text = self.fb.starting_probe(Broken(), work)
+            self.assertIn("probe did not run", text)
+            self.assertTrue(os.path.exists(os.path.join(work, "starting-probe.txt")))
+        out = "echo x\n== starting probe\nVERSION=Chromium 1\nNAVIGATED=0\n== starting probe end\n__RC=0__\n"
+        self.assertEqual(self.fb.starting_probe_text(out), "VERSION=Chromium 1\nNAVIGATED=0")
+        self.assertEqual(self.fb.starting_probe_text("nothing"), "")
+
     def test_f84_evidence_says_where_the_session_writes_its_errors(self):
         # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
         ev = self.fb.F84_EVIDENCE

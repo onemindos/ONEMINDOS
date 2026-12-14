@@ -3092,6 +3092,55 @@ def f84(vm, work, owner):
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
 
+# Section 64, evidence only (never judged, never recorded as a test): does the screen's "OneMind is starting" page reach
+# the dashboard in the image's own Chromium, with the session's own managed policies? Run once after F36.
+STARTING_PROBE = SCREEN_ENV + r"""
+lw=$(pgrep -u $u -x labwc | head -n1)
+n=$(date +%s%N | tail -c 10)
+page="file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26f8xprobe%3D$n"
+as_session() { nsenter --target "$lw" --mount setpriv --reuid=$u --regid=$u --clear-groups \
+  env -i HOME=/home/$u XDG_RUNTIME_DIR="$rt" "$@"; }
+flags="--headless --no-first-run --no-default-browser-check --disable-gpu --password-store=basic"
+echo "== starting probe"
+echo "VERSION=$(as_session /usr/bin/chromium --version 2>&1 | head -n1)"
+since=$(date '+%Y-%m-%d %H:%M:%S')
+# 1. The page runs for 20 s; the gateway's access log shows its /healthz fetches and whether it navigated (marker).
+err=$(mktemp)
+as_session timeout 20 /usr/bin/chromium $flags --user-data-dir="$rt/f8x-probe-a" "$page" >/dev/null 2>"$err"
+echo "RUN_EXIT=$?"
+sleep 2
+log=$(journalctl -u onemind-gateway.service --since "$since" --no-pager -o cat 2>/dev/null)
+echo "HEALTHZ=$(printf '%s\n' "$log" | grep -c 'GET /healthz')"
+echo "NAVIGATED=$(printf '%s\n' "$log" | grep -c "f8xprobe=$n")"
+printf '%s\n' "$log" | grep -E 'GET /healthz|f8xprobe' | tail -n 8
+echo "-- chromium stderr (last 25 lines)"; tail -n 25 "$err"
+# 2. The DOM title at the end (Chromium dumps at load or after --timeout, whichever its headless mode does).
+dom=$(as_session timeout 40 /usr/bin/chromium $flags --user-data-dir="$rt/f8x-probe-b" --timeout=20000 --dump-dom "$page" 2>/dev/null)
+echo "DUMP_EXIT=$?"
+echo "TITLE=$(printf '%s' "$dom" | grep -o '<title>[^<]*</title>' | head -n1 | sed 's/<[^>]*>//g')"
+rm -rf "$err" "$rt/f8x-probe-a" "$rt/f8x-probe-b"
+echo "== starting probe end"
+"""
+
+
+def starting_probe_text(out, limit=6000):
+    """Section 64: the probe's output between its markers, or '' (a pure function: test/unit tests it)."""
+    m = re.search(r"^== starting probe\s*$(.*?)^== starting probe end\s*$", out, re.M | re.S)
+    return m.group(1).strip()[:limit] if m else ""
+
+
+def starting_probe(vm, work):
+    """Section 64: evidence only, never a test result; any failure is kept as text."""
+    try:
+        text = starting_probe_text(run_probe(vm, STARTING_PROBE, timeout=150)) or "no probe output"
+    except Exception as exc:  # noqa: BLE001  (evidence never fails a test)
+        text = f"probe did not run: {exc}"
+    with open(os.path.join(work, "starting-probe.txt"), "w") as f:
+        f.write(text + "\n")
+    print("Starting-page probe (section 64, evidence only):\n" + text, flush=True)
+    return text
+
+
 # F85 (section 57): a fresh box, no seed so no role and no owner, shows the setup page and never locks. The precondition
 # is the console line first boot prints when it waits for the wizard.
 FRESH = r"ONEMIND-FIRSTBOOT: not configured; waiting for the setup wizard"
@@ -3157,6 +3206,7 @@ def desktop_firstboot(vm, args, env):
         f36(vm, args.work)
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
+    starting_probe(vm, args.work)   # section 64: evidence only, never judged
     try:
         f44(vm)
     except (TimeoutError, RuntimeError) as exc:
