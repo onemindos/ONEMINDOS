@@ -506,3 +506,27 @@ class F81F83ScreenLock(unittest.TestCase):
             self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, (0.99, False))[1].values()), key)
         self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
         self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
+
+    def test_f85_a_fresh_box_shows_the_setup_page_and_never_locks(self):
+        good = {"A": "812:ready", "B": "open: the box has no role yet", "CMODE": "711",
+                "CSTAT": "No such file or directory", "D": "0", "ECODE": "yes", "E": "1"}
+        pre, checks = self.fb.f85_judge(True, good, (0.02, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        self.assertTrue(all(self.fb.f85_judge(True, {**good, "CMODE": "absent"}, (0.02, False))[1].values()))
+        # What the R530 VM 733 run of #2387 saw: the folder root 0700, the stat refused, swaylock up, the screen flat.
+        for key, value in (("A", "812:"), ("A", ""), ("B", "locked"), ("B", ""), ("CMODE", "700"),
+                           ("CSTAT", "Permission denied"), ("CSTAT", ""), ("D", "1"), ("D", ""), ("ECODE", "no"),
+                           ("E", "0"), ("E", "")):
+            self.assertFalse(all(self.fb.f85_judge(True, {**good, key: value}, (0.02, False))[1].values()), (key, value))
+        self.assertFalse(all(self.fb.f85_judge(True, good, (1.0, True))[1].values()))    # the flat lock colour
+        self.assertFalse(all(self.fb.f85_judge(True, good, None)[1].values()))
+        self.assertFalse(self.fb.f85_judge(False, good, (0.02, False))[0])
+
+    def test_f85_boots_without_the_seed_first_and_puts_it_back(self):
+        import inspect
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f85(vm, args.work)"), src.index("f36(vm, args.work)"))
+        f85 = inspect.getsource(self.fb.f85)
+        self.assertLess(f85.index("os.replace(seed, aside)"), f85.index("vm.start()"))
+        self.assertIn("finally:", f85)
+        self.assertGreater(f85.index("os.replace(aside, seed)"), f85.index("finally:"))

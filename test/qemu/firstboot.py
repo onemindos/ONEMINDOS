@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2504,13 +2504,20 @@ def screenshot_size(image):
     return width, height
 
 
+def desktop_display(vm, socket_path):
+    """Give the VM its screen and the QMP socket the screenshots use, once (F85 boots before F36 on the same VM)."""
+    qmp = f"unix:{socket_path},server=on,wait=off"
+    if qmp not in vm.extra_args:
+        vm.extra_args.extend(("-device", "virtio-vga", "-qmp", qmp))
+
+
 def f36(vm, work):
     socket_path = os.path.abspath(os.path.join(work, "f36.qmp"))
     image = os.path.abspath(os.path.join(work, "f36-desktop.ppm"))
     for path in (socket_path, image):
         if os.path.lexists(path):
             os.unlink(path)
-    vm.extra_args.extend(("-device", "virtio-vga", "-qmp", f"unix:{socket_path},server=on,wait=off"))
+    desktop_display(vm, socket_path)
     vm.mark("F36 PC display: greetd launches the OneMind Desktop")
     vm.start()
     vm.expect(CONFIGURED, 900)
@@ -2885,7 +2892,67 @@ def f84(vm, work, owner):
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
 
+# F85 (section 57): a fresh box, no seed so no role and no owner, shows the setup page and never locks. The precondition
+# is the console line first boot prints when it waits for the wizard.
+FRESH = r"ONEMIND-FIRSTBOOT: not configured; waiting for the setup wizard"
+F85_FRESH = SCREEN_ENV + r"""
+s=$SECONDS; p=; r=
+while [ $((SECONDS - s)) -lt 300 ]; do
+  p=$(pgrep -u $u -x labwc | head -n1)
+  [ -n "$p" ] && r=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^ONEMIND_SCREEN_READY=//p' | head -n1)
+  [ -n "$r" ] && [ -f "$r" ] && break
+  sleep 1
+done
+ok A "$p:$([ -n "$r" ] && [ -f "$r" ] && echo ready)"
+ok B "$(head -n1 "$r" 2>/dev/null)"
+ok CMODE "$(stat -c %a /data/onemind/firstboot 2>/dev/null || echo absent)"
+ok CSTAT "$(as_screen stat /data/onemind/firstboot/state.json 2>&1 >/dev/null | grep -o 'No such file or directory\|Permission denied' | head -n1)"
+sleep 60
+ok D "$(pgrep -u $u -x swaylock | wc -l)"
+c=$(cat /run/onemind/setup-code 2>/dev/null)
+ok ECODE "$([ -n "$c" ] && echo yes || echo no)"
+ok E "$([ -n "$c" ] && as_screen curl -s http://127.0.0.1:8080/ | grep -cF "$c")"
+"""
+
+
+def f85_judge(fresh, got, shot):
+    """F85's checks (a pure function: test/unit tests it)."""
+    hits = got.get("E", "")
+    return fresh, {"a_desktop_up": bool(re.fullmatch(r"\d+:ready", got.get("A", ""))),
+                   "b_ready_says_open": got.get("B", "").startswith("open"),
+                   "c_screen_sees_no_state": (got.get("CMODE") in ("711", "absent")
+                                              and got.get("CSTAT") == "No such file or directory"),
+                   "d_no_lock": got.get("D") == "0",
+                   "e_setup_code_on_the_page": got.get("ECODE") == "yes" and hits.isdigit() and int(hits) > 0,
+                   "f_not_locked_colour": shot is not None and shot[0] < 0.5}
+
+
+def f85(vm, work):
+    """Boot the disk once without the seed (a fresh box), then put the seed back for F36-F84 (section 57)."""
+    seed = os.path.join(work, "seed.img")
+    aside = seed + ".f85"
+    try:
+        vm.mark("F85 a fresh box with no role and no owner shows the setup page and never locks (#2330)")
+        os.replace(seed, aside)
+        desktop_display(vm, os.path.abspath(os.path.join(work, "f36.qmp")))
+        vm.start()
+        vm.expect(FRESH, 900)
+        vm.shell_ready()
+        got = probe_facts(run_probe(vm, F85_FRESH, timeout=600), ("A", "B", "CMODE", "CSTAT", "D", "ECODE", "E"))
+        shot = f8x_shot(work, "f85-fresh-setup")
+        ok_pre, checks = f85_judge(True, got, shot)
+        record("F85", ok_pre and all(checks.values()), f"checks={checks} facts={got} shot={shot}")
+    except Exception as exc:  # noqa: BLE001
+        record("F85", False, str(exc))
+    finally:
+        if vm.proc and vm.proc.poll() is None:
+            vm.poweroff()
+        if os.path.exists(aside):
+            os.replace(aside, seed)
+
+
 def desktop_firstboot(vm, args, env):
+    f85(vm, args.work)   # section 57: first, on a boot without the seed; F36 then configures the box from it
     try:
         f36(vm, args.work)
     except (TimeoutError, RuntimeError) as exc:
@@ -3527,7 +3594,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
