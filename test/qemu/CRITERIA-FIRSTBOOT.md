@@ -829,3 +829,14 @@ With `virtio-vga` (2D, no virgl), QEMU keeps its own copy of each guest framebuf
 **Changes:**
 - **The window F81 opens** is the desktop's own terminal: `/usr/bin/foot --config=/etc/xdg/onemind-foot/foot.ini`, the argument list `onemind-desktop terminal` runs, as `onemind-kiosk` in the session.
 - **F81 (b), stricter:** the `foot` process is recorded once it has run for **3 s**, and (b) passes only if that same process is still running then (a window that closed by itself is not an open window). The rest of (b), and (a), (c)-(f), are unchanged.
+
+## 63. Amendment (2026-12-14): F81 opens the terminal as the bar's terminal button does, and records why a terminal closes (R530 FDESKTOP run of #2387 head fb82ea676)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-62 are unchanged except as stated here. F81 (b) stays as section 62 made it, (e) is unchanged, and no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on fb82ea676 (R530 builder VM 734, 2026-12-14), the terminal section 62 opened (`foot --config=/etc/xdg/onemind-foot/foot.ini`, started from the root console as `onemind-kiosk` with only `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` and `HOME` set) was gone within 3 s, before any lock, so F81 (b) and (e) failed. Its shell, `/usr/lib/onemind/onemind-shell`, has no refusal path: it sets the CLI's config path and runs `bash -l`. The cause is not known yet, and the harness's start differs from the product's in two ways. The bar's terminal button runs `/usr/lib/onemind/onemind-desktop terminal` with the bar's environment, and that starts `foot` as a transient unit of the session's systemd user manager. In that run's compositor picture section 61's PNG was also not saved, although the probe sent it.
+
+**Changes:**
+- **The window F81 opens** is opened as the bar's terminal button opens it: `/usr/lib/onemind/onemind-desktop terminal`, run as `onemind-kiosk` with exactly the environment of the session's `waybar` process (`/proc/<waybar>/environ`; `labwc`'s when no `waybar` runs). F81 (b) and (e) judge the `foot` process of `onemind-kiosk`, as before.
+- **Evidence only, never judged:** the launcher's exit code; `foot`'s cgroup (`/proc/<pid>/cgroup`); the session's `LANG`; and, when (b) fails, the last 40 lines of the screen account's journal for this boot that mention `foot`, `onemind-shell`, `bash` or the launcher's unit (`OneMind Desktop: foot`). The same `foot` command is also started once more directly, with its stderr and exit code recorded, so a failure of `foot` itself is visible.
+- **Section 61's picture:** the harness decodes only the lines of the block that are base64 (console messages printed in the middle of the block are skipped), and keeps the picture only when it is a whole PNG (it ends with the `IEND` chunk).
