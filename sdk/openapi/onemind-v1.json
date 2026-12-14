@@ -27844,6 +27844,18 @@
             ],
             "title": "Public Name"
           },
+          "relay_pairing": {
+            "anyOf": [
+              {
+                "maxLength": 700,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relay Pairing"
+          },
           "relay_url": {
             "anyOf": [
               {
@@ -73972,7 +73984,7 @@
     },
     "/v1/mesh/reach": {
       "get": {
-        "description": "How this box is reached away from home: the mode, and `away` (domain, relay) that the desktop and phone apps\ndial while still checking the box's own certificate. An owner also sees the router's answer and the last test.",
+        "description": "Remote access, read (the owner API behind Settings > Remote access and `onemind mesh remote-access`; the\npage and the CLI have no other path). How this box is reached away from home: `mode` (off, port_forward: your\nhome router's port, relay: your own relay, domain), and `away` (domain, relay) that the desktop and phone apps\ndial while still checking the box's own certificate. An owner also sees `status` (state off, connecting or on;\ndetail; last_handshake for the relay; last_check_passed), the approved `params`, what the box set up (`router`:\nthe router's answer and the firewall opening, or the relay link) and the last live test.",
         "operationId": "mesh.reach_get",
         "responses": {
           "200": {
@@ -74017,7 +74029,7 @@
         ]
       },
       "post": {
-        "description": "The Reach from anywhere switch (owner only). Off applies at once (it only takes reach away). Any other mode\nfiles mesh.reach.set: it adds exposure, so it waits for an owner's approval with step-up.",
+        "description": "Remote access, change (owner only; the same call for the Settings page and the CLI). `off` applies at once:\nit closes the router forward (and checks it is gone), the firewall opening and the relay link, and answers the\nview with `closed`. Any other mode files mesh.reach.set: it adds exposure, so it waits for the owner's approval\nwith a passkey every time once passkeys are active. `relay` takes `relay_pairing`, the text `onemindd relay\npair` printed on the relay (public values only); the box then dials the relay itself.",
         "operationId": "mesh.reach_set",
         "parameters": [
           {
