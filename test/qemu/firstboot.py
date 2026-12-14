@@ -2749,10 +2749,16 @@ rm -f "$g"
 
 F81_OPEN = SCREEN_ENV + r"""
 ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
+# Section 62: the desktop's own terminal (onemind-desktop terminal's argv). Bare foot runs the account's login shell,
+# /usr/sbin/nologin, and closes with it at once.
 setsid -f setpriv --reuid=$u --regid=$u --clear-groups \
-  env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u /usr/bin/foot </dev/null >/dev/null 2>&1
+  env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u /usr/bin/foot --config=/etc/xdg/onemind-foot/foot.ini \
+  </dev/null >/dev/null 2>&1
 wait_for "pgrep -u $u -x foot" 20
-ok FOOT "$(pgrep -u $u -x foot | head -n1)"
+first=$(pgrep -u $u -x foot | head -n1)
+sleep 3
+ok FOOT "$first"
+ok FOOTLATER "$(pgrep -u $u -x foot | grep -x "$first")"
 ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
 # Section 60, evidence only: the session's compositor and the gateway's start, to tell a restart apart.
 ok LW "$(pgrep -u $u -x labwc | head -n1)"
@@ -2881,7 +2887,7 @@ def f81_judge(pre, opened, locked, before, after):
     foot = opened.get("FOOT", "")
     return precondition, {
         "a_session_loop": opened.get("A") == "1",
-        "b_window_open_unlocked": foot.isdigit() and opened.get("LOCKS") == "0",
+        "b_window_open_unlocked": foot.isdigit() and opened.get("FOOTLATER") == foot and opened.get("LOCKS") == "0",
         "c_screen_shows_it": before is not None and not before[1] and before[0] < LOCKED_SHARE,
         "d_owner_lock": locked.get("D") == "200:true",
         "e_lock_over_the_window": locked.get("E") not in (None, "", "0") and locked.get("FOOT") == foot,
@@ -2928,7 +2934,7 @@ def f81_to_f83(vm, work, token):
         _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
-        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS", "LW", "GWSINCE"))
+        opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE"))
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
         compositor = {"before": compositor_share(vm, work, "f81-before")}
