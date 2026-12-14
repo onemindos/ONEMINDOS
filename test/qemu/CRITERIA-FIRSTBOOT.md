@@ -785,3 +785,21 @@ What this does not prove: that the service never reboots while RAUC is mid-copy 
   - The versions of `swaylock` and `labwc`.
   - The lines of greetd's journal for this boot (the session's stderr) that mention swaylock, labwc, lock or output.
   - The recorded evidence starts at the probe's first marker line, not at the echoed command.
+
+## 60. Amendment (2026-12-14): F81 waits for the hub's mesh setup; the compositor's own picture as evidence (R530 FDESKTOP run of #2387 head 912152c59)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-59 are unchanged except as stated here; no PASS threshold, time limit or colour changes, and nothing below is judged except where it says so. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on 912152c59 (R530 builder VM 734, 2026-12-14) the precondition passed, then:
+- F81 (d) got no HTTP answer (`000`). The console printed `ONEMIND-FIRSTBOOT: mesh up` between F81's window and its lock call. `onemind-mesh-setup.service` (`onemind-firstboot mesh`) runs once on a new hub, after first boot, and at its end `try-restart`s `onemind-gateway.service` with the hub's mesh settings. The lock call fell into that restart. The order is the harness's, not the product's: F81 started while the hub was still being set up.
+- F82 (c) found the owner's timer saved but never running. That is a product bug, fixed with this section: the gateway (`UMask=0027`) wrote `/data/onemind/display` files as `0640`, and the screen session reads them as `onemind-kiosk`. F82 is unchanged.
+- F84 (e) and F81 (f) judge a QMP screenshot of the VM's `virtio-vga` display. In that run the F36, F81 "before" and F81 "after" screenshots were byte-identical, and torn (two frames in one picture), although a window opened in between. So the QMP picture may lag what the compositor drew. F84's two black pictures cannot yet tell a lock that draws black from a picture that was not updated.
+
+**Changes:**
+- **F81, the moment it starts.** Before the precondition, the harness waits up to **600 s** until `onemind-mesh-setup.service` is no longer `activating`, then up to **60 s** more until `GET /healthz` on loopback answers 200. It records the unit's state and result, the gateway's answer and the time waited. If either wait runs out, F81 runs and is judged as before.
+- **F81, evidence only:** the `labwc` process of `onemind-kiosk` and the gateway's start time (`ActiveEnterTimestampMonotonic`), recorded when the window opens and again after the lock call. These tell a session or gateway restart apart.
+- **The compositor's own picture, evidence only.** Right after each QMP screenshot of F81 (before, after), F82 and F84 (early, later), the harness also runs `grim` in the session as `onemind-kiosk` (the compositor's own copy of the output) and records the share of its pixels within 3 of `#0b0f14`, or `none` if `grim` fails. It is reported next to each screenshot and never judged; every PASS still uses the QMP screenshot as before.
+- **F84, more evidence, only when F84 fails:**
+  - the outputs' power state (`wlopm` in the session);
+  - where `labwc`'s and each `swaylock`'s stderr goes (`/proc/<pid>/fd/2`), and the last 40 non-empty lines of that console when it is a virtual console;
+  - the screen account's journal for this boot (`journalctl -b _UID=<onemind-kiosk>`), last 40 lines.

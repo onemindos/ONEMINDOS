@@ -192,12 +192,20 @@ def load(folder: Path) -> DisplayChange:
         return DEFAULT
 
 
+# The screen session reads these files as the kiosk user (onemind_display.py), not as the gateway's own user, and the
+# gateway runs with UMask=0027: without an explicit mode they were 0640 and the session never saw the owner's settings,
+# so the owner's lock timer never ran (issue #2384). They hold screen settings only, nothing secret.
+FILE_MODE = 0o644
+
+
 def save(folder: Path, change: DisplayChange) -> None:
-    """Write every file atomically, settings.json last: a reader that sees it new sees the others new too."""
+    """Write every file atomically, settings.json last: a reader that sees it new sees the others new too. Each file
+    is FILE_MODE whatever the gateway's umask, so the screen session can read it."""
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in sorted(files(change).items(), key=lambda kv: kv[0] == "settings.json"):
         tmp = folder / f".{name}.tmp"
         tmp.write_text(text)
+        os.chmod(tmp, FILE_MODE)
         os.replace(tmp, folder / name)
 
 

@@ -521,6 +521,50 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertLessEqual(len(self.fb.f84_evidence(out, limit=20)), 20)
         self.assertIn("wayland_connections=", self.fb.F84_EVIDENCE)
 
+    def test_f81_starts_after_the_hubs_mesh_setup_restarted_the_gateway(self):
+        # Section 60 (R530 run of 912152c59): `onemind-firstboot mesh` try-restarts the gateway once on a new hub, and
+        # F81's lock call fell into that restart (no HTTP answer). F81 waits for it, then for the gateway, first.
+        import inspect
+        src = inspect.getsource(self.fb.f81_to_f83)
+        self.assertLess(src.index("MESH_SETTLED"), src.index("F81_OWNER"))
+        settled = self.fb.MESH_SETTLED
+        self.assertIn("onemind-mesh-setup.service", settled)
+        self.assertIn("= activating ] && [ $((SECONDS - s)) -lt 600 ]", settled)
+        self.assertIn("-ge 60 ]", settled)
+        self.assertIn("http://127.0.0.1:8080/healthz)\" = 200", settled)
+        self.assertIn("timeout=720", src)
+        # Evidence that tells a session or gateway restart apart, recorded at the window and after the lock.
+        for script in (self.fb.F81_OPEN, self.fb.F81_LOCK):
+            self.assertIn("ok LW ", script)
+            self.assertIn("ok GWSINCE ", script)
+
+    def test_the_compositor_picture_is_evidence_and_never_judged(self):
+        # Section 60: grim's picture is recorded next to each QMP screenshot; every PASS still uses the QMP one.
+        import inspect
+        shot = self.fb.COMPOSITOR_SHOT
+        self.assertIn("in_session /usr/bin/grim -t ppm", shot)
+        self.assertEqual(self.fb.LOCKED_RGB, (11, 15, 20))
+        self.assertIn("abs(d[i] - 11) <= 3 and abs(d[i + 1] - 15) <= 3 and abs(d[i + 2] - 20) <= 3", shot)
+        self.assertIn('echo "CSHARE=none"', shot)
+        for judge in (self.fb.f81_judge, self.fb.f82_judge, self.fb.f84_judge):
+            self.assertNotIn("compositor", inspect.signature(judge).parameters)
+            self.assertNotIn("CSHARE", inspect.getsource(judge))
+        self.assertEqual(inspect.getsource(self.fb.f81_to_f83).count("compositor_share(vm)"), 3)
+        self.assertEqual(inspect.getsource(self.fb.f84).count("compositor_share(vm)"), 2)
+
+        class Broken:
+            def run(self, *a, **k):
+                raise RuntimeError("serial gone")
+        self.assertEqual(self.fb.compositor_share(Broken()), "none")
+
+    def test_f84_evidence_says_where_the_session_writes_its_errors(self):
+        # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.
+        ev = self.fb.F84_EVIDENCE
+        for part in ("== power", "/usr/bin/wlopm", "readlink /proc/$p/fd/2", '/dev/vcs${e#/dev/tty}',
+                     "journalctl -b _UID=$uid"):
+            self.assertIn(part, ev)
+        self.assertLess(ev.index("== F84 evidence"), ev.index("== power"))
+
     def test_f36_shoots_after_the_start_up_lock_lifts(self):
         import inspect
         src = inspect.getsource(self.fb.f36)
