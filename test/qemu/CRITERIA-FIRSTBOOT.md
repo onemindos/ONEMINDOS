@@ -803,3 +803,19 @@ What this does not prove: that the service never reboots while RAUC is mid-copy 
   - the outputs' power state (`wlopm` in the session);
   - where `labwc`'s and each `swaylock`'s stderr goes (`/proc/<pid>/fd/2`), and the last 40 non-empty lines of that console when it is a virtual console;
   - the screen account's journal for this boot (`journalctl -b _UID=<onemind-kiosk>`), last 40 lines.
+
+## 61. Amendment (2026-12-14): the desktop run's virtual display is QEMU's standard VGA; the compositor's pictures are kept (R530 FDESKTOP run of #2387 head 7853949ad)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-60 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The QMP screenshot stays the picture every check judges. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on 7853949ad (R530 builder VM 734, 2026-12-14), F84 passed (QMP lock-colour share 0.9998, the compositor's own picture 1.0). F81 (e)-(f) and F82 (e) failed on the QMP picture only:
+- F81: the owner's lock answered `200:true` and three `swaylock` processes ran. The compositor's picture went from 0.7302 to 1.0 lock colour, while the QMP picture stayed at 0.7302 before and after.
+- F82: the owner's one-minute timer ran and the idle lock fired; the compositor's picture was 1.0, and the QMP picture 0.7302.
+- In the run on 912152c59, three QMP pictures were byte-identical and torn although a window opened in between.
+
+With `virtio-vga` (2D, no virgl), QEMU keeps its own copy of each guest framebuffer, and the guest updates that copy only for the areas it reports as changed. The QMP screenshot reads that copy, so it can keep a frame the guest already replaced. QEMU's standard VGA has no such copy: QEMU reads the framebuffer from the guest's video memory, so the QMP screenshot shows what is scanned out.
+
+**Changes:**
+- **The display device of the desktop run** (F85, F36-F84) is `-device VGA,edid=on,xres=1280,yres=800` (QEMU's standard VGA, which the guest drives with the kernel's `bochs` DRM driver), instead of `-device virtio-vga`. The QMP socket and the screenshot path are unchanged, and so is the 1280x800 size the outputs already had.
+- **Evidence only:** next to each compositor share (section 60), the harness keeps the compositor's picture (`grim`, PNG) as `<name>-compositor.png` in the work folder (for example `f81-locked-compositor.png`). It is sent over the serial console between two marker lines that the serial log does not keep, so it reaches neither the log nor any judgement. The guest's DRM driver (`/sys/class/drm/card*/device/driver`) is recorded with it.
+- **The serial log keeps no secret.** The harness writes the serial console to its log with the owner token, the boot menu password, the setup code and the values the harness itself types (such as F81's throwaway owner password) replaced by `<secret>`. They stay readable to the harness in memory, as before. This changes no check.

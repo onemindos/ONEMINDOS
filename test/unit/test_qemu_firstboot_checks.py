@@ -549,13 +549,48 @@ class F81F83ScreenLock(unittest.TestCase):
         for judge in (self.fb.f81_judge, self.fb.f82_judge, self.fb.f84_judge):
             self.assertNotIn("compositor", inspect.signature(judge).parameters)
             self.assertNotIn("CSHARE", inspect.getsource(judge))
-        self.assertEqual(inspect.getsource(self.fb.f81_to_f83).count("compositor_share(vm)"), 3)
-        self.assertEqual(inspect.getsource(self.fb.f84).count("compositor_share(vm)"), 2)
+        self.assertEqual(inspect.getsource(self.fb.f81_to_f83).count("compositor_share(vm, work, "), 3)
+        self.assertEqual(inspect.getsource(self.fb.f84).count("compositor_share(vm, work, "), 2)
 
         class Broken:
             def run(self, *a, **k):
                 raise RuntimeError("serial gone")
         self.assertEqual(self.fb.compositor_share(Broken()), "none")
+
+    def test_the_desktop_run_uses_standard_vga_so_qmp_shows_what_is_scanned_out(self):
+        # Section 61 (R530 run of 7853949ad): with virtio-vga the QMP picture stayed 0.7302 while the compositor's was
+        # 1.0. The judged picture is still the QMP one.
+        class V:
+            extra_args = []
+        v = V()
+        self.fb.desktop_display(v, "/w/f36.qmp")
+        self.fb.desktop_display(v, "/w/f36.qmp")   # once only
+        self.assertEqual(v.extra_args, ["-device", "VGA,edid=on,xres=1280,yres=800", "-qmp", "unix:/w/f36.qmp,server=on,wait=off"])
+        import inspect
+        self.assertNotIn("virtio-vga", inspect.getsource(self.fb.desktop_display))
+        self.assertIn("qmp_screenshot(", inspect.getsource(self.fb.f8x_shot))
+
+    def test_the_compositor_picture_is_kept_and_its_data_never_logged(self):
+        import base64, importlib.util, os
+        png = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+        body = base64.encodebytes(png).decode()
+        out = f"CSHARE=1.0\nCDRV=bochs-drm \n== QUIET BEGIN\n{body}== QUIET END\n__RC=0__\n"
+        self.assertEqual(self.fb.compositor_picture(out), png)
+        self.assertIsNone(self.fb.compositor_picture("CSHARE=none\n"))
+        self.assertIsNone(self.fb.compositor_picture("== QUIET BEGIN\nbm90IGEgcG5n\n== QUIET END\n"))  # not a PNG
+        shot = self.fb.COMPOSITOR_SHOT
+        spec = importlib.util.spec_from_file_location(
+            "rt_quiet", os.path.join(os.path.dirname(os.path.abspath(self.fb.__file__)), "run-tests.py"))
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+        self.assertIn(f'echo "{rt.QUIET_BEGIN}"', shot)
+        self.assertIn(f'echo "{rt.QUIET_END}"', shot)
+        logged, rest = rt.log_lines("", out, set())
+        self.assertEqual(rest, "")
+        self.assertNotIn(body.splitlines()[0], logged)
+        self.assertIn("CSHARE=1.0", logged)
+        self.assertIn("<data block not logged>", logged)
+        self.assertIn("__RC=0__", logged)
 
     def test_f84_evidence_says_where_the_session_writes_its_errors(self):
         # Section 60: greetd's journal held nothing; the lock's stderr is followed to wherever it goes.

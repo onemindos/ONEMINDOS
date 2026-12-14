@@ -2504,11 +2504,16 @@ def screenshot_size(image):
     return width, height
 
 
+# Section 61: QEMU's standard VGA (the guest's bochs DRM driver). QEMU reads its framebuffer from guest memory, so the
+# QMP screenshot is what is scanned out; virtio-vga's host-side copy kept frames the guest had replaced.
+DISPLAY_DEVICE = "VGA,edid=on,xres=1280,yres=800"
+
+
 def desktop_display(vm, socket_path):
     """Give the VM its screen and the QMP socket the screenshots use, once (F85 boots before F36 on the same VM)."""
     qmp = f"unix:{socket_path},server=on,wait=off"
     if qmp not in vm.extra_args:
-        vm.extra_args.extend(("-device", "virtio-vga", "-qmp", qmp))
+        vm.extra_args.extend(("-device", DISPLAY_DEVICE, "-qmp", qmp))
 
 
 def f36(vm, work):
@@ -2732,6 +2737,14 @@ else
   echo "CSHARE=none"
 fi
 rm -f "$f"
+# Section 61: the picture itself (evidence only), between lines the serial log leaves out, and the DRM driver.
+echo "CDRV=$(for d in /sys/class/drm/card[0-9]*/device/driver; do basename "$(readlink "$d")"; done 2>/dev/null | sort -u | tr '\n' ' ')"
+g="$rt/f8x-compositor.png"
+rm -f "$g"
+if in_session /usr/bin/grim -t png -l 1 "$g" 2>/dev/null && [ -s "$g" ]; then
+  echo "== QUIET BEGIN"; base64 -w 76 "$g"; echo "== QUIET END"
+fi
+rm -f "$g"
 """
 
 F81_OPEN = SCREEN_ENV + r"""
@@ -2833,10 +2846,29 @@ def f8x_shot(work, name):
     return locked_share(image), flat
 
 
-def compositor_share(vm):
-    """Section 60, evidence only: the share of the locked colour in the compositor's own picture (grim), or 'none'."""
+def compositor_picture(out):
+    """The PNG bytes between the probe's QUIET markers, or None (a pure function: test/unit tests it)."""
+    m = re.search(r"^== QUIET BEGIN\s*$(.*?)^== QUIET END\s*$", out, re.M | re.S)
+    if not m:
+        return None
     try:
-        return probe_facts(run_probe(vm, COMPOSITOR_SHOT, timeout=60), ("CSHARE",)).get("CSHARE", "none")
+        data = base64.b64decode("".join(m.group(1).split()), validate=True)
+    except ValueError:
+        return None
+    return data if data.startswith(b"\x89PNG\r\n\x1a\n") else None
+
+
+def compositor_share(vm, work=None, name=None):
+    """Sections 60-61, evidence only: the share of the locked colour in the compositor's own picture (grim), or
+    'none'; with work and name, the picture is kept as <name>-compositor.png."""
+    try:
+        out = run_probe(vm, COMPOSITOR_SHOT, timeout=120)
+        got = probe_facts(out, ("CSHARE", "CDRV"))
+        picture = compositor_picture(out)
+        if picture and work and name:
+            with open(os.path.join(work, f"{name}-compositor.png"), "wb") as f:
+                f.write(picture)
+        return f"{got.get('CSHARE', 'none')} driver={got.get('CDRV', '').strip() or 'unknown'}"
     except Exception:  # noqa: BLE001  (evidence never fails a test)
         return "none"
 
@@ -2891,6 +2923,7 @@ def f81_to_f83(vm, work, token):
             raise RuntimeError("harness precondition not met: no owner token on the console")
         settled = probe_facts(run_probe(vm, MESH_SETTLED, timeout=720), ("MESH", "GW", "WAITED"))
         password = base64.b32encode(os.urandom(15)).decode().lower()[:24]
+        vm.secret(password)   # typed on the serial console below: never in the log
         send_file(vm, "/run/f81-owner.py", F81_OWNER.strip() + "\n")
         _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
@@ -2898,11 +2931,11 @@ def f81_to_f83(vm, work, token):
         opened = probe_facts(run_probe(vm, F81_OPEN, timeout=90), ("A", "FOOT", "LOCKS", "LW", "GWSINCE"))
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
-        compositor = {"before": compositor_share(vm)}
+        compositor = {"before": compositor_share(vm, work, "f81-before")}
         locked = probe_facts(run_probe(vm, F81_LOCK, timeout=60), ("D", "E", "FOOT", "LW", "GWSINCE"))
         time.sleep(3)
         shots["after"] = f8x_shot(work, "f81-locked")
-        compositor["after"] = compositor_share(vm)
+        compositor["after"] = compositor_share(vm, work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
         owner = ok_pre
         detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
@@ -2918,7 +2951,7 @@ def f81_to_f83(vm, work, token):
         time.sleep(3)
         shot = f8x_shot(work, "f82-idle-locked")
         ok_pre, checks = f82_judge(got, shot)
-        detail = f"checks={checks} facts={got} shot={shot} compositor={compositor_share(vm)}"
+        detail = f"checks={checks} facts={got} shot={shot} compositor={compositor_share(vm, work, 'f82-idle-locked')}"
         record("F82", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (F81's lock not lifted): " + detail)
     except Exception as exc:  # noqa: BLE001
@@ -3009,10 +3042,10 @@ def f84(vm, work, owner):
             early = f8x_shot(work, "f84-boot-early")   # section 58: evidence only
         except (OSError, ValueError, RuntimeError) as exc:
             early = f"unavailable: {exc}"
-        compositor = {"early": compositor_share(vm)}   # section 60: evidence only
+        compositor = {"early": compositor_share(vm, work, "f84-boot-early")}   # sections 60-61: evidence only
         got.update(probe_facts(run_probe(vm, F84_LATER, timeout=150), ("D",)))
         shot = f8x_shot(work, "f84-boot-locked")
-        compositor["later"] = compositor_share(vm)
+        compositor["later"] = compositor_share(vm, work, "f84-boot-locked")
         ok_pre, checks = f84_judge(owner, got, shot)
         ok = ok_pre and all(checks.values())
         detail = f"checks={checks} facts={got} shot={shot} early_shot={early} compositor={compositor}"
