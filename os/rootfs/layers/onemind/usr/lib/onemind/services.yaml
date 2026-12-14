@@ -52,6 +52,12 @@ services:
      description: "Coordinates the private mesh that links your machines and phone to the hub. Existing links keep working briefly while it restarts."}
   - {unit: onemind-relay-link.service, name: Relay link, docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [],
      description: "Sets up the fixed WireGuard link to the owner's own relay at boot, from the link saved on the data disk, so the box can be reached from outside. Skipped when no relay is set."}
+  - {unit: onemind-relay-link-nm.service, name: Relay link (NetworkManager), docs: docs/architecture/NETWORKING.md, restartable: false, risk: medium, depends_on: [],
+     description: "On boxes that use NetworkManager, hands the fixed WireGuard link to the owner's own relay to NetworkManager at boot, from the link saved on the data disk. Skipped when no relay is set."}
+  - {unit: onemind-relay-link-check.service, name: Relay link check, docs: docs/architecture/NETWORKING.md, restartable: false, risk: low, depends_on: [],
+     description: "Brings the link to the owner's relay up again when it has gone quiet, so a relay whose address changed is found again. Waits longer after each failed try (up to 30 minutes)."}
+  - {unit: onemind-relay-link-check.timer, name: Relay link check schedule, docs: docs/architecture/NETWORKING.md, restartable: false, risk: low, depends_on: [],
+     description: "Runs the relay link check every minute; the check itself backs off while the relay is down."}
   - {unit: tailscaled.service, name: Mesh client, docs: docs/architecture/NETWORKING.md, restartable: true, risk: medium, depends_on: [],
      description: "Connects this machine to the private mesh. Remote access and joined machines need it."}
   - {unit: onemind-mesh-setup.service, name: Mesh setup, docs: docs/learning/11-mesh-headscale-derp-nats-leaf.md, restartable: false, risk: medium,

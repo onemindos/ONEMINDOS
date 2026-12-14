@@ -32,6 +32,8 @@ const cliUsage = `usage:
   onemindd relay link set --address CIDR --peer-key KEY --allowed CIDR [--allowed ...]
                           (--endpoint HOST:PORT | --listen-port N) [--keepalive S]
   onemindd relay link apply                    render the saved link for systemd-networkd (every boot)
+  onemindd relay link apply-nm                 hand the saved link to NetworkManager (every boot, NetworkManager boards)
+  onemindd relay link check                    bring a stale dialing link up again, with backoff (timer)
   onemindd relay link remove                   take the link down and forget it, key included
 `
 
@@ -213,12 +215,14 @@ func (c *cidrFlags) Set(v string) error { *c = append(*c, v); return nil }
 
 func cliLink(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("link needs key, set, apply or remove")
+		return errors.New("link needs key, set, apply, apply-nm, check or remove")
 	}
 	fs := flag.NewFlagSet("relay link "+args[0], flag.ContinueOnError)
 	key := fs.String("key", DefaultKeyPath, "this side's private key file (made once, 0640 root:systemd-network)")
 	path := fs.String("link", DefaultLinkPath, "where the link is saved")
 	dir := fs.String("dir", DefaultNetworkDir, "systemd-networkd folder to render into")
+	nmDir := fs.String("nm-dir", DefaultNMDir, "NetworkManager keyfile folder to render into (NetworkManager boards)")
+	state := fs.String("state", DefaultCheckState, "where `check` keeps its backoff")
 	l := Link{}
 	var allowed cidrFlags
 	fs.StringVar(&l.Address, "address", "", "this side's address on the link, CIDR")
@@ -256,18 +260,35 @@ func cliLink(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "Link saved. This side's public key (give it to the other side): %s\n", pub)
+		if isNetworkManager() {
+			return applyLinkNM(*path, *nmDir, out)
+		}
 		return applyLink(*path, *dir, out)
 	case "apply":
 		return applyLink(*path, *dir, out)
+	case "apply-nm":
+		if !isNetworkManager() {
+			return errors.New("this board uses systemd-networkd; use `onemindd relay link apply`")
+		}
+		return applyLinkNM(*path, *nmDir, out)
+	case "check":
+		return checkLink(time.Now(), *path, *state, isNetworkManager(), out)
 	case "remove":
-		_, _ = runCmd("networkctl", "delete", LinkInterface)
-		RemoveRendered(*dir)
+		if isNetworkManager() {
+			removeLinkNM(*nmDir)
+		} else {
+			_, _ = runCmd("networkctl", "delete", LinkInterface)
+			RemoveRendered(*dir)
+		}
+		_ = os.Remove(*state)
 		for _, p := range []string{*path, *key} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}
-		_, _ = runCmd("networkctl", "reload")
+		if !isNetworkManager() {
+			_, _ = runCmd("networkctl", "reload")
+		}
 		fmt.Fprintln(out, "Link removed and its key deleted.")
 		return nil
 	}
@@ -275,8 +296,8 @@ func cliLink(args []string, out io.Writer) error {
 }
 
 func applyLink(path, dir string, out io.Writer) error {
-	if b, err := os.ReadFile(networkStackFile); err == nil && strings.TrimSpace(string(b)) == "networkmanager" {
-		return errors.New("this board uses NetworkManager; the relay link is a systemd-networkd link (boards with networkd only)")
+	if isNetworkManager() {
+		return errors.New("this board uses NetworkManager: `onemindd relay link apply` renders for systemd-networkd only; use `onemindd relay link apply-nm`")
 	}
 	l, err := LoadLink(path)
 	if os.IsNotExist(err) {
