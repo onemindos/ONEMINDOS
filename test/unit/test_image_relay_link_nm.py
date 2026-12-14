@@ -22,7 +22,8 @@ class RelayLinkNetworkManager(unittest.TestCase):
         for line in ("ExecStart=/usr/bin/onemindd relay link apply-nm", "Before=NetworkManager.service",
                      "ConditionPathExists=/data/onemind/relay/link.json", "RequiresMountsFor=/data",
                      "WantedBy=NetworkManager.service", "Type=oneshot", "UMask=0077", "PrivateNetwork=yes",
-                     "ReadWritePaths=/data/onemind/relay /run/NetworkManager"):
+                     "ReadWritePaths=/data/onemind/relay", "RuntimeDirectory=NetworkManager/system-connections",
+                     "RuntimeDirectoryMode=0700", "RuntimeDirectoryPreserve=yes"):
             self.assertIn(line + "\n", u)
 
     def test_go_default_is_networkmanagers_runtime_folder(self):
