@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F73, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -3448,6 +3448,41 @@ def f72(vm):
         record("F73", False, str(exc))
 
 
+# F74 (CRITERIA-FIRSTBOOT.md section 54, PR #2383): F4's `rauc install` was not made by the update service. Restarted, the
+# service reads RAUC's Operation over D-Bus from its own sandbox and leaves the reboot to the owner; the owner's
+# break-glass apply then starts F4's reboot. The fallback reboot only keeps F4 judgeable when the apply does not.
+F74_STATUS = "/data/onemind/update/status.json"
+F74_WAIT = ("systemctl restart onemind-update.service; S=" + F74_STATUS + "; s=$SECONDS; "
+            "until grep -q 'outside the update service' $S 2>/dev/null || [ $((SECONDS - s)) -ge 120 ]; do sleep 2; done; sleep 3; "
+            "echo \"F74 STATE=$(grep -o '\"state\": *\"[^\"]*\"' $S | head -n1)\"; "
+            "echo \"F74 RESULT=$(grep -o '\"last_result\": *\"[^\"]*\"' $S | head -n1)\"; "
+            "echo \"F74 UNIT=$(systemctl is-active onemind-update.service)\"")
+# Typed as FALL''BACK so the console's echo of the command line never matches the marker itself.
+F74_APPLY = "onemind update apply --local; sleep 30; echo F74-FALL''BACK; systemctl reboot"
+
+
+def f74_judge(before, console, gate):
+    """F74's checks from the guest's output before the reboot, the console since the apply and F4's gate verdict."""
+    g = lambda k: (re.findall(r"^F74 " + k + r"=(.*?)\s*$", before, re.M) or [""])[-1]
+    return {
+        "pending_reboot": '"pending_reboot"' in g("STATE"),
+        "left_to_owner": "outside the update service" in g("RESULT"),
+        "rauc_readable": bool(g("RESULT")) and "cannot ask RAUC" not in g("RESULT"),
+        "apply_rebooted": "F74-FALLBACK" not in console,
+        "gate_mark_good_b": tuple(gate or ()) == ("mark-good", "B", "2"),
+    }
+
+
+def f74_install(vm):
+    """F4's install, F74 (a), then the reboot through the owner's apply. -> (install rc, console segment, F74 output)"""
+    rc, _ = battery.install(vm, "good.raucb")
+    vm.mark("F74 the update service leaves this foreign install to the owner; apply --local reboots into it")
+    _, before = vm.run(F74_WAIT, 240)
+    seg = vm.here()
+    vm.send(F74_APPLY)
+    return rc, seg, before
+
+
 # F67 (CRITERIA-FIRSTBOOT.md section 50): the box screen's launcher lists Flatpak apps and an approved launch can
 # reach the screen session. Runs right after F44 on the same boot (--desktop); reads only.
 F67_PROBE = r"""
@@ -3624,8 +3659,11 @@ def main():
             _, out = vm.run("head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n' > /data/onemind/f4-marker; sync; "
                             "echo MARK=$(sha256sum /data/onemind/f4-marker | cut -c1-64)")
             mark = (re.findall(r"^MARK=(\w+)", out, re.M) or [""])[-1]
-            rc_i, seg = battery.update_and_reboot(vm, "good.raucb")
+            rc_i, seg, before74 = f74_install(vm)
             g4 = vm.wait_gate(); s = vm.since(seg)
+            c74 = f74_judge(before74, s, g4)
+            record("F74", rc_i == 0 and all(c74.values()), f"checks={c74} " + " ".join(
+                (re.findall(r"^F74 (\w+=.*?)\s*$", before74, re.M) or ["no output"]))[:600])
             vm.shell_ready()
             _, out = vm.run("echo MARK=$(sha256sum /data/onemind/f4-marker | cut -c1-64); grep ONEMIND_VERSION /usr/lib/os-release")
             mark2 = (re.findall(r"^MARK=(\w+)", out, re.M) or [""])[-1]
