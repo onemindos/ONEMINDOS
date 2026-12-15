@@ -6,7 +6,7 @@ status: mixed
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-**Remote access** means using your OneMind when you are not on the same network as it, for example approving a request from your phone while you are away. PRODUCT_NAME does not do this by itself yet. This page explains why you should not simply open it to the internet, what to do instead, and what is coming.
+**Remote access** means using your hub when you are not on the same network as it, for example approving a request from your phone while you are away. PRODUCT_NAME does not do this by itself yet. This page explains why you should not simply open it to the internet, what to do instead, and what is coming.
 
 ## Today: keep the hub on a trusted network <span class="om-tag om-tag--ok">works today</span>
 

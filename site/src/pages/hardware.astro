@@ -1,0 +1,185 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { Image } from 'astro:assets';
+import Site from '../layouts/Site.astro';
+import { PRODUCT_NAME } from '../brand.mjs';
+import Illustration from '../components/Illustration.astro';
+import teardown from '../assets/photography/Framework-Desktop-Teardown-2025.png';
+const base = import.meta.env.BASE_URL;
+const source = 'https://github.com/FrameworkComputer/Framework-Desktop';
+const guide = 'https://guides.frame.work/Guide/Framework+Desktop+DIY+Edition+Quick+Start+Guide/464';
+// Percentages on the uncropped repository photograph. Keep this order in both controls.
+const parts = [
+  {name:'Case', x:59, y:47, text:'The open frame holds the board and power supply. Side panels and a removable top close the case.'},
+  {name:'Mainboard', x:31, y:40, text:'The processor and memory are on the mainboard. Follow the guide to fit your storage before closing the case.'},
+  {name:'Cooling', x:73.4, y:32.8, text:'The fan moves air across the heatsink. Check the fan and duct instructions for your chosen parts.'},
+  {name:'Power', x:31, y:69, text:'The internal power supply connects to mains power. Shut down and disconnect the power cord before moving the desktop.'},
+  {name:'Tiles', x:47.5, y:79, text:'These small inserts form the front panel. Arrange the tiles before attaching the cover.'},
+  {name:'Handle', x:17.5, y:57.5, text:'The optional handle attaches at the top for carrying a disconnected desktop. Framework also publishes a separate printable design.'},
+];
+---
+<Site current="hardware" title="Framework Desktop DIY build" description={'Explore the planned independent Framework Desktop DIY Edition bundle with '+PRODUCT_NAME+', including the parts and optional carry handle.'}>
+  <div class="wrap hardware">
+    <section class="intro">
+      <div class="stack">
+        <p class="eyebrow">Hardware · Planned bundle</p>
+        <h1 class="display">Build a dedicated hub</h1>
+      </div>
+      <div class="stack">
+        <p class="lede">Our plan pairs {PRODUCT_NAME} with a compact Framework Desktop DIY Edition you can carry from home to class.</p>
+        <p class="sub">This independent bundle is still a proposal. Compatibility and parts are unconfirmed, and orders aren’t open.</p>
+        <div class="actions"><a href="#parts">Explore the parts ↓</a><a href="#carry">Carry it to class ↓</a></div>
+      </div>
+    </section>
+    <section id="parts">
+      <div class="parts-heading">
+        <h2 class="display">Inside the desktop</h2>
+        <p class="sub">Choose a number or part to explore the example components.</p>
+      </div>
+      <div class="explore">
+        <figure>
+          <div class="parts-image">
+            <Image src={teardown} widths={[480,720,960,1280,1640,2048]} sizes="(max-width: 60rem) 95vw, (max-width: 87rem) 60vw, 840px"
+              format="webp" quality={86} loading="eager" fetchpriority="high" alt="Framework Desktop teardown with its panels, mainboard, fans, power supply, front tiles and carry handle arranged around the open case" />
+            {parts.map((part,i) => (
+              <a href={'#part-'+(i+1)} data-marker={i} style={'left:'+part.x+'%;top:'+part.y+'%'} aria-label={(i+1)+'. '+part.name}>
+                <span>{i+1}</span>
+              </a>
+            ))}
+          </div>
+          <figcaption>
+            <a href={source}>Framework Desktop teardown</a> © 2025 Framework Computer Inc. ·
+            <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Resized and converted to WebP with numbered markers added.
+          </figcaption>
+        </figure>
+        <div class="selector">
+          <div class="choices" role="group" aria-label="Select a part" hidden>
+            {parts.map((part,i) => <button type="button" data-part={i} aria-controls={'part-'+(i+1)}><span>{i+1}</span>{part.name}</button>)}
+          </div>
+          <div class="readout" aria-live="polite" aria-atomic="true">
+            {parts.map((part,i) => <article id={'part-'+(i+1)}><h3>{i+1}. {part.name}</h3><p>{part.text}</p></article>)}
+          </div>
+        </div>
+      </div>
+      <nav class="references" aria-label="Official Framework resources">
+        <a href="https://frame.work/desktop">Framework Desktop ↗</a>
+        <a href={source}>Parts and design files ↗</a>
+        <a href={guide}>DIY assembly guide ↗</a>
+      </nav>
+    </section>
+    <section id="carry" class="split">
+      <div class="stack">
+        <p class="eyebrow">Optional handle</p>
+        <h2 class="display">From home to class</h2>
+        <p class="lede">Save your work and shut down. Disconnect the power cord, network cable, display and accessories before you lift the desktop by its handle.</p>
+        <p class="sub">At the next desk, reconnect your display, accessories and network. Plug into mains power and start the hub again.</p>
+        <a href="https://frame.work/products/framework-desktop-handle">See the Framework handle ↗</a>
+      </div>
+      <Illustration scene="carry" />
+    </section>
+    <section class="split own">
+      <h2 class="display">Already have a computer?</h2>
+      <div class="stack">
+        <p class="lede">Developers can try {PRODUCT_NAME} on a spare Debian 13 machine. Check the requirements and limitations before you start.</p>
+        <div class="actions">
+          <a class="btn" href={base+'docs/getting-started/install/'}>Developer install →</a>
+          <a class="text-link" href={base+'docs/'}>What works today</a>
+        </div>
+      </div>
+    </section>
+  </div>
+</Site>
+<script>
+  const parts = document.querySelector('#parts')!;
+  const buttons = [...parts.querySelectorAll<HTMLButtonElement>('[data-part]')];
+  const markers = [...parts.querySelectorAll<HTMLAnchorElement>('[data-marker]')];
+  const details = [...parts.querySelectorAll('article')];
+  const readout = parts.querySelector<HTMLElement>('.readout')!;
+  function select(index: number, reveal = false) {
+    buttons.forEach((button,i) => {
+      button.setAttribute('aria-pressed', String(i === index));
+      markers[i].setAttribute('aria-current',String(i === index));
+      details[i].setAttribute('aria-hidden', String(i !== index));
+    });
+    // Keep the triggering control focused. Only move the page if an edge of
+    // the answer is outside the viewport, including taps after scrolling.
+    if (reveal) {
+      const {top,bottom} = details[index].getBoundingClientRect();
+      if (top < 8 || bottom > innerHeight-8) {
+        details[index].scrollIntoView({block:'nearest',behavior:'instant'});
+      }
+    }
+  }
+  buttons.forEach((button,i) => {
+    button.addEventListener('click', () => select(i, true));
+    markers[i].addEventListener('click', event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+      event.preventDefault();
+      select(i, true);
+    });
+  });
+  function readLink() {
+    const index = details.findIndex(part => location.hash === '#'+part.id);
+    if (index >= 0) select(index);
+  }
+  parts.querySelector<HTMLElement>('.choices')!.hidden = false;
+  readout.classList.add('interactive');
+  select(0);
+  readLink();
+  window.addEventListener('hashchange',readLink);
+</script>
+<style>
+  .hardware section {padding-block:clamp(2.5rem,4.8vw,5rem)}
+  .hardware section+section {border-top:1px solid var(--line)}
+  .intro,.explore {display:grid; grid-template-columns:1fr 1fr; gap:clamp(1.8rem,4vw,4rem); align-items:center}
+  .intro h1 {max-width:12ch}
+  .intro .stack {gap:1rem}
+  .intro .actions,.references {font-weight:570; gap:.5rem 1.6rem}
+  .parts-heading,.references {display:flex; align-items:center; justify-content:space-between; gap:1rem 2rem; flex-wrap:wrap}
+  .parts-heading {margin-bottom:1.85rem}
+  .parts-heading h2 {font-size:clamp(1.9rem,3.1vw,3rem)}
+  .explore {grid-template-columns:minmax(0,1.92fr) minmax(18rem,1fr); align-items:start}
+  .parts-image {position:relative}
+  .parts-image img {width:100%; border-radius:.6rem}
+  figcaption {margin-top:.8rem; color:#bcbcbc; font-size:.8rem}
+  figcaption a {color:inherit}
+  [data-marker] {position:absolute; display:grid; place-items:center; width:44px; height:44px; transform:translate(-50%,-50%); text-decoration:none}
+  [data-marker] span,button span {display:grid; place-items:center; background:#141414; border:1px solid white; border-radius:50%;
+    width:clamp(27px,3vw,37px); aspect-ratio:1; font-weight:700; font-size:min(.95rem,20px); color:white; box-shadow:0 2px 8px #0006}
+  :is([data-marker][aria-current=true],button[aria-pressed=true]) span {color:#070707; background:var(--red); border-color:#070707; box-shadow:0 0 0 2px white,0 2px 8px #0006}
+  [data-marker]:is(:hover,:focus-visible) span {outline:3px solid black; outline-offset:2px}
+  .choices {display:grid; grid-template-columns:1fr 1fr; gap:.65rem}
+  button {display:flex; align-items:center; gap:.65rem; border-radius:.5rem; color:white; padding:.9rem .65rem; background:#141414; border:1px solid #404040; font-size:.95rem; letter-spacing:-.02em; font-weight:560; text-align:left}
+  button span {width:1.6rem; font-size:.8rem; flex:none; border-color:#777}
+  button[aria-pressed=true],button:hover {border-color:#eee; background:#242424}
+  .interactive {display:grid; grid-template-columns:minmax(0,1fr)}
+  /* The longest entry reserves the height so the list stays put as you switch. */
+  .interactive article {grid-area:1 / 1; scroll-margin:8px}
+  .interactive article[aria-hidden=true] {visibility:hidden}
+  article {padding-top:1.6rem}
+  article p {margin:.7rem 0 0; font-size:1.05rem; color:var(--soft)}
+  article:target h3 {color:var(--accent)}
+  .references {justify-content:flex-start; margin-top:1.6rem}
+  .references a,.intro a {display:inline-flex; align-items:center; min-height:44px}
+  @media(max-width:60rem) {
+    .intro,.explore {grid-template-columns:minmax(0,1fr); gap:1.3rem}
+    .intro h1 {max-width:none}
+    .explore {gap:1rem}
+    .explore figure,.selector {display:contents}
+    .parts-image {order:1}
+    .readout {order:2}
+    .choices {order:3; grid-template-columns:repeat(3,minmax(0,1fr))}
+    figcaption {order:4; margin:0; padding-top:.85rem; border-top:1px solid var(--line)}
+    article {padding:0}
+    article:not([aria-hidden])+article {padding-top:1rem}
+    .parts-heading {margin-bottom:1rem; gap:.65rem}
+  }
+  @media(max-width:36rem) {
+    .choices {grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+    button {padding:.68rem .55rem; font-size:.86rem; gap:.55rem}
+    article p {font-size:.95rem; margin-top:.4rem; line-height:1.45}
+    .parts-heading p {font-size:.93rem}
+    #parts {padding-top:1.25rem}
+    .references {gap:0 1.25rem}
+  }
+</style>

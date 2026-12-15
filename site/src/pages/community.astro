@@ -3,7 +3,7 @@
 import { PRODUCT_NAME } from '../brand.mjs';
 // Community page. Forum choice: site/FORUM.md (GitHub Discussions now, self-hosted Discourse later).
 import { communityUrl } from '../data/experience.mjs';
-import Scene from '../components/Scene.astro';
+import Screen from '../components/Screen.astro';
 import Site from '../layouts/Site.astro';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
@@ -28,7 +28,7 @@ const base = import.meta.env.BASE_URL;
           <a class="btn btn-line" href={REPO}>Read the code</a>
         </div>
       </div>
-      <Scene name="homesteading" interactive/>
+      <Screen name="detail" eager />
     </div>
   </section>
 
@@ -67,7 +67,7 @@ const base = import.meta.env.BASE_URL;
 
       <h2 id="principles">How we work</h2>
       <ul>
-        <li>AI never acts without a human yes. That holds for the people building {PRODUCT_NAME} too. agents write pull requests, people merge them.</li>
+        <li>AI never acts without a human yes. That holds for the people building {PRODUCT_NAME} too. Agents write pull requests, people merge them.</li>
         <li>No guessing. Claims link to a source, and anything unverified says so.</li>
         <li>Honest status. If it isn't on <code>main</code>, the site says "in review" or "planned".</li>
       </ul>

@@ -18,7 +18,9 @@ PRODUCT_NAME is still early. Today you install it yourself from the source code 
 | [Try it on a Mac](../getting-started/mac/) | Run a practice hub in Docker, with nothing reachable from the network | <span class="om-tag om-tag--ok">works today</span> |
 | [First steps](../getting-started/first-steps/) | Sign in, read the Home screen, install your first app | <span class="om-tag om-tag--ok">works today</span> |
 
-## Use OneMind
+<span id="use-onemind"></span>
+
+## Use PRODUCT_NAME
 
 | Guide | What it covers | Status |
 |---|---|---|
@@ -30,7 +32,9 @@ PRODUCT_NAME is still early. Today you install it yourself from the source code 
 | [Phone app](phone-app/) | The Android and iPhone app: what it does and how to try it | <span class="om-tag om-tag--warn">build it yourself</span> |
 | [Desktop app](desktop-app/) | The Mac and Windows app | <span class="om-tag om-tag--unknown">coming soon</span> |
 
-## Build for OneMind
+<span id="build-for-onemind"></span>
+
+## Build for PRODUCT_NAME
 
 | Guide | What it covers | Status |
 |---|---|---|
@@ -39,8 +43,8 @@ PRODUCT_NAME is still early. Today you install it yourself from the source code 
 ## When something goes wrong
 
 - [Troubleshooting](troubleshooting/): the error messages you can meet, what they mean, and what to do.
-- [Glossary](glossary/): every OneMind word in plain English.
+- [Glossary](glossary/): every PRODUCT_NAME word in plain English.
 
 ## The one rule behind every guide
 
-**Nothing changes on your OneMind until a person who owns it says yes.** Installing an app, removing one, and anything an AI agent asks for all become a written request that waits on the **Approvals** screen. The rule is enforced by the hub itself, not by a setting you could forget to turn on. [Approvals and agents](../concepts/approvals-and-agents/) explains why.
+**Nothing changes on your hub until a person who owns it says yes.** Installing an app, removing one, and anything an AI agent asks for all become a written request that waits on the **Approvals** screen. The rule is enforced by the hub itself, not by a setting you could forget to turn on. [Approvals and agents](../concepts/approvals-and-agents/) explains why.

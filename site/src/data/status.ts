@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PRODUCT_NAME } from '../brand.mjs';
-// "What works today", shown on the home page and on the tour (/os/). Every status must match the
+// "What works today", shown on the tour (/os/). Every status must match the
 // docs page src/content/docs/docs/index.md; a pull request that changes what works updates both.
 import type { App } from '../lib/apps';
 

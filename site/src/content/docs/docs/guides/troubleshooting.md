@@ -10,7 +10,7 @@ Messages are quoted exactly as PRODUCT_NAME prints them. Commands marked "on the
 
 ## First, look at the services
 
-On the hub, four services make up OneMind; on every other machine, two:
+On the hub, four services make up PRODUCT_NAME; on every other machine, two:
 
 ```sh
 systemctl status k3s onemind-nats onemindd onemind-gateway   # on the hub
