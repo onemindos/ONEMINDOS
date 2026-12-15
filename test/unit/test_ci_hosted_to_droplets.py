@@ -13,19 +13,19 @@ TOOLS = ROOT / "scripts" / "ci-self-hosted-tools.sh"
 
 GUARD = ("(vars.R530_RUNNER == 'on' && (contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), "
          "github.event_name) || (github.event_name == 'pull_request' && "
-         "github.event.pull_request.head.repo.full_name == github.repository)) && "
-         "(github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('[\"self-hosted\",\"onemind-r530\"]')")
+         "github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('[\"self-hosted\",\"onemind-r530\"]')")
 # The x86 leg of a matrix job: the same guard with the matrix condition inside the parenthesis.
 GUARD_MATRIX = GUARD.replace("(vars.R530_RUNNER", "(matrix.os == 'ubuntu-24.04' && vars.R530_RUNNER", 1)
 # ui-quality browsers: only Chromium moves; WebKit (2 of 2) and Firefox (2 of 3) failed droplet timing tests.
 GUARD_BROWSER = GUARD.replace("(vars.R530_RUNNER", "(matrix.browser == 'chromium' && vars.R530_RUNNER", 1)
 MOVED = {
-    "ci.yml": {"lint", "unit", "changes", "dco"},
+    "ci.yml": {"docs-classify", "lint", "unit", "changes", "dco"},
     "ci-core.yml": {"plan"},
     "ci-sdk.yml": {"stale", "test"},
     "ui-quality.yml": {"build", "browsers", "visual"},
     "e2e.yml": {"e2e-unit"},
-    "hygiene.yml": {"hygiene"},
+    "hygiene.yml": {"docs-classify", "hygiene"},
+    "image.yml": {"scope", "smoke"},
     "ci-mobile.yml": {"test"},
     "ci-desktop.yml": {"build"},
 }
@@ -120,13 +120,28 @@ class MovedJobs(unittest.TestCase):
                     got = evaluate(j["runs-on"], event, variables=EVERY_VAR_ON, matrix={"os": HOSTED, "browser": "chromium"})
                     self.assertEqual(got, HOSTED, f"{wf}:{name} {event}")
 
-    def test_trusted_events_use_the_r530_when_the_switch_is_on(self):
-        for wf, names in MOVED.items():
-            for name in names:
-                j = job(wf, name)
-                for event in ("pull_request", "push", "workflow_dispatch", "schedule"):
-                    got = evaluate(j["runs-on"], event, variables=EVERY_VAR_ON, matrix={"os": HOSTED, "browser": "chromium"})
-                    self.assertEqual(got, R530, f"{wf}:{name} {event}")
+    def test_eligible_events_use_the_r530_without_a_sha_allow_list(self):
+        cases = {
+            "pull_request": "refs/pull/1/merge",
+            "push": "refs/heads/train/ci",
+            "workflow_dispatch": "refs/heads/train/ci",
+            "schedule": "refs/heads/main",
+            "merge_group": "refs/heads/gh-readonly-queue/main/train",
+        }
+        variables = {"R530_RUNNER": "on"}
+        matrix = {"os": HOSTED, "runner": HOSTED, "browser": "chromium"}
+        inputs = {"runner": HOSTED}
+        for path in sorted(WF.glob("*.yml")):
+            for name, job_spec in yaml.safe_load(path.read_text())["jobs"].items():
+                route = job_spec.get("runs-on")
+                if not isinstance(route, str) or '"self-hosted","onemind-r530"' not in route:
+                    continue
+                for event, ref in cases.items():
+                    with self.subTest(workflow=path.name, job=name, event=event):
+                        self.assertEqual(evaluate(route, event, ref=ref, variables=variables,
+                                                  matrix=matrix, inputs=inputs), R530)
+                self.assertEqual(evaluate(route, "pull_request", fork=True, variables=EVERY_VAR_ON,
+                                          matrix=matrix, inputs=inputs), HOSTED, f"{path.name}:{name}")
 
     def test_switch_off_keeps_the_hosted_routing(self):
         for wf, names in MOVED.items():
@@ -180,8 +195,8 @@ class MovedJobs(unittest.TestCase):
         self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON), R530)
         self.assertEqual(evaluate(image, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
         self.assertEqual(evaluate(image, "merge_group", variables={"R530_RUNNER": "off"}), HOSTED)
-        self.assertEqual(evaluate(image, "pull_request", variables={"R530_RUNNER": "on"}), HOSTED)
-        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
+        self.assertEqual(evaluate(image, "pull_request", variables={"R530_RUNNER": "on"}), R530)
+        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), R530)
         self.assertEqual(evaluate(image, "workflow_dispatch", variables=EVERY_VAR_ON, ref="refs/heads/train/ci"), R530)
 
     @staticmethod

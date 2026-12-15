@@ -226,10 +226,12 @@ class InARepository(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    def test_classifier_job_is_hosted_pr_only_and_reads_the_base_copy(self):
+    def test_classifier_job_routes_prs_and_reads_the_base_copy(self):
         for name in ("ci.yml", "hygiene.yml"):
             j = job(name, "docs-classify")
-            self.assertEqual(j["runs-on"], "ubuntu-24.04", name)
+            self.assertEqual(ci_hosted.evaluate(j["runs-on"], "pull_request"), ci_hosted.HOSTED, name)
+            self.assertEqual(ci_hosted.evaluate(j["runs-on"], "pull_request", fork=True,
+                                                variables=ci_hosted.EVERY_VAR_ON), ci_hosted.HOSTED, name)
             self.assertEqual(j["if"], "github.event_name == 'pull_request'", name)
             self.assertEqual(j["outputs"], {"docs_only": "${{ steps.classify.outputs.docs_only }}"}, name)
             run = next(s for s in j["steps"] if s.get("id") == "classify")["run"]

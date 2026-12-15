@@ -19,12 +19,12 @@ class R530Runner(unittest.TestCase):
         ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         cases = [
             ("push", {"variables": EVERY_VAR_ON}, R530),
-            ("merge_group", {"variables": EVERY_VAR_ON, "ref": "refs/heads/gh-readonly-queue/main/train"}, R530),
-            ("pull_request", {"variables": EVERY_VAR_ON}, R530),
+            ("merge_group", {"variables": {"R530_RUNNER": "on"}, "ref": "refs/heads/gh-readonly-queue/main/train"}, R530),
+            ("pull_request", {"variables": {"R530_RUNNER": "on"}}, R530),
             ("pull_request", {"variables": EVERY_VAR_ON, "docs_only": "false"}, R530),
             ("pull_request", {"variables": EVERY_VAR_ON, "docs_only": "true"}, HOSTED),
             ("pull_request", {"variables": EVERY_VAR_ON, "fork": True}, HOSTED),
-            ("pull_request", {"variables": EVERY_VAR_ON, "sha": "b" * 40}, HOSTED),
+            ("pull_request", {"variables": EVERY_VAR_ON, "sha": "b" * 40}, R530),
             ("push", {"variables": {**EVERY_VAR_ON, "R530_RUNNER": "off"}}, HOSTED),
         ]
         for name in ("lint", "unit"):
@@ -61,6 +61,9 @@ class R530Runner(unittest.TestCase):
                 if step.get("name") == "Free disk space":
                     self.assertEqual(step["if"], "runner.environment == 'github-hosted'")
         self.assertIn("matrix.runner == 'ubuntu-24.04'", image["image"]["runs-on"])
+        for runner in (HOSTED, "ubuntu-24.04-arm"):
+            self.assertEqual(evaluate(image["image"]["runs-on"], "pull_request", variables={"R530_RUNNER": "on"},
+                                      matrix={"runner": runner}), R530 if runner == HOSTED else runner)
         self.assertIn("github.workflow != 'security-nightly'", battery["runs-on"])
         self.assertEqual(evaluate(battery["runs-on"], "schedule", variables=EVERY_VAR_ON,
                                   inputs={"runner": "ubuntu-24.04-arm"}), "ubuntu-24.04-arm")

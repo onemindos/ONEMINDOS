@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, R530, evaluate
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, HOSTED, R530, TRAIN_SHA, evaluate
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
@@ -65,28 +65,33 @@ class LocalRunnerPolicy(unittest.TestCase):
         self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
         self.assertEqual(evaluate(ro, "pull_request", variables={}), HOSTED)
 
-    def test_previously_reserved_docker_jobs_use_the_r530_on_an_approved_merge_group(self):
+    def test_previously_reserved_docker_jobs_use_the_r530_without_sha_approval(self):
         for wf, name in (("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")):
             ro = yaml.safe_load((WF / wf).read_text())["jobs"][name]["runs-on"]
-            result = evaluate(ro, "merge_group", variables=EVERY_VAR_ON, ref="refs/heads/gh-readonly-queue/main/pr-1",
+            result = evaluate(ro, "merge_group", variables={"R530_RUNNER": "on"},
+                              ref="refs/heads/gh-readonly-queue/main/pr-1",
                               matrix={"runner": HOSTED})
             self.assertEqual(result, R530, f"{wf}:{name}")
 
-    def test_unapproved_merge_groups_cannot_use_the_r530(self):
+    def test_merge_groups_ignore_the_sha_list_and_respect_the_switch(self):
         for wf, _, name, job in r530_jobs():
             if not isinstance(job["runs-on"], str):
                 continue  # The app gate's job-level condition is checked in test_kvm_runner_policy.py.
             ro = job["runs-on"]
-            result = evaluate(ro, "merge_group", variables=EVERY_VAR_ON, ref="refs/heads/gh-readonly-queue/main/pr-1",
-                              sha="b" * 40, matrix={"runner": HOSTED, "os": HOSTED, "browser": "chromium"},
-                              inputs={"runner": HOSTED})
-            self.assertEqual(result, HOSTED, f"{wf}:{name}")
+            for switch, expected in (("on", R530), ("off", HOSTED)):
+                with self.subTest(workflow=wf, job=name, switch=switch):
+                    result = evaluate(ro, "merge_group", variables={**EVERY_VAR_ON, "R530_RUNNER": switch},
+                                      ref="refs/heads/gh-readonly-queue/main/pr-1", sha="b" * 40,
+                                      matrix={"runner": HOSTED, "os": HOSTED, "browser": "chromium"},
+                                      inputs={"runner": HOSTED})
+                    self.assertEqual(result, expected)
 
-    def test_only_approved_same_repo_pull_requests_use_the_pool(self):
+    def test_only_same_repo_pull_requests_use_the_pool_regardless_of_sha(self):
         ro = yaml.safe_load((WF / "ci-core.yml").read_text())["jobs"]["test"]["runs-on"]
-        self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON), R530)
-        self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
-        self.assertEqual(evaluate(ro, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+        for sha in (TRAIN_SHA, "b" * 40):
+            with self.subTest(sha=sha):
+                self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON, sha=sha), R530)
+                self.assertEqual(evaluate(ro, "pull_request", variables=EVERY_VAR_ON, sha=sha, fork=True), HOSTED)
 
     def test_legacy_switches_cannot_route_jobs(self):
         for wf, d in workflows():

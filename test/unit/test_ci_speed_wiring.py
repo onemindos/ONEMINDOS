@@ -13,6 +13,8 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_hosted_to_droplets import HOSTED, R530, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 spec = importlib.util.spec_from_file_location("ci_core_matrix", ROOT / "scripts" / "ci-core-matrix.py")
@@ -69,13 +71,15 @@ class CoreShards(unittest.TestCase):
         self.assertEqual(jobs["test-postgresql"]["timeout-minutes"], 60)
         self.assertEqual(cm.POSTGRES_SHARDS, 20)
 
-    def test_runner_routing_keeps_core_on_the_r530_for_approved_runs(self):
+    def test_runner_routing_keeps_core_on_the_r530_for_eligible_runs(self):
         jobs = load("ci-core.yml")["jobs"]
         for name in ("plan", "test"):
             ro = jobs[name]["runs-on"]
-            self.assertIn("vars.R530_RUNNER == 'on'", ro, name)
-            self.assertIn("vars.R530_TRAIN_SHAS", ro, name)
-            self.assertIn('"self-hosted","onemind-r530"', ro, name)
+            variables = {"R530_RUNNER": "on"}
+            self.assertEqual(evaluate(ro, "merge_group", variables=variables,
+                                      ref="refs/heads/gh-readonly-queue/main/train"), R530, name)
+            self.assertEqual(evaluate(ro, "pull_request", variables=variables), R530, name)
+            self.assertEqual(evaluate(ro, "pull_request", variables=variables, fork=True), HOSTED, name)
         self.assertIn("merge_group", load("ci-core.yml")[True])   # yaml reads `on:` as True
 
 
