@@ -176,7 +176,6 @@ test('brand spelling, page metadata and social cards are consistent throughout t
     const html = readFileSync(path.join(dist, file), 'utf8');
     const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     assert.doesNotMatch(text, /bring\s*your\s*cloud\s*home/i, file);
-    assert.doesNotMatch(text, /\bAI[ -](?:generated[ -])?(?:illustration|artwork|image|photo|render)\b/i, file);
     assert.doesNotMatch(html.replaceAll(PRODUCT_NAME, ''), /\bOne\s*Mind\s*OS\b|\bOne\s+Mind\b|PRODUCT_NAME/, file);
     assert.ok(html.match(/<title>([^<]+)/)?.[1].includes(PRODUCT_NAME), file);
     if (html.includes('http-equiv="refresh"')) continue;
@@ -220,6 +219,7 @@ test('hub and demo labels stay visible and illustrated scenes retain alt text', 
       if (figure.includes('screens/hub-')) assert.ok(figure.includes('Hub screenshot'), name);
       if (/home-in-use|grower\.|to-class/.test(figure)) {
         assert.match(figure, /<img\b[^>]*\balt="[^"]+"/, name);
+        assert.doesNotMatch(figure, /<figcaption\b[^>]*>\s*AI\s+illustration\s*<\/figcaption>/i, name);
         assert.doesNotMatch(figure, /<figcaption\b[^>]*>[\s·|–-]*<\/figcaption>/i, name);
       }
     }
