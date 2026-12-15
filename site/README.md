@@ -21,7 +21,7 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 | Path | What |
 |---|---|
 | `src/brand.mjs` | Product spelling, tagline and home description. Keep the shared generated brand, code samples and paths intact. In Markdown prose, titles and descriptions, use `PRODUCT_NAME`. |
-| `src/pages/index.astro`, `src/pages/os.astro` | Five home sections link to the full OS overview, local approval exercise and status board. |
+| `src/pages/index.astro`, `src/pages/os.astro` | The homepage links to the OS overview, approval exercise and status board. The local control section compares selected severity rankings from the 2026 Global Risks Report. |
 | `src/components/Navigation.astro`, `Footer.astro`, `Social.astro` | Shared navigation, footer, metadata and social card. The same components serve Starlight pages. |
 | `src/components/Screen.astro`, `Illustration.astro` | Approved cropped captures under `public/screens` and labeled demos under `src/assets/screens`. The illustrations under `src/assets/photography` generate responsive WebP variants. The original film, scenes, storyboard and retired presentation code are kept outside the build in `review/original`. |
 | `src/pages/hardware.astro` | Proposed independent build. Marker coordinates are percentages on the uncropped [Framework Desktop teardown](https://github.com/FrameworkComputer/Framework-Desktop), © 2025 Framework Computer Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page credits the source and identifies the WebP conversion, resizing and numbered overlays. |
@@ -32,7 +32,7 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 | `src/pages/downloads.astro` | Signed stable releases only. Build updates and developer instructions remain available while the stable download is pending. |
 | `test/site.test.mjs` | Offline tests of built pages, metadata, media, links, catalog and public status. |
 
-For a paired local review, run `PRIVATE_ZEUS_ORIGIN=http://127.0.0.1:4651 npm run build` and `npm run preview -- --host 127.0.0.1 --port 4650` in this directory. Only the exact personal preview origin is accepted. Leave the variable unset for public links. Canonicals, social tags and the feed use the site's public URL in either case. Keep review builds local.
+For a paired local review, run `PRIVATE_ZEUS_ORIGIN=http://127.0.0.1:4659 npm run build` and `npm run preview -- --host 127.0.0.1 --port 4658` in this directory. The previous loopback pair on 4651 and 4650 is also supported. Leave the variable unset for public links. Canonicals, social tags and the feed use the site's public URL in either case. Keep review builds local.
 
 ## Rules for content
 - **Honest status.** Every docs page sets `status: works-today | in-review | planned | mixed`. "Works today" means on `main`. When a pull request changes what works, it updates `src/content/docs/docs/index.md` **and** the rows in `src/data/status.ts` in the same PR.

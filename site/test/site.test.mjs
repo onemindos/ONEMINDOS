@@ -84,9 +84,9 @@ test('navigation, skip links and founder routes work without scripts', () => {
   }
 });
 
-test('the five home sections keep the hub, setup and progress routes within reach', () => {
+test('the six home sections keep the hub, setup and progress routes within reach', () => {
   const body = main('');
-  assert.equal(count(body, '<section '), 5);
+  assert.equal(count(body, '<section '), 6);
   assert.equal(body.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], TAGLINE);
   assert.match(body, /href="#hub"[^>]*>See the hub/);
   assert.match(body, /href="[^"]*\/hardware\/"[^>]*>Explore the DIY build/);
@@ -106,6 +106,7 @@ test('the five home sections keep the hub, setup and progress routes within reac
     'looks',
     'onemap',
     'machines',
+    'global-risks',
     'impact',
     'growth',
     'why',
@@ -125,6 +126,14 @@ test('the five home sections keep the hub, setup and progress routes within reac
   assert.match(body, /developer install/i);
   assert.match(body, /Planned bundle/);
   assert.doesNotMatch(body, /<iframe|<form|href="[^"]*subscribe\//);
+});
+
+test('the local control comparison links the two severity horizons to the report and a practical guide', () => {
+  const section = main('').split('id="global-risks"')[1].split('</section>')[0];
+  assert.match(section, /potential severity.*likelihood or timing/);
+  assert.match(section, /2028.*Two years.*#4.*Extreme weather.*2036.*Ten years.*#1.*Extreme weather/s);
+  for (const link of ['https://www.weforum.org/publications/global-risks-report-2026/', 'https://www.regenvillages.com/', '/docs/guides/backups/'])
+    assert.ok(section.includes(link), link);
 });
 
 test('the full approval exercise and status board live on the OS overview', () => {
@@ -184,7 +193,7 @@ test('brand spelling, page metadata and social cards are consistent throughout t
       assert.ok(html.includes('"' + tag + '"'), file + ' ' + tag);
     }
     assert.ok(html.includes('rel="canonical"'), file);
-    assert.doesNotMatch(html.split('</head>')[0], /127\.0\.0\.1:465[01]/, file);
+    assert.doesNotMatch(html.split('</head>')[0], /127\.0\.0\.1:/, file);
   }
   const rss = readFileSync(path.join(dist, 'rss.xml'), 'utf8');
   assert.ok(rss.includes(PRODUCT_NAME) && rss.includes(TAGLINE) && rss.includes('why-onemind/'));
@@ -193,10 +202,50 @@ test('brand spelling, page metadata and social cards are consistent throughout t
   assert.notEqual(hash('sha256', readFileSync(path.join(dist, 'social.png'))), badgedCard, 'Retired social card with badge');
 });
 
+test('indexable pages have distinct metadata and all layouts use the site mark', () => {
+  const svg = readFileSync(path.join(dist, 'favicon.svg'), 'utf8');
+  const mark = readFileSync(path.join(site, 'src/assets/brand/onemind-mark-on-dark.svg'), 'utf8');
+  const background = '<rect width="100%" height="100%" fill="#0b0b0b"/>';
+  assert.ok(svg.includes(background));
+  assert.equal(svg.replace(background, ''), mark);
+  const seen = [new Set(), new Set(), new Set()];
+  for (const file of htmlFiles) {
+    const head = readFileSync(path.join(dist, file), 'utf8').split('</head>')[0];
+    for (const icon of ['favicon.ico', 'favicon.svg', 'favicon-64.png', 'apple-touch-icon.png']) {
+      assert.ok(head.includes('/' + icon + '"') && existsSync(path.join(dist, icon)), file + ' ' + icon);
+    }
+    if (file === '404.html' || head.includes('http-equiv="refresh"')) {
+      assert.match(head, /name="robots" content="noindex"/, file);
+      continue;
+    }
+    const values = [head.match(/<title>([^<]+)/), head.match(/name="description" content="([^"]+)/), head.match(/rel="canonical" href="([^"]+)/)];
+    for (const [i, match] of values.entries()) {
+      assert.ok(match?.[1] && !seen[i].has(match[1]), file + ' missing or duplicate metadata');
+      seen[i].add(match[1]);
+    }
+  }
+  const schema = (route) => JSON.parse(page(route).match(/<script type="application\/ld\+json">([^<]+)/)[1]);
+  assert.equal(schema('')['@type'], 'WebSite');
+  assert.equal(schema('').publisher.name, 'OneMind');
+  const post = schema('blog/why-onemind');
+  assert.equal(post['@type'], 'BlogPosting');
+  assert.ok(page('blog/why-onemind').includes('datetime="' + post.datePublished + '"'));
+  assert.ok(page('blog/why-onemind').includes(post.author.name));
+  assert.ok(readFileSync(path.join(dist, 'robots.txt'), 'utf8').includes('sitemap-index.xml'));
+});
+
 test('personal preview mode only changes outbound founder navigation', () => {
   const story = page('');
   const founder = story.match(/href="([^"]+)"[^>]*>Zeus Delacruz ↗/)[1];
-  assert.ok(['https://zeusdelacruz.com/', 'http://127.0.0.1:4651/'].includes(founder));
+  assert.ok(['https://zeusdelacruz.com/', 'http://127.0.0.1:4651/', 'http://127.0.0.1:4659/'].includes(founder));
+  for (const file of htmlFiles) {
+    const html = readFileSync(path.join(dist, file), 'utf8');
+    if (html.includes('http-equiv="refresh"')) continue;
+    const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
+    const compact = menu.split('class="compact')[1];
+    assert.equal(compact.match(/<a [^>]*href="([^"]+)"/)?.[1], founder, file);
+    assert.equal(count(menu, 'href="' + founder + '"'), 2, file);
+  }
   for (const [route, target] of [
     ['learn', 'classes/'],
     ['book-a-call', 'book/'],
@@ -252,6 +301,26 @@ test('DIY parts have matching markers, selectors and static explanations with vi
     assert.ok(html.includes('aria-controls="part-' + (i + 1) + '"'));
     assert.ok(html.includes('id="part-' + (i + 1) + '"') && html.includes(i + 1 + '. ' + name), name);
   }
+});
+
+test('the DIY links lead to AMD’s four-desktop example, separate from the proposed hub', () => {
+  assert.match(main(''), /href="[^"]*\/hardware\/#cluster"/);
+  const hardware = main('hardware');
+  assert.ok(hardware.split('<section id="parts"')[0].includes('href="#cluster"'));
+  const cluster = hardware.match(/<section id="cluster"[^>]*>(.*?)<\/section>/s)?.[1];
+  assert.ok(cluster);
+  const text = cluster.replace(/&nbsp;|\s+/g, ' ');
+  for (const fact of [
+    'AMD ran Kimi K2.5', 'trillion-parameter', 'four Framework Desktops', '375 GB', '128 GB',
+    'Ryzen AI Max+ 395', 'llama.cpp RPC', 'Ubuntu 24.04.3 LTS', '5 Gbps Ethernet',
+    `proposed ${PRODUCT_NAME} hub is a separate design for one desktop`,
+  ]) assert.ok(text.includes(fact), fact);
+  assert.ok(cluster.includes('href="https://www.amd.com/en/developer/resources/technical-articles/2026/how-to-run-a-one-trillion-parameter-llm-locally-an-amd.html"'));
+  const image = cluster.match(/<img\b[^>]*>/)?.[0];
+  assert.ok(image);
+  assert.match(image, /src="[^"]*\/_astro\/four-desktops\.[^"]+\.webp"/);
+  assert.match(image, /srcset="[^"]+ 400w,[^"]+ 640w,/);
+  assert.match(image, /alt="[^"]*four desktop computers/i);
 });
 
 test('all fields have the approved labels, swappable heroes, statuses and cross-links', () => {

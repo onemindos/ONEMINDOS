@@ -5,7 +5,7 @@ import brand from '../brand.mjs';
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export const GET: APIRoute = async ({ site }) => {
-  const posts = (await getCollection('docs', (entry) => entry.id.startsWith('blog/') && !!entry.data.date)).sort(
+  const posts = (await getCollection('docs', (entry) => entry.id.startsWith('blog/') && !entry.data.draft && !!entry.data.date)).sort(
     (a, b) => b.data.date!.getTime() - a.data.date!.getTime(),
   );
   const root = new URL(import.meta.env.BASE_URL, site);

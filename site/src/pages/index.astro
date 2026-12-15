@@ -6,6 +6,7 @@ import Site from '../layouts/Site.astro';
 import Illustration from '../components/Illustration.astro';
 import Screen from '../components/Screen.astro';
 import HubTour from '../components/HubTour.astro';
+import GlobalRisks from '../components/GlobalRisks.astro';
 import { founderUrl } from '../data/experience.mjs';
 import data from '../data/releases.json';
 import { isStable } from '../lib/stable.mjs';
@@ -58,7 +59,10 @@ const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r
           <p class="eyebrow">Planned bundle</p>
           <h3>Build a dedicated hub</h3>
           <p class="sub">We’re exploring an independent bundle using the Framework Desktop DIY Edition. See how the parts fit together and how you’d carry it between rooms.</p>
-          <a href={base+'hardware/#parts'}>Explore the parts →</a>
+          <div class="actions">
+            <a href={base+'hardware/#parts'}>Explore the parts →</a>
+            <a class="cluster-link" href={base+'hardware/#cluster'}>AMD’s local AI example →</a>
+          </div>
         </div>
         <div class="stack" id="install">
           <p class="eyebrow">Developer install</p>
@@ -69,6 +73,7 @@ const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r
       </div>
     </div>
   </section>
+  <GlobalRisks />
   <section class="sec sec-stone" id="works">
     <span id="together"></span><span id="gate"></span>
     <div class="wrap progress" id="work">
@@ -103,6 +108,8 @@ const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r
   .paths {margin-top:2.5rem}
   .paths .stack {border-top:1px solid #444; padding-top:1.5rem; gap:.85rem; grid-template-rows:auto auto 1fr auto}
   .stack a {font-weight:600}
+  .paths .cluster-link {color:var(--soft); font-weight:500}
+  .paths .cluster-link:hover {color:var(--accent)}
   .progress {display:flex; align-items:center; justify-content:space-between; gap:2rem; flex-wrap:wrap}
   @media(max-width:60rem) {.pitch {padding:2rem 2.25vw}.pitch a {font-size:.83rem}.pitch .actions {gap:1rem}}
   @media(max-width:48rem) {
@@ -117,6 +124,8 @@ const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r
     .pitch svg {width:1.2em}
     .field-story :global(.illustration) {min-height:0; aspect-ratio:1.5}
     .paths,.field-story {gap:1.6rem}
+    .paths .actions {row-gap:0}
+    .paths .actions a {display:inline-flex; align-items:center; min-height:44px}
     .dock figcaption {font-size:.7rem}
   }
 </style>

@@ -9,30 +9,14 @@ import Footer from '../components/Footer.astro';
 import Related from '../components/Related.astro';
 interface Props { title: string; description: string; current: string }
 const { title, description, current } = Astro.props;
-const base = import.meta.env.BASE_URL;
 const heading = title + ' | ' + brand.name;
-const canonical = new URL(Astro.url.pathname, Astro.site).href;
 ---
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>{heading}</title>
-    <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
-    <link rel="icon" type="image/svg+xml" href={base+'favicon.svg'} />
-    {brand.faviconPngSizes.map(s => <link rel="icon" href={base+'favicon-'+s+'.png'} sizes={s+'x'+s} type="image/png" />)}
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content={canonical} />
-    <meta property="og:site_name" content={brand.name} />
-    <meta property="og:title" content={heading} />
-    <meta property="og:description" content={description} />
-    <Social title={heading} description={description} />
-    {current === 'home' && <script type="application/ld+json" set:html={JSON.stringify({
-      '@context': 'https://schema.org', '@type': 'WebSite', url: canonical,
-      name: brand.name, description, publisher: { '@type': 'Organization', name: brand.shortName },
-    })} />}
+    <Social title={heading} description={description} home={current === 'home'} />
   </head>
   <body>
     <a href="#main" class="skip">Skip to content</a>

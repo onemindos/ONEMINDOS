@@ -1,6 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 import { PRODUCT_NAME } from '../../brand.mjs';
+import Icons from '../../components/Icons.astro';
 import { fieldRedirects } from '../../data/experience.mjs';
 
 export function getStaticPaths() {
@@ -17,6 +18,7 @@ Astro.response.headers.set('Location', to);
     <meta charset="utf-8" />
     <title>Page moved | {PRODUCT_NAME}</title>
     <meta name="robots" content="noindex" />
+    <Icons />
     <link rel="canonical" href={Astro.site ? new URL(to, Astro.site) : to} />
     <!-- Preserve saved links to a specific example on static hosts. -->
     <script define:vars={{ to }}>
