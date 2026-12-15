@@ -3,6 +3,7 @@
 // they show come from the repository (apps/, docs/learning/), so they cannot drift from it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fieldColors } from '../src/data/field-colors.mjs';
@@ -175,6 +176,7 @@ test('brand spelling, page metadata and social cards are consistent throughout t
     const html = readFileSync(path.join(dist, file), 'utf8');
     const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
     assert.doesNotMatch(text, /bring\s*your\s*cloud\s*home/i, file);
+    assert.doesNotMatch(text, /\bAI[ -](?:generated[ -])?(?:illustration|artwork|image|photo|render)\b/i, file);
     assert.doesNotMatch(html.replaceAll(PRODUCT_NAME, ''), /\bOne\s*Mind\s*OS\b|\bOne\s+Mind\b|PRODUCT_NAME/, file);
     assert.ok(html.match(/<title>([^<]+)/)?.[1].includes(PRODUCT_NAME), file);
     if (html.includes('http-equiv="refresh"')) continue;
@@ -188,6 +190,8 @@ test('brand spelling, page metadata and social cards are consistent throughout t
   const rss = readFileSync(path.join(dist, 'rss.xml'), 'utf8');
   assert.ok(rss.includes(PRODUCT_NAME) && rss.includes(TAGLINE) && rss.includes('why-onemind/'));
   assert.ok(existsSync(path.join(dist, 'social.png')));
+  const badgedCard = '52735d0e2cb581238a2a2c0bf8f6704a34dc05b0c2040d87dc23aa636dca4ebe';
+  assert.notEqual(hash('sha256', readFileSync(path.join(dist, 'social.png'))), badgedCard, 'Retired social card with badge');
 });
 
 test('personal preview mode only changes outbound founder navigation', () => {
@@ -208,13 +212,16 @@ test('personal preview mode only changes outbound founder navigation', () => {
   }
 });
 
-test('real hub images, sample screens and illustrations carry their labels', () => {
+test('hub and demo labels stay visible and illustrated scenes retain alt text', () => {
   for (const name of pages) {
     const html = page(name);
     for (const [figure] of html.matchAll(/<figure\b.*?<\/figure>/gs)) {
       if (figure.includes('demo-')) assert.ok(figure.includes('Spaces demo · sample data'), name);
       if (figure.includes('screens/hub-')) assert.ok(figure.includes('Hub screenshot'), name);
-      if (/home-in-use|grower\.|to-class/.test(figure)) assert.ok(figure.includes('AI illustration'), name);
+      if (/home-in-use|grower\.|to-class/.test(figure)) {
+        assert.match(figure, /<img\b[^>]*\balt="[^"]+"/, name);
+        assert.doesNotMatch(figure, /<figcaption\b[^>]*>[\s·|–-]*<\/figcaption>/i, name);
+      }
     }
   }
   for (const dir of ['film', 'scenes']) assert.equal(existsSync(path.join(dist, dir)), false);
