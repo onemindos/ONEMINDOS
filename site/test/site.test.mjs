@@ -203,6 +203,11 @@ test('brand spelling, page metadata and social cards are consistent throughout t
 });
 
 test('indexable pages have distinct metadata and all layouts use the site mark', () => {
+  const svg = readFileSync(path.join(dist, 'favicon.svg'), 'utf8');
+  const mark = readFileSync(path.join(site, 'src/assets/brand/onemind-mark-on-dark.svg'), 'utf8');
+  const background = '<rect width="100%" height="100%" fill="#0b0b0b"/>';
+  assert.ok(svg.includes(background));
+  assert.equal(svg.replace(background, ''), mark);
   const seen = [new Set(), new Set(), new Set()];
   for (const file of htmlFiles) {
     const head = readFileSync(path.join(dist, file), 'utf8').split('</head>')[0];

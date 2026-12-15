@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // @ts-check
+import { readFileSync, writeFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import sitemap from '@astrojs/sitemap';
@@ -15,6 +16,11 @@ const REPO = 'https://github.com/onemindos/ONEMINDOS';
 const ROOT = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}/`.replace(/\/\/+/g, '/');
 
 const oldFieldPaths = new Set(Object.keys(fieldRedirects).map(slug => `${ROOT}fields/${slug}/`));
+
+// Tab backgrounds can differ from the browser color scheme. Use the header
+// mark on the ICO's dark surface without editing the shared brand-sync files.
+const tabIcon = readFileSync(new URL('./src/assets/brand/onemind-mark-on-dark.svg', import.meta.url), 'utf8')
+  .replace('<path', `<rect width="100%" height="100%" fill="${brand.themeColor}"/><path`);
 
 export default defineConfig({
   site: process.env.SITE_URL || 'https://onemindos.com',
@@ -35,6 +41,19 @@ export default defineConfig({
     }] }),
   },
   integrations: [
+    {
+      name: 'onemind-tab-icon',
+      hooks: {
+        'astro:build:done': ({ dir }) => writeFileSync(new URL('favicon.svg', dir), tabIcon),
+        'astro:server:setup': ({ server }) => {
+          server.middlewares.use((request, response, next) => {
+            if (request.url?.split('?')[0] !== ROOT + 'favicon.svg') return next();
+            response.setHeader('Content-Type', 'image/svg+xml');
+            response.end(tabIcon);
+          });
+        },
+      },
+    },
     react(),
     sitemap({ filter: page => !oldFieldPaths.has(new URL(page).pathname) }),
     starlight({
