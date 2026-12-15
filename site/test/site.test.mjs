@@ -254,6 +254,26 @@ test('DIY parts have matching markers, selectors and static explanations with vi
   }
 });
 
+test('the DIY links lead to AMD’s four-desktop example, separate from the proposed hub', () => {
+  assert.match(main(''), /href="[^"]*\/hardware\/#cluster"/);
+  const hardware = main('hardware');
+  assert.ok(hardware.split('<section id="parts"')[0].includes('href="#cluster"'));
+  const cluster = hardware.match(/<section id="cluster"[^>]*>(.*?)<\/section>/s)?.[1];
+  assert.ok(cluster);
+  const text = cluster.replace(/&nbsp;|\s+/g, ' ');
+  for (const fact of [
+    'AMD ran Kimi K2.5', 'trillion-parameter', 'four Framework Desktops', '375 GB', '128 GB',
+    'Ryzen AI Max+ 395', 'llama.cpp RPC', 'Ubuntu 24.04.3 LTS', '5 Gbps Ethernet',
+    `proposed ${PRODUCT_NAME} hub is a separate design for one desktop`,
+  ]) assert.ok(text.includes(fact), fact);
+  assert.ok(cluster.includes('href="https://www.amd.com/en/developer/resources/technical-articles/2026/how-to-run-a-one-trillion-parameter-llm-locally-an-amd.html"'));
+  const image = cluster.match(/<img\b[^>]*>/)?.[0];
+  assert.ok(image);
+  assert.match(image, /src="[^"]*\/_astro\/four-desktops\.[^"]+\.webp"/);
+  assert.match(image, /srcset="[^"]+ 400w,[^"]+ 640w,/);
+  assert.match(image, /alt="[^"]*four desktop computers/i);
+});
+
 test('all fields have the approved labels, swappable heroes, statuses and cross-links', () => {
   assert.deepEqual(Object.keys(fieldColors), fields);
   const overview = main('fields');

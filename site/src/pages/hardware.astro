@@ -8,6 +8,7 @@ import teardown from '../assets/photography/Framework-Desktop-Teardown-2025.png'
 const base = import.meta.env.BASE_URL;
 const source = 'https://github.com/FrameworkComputer/Framework-Desktop';
 const guide = 'https://guides.frame.work/Guide/Framework+Desktop+DIY+Edition+Quick+Start+Guide/464';
+const clusterGuide = 'https://www.amd.com/en/developer/resources/technical-articles/2026/how-to-run-a-one-trillion-parameter-llm-locally-an-amd.html';
 // Percentages on the uncropped repository photograph. Keep this order in both controls.
 const parts = [
   {name:'Case', x:59, y:47, text:'The open frame holds the board and power supply. Side panels and a removable top close the case.'},
@@ -28,7 +29,11 @@ const parts = [
       <div class="stack">
         <p class="lede">Our plan pairs {PRODUCT_NAME} with a compact Framework Desktop DIY Edition you can carry from home to class.</p>
         <p class="sub">This independent bundle is still a proposal. Compatibility and parts are unconfirmed, and orders aren’t open.</p>
-        <div class="actions"><a href="#parts">Explore the parts ↓</a><a href="#carry">Carry it to class ↓</a></div>
+        <div class="actions">
+          <a href="#parts">Explore the parts ↓</a>
+          <a href="#carry">Carry it to class ↓</a>
+          <a href="#cluster">Local AI example ↓</a>
+        </div>
       </div>
     </section>
     <section id="parts">
@@ -76,6 +81,19 @@ const parts = [
         <a href="https://frame.work/products/framework-desktop-handle">See the Framework handle ↗</a>
       </div>
       <Illustration scene="carry" />
+    </section>
+    <section id="cluster" class="split" aria-labelledby="cluster-title">
+      <header class="stack">
+        <p class="eyebrow">Local AI · AMD’s example</p>
+        <h2 class="display" id="cluster-title">One model across four desktops</h2>
+      </header>
+      <Illustration scene="cluster" sizes="(max-width: 52rem) calc(100vw - 2rem), (max-width: 87rem) 44vw, 608px" />
+      <div class="stack">
+        <p class="lede">AMD ran Kimi K2.5, a trillion-parameter model, across four Framework Desktops on a local network.</p>
+        <p class="sub">The model took up 375&nbsp;GB after quantization, a form of compression. Each desktop had an AMD Ryzen AI Max+&nbsp;395 and 128&nbsp;GB of memory, so AMD split the model across all four.</p>
+        <p class="sub">AMD used llama.cpp RPC on Ubuntu 24.04.3&nbsp;LTS over 5&nbsp;Gbps Ethernet. Our proposed {PRODUCT_NAME} hub is a separate design for one desktop.</p>
+        <a href={clusterGuide}>Read AMD’s guide ↗</a>
+      </div>
     </section>
     <section class="split own">
       <h2 class="display">Already have a computer?</h2>
@@ -135,6 +153,13 @@ const parts = [
   .intro h1 {max-width:12ch}
   .intro .stack {gap:1rem}
   .intro .actions,.references {font-weight:570; gap:.5rem 1.6rem}
+  #cluster {row-gap:1.25rem}
+  #cluster .stack {gap:1rem}
+  #cluster .sub {text-wrap:pretty}
+  @media (width > 52rem) {
+    #cluster {grid-template-columns:repeat(2,minmax(0,1fr))}
+    #cluster :global(figure) {grid-column:1; grid-row:1 / 3}
+  }
   .parts-heading,.references {display:flex; align-items:center; justify-content:space-between; gap:1rem 2rem; flex-wrap:wrap}
   .parts-heading {margin-bottom:1.85rem}
   .parts-heading h2 {font-size:clamp(1.9rem,3.1vw,3rem)}
@@ -160,7 +185,7 @@ const parts = [
   article p {margin:.7rem 0 0; font-size:1.05rem; color:var(--soft)}
   article:target h3 {color:var(--accent)}
   .references {justify-content:flex-start; margin-top:1.6rem}
-  .references a,.intro a {display:inline-flex; align-items:center; min-height:44px}
+  .references a,.intro a,#cluster .stack a {display:inline-flex; align-items:center; min-height:44px}
   @media(max-width:60rem) {
     .intro,.explore {grid-template-columns:minmax(0,1fr); gap:1.3rem}
     .intro h1 {max-width:none}
@@ -175,6 +200,7 @@ const parts = [
     .parts-heading {margin-bottom:1rem; gap:.65rem}
   }
   @media(max-width:36rem) {
+    .intro .actions {font-size:.94rem; gap:0 1rem}
     .choices {grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
     button {padding:.68rem .55rem; font-size:.86rem; gap:.55rem}
     article p {font-size:.95rem; margin-top:.4rem; line-height:1.45}
