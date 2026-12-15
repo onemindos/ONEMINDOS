@@ -3,9 +3,21 @@
 import brand from '../brand.mjs';
 import Social from './Social.astro';
 const { head, entry } = Astro.locals.starlightRoute;
-const title = entry.data.title + ' | ' + brand.name;
+const { title, description, date, author, draft } = entry.data;
+const missing = entry.id === '404';
+const post = entry.id.startsWith('blog/') && date ? { headline: title, date, author: author ?? brand.shortName } : undefined;
+const section = entry.id.startsWith('docs/guides/') ? 'User guide' :
+  entry.id.startsWith('docs/concepts/') ? 'Concepts' : post ? 'Blog' : '';
+const heading = [missing ? 'Page not found' : title, section, !title.includes(brand.name) && brand.name].filter(Boolean).join(' | ');
+// Keep Starlight's document settings. Social owns the same page metadata in both layouts.
+const retained = head.filter(({ tag, attrs }) =>
+  tag !== 'title' && attrs?.rel !== 'shortcut icon' && attrs?.rel !== 'canonical' &&
+  attrs?.name !== 'description' && attrs?.name !== 'twitter:card' &&
+  !['og:type', 'og:url', 'og:title', 'og:description', 'og:site_name'].includes(String(attrs?.property))
+);
 ---
-{head.filter(({attrs}) => attrs?.name !== 'twitter:card').map(({ tag: Tag, attrs, content }) => (
+{retained.map(({ tag: Tag, attrs, content }) => (
   <Tag {...attrs} set:html={content} />
 ))}
-<Social title={title} description={entry.data.description || brand.description} />
+<Social title={heading} description={missing ? 'This page could not be found. Search the site or return to the home page.' : description || brand.description}
+  noindex={missing || draft} post={post} />

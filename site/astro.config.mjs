@@ -41,10 +41,6 @@ export default defineConfig({
       title: brand.name,
       description: brand.description,
       logo: { light: './src/assets/brand/onemind-mark-color.svg', dark: './src/assets/brand/onemind-mark-on-dark.svg', alt: brand.logoAlt },
-      head: brand.faviconPngSizes.map((s) => ({
-        tag: 'link',
-        attrs: { rel: 'icon', href: `${ROOT}favicon-${s}.png`, sizes: `${s}x${s}`, type: 'image/png' },
-      })),
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       lastUpdated: false,

@@ -43,16 +43,16 @@ const docs = Astro.slots.has('default');
       }
     </>
   ))}
-  <a class="wide" href={founderUrl}>Zeus Delacruz ↗</a>
+  <a class="wide" href={founderUrl} aria-label="Zeus Delacruz">Zeus Delacruz ↗</a>
   <details class="compact" name="main-nav">
     <summary>Menu <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" stroke="currentColor" stroke-width="1.8"><path d="M2 4h12M2 8h12M2 12h12"/></svg></summary>
     <div class="drop">
+      <a class="founder" href={founderUrl} aria-label="Zeus Delacruz">Zeus Delacruz ↗</a>
       {groups.map(({label,items}) => (
         <div><strong>{label}</strong>
           {items.map(([title, path]) => <a href={link(path)}>{title}</a>)}
         </div>
       ))}
-      <a href={founderUrl}>Zeus Delacruz ↗</a>
     </div>
   </details>
 </nav>
@@ -94,12 +94,15 @@ const docs = Astro.slots.has('default');
   .drop a { font-size:.96rem; line-height:1.3; overflow-wrap:anywhere }
   .compact { display:none; position:static }
   .compact .drop { width:100%; left:0; padding:1rem; display:grid; gap:.7rem 1rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr)); }
+  .compact .founder {grid-column:1/-1; font-weight:650; border-bottom:1px solid #333}
   .compact strong { display:block; color:#ff767a; font-size:.85rem; padding-block:.5rem; border-bottom:1px solid #333; }
-  @media(max-width:65rem) {
+  @container nav-row (max-width:65rem) {
     .docs .wide { display:none } .docs .compact { display:block }
   }
-  @media(max-width:55rem) {
+  @container nav-row (max-width:55rem) {
     .wide { display:none } .compact { display:block }
+  }
+  @media(max-width:55rem) {
     .mast { min-height:3.45rem; width:calc(100% - 2rem); gap:.92rem; font-size:.84rem; }
     .wordmark { font-size:1rem }
     .mast.docs { gap:.65rem }
@@ -123,5 +126,6 @@ const docs = Astro.slots.has('default');
     .mast.docs :global(site-search) {grid-column:1; min-width:44px}
     .mast.docs :global(site-search button[data-open-modal]) {width:44px; height:44px}
     .mast .drop {padding:.4rem .65rem; max-height:calc(100dvh - 4.4rem)}
+    .compact .founder {font-size:.8rem}
   }
 </style>

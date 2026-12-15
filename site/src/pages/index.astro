@@ -6,6 +6,7 @@ import Site from '../layouts/Site.astro';
 import Illustration from '../components/Illustration.astro';
 import Screen from '../components/Screen.astro';
 import HubTour from '../components/HubTour.astro';
+import GlobalRisks from '../components/GlobalRisks.astro';
 import { founderUrl } from '../data/experience.mjs';
 import data from '../data/releases.json';
 import { isStable } from '../lib/stable.mjs';
@@ -72,6 +73,7 @@ const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r
       </div>
     </div>
   </section>
+  <GlobalRisks />
   <section class="sec sec-stone" id="works">
     <span id="together"></span><span id="gate"></span>
     <div class="wrap progress" id="work">

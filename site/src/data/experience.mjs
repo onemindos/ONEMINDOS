@@ -19,7 +19,7 @@ export const communityUrl = ''; // https://community.onemindos.com when live
 // Only redirect navigation in an explicitly opted-in local review build.
 // Keep the published URL, canonical metadata, feeds and embeds independent.
 const preview = process.env.PRIVATE_ZEUS_ORIGIN;
-if (preview && preview !== 'http://127.0.0.1:4651')
+if (preview && !['http://127.0.0.1:4651', 'http://127.0.0.1:4659'].includes(preview))
   throw new Error('Expected the local personal-site preview origin');
 export const founderUrl = (preview || 'https://zeusdelacruz.com') + '/';
 export const bookingUrl = founderUrl + 'book/';

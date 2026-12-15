@@ -84,9 +84,9 @@ test('navigation, skip links and founder routes work without scripts', () => {
   }
 });
 
-test('the five home sections keep the hub, setup and progress routes within reach', () => {
+test('the six home sections keep the hub, setup and progress routes within reach', () => {
   const body = main('');
-  assert.equal(count(body, '<section '), 5);
+  assert.equal(count(body, '<section '), 6);
   assert.equal(body.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], TAGLINE);
   assert.match(body, /href="#hub"[^>]*>See the hub/);
   assert.match(body, /href="[^"]*\/hardware\/"[^>]*>Explore the DIY build/);
@@ -106,6 +106,7 @@ test('the five home sections keep the hub, setup and progress routes within reac
     'looks',
     'onemap',
     'machines',
+    'global-risks',
     'impact',
     'growth',
     'why',
@@ -125,6 +126,14 @@ test('the five home sections keep the hub, setup and progress routes within reac
   assert.match(body, /developer install/i);
   assert.match(body, /Planned bundle/);
   assert.doesNotMatch(body, /<iframe|<form|href="[^"]*subscribe\//);
+});
+
+test('the local control comparison links the two severity horizons to the report and a practical guide', () => {
+  const section = main('').split('id="global-risks"')[1].split('</section>')[0];
+  assert.match(section, /potential severity.*likelihood or timing/);
+  assert.match(section, /2028.*Two years.*#4.*Extreme weather.*2036.*Ten years.*#1.*Extreme weather/s);
+  for (const link of ['https://www.weforum.org/publications/global-risks-report-2026/', 'https://www.regenvillages.com/', '/docs/guides/backups/'])
+    assert.ok(section.includes(link), link);
 });
 
 test('the full approval exercise and status board live on the OS overview', () => {
@@ -184,7 +193,7 @@ test('brand spelling, page metadata and social cards are consistent throughout t
       assert.ok(html.includes('"' + tag + '"'), file + ' ' + tag);
     }
     assert.ok(html.includes('rel="canonical"'), file);
-    assert.doesNotMatch(html.split('</head>')[0], /127\.0\.0\.1:465[01]/, file);
+    assert.doesNotMatch(html.split('</head>')[0], /127\.0\.0\.1:/, file);
   }
   const rss = readFileSync(path.join(dist, 'rss.xml'), 'utf8');
   assert.ok(rss.includes(PRODUCT_NAME) && rss.includes(TAGLINE) && rss.includes('why-onemind/'));
@@ -193,10 +202,45 @@ test('brand spelling, page metadata and social cards are consistent throughout t
   assert.notEqual(hash('sha256', readFileSync(path.join(dist, 'social.png'))), badgedCard, 'Retired social card with badge');
 });
 
+test('indexable pages have distinct metadata and all layouts use the site mark', () => {
+  const seen = [new Set(), new Set(), new Set()];
+  for (const file of htmlFiles) {
+    const head = readFileSync(path.join(dist, file), 'utf8').split('</head>')[0];
+    for (const icon of ['favicon.ico', 'favicon.svg', 'favicon-64.png', 'apple-touch-icon.png']) {
+      assert.ok(head.includes('/' + icon + '"') && existsSync(path.join(dist, icon)), file + ' ' + icon);
+    }
+    if (file === '404.html' || head.includes('http-equiv="refresh"')) {
+      assert.match(head, /name="robots" content="noindex"/, file);
+      continue;
+    }
+    const values = [head.match(/<title>([^<]+)/), head.match(/name="description" content="([^"]+)/), head.match(/rel="canonical" href="([^"]+)/)];
+    for (const [i, match] of values.entries()) {
+      assert.ok(match?.[1] && !seen[i].has(match[1]), file + ' missing or duplicate metadata');
+      seen[i].add(match[1]);
+    }
+  }
+  const schema = (route) => JSON.parse(page(route).match(/<script type="application\/ld\+json">([^<]+)/)[1]);
+  assert.equal(schema('')['@type'], 'WebSite');
+  assert.equal(schema('').publisher.name, 'OneMind');
+  const post = schema('blog/why-onemind');
+  assert.equal(post['@type'], 'BlogPosting');
+  assert.ok(page('blog/why-onemind').includes('datetime="' + post.datePublished + '"'));
+  assert.ok(page('blog/why-onemind').includes(post.author.name));
+  assert.ok(readFileSync(path.join(dist, 'robots.txt'), 'utf8').includes('sitemap-index.xml'));
+});
+
 test('personal preview mode only changes outbound founder navigation', () => {
   const story = page('');
   const founder = story.match(/href="([^"]+)"[^>]*>Zeus Delacruz ↗/)[1];
-  assert.ok(['https://zeusdelacruz.com/', 'http://127.0.0.1:4651/'].includes(founder));
+  assert.ok(['https://zeusdelacruz.com/', 'http://127.0.0.1:4651/', 'http://127.0.0.1:4659/'].includes(founder));
+  for (const file of htmlFiles) {
+    const html = readFileSync(path.join(dist, file), 'utf8');
+    if (html.includes('http-equiv="refresh"')) continue;
+    const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
+    const compact = menu.split('class="compact')[1];
+    assert.equal(compact.match(/<a [^>]*href="([^"]+)"/)?.[1], founder, file);
+    assert.equal(count(menu, 'href="' + founder + '"'), 2, file);
+  }
   for (const [route, target] of [
     ['learn', 'classes/'],
     ['book-a-call', 'book/'],
