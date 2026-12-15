@@ -129,7 +129,7 @@ export const fields: Field[] = [
       ['Check the audit log', 'works', 'On a developer hub, compare who asked for an action with who decided.'],
     ],
     work: `The lessons behind ${PRODUCT_NAME} started with the founder learning how to build an operating system. Use the same lessons to go from the browser exercise to a practice hub.`,
-    links: [['ntfy', 'apps/ntfy/'], ['Try the demo', '#approval'], ['Lessons', 'learn/']],
+    links: [['ntfy', 'apps/ntfy/'], ['Try the demo', 'os/#approval'], ['Lessons', 'learn/']],
     ask: 'What would you like to learn on your own box?',
   },
 ];

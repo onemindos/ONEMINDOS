@@ -11,6 +11,7 @@ export const collections = {
     loader: docsLoader(),
     schema: docsSchema({
       extend: z.object({
+        title: z.string().transform(productCopy),
         description: z.string().transform(productCopy).optional(),
         // Blog posts only (src/content/docs/blog/): publication date and byline.
         date: z.coerce.date().optional(),

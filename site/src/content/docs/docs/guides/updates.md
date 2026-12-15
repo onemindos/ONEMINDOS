@@ -16,9 +16,11 @@ The install script turns on Debian's own automatic updates (`unattended-upgrades
 
 They are installed **in place**: if one breaks something, nothing rolls it back. That is the main weakness of a developer install, and the reason the script prints "unsupported developer install, no OS rollback" at the start and the end.
 
-### Updating OneMind itself
+<span id="updating-onemind-itself"></span>
 
-OneMind's own parts (the node agent `onemindd`, the gateway and the dashboard) are built from your copy of the source code. To update them, get the newest code and run the install script again, with the same options as the first time:
+### Updating PRODUCT_NAME itself
+
+PRODUCT_NAME's own parts (the node agent `onemindd`, the gateway and the dashboard) are built from your copy of the source code. To update them, get the newest code and run the install script again, with the same options as the first time:
 
 ```sh
 cd ONEMINDOS
@@ -38,10 +40,10 @@ Running the script again is safe. Every step checks what is already there, rebui
 
 ### Rolling back a developer install
 
-There is **no supported rollback** on a developer install, for the operating system or for OneMind:
+There is **no supported rollback** on a developer install, for the operating system or for PRODUCT_NAME:
 
 - Debian security updates cannot be undone by PRODUCT_NAME.
-- Checking out an older commit and running the script again rebuilds the older OneMind, but this is **not tested**, and it does not undo changes a newer gateway made to its database.
+- Checking out an older commit and running the script again rebuilds the older PRODUCT_NAME, but this is **not tested**, and it does not undo changes a newer gateway made to its database.
 - The last resort, `sudo deploy/install.sh --uninstall` and a fresh install, **deletes every app and its data**.
 
 If the box matters to you, wait for the PRODUCT_NAME image.

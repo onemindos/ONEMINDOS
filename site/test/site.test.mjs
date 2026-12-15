@@ -6,71 +6,141 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fieldColors } from '../src/data/field-colors.mjs';
-import { PRODUCT_NAME } from '../src/brand.mjs';
+import { PRODUCT_NAME, TAGLINE } from '../src/brand.mjs';
 import { isStable } from '../src/lib/stable.mjs';
-import { embeds, founder, bookingUrl, communityUrl, PERSONAL_FIELD_LABEL, fieldVideos } from '../src/data/experience.mjs';
+import { embeds, communityUrl, PERSONAL_FIELD_LABEL, fieldVideos } from '../src/data/experience.mjs';
 
 const site = path.resolve(import.meta.dirname, '..');
 const dist = path.join(site, 'dist');
 const page = (name) => readFileSync(path.join(dist, name, 'index.html'), 'utf8');
 const count = (html, needle) => html.split(needle).length - 1;
 const fieldNames = {
-  defense: 'Defense', agriculture: 'Agriculture', homesteading: 'Homesteading',
-  entrepreneurship: 'Entrepreneurship', 'personal-performance': PERSONAL_FIELD_LABEL, 'home-education': 'Home Education',
+  defense: 'Defense',
+  agriculture: 'Agriculture',
+  homesteading: 'Homesteading',
+  entrepreneurship: 'Entrepreneurship',
+  'personal-performance': PERSONAL_FIELD_LABEL,
+  'home-education': 'Home Education',
 };
 const fields = Object.keys(fieldNames);
-const features = ['gateway','onemap','approvals','desktop','market','backups','fabric','notifications','phone','ai','activity','updates'];
-const pages = ['features', ...features.map(id => 'features/' + id), 'fields', ...fields.map(slug => 'fields/' + slug), '', 'os', 'apps', 'learn', 'about', 'downloads', 'community', ...Object.keys(embeds)];
+const features = [
+  'gateway',
+  'onemap',
+  'approvals',
+  'desktop',
+  'market',
+  'backups',
+  'fabric',
+  'notifications',
+  'phone',
+  'ai',
+  'activity',
+  'updates',
+];
+const pages = [
+  'hardware',
+  'features',
+  ...features.map((id) => 'features/' + id),
+  'fields',
+  ...fields.map((slug) => 'fields/' + slug),
+  '',
+  'os',
+  'apps',
+  'learn',
+  'about',
+  'downloads',
+  'community',
+  ...Object.keys(embeds),
+];
+const main = (route) => page(route).split('<main id="main"')[1].split('</main>')[0];
+const htmlFiles = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html'));
 
-test('every marketing page is built with one h1, the shared menu and a skip link', () => {
-  for (const name of pages) {
+test('navigation, skip links and founder routes work without scripts', () => {
+  for (const name of [...pages, 'docs', 'blog', 'apps/memos']) {
     const html = page(name);
-    assert.equal(count(html, '<h1'), 1, `${name || 'home'}: one h1`);
-    assert.ok(html.includes('Skip to content'), `${name || 'home'}: skip link`);
+    assert.equal(count(html, '<h1'), 1, name);
+    assert.ok(html.includes('Skip to content'), name);
     const menu = html.split('aria-label="Main"')[1].split('</nav>')[0];
-    for (const slug of fields) assert.ok(menu.includes('/fields/' + slug + '/'), slug);
-    for (const group of ['Product','Features','Fields','Resources','Connect']) assert.ok(menu.includes('>' + group + '</summary>'));
-    assert.ok(html.includes('aria-label="Mobile"') && html.includes('aria-controls="drawer"'));
-    assert.ok(!/lorem ipsum/i.test(html));
+    for (const path of [
+      'features/',
+      'fields/',
+      'hardware/',
+      'hardware/#parts',
+      'hardware/#carry',
+      'blog/',
+      'docs/',
+      'downloads/',
+      'docs/guides/troubleshooting/',
+      'community/',
+      'contact/',
+      'classes/',
+    ])
+      assert.ok(menu.includes('/' + path), name + ' ' + path);
+    assert.match(menu, /Blog<\/a>.*?Menu /s);
+    assert.match(menu, /Zeus Delacruz ↗/);
+    assert.ok(html.includes('class="site-end') && html.includes(TAGLINE), name);
+    assert.doesNotMatch(html, /data-lookmenu|data-terrain|starlight-theme-select|\/scenes\/|\/film\//);
   }
 });
 
-test('the looks are the theme packs of the OS, each with its wallpaper file', () => {
-  const packs = count(readFileSync(path.join(site, '..', 'ui', 'src', 'customize', 'packs.ts'), 'utf8'), "{ id: '");
-  const html = page('');
-  assert.ok(packs >= 2, 'packs found in ui/src/customize/packs.ts');
-  assert.equal(count(html, 'class="look"'), packs, 'one tile per pack');
-  assert.equal(count(html.split('class="lookmenu-list')[1].split('</div>')[0], 'data-look-set='), packs, 'one menu entry per pack');
-  const files = new Set([...html.matchAll(/wallpapers\/([a-z]+-(?:dark|light)\.svg)/g)].map((m) => m[1]));
-  assert.ok(files.size >= 2);
-  for (const file of files) assert.ok(readFileSync(path.join(dist, 'wallpapers', file), 'utf8').startsWith('<svg'), file);
-  // Every other page can change look too, and keeps working without the 3D terrain script.
-  for (const name of pages) assert.ok(page(name).includes('data-lookmenu'), `${name || 'home'}: look menu`);
-  assert.ok(html.includes('data-terrain'));
+test('the five home sections keep the hub, setup and progress routes within reach', () => {
+  const body = main('');
+  assert.equal(count(body, '<section '), 5);
+  assert.equal(body.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], TAGLINE);
+  assert.match(body, /href="#hub"[^>]*>See the hub/);
+  assert.match(body, /href="[^"]*\/hardware\/"[^>]*>Explore the DIY build/);
+  for (const id of [
+    'hub',
+    'apps',
+    'market',
+    'approval',
+    'fields',
+    'install',
+    'work',
+    'works',
+    'founder',
+    'hands-on',
+    'see',
+    'box',
+    'looks',
+    'onemap',
+    'machines',
+    'impact',
+    'growth',
+    'why',
+  ]) {
+    assert.ok(body.includes('id="' + id + '"'), id);
+  }
+  for (const asset of [
+    'home-in-use',
+    'hub-dock-live',
+    'hub-launcher',
+    'hub-market',
+    'demo-approvals',
+    'grower',
+    'demo-greenhouse',
+  ])
+    assert.ok(body.includes(asset), asset);
+  assert.match(body, /developer install/i);
+  assert.match(body, /Planned bundle/);
+  assert.doesNotMatch(body, /<iframe|<form|href="[^"]*subscribe\//);
 });
 
-test('every chapter link on the home page points at a section', () => {
-  const html = page('');
-  const ids = [...html.split('data-chapters')[1].split('</nav>')[0].matchAll(/href="#([a-z]+)"/g)].map((m) => m[1]);
-  assert.ok(ids.length >= 5);
-  for (const id of ids) assert.ok(new RegExp(`<section[^>]*id="${id}"[^>]*data-chapter`).test(html), `#${id}`);
-});
-
-test('the home page carries the approval demo and the whole status board', () => {
-  const html = page('');
+test('the full approval exercise and status board live on the OS overview', () => {
+  const html = main('os');
   assert.ok(html.includes('data-approval') && html.includes('data-approve') && html.includes('data-deny'));
-  // Complete without JavaScript: the waiting request and its first audit line are in the HTML.
-  assert.ok(html.includes('Install ntfy') && html.includes('requested'));
-  // The whole board is in the "What works today" chapter (the machines chapter repeats two of its rows).
+  assert.ok(html.includes('Install ntfy') && html.includes('requested') && html.includes('Sample data'));
   assert.equal(count(html.split('id="works"')[1].split('</section>')[0], 'class="board-row"'), 15);
-  assert.ok(html.includes('developer install'), 'the rollback warning stays next to the install command');
+  assert.match(html, /No OS rollback/);
 });
 
 test('app and lesson counts come from the repository', () => {
   const appsDir = path.join(site, '..', 'apps');
-  const apps = readdirSync(appsDir).filter((d) => !d.startsWith('_') && existsSync(path.join(appsDir, d, 'onemind.app.yaml')));
+  const apps = readdirSync(appsDir).filter(
+    (d) => !d.startsWith('_') && existsSync(path.join(appsDir, d, 'onemind.app.yaml')),
+  );
   assert.equal(count(page('apps'), 'class="card"'), apps.length);
-  assert.ok(page('').includes(`<b>${apps.length}</b>`));
+  assert.ok(page('apps').includes(`${apps.length} in the catalog`));
   const lessons = readdirSync(path.join(site, '..', 'docs', 'learning')).filter((f) => /^\d{2}-.+\.md$/.test(f));
   assert.equal(count(page('learn').split('The track')[1].split('</ol>')[0], '<li'), lessons.length);
 });
@@ -85,210 +155,190 @@ test('only a stable version qualifies even if a prerelease has a valid signature
 });
 
 test('no download is offered while there is no signed stable release', () => {
-  const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter((r) => r.signed === true && isStable(r));
+  const releases = JSON.parse(readFileSync(path.join(site, 'src', 'data', 'releases.json'), 'utf8')).releases.filter(
+    (r) => r.signed === true && isStable(r),
+  );
   const html = page('downloads');
   if (releases.length === 0) {
     assert.match(html, /Coming <span[^>]*>soon/);
-    assert.match(html, /href="[^"]*subscribe\/">Get notified/);
+    assert.match(html, /href="[^"]*blog\/"[^>]*>Build updates/);
+    assert.match(main(''), /Stable download coming soon/);
     assert.doesNotMatch(html, /\/releases|alpha|pre-release|SHA256SUMS/i);
-  }
-  else assert.ok(html.includes('/releases/download/'));
+  } else assert.ok(html.includes('/releases/download/'));
 });
 
-test('the home story distinguishes a developer build from the community vision without JavaScript', () => {
-  const html = page('');
-  const ids = ['box', 'approval', 'impact', 'founder', 'work', 'see', 'works', 'install'];
-  let previous = -1;
-  for (const id of ids) {
-    const position = html.search(new RegExp(`<section[^>]*id="${id}"[^>]*data-chapter`));
-    assert.ok(position > previous, id);
-    previous = position;
-  }
-  assert.match(html, /Concept illustration/);
-  assert.match(html, /Developer build/);
-  assert.match(html, /<noscript>.*Homestead.*In development.*Village.*Long-term vision.*<\/noscript>/s);
-  assert.match(html, /href="[^"]*docs\/concepts\/backups\/"/);
-});
-
-test('every built page uses the approved product name in copy and metadata', () => {
-  for (const file of readdirSync(dist, { recursive: true }).filter(f => f.endsWith('.html'))) {
+test('brand spelling, page metadata and social cards are consistent throughout the build', () => {
+  assert.equal(PRODUCT_NAME, 'Onemind OS');
+  assert.equal(TAGLINE, 'The Future is Sovereign');
+  assert.ok(page('').includes('<title>' + TAGLINE + ' | ' + PRODUCT_NAME + '</title>'));
+  for (const file of htmlFiles) {
     const html = readFileSync(path.join(dist, file), 'utf8');
+    const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    assert.doesNotMatch(text, /bring\s*your\s*cloud\s*home/i, file);
     assert.doesNotMatch(html.replaceAll(PRODUCT_NAME, ''), /\bOne\s*Mind\s*OS\b|\bOne\s+Mind\b|PRODUCT_NAME/, file);
     assert.ok(html.match(/<title>([^<]+)/)?.[1].includes(PRODUCT_NAME), file);
+    if (html.includes('http-equiv="refresh"')) continue;
+    assert.ok(html.includes('property="og:site_name" content="' + PRODUCT_NAME + '"'), file);
+    for (const tag of ['og:image', 'twitter:image', 'twitter:title', 'twitter:description', 'og:description']) {
+      assert.ok(html.includes('"' + tag + '"'), file + ' ' + tag);
+    }
+    assert.ok(html.includes('rel="canonical"'), file);
+    assert.doesNotMatch(html.split('</head>')[0], /127\.0\.0\.1:465[01]/, file);
   }
+  const rss = readFileSync(path.join(dist, 'rss.xml'), 'utf8');
+  assert.ok(rss.includes(PRODUCT_NAME) && rss.includes(TAGLINE) && rss.includes('why-onemind/'));
+  assert.ok(existsSync(path.join(dist, 'social.png')));
 });
 
-test('founder media, community and Zoho handoffs follow the public config', () => {
-  const story = page('').split('id="founder"')[1].split('<details class="tour"')[0];
-  assert.match(story, /Zeus Delacruz/);
-  assert.match(story, /href="https:\/\/zeusdelacruz.com"/);
-  for (const [key, label] of [['photo', 'Founder photo'], ['video', 'Founder video']]) {
-    assert.equal(story.includes(label), !founder[key]);
+test('personal preview mode only changes outbound founder navigation', () => {
+  const story = page('');
+  const founder = story.match(/href="([^"]+)"[^>]*>Zeus Delacruz ↗/)[1];
+  assert.ok(['https://zeusdelacruz.com/', 'http://127.0.0.1:4651/'].includes(founder));
+  for (const [route, target] of [
+    ['learn', 'classes/'],
+    ['book-a-call', 'book/'],
+    ['contact', 'contact/'],
+  ]) {
+    assert.ok(main(route).includes('href="' + founder + target + '"'), route);
   }
-  assert.equal(story.includes('Forum coming soon'), !communityUrl);
-  assert.ok(story.includes(bookingUrl || 'book-a-call/'));
+  assert.equal(page('community').includes('Community forum coming soon'), !communityUrl);
   for (const [tool, url] of Object.entries(embeds)) {
-    const html = page(tool);
-    assert.equal(html.includes('<iframe'), Boolean(url), tool);
-    if (tool === 'book-a-call') {
-      assert.equal(html.includes('Booking opens soon'), !url && !bookingUrl);
-      assert.doesNotMatch(html, /\$\d+/);
-      if (!url) assert.match(html, /Contact Zeus/);
-    } else {
-      assert.equal(html.includes('Signup opens soon'), !url);
+    assert.equal(page(tool).includes('<iframe'), Boolean(url), tool);
+    if (!url) assert.doesNotMatch(main(tool), /<form|<input/);
+  }
+});
+
+test('real hub images, sample screens and illustrations carry their labels', () => {
+  for (const name of pages) {
+    const html = page(name);
+    for (const [figure] of html.matchAll(/<figure\b.*?<\/figure>/gs)) {
+      if (figure.includes('demo-')) assert.ok(figure.includes('Spaces demo · sample data'), name);
+      if (figure.includes('screens/hub-')) assert.ok(figure.includes('Hub screenshot'), name);
+      if (/home-in-use|grower\.|to-class/.test(figure)) assert.ok(figure.includes('AI illustration'), name);
     }
   }
-  for (const name of pages) assert.match(page(name), /href="[^"]*#work"/);
+  for (const dir of ['film', 'scenes']) assert.equal(existsSync(path.join(dist, dir)), false);
 });
 
-test('the box, both sites and each field remain discoverable without scripts', () => {
-  const home = page('');
-  assert.ok(home.includes('scenes/box.webp'));
-  for (const layer of ['Apps', 'AI', 'Approvals', 'Storage and backups']) assert.ok(home.includes('>' + layer + '</summary>'));
-  for (const slug of fields) {
-    const story = page('fields/' + slug);
-    assert.ok(story.includes('https://zeusdelacruz.com') && story.includes('https://onemindos.com'));
-    assert.ok(story.includes('scenes/' + slug + '.webp'));
-    assert.ok(story.includes('/contact/') && story.includes('Related resources'));
+test('DIY parts have matching markers, selectors and static explanations with visible source credit', () => {
+  const html = main('hardware');
+  for (const token of [
+    'id="parts"',
+    'id="carry"',
+    'Framework Desktop DIY Edition',
+    'Framework Computer Inc.',
+    '© 2025',
+    'https://creativecommons.org/licenses/by/4.0/',
+    'https://github.com/FrameworkComputer/Framework-Desktop',
+    'guides.frame.work',
+    'frame.work/products/framework-desktop-handle',
+    'shut down',
+    'mains power',
+    'Compatibility and parts are unconfirmed',
+    'docs/getting-started/install/',
+  ])
+    assert.ok(html.includes(token), token);
+  assert.equal(count(html, 'data-marker='), 6);
+  assert.equal(count(html, 'data-part='), 6);
+  for (const [i, name] of ['Case', 'Mainboard', 'Cooling', 'Power', 'Tiles', 'Handle'].entries()) {
+    assert.ok(html.includes('href="#part-' + (i + 1) + '"'));
+    assert.ok(html.includes('aria-controls="part-' + (i + 1) + '"'));
+    assert.ok(html.includes('id="part-' + (i + 1) + '"') && html.includes(i + 1 + '. ' + name), name);
   }
-  assert.match(page('fields/defense'), /installation block/);
 });
 
-test('field names agree across the menu, home story, directory and individual pages', () => {
-  const home = page('');
-  const menu = home.split('aria-label="Main"')[1].split('</nav>')[0];
-  const story = home.split('id="worlds"')[1].split('</section>')[0];
-  const links = home.split('id="fields"')[1].split('</section>')[0];
-  const directory = page('fields').split('aria-label="All fields"')[1].split('</nav>')[0];
-  assert.equal(count(menu, 'data-scene='), fields.length);
+test('all fields have the approved labels, swappable heroes, statuses and cross-links', () => {
+  assert.deepEqual(Object.keys(fieldColors), fields);
+  const overview = main('fields');
   for (const [slug, name] of Object.entries(fieldNames)) {
-    for (const nav of [menu, links, directory]) {
-      const link = nav.split('/fields/' + slug + '/"')[1]?.split('</a>')[0];
-      assert.ok(link?.includes('>' + name + '<'), slug);
-    }
-    assert.ok(story.includes('<b>' + name + '</b>'), slug);
+    assert.ok(overview.includes('/fields/' + slug + '/') && overview.includes(name), slug);
     const html = page('fields/' + slug);
     assert.ok(html.includes('<title>' + name + ' | ' + PRODUCT_NAME + '</title>'), slug);
-    assert.equal(html.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], name, slug);
-    const hero = html.split('<section class="hero')[1].split('</section>')[0];
-    assert.ok(hero.includes('/scenes/' + slug + '.webp'), slug);
-    const video = fieldVideos[slug];
-    assert.equal(hero.includes('<video '), Boolean(video?.src), slug);
-    if (video?.src) assert.ok(hero.includes(video.src), slug);
-    else assert.ok(hero.includes('data-scene="' + slug + '"'), slug);
+    const story = main('fields/' + slug);
+    assert.equal(story.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1], name, slug);
+    assert.match(story, /href="[^"]*\/fields\/"[^>]*>All fields<\/a>/, slug);
+    assert.match(story, /href="[^"]*\/contact\/"[^>]*>Work with us<\/a>/, slug);
+    assert.equal(story.includes('<video '), Boolean(fieldVideos[slug]?.src), slug);
+    assert.equal([...story.matchAll(/<li data-state="(works|building|planned)"/g)].length, 3, slug);
+    assert.ok(story.includes('Related resources'));
   }
+  assert.match(page('fields/defense'), /installation block/);
+  assert.match(
+    page('fields/defense'),
+    /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Team positions from ATAK/,
+  );
+  assert.match(
+    page('fields/agriculture'),
+    /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Greenhouse on OneMap/,
+  );
+  assert.ok(page('fields/home-education').includes('#approval'));
 });
 
 test('old field URLs redirect and no page links to a retired field', () => {
   const redirects = {
-    security: 'defense', education: 'home-education', business: 'entrepreneurship',
+    security: 'defense',
+    education: 'home-education',
+    business: 'entrepreneurship',
     'personal-optimization': 'personal-performance',
   };
   const sitemap = path.join(dist, 'sitemap-0.xml');
   const urls = existsSync(sitemap) ? readFileSync(sitemap, 'utf8') : null;
   for (const [old, slug] of Object.entries(redirects)) {
     const redirect = page('fields/' + old);
-    assert.ok(redirect.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1].endsWith('/fields/' + slug + '/'), old);
+    assert.ok(
+      redirect.match(/http-equiv="refresh" content="0;url=([^"]+)"/)?.[1].endsWith('/fields/' + slug + '/'),
+      old,
+    );
     assert.match(redirect, /name="robots" content="noindex"/);
     if (urls) {
       assert.ok(urls.includes('/fields/' + slug + '/</loc>'), slug);
       assert.ok(!urls.includes('/fields/' + old + '/</loc>'), old);
     }
   }
-  for (const file of readdirSync(dist, { recursive: true }).filter(f => f.endsWith('.html'))) {
-    assert.doesNotMatch(readFileSync(path.join(dist, file), 'utf8'), /href="[^"]*\/fields\/(security|education|business|personal-optimization|real-estate)\//, file);
+  for (const file of readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html'))) {
+    assert.doesNotMatch(
+      readFileSync(path.join(dist, file), 'utf8'),
+      /href="[^"]*\/fields\/(security|education|business|personal-optimization|real-estate)\//,
+      file,
+    );
   }
   assert.ok(page('docs/concepts/security').includes('<title>Security'));
 });
 
-test('the shared wordmarks carry the product name and the footer identifies the company', () => {
-  for (const name of pages) {
-    const html = page(name);
-    const wordmarks = [...html.matchAll(/<a class="brand"[^>]*>(.*?)<\/a>/gs)];
-    assert.deepEqual(wordmarks.map(m => m[1].replace(/<[^>]+>/g, '').trim()), [PRODUCT_NAME, PRODUCT_NAME], name);
-    assert.match(html, /<strong>OneMind<\/strong><span>Company<\/span>/);
-    assert.doesNotMatch(html, /Talk to OneMind\b/);
-  }
-  assert.ok(page('contact').includes('Talk to ' + PRODUCT_NAME));
-});
-
-test('each field has a round trip to the overview and a contact action', () => {
-  const overview = page('fields').split('<main id="main">')[1].split('</main>')[0];
-  for (const slug of fields) {
-    assert.ok(overview.includes('/fields/' + slug + '/'), slug);
-    assert.ok(overview.includes('/scenes/' + slug + '.webp'), slug);
-    const story = page('fields/' + slug).split('<main id="main">')[1].split('</main>')[0];
-    assert.match(story, /href="[^"]*\/fields\/"[^>]*>All fields<\/a>/, slug);
-    assert.match(story, /href="[^"]*\/contact\/"[^>]*>Work with us<\/a>/, slug);
-  }
-});
-
-test('one palette drives six field previews and their status-labelled examples', () => {
-  const home = page('');
-  assert.deepEqual(Object.keys(fieldColors), fields);
-  for (const slug of fields) {
-    const variable = '--field-' + slug;
-    assert.ok(home.includes('--light-' + slug + ':' + fieldColors[slug].partner));
-    for (const color of [fieldColors[slug].light,fieldColors[slug].dark]) assert.ok(home.includes(variable + ':' + color));
-    for (const route of ['', 'fields', 'fields/' + slug]) {
-      const main = page(route).split('<main id="main">')[1].split('</main>')[0];
-      assert.ok(main.includes('var(' + variable + ')'), route + '/' + slug);
-    }
-    const story = page('fields/' + slug);
-    assert.equal([...story.matchAll(/<li data-state="(works|building|planned)"/g)].length, 3, slug);
-    assert.ok(story.includes('class="signal ') && story.includes('class="cutaway '), slug);
-    assert.ok(existsSync(path.join(dist, 'scenes', slug + '.webp')));
-  }
-  assert.match(page('fields/defense'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Team positions from ATAK/);
-  assert.match(page('fields/agriculture'), /data-state="planned"[^>]*><span[^>]*>Planned<\/span><h3[^>]*>Greenhouse on OneMap/);
-  assert.ok(page('fields/home-education').includes('#approval'));
-});
-
 test('the field example stays available after reference material and forms', () => {
-  for (const route of ['docs', 'apps', 'apps/memos', 'blog', 'about', 'community', 'learn', 'os', 'downloads', ...Object.keys(embeds)]) {
+  for (const route of [
+    'docs',
+    'apps',
+    'apps/memos',
+    'blog',
+    'about',
+    'community',
+    'learn',
+    'downloads',
+    ...Object.keys(embeds),
+  ]) {
     const html = page(route);
-    assert.ok(html.includes('Continue exploring') && html.includes('class="signal '), route);
+    assert.ok(html.includes('Continue exploring'), route);
   }
 });
 
-test('all features have deep links, a visual, scoped status, and six field examples', () => {
-  const index = page('features').split('<main id="main">')[1].split('</main>')[0];
+test('all features have deep links, a screen or explanation, scoped status, and six field examples', () => {
+  const index = main('features');
   const menu = page('').split('aria-label="Main"')[1].split('</nav>')[0];
   for (const id of features) {
     const href = '/features/' + id + '/';
-    assert.ok(index.includes(href) && menu.includes(href), id);
-    const body = page('features/' + id).split('<main id="main">')[1].split('</main>')[0];
+    assert.ok(index.includes(href) && menu.includes('/features/'), id);
+    const body = main('features/' + id);
     assert.match(body, /data-status="(works|building|planned)"/, id);
-    assert.match(body, /Design preview with demo data|class="signal /, id);
+    assert.match(body, /data-screen=|class="explain\b/, id);
     for (const slug of fields) assert.ok(body.includes('/fields/' + slug + '/#example'), id + '/' + slug);
   }
   for (const slug of fields) {
-    const body = page('fields/' + slug).split('aria-label="Features in this example"')[1].split('</nav>')[0];
-    assert.ok(features.filter(id => body.includes('/features/' + id + '/')).length >= 2, slug);
+    const body = page('fields/' + slug)
+      .split('aria-label="Features in this example"')[1]
+      .split('</nav>')[0];
+    assert.ok(features.filter((id) => body.includes('/features/' + id + '/')).length >= 2, slug);
   }
   assert.match(page('features/onemap'), /positions from ATAK are planned/);
   assert.match(page('features/phone'), /no app store release/);
-});
-
-test('the film has a static story, honest labels, local cuts and an escape to the controls', () => {
-  const html = page('');
-  const cinema = html.split('id="storyboard"')[1].split('id="hands-on"')[0];
-  const chapters = [...cinema.matchAll(/<section class="reel" id="([a-z]+)"[^>]*>([\s\S]*?)<\/section>/g)];
-  assert.deepEqual(chapters.map(([,id]) => id), [
-    'scattered', 'box', 'windows', 'memory', 'decision', 'gate', 'place', 'worlds', 'mesh', 'together',
-  ]);
-  for (const [,id,scene] of chapters) {
-    assert.match(scene, /<h2>[^<]+<\/h2>/, id);
-    assert.match(scene, /class="readiness">[^<]+<\/p>/, id);
-    assert.match(scene, /class="shot-link" href=/, id);
-  }
-  for (const asset of ['poster.webp','preview.mp4','onemind.mp4','onemind.webm','desktop.webp','notes.webp','files.webp']) {
-    assert.ok(existsSync(path.join(dist,'film',asset)), asset);
-    assert.ok(html.includes('film/' + asset), asset);
-  }
-  assert.match(cinema, /ATAK tracks planned/);
-  assert.match(cinema, /Village planned/);
-  assert.match(html, /href="#hands-on"/);
-  assert.match(html, /<video [^>]*muted [^>]*preload="none"[^>]*data-teaser=/);
-  assert.match(html, /<dialog id="trailer"/);
 });

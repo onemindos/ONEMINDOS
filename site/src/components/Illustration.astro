@@ -1,0 +1,30 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { Image } from 'astro:assets';
+import home from '../assets/photography/home-in-use.png';
+import grower from '../assets/photography/grower.png';
+import carry from '../assets/photography/to-class.png';
+
+const scenes = {
+  home: {src:home, alt:'A small desktop computer beside a network switch in the daylight of a window'},
+  grower: {src:grower, alt:'A grower among rows of tomatoes with a sensor mounted near the vines'},
+  carry: {src:carry, alt:'A person carrying a disconnected desktop by the handle into a classroom'},
+};
+interface Props { scene: keyof typeof scenes; eager?: boolean; sizes?: string; fill?: boolean }
+const {scene, eager = false, sizes = '(max-width: 52rem) 100vw, 48vw', fill = false} = Astro.props;
+const {src, alt} = scenes[scene];
+---
+<figure class:list={['illustration',{fill}]}>
+  <Image src={src} alt={alt} widths={[400,640,828,1080,1344,1536]} sizes={sizes} format="webp" quality={83}
+    loading={eager ? 'eager' : 'lazy'} fetchpriority={eager ? 'high' : 'auto'} />
+  <figcaption>AI illustration</figcaption>
+</figure>
+<style>
+  .illustration {margin:0; position:relative; overflow:hidden; border-radius:.6rem; background:#1b1b1b}
+  .illustration img {width:100%; object-fit:cover; object-position:72% 50%}
+  figcaption {position:absolute; right:.62rem; bottom:.62rem; background:#080808dc; border:1px solid #ffffff35;
+    color:white; font:500 clamp(.65rem,1vw,.77rem)/1.2 var(--body); letter-spacing:-.01em; padding:.34rem .52rem; border-radius:.3rem}
+  .fill {border-radius:0}
+  .fill img {position:absolute; inset:0; height:100%}
+  @media(max-width:48rem) {.fill {aspect-ratio:1.52; width:100%}}
+</style>

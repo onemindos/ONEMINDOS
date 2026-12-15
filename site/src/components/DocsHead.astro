@@ -1,0 +1,11 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import brand from '../brand.mjs';
+import Social from './Social.astro';
+const { head, entry } = Astro.locals.starlightRoute;
+const title = entry.data.title + ' | ' + brand.name;
+---
+{head.filter(({attrs}) => attrs?.name !== 'twitter:card').map(({ tag: Tag, attrs, content }) => (
+  <Tag {...attrs} set:html={content} />
+))}
+<Social title={title} description={entry.data.description || brand.description} />

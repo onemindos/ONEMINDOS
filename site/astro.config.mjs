@@ -16,16 +16,14 @@ const ROOT = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}/`.repl
 
 const oldFieldPaths = new Set(Object.keys(fieldRedirects).map(slug => `${ROOT}fields/${slug}/`));
 
-// The production domain is a founder decision (site/README.md, "Hosting"). Until then the
-// build is domain-agnostic; set SITE_URL (and BASE_PATH for a GitHub Pages project site).
 export default defineConfig({
-  site: process.env.SITE_URL || undefined,
+  site: process.env.SITE_URL || 'https://onemindos.com',
   base: process.env.BASE_PATH || undefined,
   // The content cache includes rendered Markdown. A naming change must
   // invalidate it even when none of the Markdown sources changed.
   cacheDir: './node_modules/.astro/' + encodeURIComponent(brand.name),
   trailingSlash: 'always',
-  // Pages show screenshots that live with the code they picture (docs/design, mobile/docs).
+  // The wallpaper endpoint reads shared UI patterns from ../ui.
   vite: { plugins: [tailwindcss()], server: { fs: { allow: ['..'] } } },
   // Resolve the public name in prose only, leaving code and paths untouched.
   markdown: {
@@ -50,12 +48,15 @@ export default defineConfig({
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       lastUpdated: false,
-      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', './src/styles/brand.generated.css', './src/styles/theme.css'],
+      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', './src/styles/theme.css'],
       components: {
         Footer: './src/components/DocsFooter.astro',
         Header: './src/components/DocsHeader.astro',
         PageTitle: './src/components/PageTitle.astro',
-        SiteTitle: './src/components/SiteTitle.astro',
+        Head: './src/components/DocsHead.astro',
+        MobileMenuFooter: './src/components/DocsLinks.astro',
+        MobileMenuToggle: './src/components/DocsToggle.astro',
+        ThemeProvider: './src/components/DarkTheme.astro',
       },
       sidebar: [
         {
