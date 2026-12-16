@@ -11,7 +11,7 @@ kind: App
 metadata:
   id: zigbee2mqtt
   name: Zigbee2MQTT
-  version: "2.14.3"
+  version: "2.14.4"
   description: Bridges Zigbee devices to MQTT, so sensors, lights and switches work without a vendor hub
   category: home-automation
   age_rating: 18   # proposed minimum age (apps/README.md rubric); the owner can override per app
@@ -26,7 +26,7 @@ metadata:
     github: https://github.com/Koenkk/zigbee2mqtt
     website: https://www.zigbee2mqtt.io
     support: https://github.com/Koenkk/zigbee2mqtt/issues
-  upstream: {release: "2.14.3", released_at: "2026-11-01T06:40:40Z", archived: false}
+  upstream: {release: "2.14.4", released_at: "2026-12-01T22:38:16Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
