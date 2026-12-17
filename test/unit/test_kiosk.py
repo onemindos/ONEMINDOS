@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """UX-07 (#242 part 2): kiosk mode. plan() is a pure function of which programs the image has; the units
 and the CLI share one flag file, so a test pins them to each other."""
-import importlib.util, os, unittest
+import importlib.util, os, re, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -413,6 +413,25 @@ class Wiring(unittest.TestCase):
                                                   "onemind-kiosk.path")), "../onemind-kiosk.path")
         gw = read("systemd", "system", "onemind-gateway.service")    # the gateway may write only the flag dir
         self.assertIn("/data/onemind/kiosk", gw)
+
+    def test_a_kiosk_switch_on_the_desktop_starts_the_desktop_again(self):
+        # Live bug 2026-12-13 (Latitude 5540): kiosk off and on over the API restarted greetd only; the old labwc
+        # session stayed as a "closing" session and greetd showed its "could not start" safe screen, since it runs its
+        # initial session once per boot (greetd(5) runfile). The switch must end the old session, clear the runfile,
+        # then start the screen units, in that order.
+        desk = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc")
+        with open(os.path.join(desk, "usr", "lib", "systemd", "system", "onemind-kiosk-apply.service.d",
+                               "20-onemind-desktop.conf")) as f:
+            steps = [l.split("=", 1)[1] for l in f.read().splitlines() if l.startswith("ExecStart=")]
+        with open(os.path.join(desk, "etc", "greetd", "config.toml")) as f:
+            runfile = re.search(r'^runfile = "(/run/[^"]+)"$', f.read(), re.M).group(1)
+        self.assertEqual(steps[0], "")                                   # replaces the base unit's single restart
+        order = [next(i for i, s in enumerate(steps) if want in s) for want in (
+            "systemctl stop greetd.service", "loginctl terminate-user onemind-kiosk", "loginctl show-user onemind-kiosk",
+            "rm -f " + runfile, "systemctl restart greetd.service onemind-screen.service onemind-kiosk.service")]
+        self.assertEqual(order, sorted(order))
+        self.assertTrue(steps[order[1]].startswith("-"))                 # no session left is not a failure
+        self.assertIn("timeout 10 ", steps[order[2]])                     # the wait is bounded
 
     def test_text_screen_steps_aside_only_when_kiosk_is_on(self):
         self.assertIn("ConditionPathExists=!" + k.FLAG, read("systemd", "system", "onemind-screen.service"))

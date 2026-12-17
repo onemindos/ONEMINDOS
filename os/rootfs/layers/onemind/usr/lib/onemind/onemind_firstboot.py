@@ -1758,6 +1758,19 @@ def ensure_voice(p: Paths) -> None:
         _append_missing(os.path.join(p.etc, "gateway.env"), "ONEMIND_LEGACY_SPEECH_ENGINE", VOICE_ENV)
 
 
+def ensure_state_folder(p: Paths) -> None:
+    """On every boot, first: make /data/onemind/firstboot 0711 before anything is written into it. The box's screen
+    (onemind-display boot-lock, user onemind-kiosk) decides whether to lock by looking for state.json in it, and a
+    folder it may not enter counts as set up (fail closed). This unit's UMask=0077 made the folder root 0700 when
+    the kiosk marker was written on a fresh box, so a box with no role and no owner locked its screen and hid the
+    setup code (R530 boot-lock check of #2387, 2026-12-14). 0711: the screen may enter, not list; every file in it
+    is 0644 or the gateway's to read anyway (state.json, trial.json, the markers)."""
+    folder = os.path.dirname(p.state)
+    os.makedirs(folder, mode=0o711, exist_ok=True)
+    if not os.path.islink(folder):
+        os.chmod(folder, 0o711)
+
+
 def ensure_flags_readable(p: Paths) -> None:
     """On every hub boot: let the gateway open the trial flag (ONEMIND_TRIAL_FILE) by name. The folder is made under
     this unit's UMask=0077 (root 0700), and then GET /v1/os/about failed on the alpha lab box. 0711: it may enter,
@@ -1822,6 +1835,10 @@ def start_units(p: Paths, st: dict) -> None:
 
 
 def apply(p: Paths) -> int:
+    try:
+        ensure_state_folder(p)             # before any marker is written: the screen must see that state.json is missing
+    except OSError as exc:                 # never blocks boot: the screen then locks (fail closed), as before
+        log(f"first-boot folder not made readable: {exc.__class__.__name__}")
     st = load_state(p)
     if st:
         msg = f"ONEMIND-FIRSTBOOT: already configured role={st['role']} node_id={st.get('node_id', '?')}"

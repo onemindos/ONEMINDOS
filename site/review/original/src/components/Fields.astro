@@ -11,7 +11,7 @@ const base = import.meta.env.BASE_URL;
       <a href={base + 'fields/'}>All fields</a>
     </div>
     <div class="field-index">
-      <div class="preview"><Scene name="security" lazy /></div>
+      <div class="preview"><Scene name={fields[0].slug} lazy /></div>
       <nav aria-label="Fields">
         {fields.map(f=>(
           <a href={base + 'fields/' + f.slug + '/'} style={`--field:var(--field-${f.slug})`} data-field={f.slug}>

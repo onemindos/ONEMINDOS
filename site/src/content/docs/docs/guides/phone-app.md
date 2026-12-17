@@ -1,6 +1,6 @@
 ---
 title: Phone app
-description: The OneMind app for Android and iPhone. What it does, what it does not do yet, and how developers can try it today.
+description: The PRODUCT_NAME app for Android and iPhone. What it does, what it does not do yet, and how developers can try it today.
 status: mixed
 ---
 
@@ -10,14 +10,14 @@ status: mixed
 The phone app's code is on `main` and works in iPhone and Android test builds, but it is **not** in the App Store or Google Play. Today you can only run it by building it yourself from the source, which needs developer tools (Xcode for iPhone, the Android SDK for Android). Everyone else: use the dashboard in your phone's browser, which is built to work on a phone-sized screen.
 :::
 
-The phone app is a window into your OneMind, not part of it. It talks **only to your own hub**; nothing goes through a OneMind cloud. Like the dashboard, it never decides anything itself: every change is a request on the hub, and only an owner can approve it.
+The phone app is a window into your hub, not part of it. It talks **only to your own hub**; nothing goes through a OneMind cloud. Like the dashboard, it never decides anything itself: every change is a request on the hub, and only an owner can approve it.
 
 ## What it does <span class="om-tag om-tag--warn">build it yourself</span>
 
 | Screen | What you see and do |
 |---|---|
 | **Connect** | Type your hub's address and your access token. The app checks the token with the hub before saving anything. |
-| **Home** | Your OneMind's name and version, machines by status, installed apps, waiting approvals and recent activity. |
+| **Home** | Your hub's name and version, machines by status, installed apps, waiting approvals and recent activity. |
 | **Nodes** | One card per machine. A machine that has stopped reporting says "Not live" and when its numbers are from. |
 | **Apps** | The catalog with licence, tier, last scan and links. **Ask to install** or remove creates a request; it is greyed out, with the reason, when the app is [blocked](../apps/#why-an-app-can-be-blocked). |
 | **Approvals** | Waiting requests with the exact request, who asked (a person or an AI agent), when, and when it expires. **Approve** or **Deny**. The tab shows how many are waiting. |
@@ -50,7 +50,7 @@ The app cannot know your role until the hub tells it. If you connect with a toke
 
 - Store releases for Android and iPhone.
 - Pairing by scanning a QR code, and HTTPS with your box's own certificate.
-- **Phone photo backup** to your OneMind. The phone side is built (backup off by default, Wi-Fi only by default, an optional charging-only rule, all photos or chosen albums, uploads that resume after an interruption), and the app shows a Photo backup card on Home. But the Photos service on the hub that receives the photos does not exist yet, so the app says so and sends nothing.
+- **Phone photo backup** to your hub. The phone side is built (backup off by default, Wi-Fi only by default, an optional charging-only rule, all photos or chosen albums, uploads that resume after an interruption), and the app shows a Photo backup card on Home. But the Photos service on the hub that receives the photos does not exist yet, so the app says so and sends nothing.
 - An audit log screen, and more than one hub at a time.
 
 ## For developers

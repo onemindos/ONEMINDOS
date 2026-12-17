@@ -155,8 +155,9 @@ def problems(change: DisplayChange, connected: list[Monitor] | None) -> list[str
 
 def swayidle_conf(change: DisplayChange) -> str:
     head = "# Written by the OneMind gateway from settings.json (I17). Do not edit.\n"
-    lock = (f"timeout {change.lock_after_minutes * 60} '{LOCK_COMMAND}'\n" if change.lock_after_minutes
-            else "# The owner chose never to lock the screen.\n")
+    # Issue #2384: a screen that locks when idle also locks before the box sleeps (logind's PrepareForSleep).
+    lock = (f"timeout {change.lock_after_minutes * 60} '{LOCK_COMMAND}'\nbefore-sleep '{LOCK_COMMAND}'\n"
+            if change.lock_after_minutes else "# The owner chose never to lock the screen.\n")
     if change.blank_after_minutes == 0:
         return head + lock + "# The owner chose never to blank the screen.\n"
     return head + lock + f"timeout {change.blank_after_minutes * 60} 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n"
@@ -191,12 +192,20 @@ def load(folder: Path) -> DisplayChange:
         return DEFAULT
 
 
+# The screen session reads these files as the kiosk user (onemind_display.py), not as the gateway's own user, and the
+# gateway runs with UMask=0027: without an explicit mode they were 0640 and the session never saw the owner's settings,
+# so the owner's lock timer never ran (issue #2384). They hold screen settings only, nothing secret.
+FILE_MODE = 0o644
+
+
 def save(folder: Path, change: DisplayChange) -> None:
-    """Write every file atomically, settings.json last: a reader that sees it new sees the others new too."""
+    """Write every file atomically, settings.json last: a reader that sees it new sees the others new too. Each file
+    is FILE_MODE whatever the gateway's umask, so the screen session can read it."""
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in sorted(files(change).items(), key=lambda kv: kv[0] == "settings.json"):
         tmp = folder / f".{name}.tmp"
         tmp.write_text(text)
+        os.chmod(tmp, FILE_MODE)
         os.replace(tmp, folder / name)
 
 
