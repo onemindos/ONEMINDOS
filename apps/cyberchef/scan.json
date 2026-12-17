@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-12-13T19:28:31Z",
+  "scanned_at": "2026-12-17T10:28:00Z",
   "result": "pass",
   "images": [
     {
-      "ref": "ghcr.io/gchq/cyberchef:11.6.0@sha256:847b3a20804815014babe9cfa628a1fd1980d92f98240f48cfc6c8e2f5ff7a14",
+      "ref": "ghcr.io/gchq/cyberchef:11.7.0@sha256:a9a35401a497fa2319d920e06b9e9bfeecb19b99fc9331ce21a5eefc61256c87",
       "archs": [
         "amd64",
         "arm64"
@@ -12,10 +12,10 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 14
+        "high": 17
       },
       "clamav": {
-        "signatures": "daily-28210",
+        "signatures": "daily-28214",
         "infected": 0
       },
       "secrets": 0,
@@ -42,6 +42,8 @@
         "CVE-2026-141135",
         "CVE-2026-141138",
         "CVE-2026-1757",
+        "CVE-2026-38753",
+        "CVE-2026-38754",
         "CVE-2026-4738",
         "CVE-2026-84785",
         "CVE-2026-84786",

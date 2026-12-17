@@ -7,9 +7,10 @@ Get up and running with Kimi, GLM, MiniMax, DeepSeek, gpt-oss, Qwen, Gemma and o
 
 | | |
 |---|---|
-| Version | 0.40.19 (upstream release `v0.40.19`, published 2026-11-26) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-21) |
+| Version | 0.40.23 (upstream release `v0.40.23`, published 2026-12-14) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-17) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
+| Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | ai |
 | GitHub | <https://github.com/ollama/ollama> |
 | Website | <https://ollama.com> |
@@ -32,7 +33,7 @@ Storage: PVC `ollama-data` 50Gi.
 
 Images:
 
-- `docker.io/ollama/ollama:0.40.19@sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4`
+- `docker.io/ollama/ollama:0.40.23@sha256:fd07cd63f1f4bd2243d7d85d1b1b0ab89404ce29f21ad87128bf5e75426c93d8`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -85,10 +86,10 @@ Source: [docs.ollama.com](https://docs.ollama.com/) and docs/docker.mdx ("Run mo
 
 ## Latest security scan
 
-Scanned 2026-11-21T15:30:32Z by `sdk/tools/app-gate`: **pass**. Licence `MIT` class L1; smoke test pass.
+Scanned 2026-12-17T11:28:12Z by `sdk/tools/app-gate`: **pass**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/ollama/ollama:0.40.16@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592` | amd64, arm64 | 0 (0) | 4 | 0 infected (daily-28190) | 0 | unsigned |
+| `docker.io/ollama/ollama:0.40.23@sha256:fd07cd63f1f4bd2243d7d85d1b1b0ab89404ce29f21ad87128bf5e75426c93d8` | amd64, arm64 | 0 (0) | 9 | 0 infected (daily-28214) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
