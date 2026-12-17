@@ -8,7 +8,7 @@ import ZohoForm from '../components/ZohoForm.astro';
 export function getStaticPaths() {
   const tools = [
     {
-      tool: 'subscribe', title: 'Subscribe', headline: 'Join the list.',
+      tool: 'subscribe', title: 'Subscribe', headline: 'Follow the build.',
       description: `Get notified when the first stable ${PRODUCT_NAME} download is ready.`,
       form: 'Release notification form', status: 'Signup opens soon', fallback: 'Follow the build on the blog while the mailing list is being set up.',
       path: 'blog/', link: 'Read the blog',
@@ -17,7 +17,7 @@ export function getStaticPaths() {
     {
       tool: 'contact', title: 'Contact', headline: `Talk to ${PRODUCT_NAME}.`,
       description: 'Tell us what you’re trying to build, who it’s for and where you could use a hand.',
-      form: 'Contact form', status: 'Signup opens soon', fallback: 'The contact form is in progress. You can reach the founder directly in the meantime.',
+      form: 'Contact form', status: 'Contact form coming soon', fallback: 'The contact form is in progress. You can reach the founder directly in the meantime.',
       path: contactZeus, link: 'Contact Zeus',
       icon: 'M5 7h38v28H20L9 43v-8H5z M14 17h20 M14 25h12',
     },
@@ -42,7 +42,7 @@ const base = import.meta.env.BASE_URL;
         <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Work with us</span></p>
         <h1 class="display">{headline}</h1>
         <p class="lede">{description}</p>
-        <a href={`${base}#work`}>← All ways to work with us</a>
+        <a href={`${base}community/`}>← Community</a>
       </div>
       <ZohoForm tool={tool} title={form}>
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
@@ -52,7 +52,7 @@ const base = import.meta.env.BASE_URL;
         <p class="sub">{fallback}</p>
         <div class="actions">
           {tool === 'book-a-call' && bookingUrl && <a class="btn btn-act" href={bookingUrl}>Book a call ↗</a>}
-          <a class="btn btn-line" href={path.startsWith('https:') ? path : base + path}>{link} →</a>
+          <a class="btn btn-line" href={path.startsWith('http') ? path : base + path}>{link} →</a>
         </div>
       </ZohoForm>
     </div>

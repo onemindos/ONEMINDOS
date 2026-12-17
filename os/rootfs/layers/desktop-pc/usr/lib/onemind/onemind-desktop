@@ -193,18 +193,45 @@ SESSION_BACKOFF_S = (2, 5, 15)
 HEALTHY_RUN_S = 60
 SAFE_SCREEN_S = 300
 SAFE_SCREEN = ["/usr/lib/onemind/onemind-screen", "--safe", "--for", str(SAFE_SCREEN_S)]
+# Issue #2385: after a sign-out (the bar's sign-out button runs `labwc --exit`; labwc then ends with status 0) greetd
+# shows the same safe screen as after a failed start, which then said THE SCREEN COULD NOT START. The session leaves
+# this mark on a clean end and removes it before every start; the safe screen reads it (onemind_screen.py
+# signed_out). /run/onemind-session is made by tmpfiles.d (onemind-desktop.conf): this account writes, greetd's reads.
+SESSION_ENDED = "/run/onemind-session/ended"
+
+
+def mark_signed_out(path: str = SESSION_ENDED) -> None:
+    """Leave the sign-out mark, readable by greetd's greeter account (the session's umask is 0077)."""
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+        try:
+            os.fchmod(fd, 0o644)
+            os.write(fd, b"signed-out\n")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        print(f"onemind-desktop: could not note the sign-out for the safe screen: {exc}", file=sys.stderr)
+
+
+def clear_signed_out(path: str = SESSION_ENDED) -> None:
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
 
 
 def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
-                rounds: int | None = None) -> int:
+                rounds: int | None = None, ended: str = SESSION_ENDED) -> int:
     """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests.
-    Every start begins locked (issue #2330): the ready mark of the run before is removed first."""
+    Every start begins locked (issue #2330): the ready mark of the run before is removed first. A clean end is a
+    sign-out (issue #2385): it leaves the mark the safe screen reads; every start removes it."""
     run, sleep, clock = run or subprocess.run, sleep or time.sleep, clock or time.monotonic
     failures, n, code = 0, 0, 1
     while rounds is None or n < rounds:
         n += 1
         if env.get("ONEMIND_SCREEN_READY"):
             Path(env["ONEMIND_SCREEN_READY"]).unlink(missing_ok=True)
+        clear_signed_out(ended)
         started = clock()
         try:
             code = run(command, env=env, check=False).returncode
@@ -213,6 +240,7 @@ def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, c
             print(f"onemind-desktop: could not start {command[0]}: {exc}", file=sys.stderr)
         healthy = clock() - started >= HEALTHY_RUN_S
         if code == 0:
+            mark_signed_out(ended)
             return 0
         failures = 1 if healthy else failures + 1
         print(f"onemind-desktop: {Path(command[0]).name} ended (exit {code}), failure {failures} of {SESSION_TRIES}",

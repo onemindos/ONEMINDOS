@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PRODUCT_NAME } from '../brand.mjs';
+import { PERSONAL_FIELD_LABEL } from './experience.mjs';
 import type { FeatureId } from './features';
 import type { State } from './status';
 import type { fieldColors } from './field-colors.mjs';
@@ -27,7 +28,7 @@ export const fields: Field[] = [
     // docs/map/clients-and-map.md (offline pack, placing the box, TAK), docs/DECISIONS.md
     // D-027–029, D-032, docs/learning/founder/10-c2-and-physical-ai-paths.md.
     // Founder brief: community safety, TAK/ATAK and C2/JADC2. No affiliations implied.
-    slug: 'security', name: 'Security', short: 'A shared map for neighbors',
+    slug: 'defense', name: 'Defense', short: 'A shared map for neighbors',
     icon: 'M12 2 3 6v6c0 4 5 9 9 10 4-1 9-6 9-10V6z M8 12l3 3 5-6',
     headline: 'Who needs to see this?',
     lead: 'After a storm, a neighborhood team needs to know which paths are still open. A map on a local computer gives everyone a starting point.',
@@ -80,7 +81,7 @@ export const fields: Field[] = [
   {
     // docs/map/{interface-shell,market-and-app-hosting,clients-and-map}.md,
     // apps/{paperless-ngx,vikunja}/onemind.app.yaml, site/src/data/status.ts (phone distribution).
-    slug: 'business', name: 'Business', short: 'Documents and team tasks',
+    slug: 'entrepreneurship', name: 'Entrepreneurship', short: 'Documents and team tasks',
     icon: 'M3 7h18v14H3z M8 7V3h8v4 M3 12h18 M10 12v3h4v-3',
     headline: 'Where does the work live?',
     lead: 'A small team wants to keep its documents on its own computer and make it clear who reviews each one.',
@@ -98,7 +99,7 @@ export const fields: Field[] = [
   {
     // apps/{memos,vikunja}/onemind.app.yaml, docs/map/clients-and-map.md (Inbox, push),
     // site/src/data/status.ts (notifications, quiet hours).
-    slug: 'personal-optimization', name: 'Personal optimization', short: 'Your notes and daily routines',
+    slug: 'personal-performance', name: PERSONAL_FIELD_LABEL, short: 'Your notes and daily routines',
     icon: 'M12 2a10 10 0 1 0 .01 0 M12 6v6l4 3',
     headline: 'What helped you focus?',
     lead: 'Try keeping a short journal of interruptions, then change one part of your morning and compare notes.',
@@ -116,7 +117,7 @@ export const fields: Field[] = [
   {
     // docs/REQUIREMENTS.md W-2, docs/learning/, site/src/components/ApprovalDemo.astro,
     // docs/DECISIONS.md D-027–029, site/src/content/docs/docs/concepts/approvals-and-agents.md.
-    slug: 'education', name: 'Education', short: 'Learn by running a box',
+    slug: 'home-education', name: 'Home Education', short: 'Learn by running a box',
     icon: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
     headline: 'Who gave the app permission?',
     lead: 'Follow one request from an AI assistant to a human decision. Then look for the record that tells you what happened.',
@@ -128,7 +129,7 @@ export const fields: Field[] = [
       ['Check the audit log', 'works', 'On a developer hub, compare who asked for an action with who decided.'],
     ],
     work: `The lessons behind ${PRODUCT_NAME} started with the founder learning how to build an operating system. Use the same lessons to go from the browser exercise to a practice hub.`,
-    links: [['ntfy', 'apps/ntfy/'], ['Try the demo', '#approval'], ['Lessons', 'learn/']],
+    links: [['ntfy', 'apps/ntfy/'], ['Try the demo', 'os/#approval'], ['Lessons', 'learn/']],
     ask: 'What would you like to learn on your own box?',
   },
 ];

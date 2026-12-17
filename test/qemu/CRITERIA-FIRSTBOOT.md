@@ -702,3 +702,153 @@ What F72 and F73 do not prove, stated up front: (1) the gateway's HTTP path that
 | F42 (f), replaces section 39 (f) | The installed app answers through the gateway's app proxy on the box's own network address, over HTTPS | Within **60 s**, a request from the box to its own LAN address (`/data/onemind/etc/lan-addr`, else its first global IPv4 address) on **:443**, over TLS with server name (SNI) and `Host` both `battery-hello.onemind.local`, verifying the server certificate and that name against the box's own CA (`/data/onemind/gateway/tls/ca.crt`) and nothing else, with the owner token as `Authorization: Bearer`, returns HTTP 200 and a body containing `onemind-battery-hello` | No such answer within the 60 s: another status, a body without the marker, a certificate that does not verify against the box CA for that name, or no connection |
 
 (a)-(e) and (g)-(i) of section 39 are unchanged. What this does not prove: that a phone or another machine on the LAN reaches the app (the request still comes from the box itself to its own address) or that a browser trusts the box CA (that needs the CA installed on the device, as the dashboard's guide says); the rest is as section 39 states.
+
+## 54. Amendment (2026-12-13): F74, an install made outside the update service is never rebooted by it, and the owner's apply finishes it
+
+**Status:** PRE-REGISTERED in its own commit, before the F74 harness change that follows it. Sections 1-53 are unchanged as text; F4's pass rule is unchanged, only the way its reboot is started changes (below). **Why:** the trial marker is written by RAUC's pre-install handler before the copy, so the update service (`onemind-update.path`, #2366) read any `rauc install` it did not make (F4's own, one by hand, a USB or hub install) as "installed, reboot pending" and rebooted inside the box's window, cutting the copy (seen twice on #2367's image runs with F18's Pacific/Auckland zone). PR #2383 makes the engine ask RAUC's D-Bus `Operation` property before any reboot and reboot on its schedule only for its own install. F74 proves on the booted image that the update unit's sandbox can read that property and that the owner's break-glass apply still reboots such an install. **Serves:** PR #2383; D-007 (RAUC A/B with health-gated rollback).
+
+F74 runs inside F4, on the slot-A boot, between F4's `rauc install` of `good.raucb` and its reboot. F18's zone is left as it is: the box may be inside or outside its maintenance window, and the pass rule is the same either way.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F74 | The update service leaves a foreign install alone; `onemind update apply --local` reboots into it | (a) after `rauc install` returned 0, `systemctl restart onemind-update.service`; within **120 s** `/data/onemind/update/status.json` has `state` `pending_reboot` and a `last_result` containing `outside the update service` (the unit read RAUC's `Operation` as `idle` from its own sandbox and declined to reboot; a `last_result` containing `cannot ask RAUC` is a FAIL), and the box has not rebooted; (b) F4's reboot is then started by `onemind update apply --local` and not by the harness's fallback `systemctl reboot` (run only when the apply has not taken the box down within 30 s, and printed to the console as `F74-FALLBACK`); (c) F4's gate verdict is `mark-good slot=B version=2` | `last_result` without `outside the update service` within 120 s, `cannot ask RAUC` in it, a reboot before the apply, `F74-FALLBACK` on the console, or F4's gate verdict missing |
+
+What this does not prove: that the service never reboots while RAUC is mid-copy on this image (the copy is over before (a) starts; the unit tests in `internal/update/midinstall_test.go` prove that rule with RAUC reporting `installing`).
+
+## 55. Amendment (2026-12-13): F81, F82 and F83, the desktop's lock reaches the screen, the idle lock fires, and a sign-out is worded as one (#2384, #2385)
+
+**Status:** PRE-REGISTERED in its own commit, before the session loop, the image's idle file, the sign-out mark and the harness code they judge. Sections 1-53 are unchanged. **Numbering:** section 54 and F74 and F80 are taken by open pull requests, so this is section 55 with F81-F83; if a merge needs another number, only the number changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Serves:** #2330 (nothing on the box screen is usable without signing in; locking returns to that state and covers native windows), #2384, #2385, worklist 60 (the screen lock). **Why:** on the Latitude 5540 (build 0.1.20261213082627, 2026-12-13) an owner's remote lock answered 200 and wrote `lock-request`, but no lock appeared over open windows; no idle timer ran; and after a sign-out the safe screen said THE SCREEN COULD NOT START. `onemind-display.service` has `ProtectHome=yes`, which makes `/run/user` inaccessible to it, and the desktop's Wayland socket is `/run/user/965/wayland-0`.
+
+**Where they run:** only in the desktop first-boot run (`--desktop`, `make firstboot FDESKTOP=1`), after F68 on the same boot, in the order F81, F82, F83 (F83 ends the desktop session). "As the screen account" means `setpriv --reuid=onemind-kiosk --regid=onemind-kiosk --clear-groups`; "in the session" adds `XDG_RUNTIME_DIR=/run/user/<uid of onemind-kiosk>` and `WAYLAND_DISPLAY=<the wayland-N socket there>`. "Locked colour" means a QMP screenshot in which at least 98 % of the pixels are within 3 per channel of `#0b0f14` (swaylock `-c 0b0f14`, the image's lock). "Not flat" means the screenshot check F36 uses.
+
+**Harness precondition (a FAIL named as such when not met):** the console showed exactly one `ONEMIND OWNER TOKEN` line (the owner token); and, as the screen account, `POST /v1/auth/setup/options` answers 200 with a `challenge_id`, `GET /v1/instance/kiosk/screen` shows a 6-digit `box_code.code`, and `POST /v1/auth/setup` with that challenge, that code, username `f81owner` and a random 24-character password answers 201 (the first owner, made the way the box's own screen makes one, so somebody can unlock).
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F81 | An owner's lock from anywhere covers an open window on the desktop | (a) a process of user `onemind-kiosk` runs `onemind_display.py session` (the session's own screen loop); (b) after the harness starts `/usr/bin/foot` in the session as the screen account, a `foot` process of `onemind-kiosk` runs within 20 s and no `swaylock` process of `onemind-kiosk` runs; (c) a screenshot then is not flat and is not the locked colour; (d) `POST /v1/auth/screen/lock` with the owner token answers 200 with `lock_screen` true; (e) within **15 s** a `swaylock` process of `onemind-kiosk` runs, and the `foot` process of (b) still runs; (f) a screenshot taken 3 s after (e) is the locked colour | Any of (a)-(f) not met, or any value unreadable |
+| F82 | The idle lock fires with the same lock, by default and with the owner's timer | First the harness lifts F81's lock with `SIGUSR1` to the screen account's `swaylock` (swaylock's documented "unlock and exit", as `boot-open` uses it); precondition: within 10 s no `swaylock` of `onemind-kiosk` runs. Then: (a) the non-comment lines of `/usr/share/onemind/display/swayidle.conf` are exactly `timeout 600 '/usr/lib/onemind/onemind-display lock'` and `before-sleep '/usr/lib/onemind/onemind-display lock'`; (b) `/data/onemind/display/swayidle.conf` does not exist, and a `swayidle` process of `onemind-kiosk` runs with `-C /usr/share/onemind/display/swayidle.conf` (no saved settings: the image's default); (c) `PUT /v1/system/display` with the owner token and the body `{"blank_after_minutes": 0, "lock_after_minutes": 1, "outputs": []}` answers 200, `/data/onemind/display/swayidle.conf` then has the lines `timeout 60 '/usr/lib/onemind/onemind-display lock'` and `before-sleep '/usr/lib/onemind/onemind-display lock'`, and within **15 s** a `swayidle` process of `onemind-kiosk` runs with `-C /data/onemind/display/swayidle.conf`; (d) with no input sent to the guest, within **150 s** of (c) a `swaylock` process of `onemind-kiosk` runs; (e) a screenshot taken 3 s after (d) is the locked colour | Any of (a)-(e) not met, the precondition not met, or any value unreadable |
+| F83 | A sign-out on the box's screen is worded as a sign-out, not as a failed start | (a) the harness runs `/usr/bin/labwc --exit` as the screen account with `LABWC_PID` set to the session's `labwc` process (what the bar's sign-out button runs), and within **20 s** no `labwc` process of `onemind-kiosk` runs; (b) `/run/onemind-session/ended` then exists, is mode `644`, and holds the line `signed-out`; (c) within **30 s** of (a) a process runs `onemind_screen.py --safe --sign-in` (greetd's safe screen), and within **30 s** more the text of virtual console 7 (`/dev/vcs7`) contains `SIGNED OUT OF THE BOX'S SCREEN` and does not contain `COULD NOT START` | Any of (a)-(c) not met, or any value unreadable |
+
+**What this does not prove:** a real keyboard typing the owner's password into swaylock (the harness unlocks with the documented signal; the password path is the unit tests' `unlock` and the Latitude's boot-lock result of 2026-12-13), sleep and resume (`before-sleep` is checked as configuration only; a VM without suspend support cannot sleep), or the safe screen's wording after a start that really failed (unit tests, `test/unit/test_screen.py`).
+
+## 56. Amendment (2026-12-13): F84, the box's screen starts locked once an owner has a password (landing rule of #2389)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness code. Sections 1-55 are unchanged. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Serves:** #2330 ("nothing on the box screen beyond sign-in is usable until someone signs in"), and the sign-in and box-screen landing rule (AGENTS.md "How work lands", #2389): a boot-lock check on a VM booted from the PR image with a display. **Why a new case:** F36-F83 run on the first boot, before anyone has a password, when the start-up lock is rightly lifted for the first owner's setup (`boot-open`). Only a boot after F81's owner exists shows the lock as a real box starts.
+
+**Where it runs:** the desktop first-boot run (`--desktop`), after F83 on the same VM and disk: the harness reboots the box (`systemctl reboot`). Terms as in section 55.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F84 | After a reboot, the desktop starts locked before anything on it can be used | Precondition: F81's precondition was met on this disk (an owner with a password exists). After the reboot: (a) within **300 s** of the shell answering, a `labwc` process of `onemind-kiosk` runs; (b) within **60 s** of (a), a `swaylock` process of `onemind-kiosk` runs; (c) the file named by `ONEMIND_SCREEN_READY` in that `labwc` process's environment holds `locked`; (d) 90 s after (b) (past `boot-open`'s wait for the gateway), a `swaylock` process of `onemind-kiosk` still runs; (e) a screenshot taken then is the locked colour | Any of (a)-(e) not met, the precondition not met, or any value unreadable |
+
+## 57. Amendment (2026-12-14): F85, a fresh box with no role and no owner shows the setup page, never the lock
+
+**Status:** PRE-REGISTERED in its own commit, before the fix and the harness code. Sections 1-56 are unchanged. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Serves:** #2330 and the R530 boot-lock check of #2387 (2026-12-14, VM 733): a fresh box from the PR image showed only the lock colour, so the setup code the wizard asks for was hidden and the box could not be set up from its own screen. **Why a new case:** F36-F84 boot with a NoCloud seed, so the box has a role from its first boot; no case boots the desktop on a box with no role.
+
+**Where it runs:** the desktop first-boot run (`--desktop`), first, on a boot **without** the seed (the box has no role and runs the setup wizard). The harness then powers the VM off, puts the seed back, and F36-F84 run as before on the same disk (state.json does not exist yet, so the next boot configures from the seed). Terms as in section 55.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F85 | A fresh box shows the setup page on its screen and does not lock | Precondition: the console shows `ONEMIND-FIRSTBOOT: not configured; waiting for the setup wizard` within **900 s**. Then: (a) within **300 s** of the shell answering, a `labwc` process of `onemind-kiosk` runs and the file named by `ONEMIND_SCREEN_READY` in its environment exists; (b) that file holds `open`; (c) `/data/onemind/firstboot` is mode `711` or does not exist, and `stat` of `/data/onemind/firstboot/state.json` run as `onemind-kiosk` fails with "No such file or directory" (not "Permission denied"); (d) **60 s** after (a), no `swaylock` process of `onemind-kiosk` runs; (e) the setup page answers on loopback and holds the setup code from `/run/onemind/setup-code`; (f) a screenshot taken after (d) is not the locked colour (under half of its pixels within 3 of `#0b0f14`) | Any of (a)-(f) not met, the precondition not met, or any value unreadable |
+
+## 58. Amendment (2026-12-14): the credential F81 (d) and F82 (c) use, F36's moment, and F84's evidence (R530 FDESKTOP run of #2387 head 5013a65ab)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-57 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** the first `FDESKTOP=1` run of #2387 (R530 builder VM 734, 2026-12-14) failed F81 (e)-(f), F82 (c)-(e), F36 and F84 (e).
+- F81 and F82 used the first-boot owner token. `onemind-firstboot` writes it with `retire_on_setup: true`, so the gateway stops accepting it once the first owner account exists (`core/onemind_core/auth.py`, SECURITY.md 3.2). Section 55's precondition makes that owner first, so the token was retired by then.
+  - F81 (d) still answered 200: an unknown credential from loopback is the screen's own idle timer (`routers/identity.py` `screen_lock`, `by="screen"`), which by design writes no `lock-request`, so (e) could never pass.
+  - F82 (c) answered 401.
+  - Section 55 as written cannot be met by a correct product, and the product rule that retires the token is a security rule that stays.
+- F36 took its screenshot about 5 s after Chromium started. Since #2330 a box with a role but no owner starts its desktop under the start-up lock, which `boot-open` lifts only once the gateway says nobody has a password (up to 180 s). The screenshot was therefore the flat lock.
+
+**Changes:**
+- **F81 and F82, the credential.** "The owner token" in F81 (d) and F82 (c) means the bearer access token from the 201 answer of the precondition's `POST /v1/auth/setup` (sent with `client: "cli"`, so the gateway issues a bearer session, never a screen session). The harness keeps that token in a root-only file on the guest and never prints it. The precondition adds: that answer holds an `access_token`.
+  - F81 (d) also sends the request as from off the box: header `X-Forwarded-For: 192.0.2.10`, a documentation address. The gateway then requires an owner, which is section 55's "an owner's lock from anywhere".
+  - Everything else in F81 and F82 is unchanged.
+- **F36, the moment of the screenshot.** "After the desktop starts" means after the start-up lock is lifted: the harness waits up to **240 s** for no `swaylock` process of `onemind-kiosk`, then waits 5 s and takes the screenshot. If the lock is not lifted by then, the screenshot is still taken and judged as before (a flat lock fails). PASS and FAIL text unchanged.
+- **F84, evidence only.** The harness also takes a screenshot right after (b) and, when F84 fails, records the session's outputs (`wlr-randr` in the session), the `swaylock` processes with their start times, and the screen account's journal for this boot. These are reported, never judged; F84's (a)-(e) are unchanged.
+
+## 59. Amendment (2026-12-14): F81 and F82 call the gateway as the box's own screen, after finishing setup; F84's evidence (R530 FDESKTOP run of #2387 head 97734ca11)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-58 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** with section 58's owner token, F81 (d) and F82 (c) got 401 (R530 builder VM 737, 2026-12-14). Two gateway rules, both by design, refuse what the harness sent:
+- A session signed in with a password only is accepted outside the home network only with a passkey or an authenticator code (`IdentityService._require_session_path`, reason `remote_factor_required`). Loopback counts as home only for a connection the box's screen account `onemind-kiosk` opened (`screenpeer.py`). The harness called as root, and section 58's `X-Forwarded-For` makes a call forwarded, never home.
+- A first owner stays `setup_pending` until the recovery kit is saved (`onboarding.py`), and then every route but the setup routes answers 403.
+
+**Changes:**
+- **Precondition, added:** as the screen account, with the owner's bearer token, `POST /v1/auth/setup/kit` answers 200 with a `recovery_code`. `POST /v1/auth/setup/finish` with `saved: true`, `method: "download"`, that code and the kit's disk key (when the kit has one) then answers 204. This is what the box's own screen does after setup. The kit is kept on the guest only in memory and never printed.
+- **F81 (d) and F82 (c):** the calls are made as the screen account (the box's own screen), with the owner's bearer token, and without `X-Forwarded-For`. Section 58's "as from off the box" is withdrawn. An owner's lock from off the box is the gateway's unit test `test_an_owner_locks_the_screen_from_anywhere_and_others_cannot` (`core/tests/test_screen_lock.py`) and #2423's planned check. What F81 proves is unchanged: the gateway's answer to an owner's lock reaches the desktop's open window.
+- **F84, evidence only:** reported, never judged; F84's (a)-(e) are unchanged.
+  - For each `swaylock` process of `onemind-kiosk`: its parent, session and start time, and whether it holds a connection to the session's Wayland socket. This tells one lock client and its password helper from two lock clients.
+  - The versions of `swaylock` and `labwc`.
+  - The lines of greetd's journal for this boot (the session's stderr) that mention swaylock, labwc, lock or output.
+  - The recorded evidence starts at the probe's first marker line, not at the echoed command.
+
+## 60. Amendment (2026-12-14): F81 waits for the hub's mesh setup; the compositor's own picture as evidence (R530 FDESKTOP run of #2387 head 912152c59)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-59 are unchanged except as stated here; no PASS threshold, time limit or colour changes, and nothing below is judged except where it says so. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on 912152c59 (R530 builder VM 734, 2026-12-14) the precondition passed, then:
+- F81 (d) got no HTTP answer (`000`). The console printed `ONEMIND-FIRSTBOOT: mesh up` between F81's window and its lock call. `onemind-mesh-setup.service` (`onemind-firstboot mesh`) runs once on a new hub, after first boot, and at its end `try-restart`s `onemind-gateway.service` with the hub's mesh settings. The lock call fell into that restart. The order is the harness's, not the product's: F81 started while the hub was still being set up.
+- F82 (c) found the owner's timer saved but never running. That is a product bug, fixed with this section: the gateway (`UMask=0027`) wrote `/data/onemind/display` files as `0640`, and the screen session reads them as `onemind-kiosk`. F82 is unchanged.
+- F84 (e) and F81 (f) judge a QMP screenshot of the VM's `virtio-vga` display. In that run the F36, F81 "before" and F81 "after" screenshots were byte-identical, and torn (two frames in one picture), although a window opened in between. So the QMP picture may lag what the compositor drew. F84's two black pictures cannot yet tell a lock that draws black from a picture that was not updated.
+
+**Changes:**
+- **F81, the moment it starts.** Before the precondition, the harness waits up to **600 s** until `onemind-mesh-setup.service` is no longer `activating`, then up to **60 s** more until `GET /healthz` on loopback answers 200. It records the unit's state and result, the gateway's answer and the time waited. If either wait runs out, F81 runs and is judged as before.
+- **F81, evidence only:** the `labwc` process of `onemind-kiosk` and the gateway's start time (`ActiveEnterTimestampMonotonic`), recorded when the window opens and again after the lock call. These tell a session or gateway restart apart.
+- **The compositor's own picture, evidence only.** Right after each QMP screenshot of F81 (before, after), F82 and F84 (early, later), the harness also runs `grim` in the session as `onemind-kiosk` (the compositor's own copy of the output) and records the share of its pixels within 3 of `#0b0f14`, or `none` if `grim` fails. It is reported next to each screenshot and never judged; every PASS still uses the QMP screenshot as before.
+- **F84, more evidence, only when F84 fails:**
+  - the outputs' power state (`wlopm` in the session);
+  - where `labwc`'s and each `swaylock`'s stderr goes (`/proc/<pid>/fd/2`), and the last 40 non-empty lines of that console when it is a virtual console;
+  - the screen account's journal for this boot (`journalctl -b _UID=<onemind-kiosk>`), last 40 lines.
+
+## 61. Amendment (2026-12-14): the desktop run's virtual display is QEMU's standard VGA; the compositor's pictures are kept (R530 FDESKTOP run of #2387 head 7853949ad)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-60 are unchanged except as stated here; no PASS threshold, time limit or colour changes. The QMP screenshot stays the picture every check judges. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on 7853949ad (R530 builder VM 734, 2026-12-14), F84 passed (QMP lock-colour share 0.9998, the compositor's own picture 1.0). F81 (e)-(f) and F82 (e) failed on the QMP picture only:
+- F81: the owner's lock answered `200:true` and three `swaylock` processes ran. The compositor's picture went from 0.7302 to 1.0 lock colour, while the QMP picture stayed at 0.7302 before and after.
+- F82: the owner's one-minute timer ran and the idle lock fired; the compositor's picture was 1.0, and the QMP picture 0.7302.
+- In the run on 912152c59, three QMP pictures were byte-identical and torn although a window opened in between.
+
+With `virtio-vga` (2D, no virgl), QEMU keeps its own copy of each guest framebuffer, and the guest updates that copy only for the areas it reports as changed. The QMP screenshot reads that copy, so it can keep a frame the guest already replaced. QEMU's standard VGA has no such copy: QEMU reads the framebuffer from the guest's video memory, so the QMP screenshot shows what is scanned out.
+
+**Changes:**
+- **The display device of the desktop run** (F85, F36-F84) is `-device VGA,edid=on,xres=1280,yres=800` (QEMU's standard VGA, which the guest drives with the kernel's `bochs` DRM driver), instead of `-device virtio-vga`. The QMP socket and the screenshot path are unchanged, and so is the 1280x800 size the outputs already had.
+- **Evidence only:** next to each compositor share (section 60), the harness keeps the compositor's picture (`grim`, PNG) as `<name>-compositor.png` in the work folder (for example `f81-locked-compositor.png`). It is sent over the serial console between two marker lines that the serial log does not keep, so it reaches neither the log nor any judgement. The guest's DRM driver (`/sys/class/drm/card*/device/driver`) is recorded with it.
+- **The serial log keeps no secret.** The harness writes the serial console to its log with the owner token, the boot menu password, the setup code and the values the harness itself types (such as F81's throwaway owner password) replaced by `<secret>`. They stay readable to the harness in memory, as before. This changes no check.
+
+## 62. Amendment (2026-12-14): F81's open window is the desktop's own terminal, and it must still be open when F81 looks (R530 FDESKTOP run of #2387 head 7a127955c)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-61 are unchanged except as stated here. F81 (e) is unchanged, and no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on 7a127955c (R530 builder VM 734, 2026-12-14), F81 (d) and (f) passed, and (e) failed: the `foot` process recorded at (b) was gone after the lock. Neither `labwc` nor the gateway had restarted. The cause is the harness: the screenshot taken 3 s after `foot` started, before any lock, shows no terminal, and the bar lists only the dashboard. The harness started bare `/usr/bin/foot`, which runs the account's login shell. `onemind-kiosk`'s shell is `/usr/sbin/nologin`, which exits at once, and `foot` closes with its shell. The desktop's own terminal (`onemind-desktop terminal`) runs `foot --config=/etc/xdg/onemind-foot/foot.ini`, whose `shell=` is `/usr/lib/onemind/onemind-shell`. So (b) counted a window that had already closed by itself, and (e) could never pass.
+
+**Changes:**
+- **The window F81 opens** is the desktop's own terminal: `/usr/bin/foot --config=/etc/xdg/onemind-foot/foot.ini`, the argument list `onemind-desktop terminal` runs, as `onemind-kiosk` in the session.
+- **F81 (b), stricter:** the `foot` process is recorded once it has run for **3 s**, and (b) passes only if that same process is still running then (a window that closed by itself is not an open window). The rest of (b), and (a), (c)-(f), are unchanged.
+
+## 63. Amendment (2026-12-14): F81 opens the terminal as the bar's terminal button does, and records why a terminal closes (R530 FDESKTOP run of #2387 head fb82ea676)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. Sections 1-62 are unchanged except as stated here. F81 (b) stays as section 62 made it, (e) is unchanged, and no PASS threshold, time limit or colour changes. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** in the run on fb82ea676 (R530 builder VM 734, 2026-12-14), the terminal section 62 opened (`foot --config=/etc/xdg/onemind-foot/foot.ini`, started from the root console as `onemind-kiosk` with only `XDG_RUNTIME_DIR`, `WAYLAND_DISPLAY` and `HOME` set) was gone within 3 s, before any lock, so F81 (b) and (e) failed. Its shell, `/usr/lib/onemind/onemind-shell`, has no refusal path: it sets the CLI's config path and runs `bash -l`. The cause is not known yet, and the harness's start differs from the product's in two ways. The bar's terminal button runs `/usr/lib/onemind/onemind-desktop terminal` with the bar's environment, and that starts `foot` as a transient unit of the session's systemd user manager. In that run's compositor picture section 61's PNG was also not saved, although the probe sent it.
+
+**Changes:**
+- **The window F81 opens** is opened as the bar's terminal button opens it: `/usr/lib/onemind/onemind-desktop terminal`, run as `onemind-kiosk` with exactly the environment of the session's `waybar` process (`/proc/<waybar>/environ`; `labwc`'s when no `waybar` runs). F81 (b) and (e) judge the `foot` process of `onemind-kiosk`, as before.
+- **Evidence only, never judged:** the launcher's exit code; `foot`'s cgroup (`/proc/<pid>/cgroup`); the session's `LANG`; and, when (b) fails, the last 40 lines of the screen account's journal for this boot that mention `foot`, `onemind-shell`, `bash` or the launcher's unit (`OneMind Desktop: foot`). The same `foot` command is also started once more directly, with its stderr and exit code recorded, so a failure of `foot` itself is visible.
+- **Section 61's picture:** the harness decodes only the lines of the block that are base64 (console messages printed in the middle of the block are skipped), and keeps the picture only when it is a whole PNG (it ends with the `IEND` chunk).
+
+## 64. Evidence only (2026-12-14): does the screen's "OneMind is starting" page reach the dashboard? (R530 boot-lock checks of #2387 and #2409)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. **Evidence only: never judged, never a test result, and it gates nothing.** Sections 1-63 are unchanged. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** on the R530 boot-lock checks (VMs 736 and 738), the first boot after the hub seed stayed on the image's "OneMind is starting" page (`file:///usr/share/onemind/screen/starting.html`) for 18 minutes or more, while the gateway answered. Later boots, where the gateway answered within the launcher's 60 s wait, opened the dashboard directly. One suspect is that the image's Chromium holds or refuses the page's `fetch` of `http://localhost:8080/healthz` (a `file://` page asking for a loopback address), so the page never moves on. Not yet proven.
+
+**What the harness does:** once, right after F36 (the gateway answers then), with no sign-in and touching nothing else:
+- It runs the image's `/usr/bin/chromium`, headless, as `onemind-kiosk`, inside the desktop session's mount namespace (`nsenter --mount` of the session's `labwc`). It therefore reads the same managed policies as the dashboard's window, including the kiosk policy greetd binds there. It uses a fresh profile in the session's runtime folder.
+- It opens `file:///usr/share/onemind/screen/starting.html?next=` with `/?kiosk=1&f8xprobe=<n>`, a path the page accepts. `f8xprobe=<n>` is a harmless marker the dashboard ignores, so the gateway's access log shows whether this browser navigated there. It waits 20 s.
+- **Recorded:** `chromium --version`; the title of the DOM Chromium dumps at the end (`--dump-dom`); and the gateway's access-log lines during the probe for `GET /healthz` and for the marked `GET /?kiosk=1&f8xprobe=<n>`. The marked request is the final URL: present means the page reached the dashboard, absent means it did not.
+- Everything goes to `starting-probe.txt` in the work folder and to the serial log. It never changes a test result, and a probe failure is recorded as text only.

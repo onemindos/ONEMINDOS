@@ -3,7 +3,7 @@
 import { PRODUCT_NAME } from '../../brand.mjs';
 // Apps catalog, generated at build time from apps/*/onemind.app.yaml (+ scan.json), so it can
 // never list an app the repository does not contain. Search and category filters run in the page.
-import Scene from '../../components/Scene.astro';
+import Screen from '../../components/Screen.astro';
 import Site from '../../layouts/Site.astro';
 import { loadApps } from '../../lib/apps';
 
@@ -24,12 +24,13 @@ const count = (c: string) => apps.filter((a) => a.category === c).length;
           {' '}<a href={`${base}docs/concepts/apps-and-trust-cards/`}>How trust cards work</a>
         </p>
       </div>
-      <Scene name="business" interactive/>
+      <Screen name="market" eager />
     </div>
   </section>
 
   <section class="sec">
     <div class="wrap">
+      <noscript><style>.filters {display:none}</style></noscript>
       <div class="filters" data-filters>
         <input type="search" id="app-search" placeholder="Search apps" aria-label="Search apps" autocomplete="off" />
         <button type="button" data-cat="" aria-pressed="true">All {apps.length}</button>

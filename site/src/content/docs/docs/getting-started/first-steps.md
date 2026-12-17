@@ -6,7 +6,7 @@ status: works-today
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-This walk-through uses the dashboard, the web screens of your OneMind. Every button is also a plain API call (see [Contract API](../../reference/contract-api/)), so scripts and AI agents follow exactly the same path, under the same rules.
+This walk-through uses the dashboard, the web screens of your hub. Every button is also a plain API call (see [Contract API](../../reference/contract-api/)), so scripts and AI agents follow exactly the same path, under the same rules.
 
 ## 1. Sign in
 
@@ -25,7 +25,7 @@ The bar at the top has **Home**, **Nodes**, **Market** and **Approvals**. A numb
 
 Home shows, from top to bottom:
 
-- **A greeting and your OneMind's name**, with its version and the id of the hub machine.
+- **A greeting and your hub's name**, with its version and the id of the hub machine.
 - **Machines**: how many are **online**, **stale** and **offline**, and how long ago the hub was last asked ("Checked 3s ago"). Below that, **See all machines**, and a link to the requests waiting for approval, if there are any.
 - **Your apps**: a tile for each installed app, or "No apps yet. Browse the Market." on a new hub.
 

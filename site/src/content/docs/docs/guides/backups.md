@@ -1,13 +1,13 @@
 ---
 title: Backups
-description: How to back up a OneMind box today, what is on by default, and what still needs setup or is not built.
+description: How to back up a PRODUCT_NAME hub today, what is on by default, and what still needs setup or is not built.
 status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 :::caution[A backup needs a destination you add]
-The backup feature is installed and switched on by the developer install, but it has **no destination** until you add one and approve it. Until then nothing is copied off the box. Do not keep the only copy of anything important on a OneMind box.
+The backup feature is installed and switched on by the developer install, but it has **no destination** until you add one and approve it. Until then nothing is copied off the box. Do not keep the only copy of anything important on a PRODUCT_NAME hub.
 :::
 
 ## What is on by default
@@ -19,7 +19,7 @@ The backup feature is installed and switched on by the developer install, but it
 ## What you must set up
 
 1. Open **Backups** in the dashboard (or use `onemind backup status`).
-2. Add a destination: a USB disk, another OneMind box, or S3-compatible storage. Adding one is an action an owner approves.
+2. Add a destination: a USB disk, another PRODUCT_NAME hub, or S3-compatible storage. Adding one is an action an owner approves.
 3. Save the **emergency kit** (your recovery key). Setup stays blocked until you confirm it.
 
 ## What you can do
