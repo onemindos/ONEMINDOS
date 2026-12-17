@@ -103,21 +103,24 @@ PREREQ = {
                       "make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci"),
 }
 
-# Build once (CRITERIA.md section 11): a prerequisite may instead come from a build job of image.yml, which runs the
-# PREREQ command above once per run, publishes the result as an artifact and its SHA-256 as the job output `sha256`.
-# key -> (the leg's step name, the leg's exact command, build job, artifact name, what the build job packs).
-FETCH_CMD = "sh test/qemu/built-once.sh"
+# Build once (CRITERIA.md section 11): step name, recipe, producer, artifact name, and publish command.
+FETCH = "./test/qemu/fetch-build"
+PUBLISH = "sh test/qemu/built-once.sh"
 BUILD_ONCE = {
-    "rootfs": ("Rootfs as built once (x86_64-efi)",
-               f'{FETCH_CMD} check out/rootfs-debian-x86_64-efi.tar "$SHA"', "build-rootfs",
-               "built-once-rootfs-x86_64-efi", f"{FETCH_CMD} sum out/rootfs-debian-x86_64-efi.tar"),
-    "fixtures": ("Fixtures", f'{FETCH_CMD} unpack built-once/fixtures-uki.tar "$SHA"', "build-fixtures",
-                 "built-once-fixtures-uki", f"{FETCH_CMD} pack fx-x86_64-efi built-once/fixtures-uki.tar"),
-    "grub-fixtures": ("GRUB-route fixtures for the boot menu lock",
-                      f'{FETCH_CMD} unpack built-once/fixtures-grub.tar "$SHA"', "build-fixtures-grub",
-                      "built-once-fixtures-grub", f"{FETCH_CMD} pack fx-x86_64-efi built-once/fixtures-grub.tar"),
+    "rootfs": ("Rootfs as built once (x86_64-efi)", "rootfs-x86_64-efi", "build-rootfs",
+               "built-once-rootfs-x86_64-efi", f"{PUBLISH} sum out/rootfs-debian-x86_64-efi.tar"),
+    "fixtures": ("Fixtures", "fixtures-uki", "build-fixtures",
+                 "built-once-fixtures-uki", f"{PUBLISH} pack fixtures-uki built-once/fixtures-uki.tar"),
+    "grub-fixtures": ("GRUB-route fixtures for the boot menu lock", "fixtures-grub", "build-fixtures-grub",
+                      "built-once-fixtures-grub", f"{PUBLISH} pack fixtures-grub built-once/fixtures-grub.tar"),
 }
-DOWNLOAD = "actions/download-artifact@"
+
+
+def build_inputs(kind, job):
+    return {"kind": kind, "artifact-id": f"${{{{ needs.{job}.outputs.artifact_id }}}}",
+            "sha256": f"${{{{ needs.{job}.outputs.sha256 }}}}"}
+
+
 UPLOAD = "actions/upload-artifact@"
 
 
@@ -144,8 +147,8 @@ def check_build_job(jobs: dict, key: str) -> list[str]:
         needs = [needs] if isinstance(needs, str) else needs
         if "build-rootfs" not in needs:
             errors.append(f"{job_id}: must need build-rootfs (it builds on the rootfs made once)")
-        chk = [i for i, st in enumerate(steps) if BUILD_ONCE["rootfs"][1] in _lines(st.get("run", ""))
-               and (st.get("env") or {}).get("SHA") == "${{ needs.build-rootfs.outputs.sha256 }}"]
+        chk = [i for i, st in enumerate(steps) if st.get("uses") == FETCH
+               and st.get("with") == build_inputs("rootfs-x86_64-efi", "build-rootfs")]
         if not chk or (built and chk[0] > built[0]):
             errors.append(f"{job_id}: must check the rootfs SHA-256 from build-rootfs before {cmd!r}")
     pub = [i for i, st in enumerate(steps) if any(line.startswith(publish) for line in _lines(st.get("run", "")))]
@@ -156,10 +159,16 @@ def check_build_job(jobs: dict, key: str) -> list[str]:
         if not sid or (job.get("outputs") or {}).get("sha256") != f"${{{{ steps.{sid}.outputs.sha256 }}}}":
             errors.append(f"{job_id}: output sha256 must come from its publish step")
     ups = [st for st in steps if str(st.get("uses", "")).startswith(UPLOAD)]
-    if len(ups) != 1 or (ups[0].get("with") or {}).get("name") != artifact:
+    if len(ups) != 1 or (ups[0].get("with") or {}).get("name") != artifact + "-${{ github.run_attempt }}":
         errors.append(f"{job_id}: must upload exactly one artifact, {artifact}")
     elif (ups[0].get("with") or {}).get("retention-days") != 1:
         errors.append(f"{job_id}: its artifact keeps one day (retention-days: 1)")
+    else:
+        upload = ups[0]
+        if (job.get("outputs") or {}).get("artifact_id") != f"${{{{ steps.{upload.get('id')}.outputs.artifact-id }}}}":
+            errors.append(f"{job_id}: artifact_id must come from its upload step")
+        if upload["with"].get("path") != publish.split()[-1] or upload["with"].get("if-no-files-found") != "error":
+            errors.append(f"{job_id}: upload must require the published payload")
     return errors
 
 
@@ -309,17 +318,13 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
                 key = prereq_by_step[name]
                 exact = key in ("fixtures", "grub-fixtures")
                 fetch = BUILD_ONCE.get(key)
-                if fetch and fetch[1] in [line.strip() for line in run.splitlines()]:
-                    _, _, job_id, artifact, _ = fetch
-                    if (s.get("env") or {}).get("SHA") != f"${{{{ needs.{job_id}.outputs.sha256 }}}}":
-                        errors.append(f"leg {leg}: step {name!r} must check the SHA-256 {job_id} published")
+                if fetch and s.get("uses") == FETCH:
+                    _, kind, job_id, _, _ = fetch
+                    if s.get("with") != build_inputs(kind, job_id):
+                        errors.append(f"leg {leg}: step {name!r} must use the recipe, artifact ID and SHA-256 "
+                                      f"{job_id} published")
                     if job_id not in leg_needs:
                         errors.append(f"{LEG_JOB}: must need {job_id} (leg {leg} uses what it built)")
-                    before = steps[:steps.index(s)]
-                    got = [st for st in before if str(st.get("uses", "")).startswith(DOWNLOAD)
-                           and (st.get("with") or {}).get("name") == artifact and leg in step_legs(st, legs)]
-                    if not got:
-                        errors.append(f"leg {leg}: step {name!r} runs before {artifact} is downloaded")
                     if key not in checked_builds:
                         checked_builds.add(key)
                         errors += check_build_job(jobs, key)

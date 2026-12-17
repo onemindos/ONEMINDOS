@@ -15,11 +15,9 @@
 # holds the one list and the assignment). SB cases boot their own fresh disk each, the UKI-route flows run as whole
 # chains (U1+U2, U3+U4, U5), the rescue system as one suite (RS); empty `cases` runs every one of them, as before.
 # `shard` names the leg (concurrency group and artifact name), so the legs of one part never cancel each other.
-# Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
-# fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
-# `built_once` (image.yml only, 2026-12-13, test/qemu/CRITERIA.md section 11): the leg downloads the fixtures or the
-# Secure Boot test image image.yml built once for the run, checks the SHA-256 passed here, and skips its own rootfs
-# and fixture build; every test step is unchanged. Empty (the default): everything above, exactly as before.
+# Standalone callers build their own inputs. The image workflow supplies shared, verified inputs.
+# `built_once` and `built_once_id` (image.yml only): identify the same-run x86 fixture set, Secure Boot image or
+# arm64 rootfs. All suites keep their original commands and verdicts.
 name: battery
 on:
   workflow_call:
@@ -39,10 +37,9 @@ on:
       cases: {type: string, default: ''}
       shard: {type: string, default: ''}
       # image.yml only (BUILD ONCE, test/qemu/CRITERIA.md section 11): the SHA-256 of the fixture set (parts boot and
-      # tests) or of the Secure Boot test image (part secureboot) that image.yml built once in this run. Set: the leg
-      # downloads that build, checks it, and skips its own rootfs and fixture build. Empty (the default, and every
-      # nightly, security-nightly and dispatch run): every step exactly as before.
+      # tests), Secure Boot image (part secureboot) or arm64 rootfs (part all). Empty for standalone callers.
       built_once: {type: string, default: ''}
+      built_once_id: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -63,6 +60,7 @@ concurrency:
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
 env:
+  REQUIRE_PREBUILT: ${{ inputs.built_once != '' && '1' || '0' }}
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
   battery:
@@ -82,6 +80,9 @@ jobs:
           UPTO: ${{ inputs.upto }}
           ROUTE: ${{ inputs.route }}
           SNAPSHOT: ${{ inputs.snapshot }}
+          ARTIFACT_ID: ${{ inputs.built_once_id }}
+          SECUREBOOT: ${{ inputs.secureboot }}
+        shell: bash
         run: |
           case "$BATTERY_RUNNER" in
             ubuntu-24.04|ubuntu-24.04-arm) ;;
@@ -91,12 +92,15 @@ jobs:
             all|boot|secureboot|tests) echo "battery part: $PART" ;;
             *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
           esac
-          # A build made once fits only the recipe it was made with: x86_64-efi, debian, to T5, the default route, no
-          # snapshot, and a leg (never part all).
-          if [ -n "$BUILT_ONCE" ]; then
-            if [ "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT" != "x86_64-efi/debian/T5//" ] || [ "$PART" = all ]; then
-              echo "::error::built_once is only for the x86_64-efi debian T5 legs (got $BOARD/$LEG/$UPTO/route '$ROUTE'/snapshot '$SNAPSHOT', part $PART)"; exit 1
-            fi
+          if [[ -n "$BUILT_ONCE$ARTIFACT_ID" ]]; then
+            [[ "$BUILT_ONCE" =~ ^[0-9a-f]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
+              echo "::error::shared build requires a producer artifact ID and SHA-256"
+              exit 1
+            }
+            case "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT/$PART/$SECUREBOOT/$BATTERY_RUNNER" in
+              x86_64-efi/debian/T5///boot/false/ubuntu-24.04|x86_64-efi/debian/T5///tests/false/ubuntu-24.04|x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04|arm64-efi/debian/T1///all/false/ubuntu-24.04-arm) ;;
+              *) echo "::error::incompatible shared battery build inputs"; exit 1 ;;
+            esac
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # Which Secure Boot steps this leg runs, and the --only each harness gets. Unknown ids or a split UKI-route
@@ -143,18 +147,22 @@ jobs:
             --load -t onemind-tools:ci .
       # With built_once: the fixtures image.yml's build-fixtures made with this very line (its T0 checks in t0.json,
       # which run-tests.py reads), checked against the SHA-256 it published.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: inputs.part != 'secureboot' && inputs.built_once != ''
-        with:
-          name: built-once-fixtures-uki
-          path: built-once
       - name: Built-once fixtures (T0 build checks)
-        if: inputs.part != 'secureboot' && inputs.built_once != ''
-        env:
-          SHA: ${{ inputs.built_once }}
-        run: sh test/qemu/built-once.sh unpack built-once/fixtures-uki.tar "$SHA"
+        if: inputs.board == 'x86_64-efi' && inputs.part != 'secureboot' && inputs.built_once != ''
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-uki
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
+      - name: Built-once rootfs (arm64-efi)
+        if: inputs.board == 'arm64-efi' && inputs.built_once != ''
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-arm64-efi
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
       - name: Fixtures (T0 build checks)
-        if: inputs.part != 'secureboot' && inputs.built_once == ''
+        if: inputs.part != 'secureboot' && (inputs.built_once == '' || inputs.board == 'arm64-efi')
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
@@ -188,16 +196,13 @@ jobs:
       # its own fresh disk copy with its own firmware variables, so the cases share no state).
       # With built_once: the Secure Boot test image image.yml's build-secureboot-image made once (`make
       # secureboot-image`, the build the three make targets below would otherwise run first), checked against its SHA-256.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''
-        with:
-          name: built-once-secureboot-image
-          path: built-once
       - name: Secure Boot test image as built once
         if: inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''
-        env:
-          SHA: ${{ inputs.built_once }}
-        run: sh test/qemu/built-once.sh unpack built-once/secureboot-image.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: secureboot-image
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
       - name: Secure Boot and signed UKI (SB1-SB9)
         id: sbtest
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb == 'true'

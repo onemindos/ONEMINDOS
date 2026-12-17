@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Fetch same-run build
+description: Install the exact artifact and payload digest published by the prerequisite job
+inputs:
+  artifact-id:
+    description: Single artifact ID from the upload step
+    required: true
+  sha256:
+    description: SHA-256 of the payload from the producer job
+    required: true
+  kind:
+    description: Expected board rootfs or fixture recipe
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: staging
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        SHA: ${{ inputs.sha256 }}
+      run: |
+        [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$SHA" =~ ^[0-9a-f]{64}$ ]] || {
+          echo "::error::missing or invalid build artifact ID or SHA-256 from producer"
+          exit 1
+        }
+        echo "path=$(mktemp -d "$PWD/.built-once.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+    # Without a GitHub token this action resolves IDs only within this workflow run.
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ steps.staging.outputs.path }}
+        merge-multiple: true
+    - shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        STAGING: ${{ steps.staging.outputs.path }}
+        SHA: ${{ inputs.sha256 }}
+      run: sh test/qemu/built-once.sh install "$KIND" "$STAGING" "$SHA"

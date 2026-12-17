@@ -166,8 +166,7 @@ class TheWorkflow(unittest.TestCase):
     def test_a_changed_command_fails(self):
         # The exact line, not a prefix: an extra argument (a debugging flag that stops after F26) is a coverage change.
         for name, change in (("Power cut in the first minute, k3s repair (F26-F28, F33)", lambda r: r + " POWERCUT_ARGS=--only-f26"),
-                             ("First boot into OneMind (F0-F4)", lambda r: r.replace("FUPTO=F4", "FUPTO=F2")),
-                             ("Fixtures", lambda r: r.replace("fixtures-uki.tar", "fixtures-grub.tar"))):
+                             ("First boot into OneMind (F0-F4)", lambda r: r.replace("FUPTO=F4", "FUPTO=F2"))):
             doc = copy.deepcopy(self.doc)
             st = self.step(doc, name)
             st["run"] = change(st["run"])
@@ -190,14 +189,20 @@ class TheWorkflow(unittest.TestCase):
     def test_a_leg_that_skips_the_checksum_fails(self):
         doc = copy.deepcopy(self.doc)
         st = self.step(doc, "Fixtures")
-        st["env"] = {"SHA": "${{ needs.build-fixtures-grub.outputs.sha256 }}"}   # another build's checksum
-        self.assertTrue(any("must check the SHA-256 build-fixtures published" in e for e in self.check(doc)))
+        st["with"]["sha256"] = "${{ needs.build-fixtures-grub.outputs.sha256 }}"
+        self.assertTrue(any("SHA-256 build-fixtures published" in e for e in self.check(doc)))
+
+    def test_a_wrong_fixture_recipe_or_artifact_id_fails(self):
+        for key, value in (("kind", "fixtures-grub"), ("artifact-id", "${{ needs.build-fixtures-grub.outputs.artifact_id }}")):
+            doc = copy.deepcopy(self.doc)
+            self.step(doc, "Fixtures")["with"][key] = value
+            self.assertTrue(any("SHA-256 build-fixtures published" in e for e in self.check(doc)))
 
     def test_a_leg_without_the_download_fails(self):
         doc = copy.deepcopy(self.doc)
         steps = doc["jobs"]["smoke"]["steps"]
-        doc["jobs"]["smoke"]["steps"] = [s for s in steps if (s.get("with") or {}).get("name") != "built-once-fixtures-grub"]
-        self.assertTrue(any("built-once-fixtures-grub is downloaded" in e for e in self.check(doc)))
+        doc["jobs"]["smoke"]["steps"] = [s for s in steps if (s.get("with") or {}).get("kind") != "fixtures-grub"]
+        self.assertTrue(any("bootlock needs grub-fixtures" in e for e in self.check(doc)))
 
     def test_a_leg_that_does_not_need_its_build_job_fails(self):
         doc = copy.deepcopy(self.doc)
@@ -227,7 +232,8 @@ class TheWorkflow(unittest.TestCase):
         # The old in-leg form stays accepted only with the rootfs built before it.
         doc = copy.deepcopy(self.doc)
         st = self.step(doc, "Fixtures")
-        st.pop("env")
+        st.pop("uses")
+        st.pop("with")
         st["run"] = "make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci"
         errs = self.check(doc)
         self.assertTrue(any("leg firstboot: firstboot runs before rootfs" in e for e in errs), errs)

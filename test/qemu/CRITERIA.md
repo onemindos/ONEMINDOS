@@ -160,12 +160,13 @@ the tests boot are built, in `image.yml` (pull requests, pushes and the nightly 
 - **Before:** each leg built its own rootfs tar (11 times a run), the same signed-UKI-route fixtures (`make fixtures
   BOARD=x86_64-efi UPTO=T5`, 5 times), the GRUB-route fixtures and the Secure Boot test image (`make
   secureboot-image`, 3 times). On the R530 runner pool these parallel builds took 50 to 75 minutes each.
-- **Now:** the jobs `build-rootfs`, `build-fixtures`, `build-fixtures-grub` and `build-secureboot-image` run those
-  exact commands once per run. Each publishes its result as a one-day artifact (packed with `tar --sparse`) and its
-  SHA-256 as a job output. Every leg downloads the build it boots, and `test/qemu/built-once.sh` refuses to go on
-  unless (1) the archive has exactly the SHA-256 the build job published (the checksum reaches the leg through
-  GitHub, not next to the bytes) and (2) the unpacked set matches its own `SHA256SUMS`. Then the leg runs its
-  unchanged test steps. The `make` targets already skip the build when the disk exists.
+- **Now:** the x86 Debian rootfs, the UKI/T5 and GRUB/T1 fixture sets, and the Secure Boot test image each have a
+  single producer. A full dispatch also shares its arm64 Debian rootfs between the image and battery. Each upload
+  publishes its immutable artifact ID and the producer publishes the payload SHA-256. The downloader selects that
+  single ID in the current workflow run, uses a fresh directory, and verifies the expected filename and digest.
+  A fixture archive also has an exact file layout, a recipe, run and commit record, and the build's disk and
+  certificate checksums. The consumer installs it only after verification. Missing inputs fail CI instead of
+  invoking Make's standalone rebuild path.
 - **T0** is checked once, in `build-fixtures` (or `build-fixtures-grub`). Its `t0.json` travels inside the checked
   set, and `run-tests.py` reads it exactly as before. The battery `tests` leg still uploads it.
 - **Throwaway keys: one set per run instead of one per leg.** `mkfixtures.sh` and `secureboot-image.sh` make fresh
@@ -174,11 +175,8 @@ the tests boot are built, in `image.yml` (pull requests, pushes and the nightly 
   its own firmware variables, and no test compares keys across legs. Each check compares the box only with the keys
   of the build it booted: signed versus wrong key (T2, T3), the db certificate in its own firmware (SB1 to SB9) and the
   dev CA on its own disk. Those relations are the same in one build whether one leg or five use it.
-- **Unchanged:** `battery.yml` with `built_once` empty (its default) runs every step exactly as before, so
-  `nightly.yml`, `security-nightly.yml` and battery dispatches are unchanged. The tier 3 boards of a full dispatch,
-  `dataenc` and the installer stick's own image (its throwaway CA must match its bundles) still build in their job.
-- **The proof stays a unit test:** `test/qemu/smoke_legs.py check` (via `test/unit/test_smoke_legs.py`) accepts a
-  fetched prerequisite only when the leg checks the SHA-256 its build job published, after downloading that very
-  artifact. The build job must run the leg's former command exactly once, check the rootfs it builds on, and publish
-  the checksum and the one-day artifact. `test/unit/test_built_once.py` proves the script refuses a wrong checksum,
-  a changed file in the set and an archive with a second top folder.
+- **Standalone runs:** nightly, security-nightly and direct battery dispatch keep their own builds. The encrypted
+  data test uses the shared x86 rootfs and makes its own LUKS fixtures. The USB installer uses the shared rootfs and
+  assembles its own disk and matching throwaway CA and bundles. Pi 5 builds its own rootfs for its single image job.
+- **Completeness:** the smoke and Secure Boot gates still check the same suite commands and verdicts. The unit tests
+  check producer wiring, sparse archives, missing and changed inputs, and the workflow-run and recipe checks.

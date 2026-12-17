@@ -51,7 +51,7 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
                             ("installer", "build-rootfs")):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
-            self.assertEqual(needs, ["scope", build], name)
+            self.assertEqual(needs, ["scope", build] + (["build-rootfs-arm64"] if name == "battery" else []), name)
         for name in ("build-fixtures", "build-fixtures-grub", "build-secureboot-image"):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
@@ -116,9 +116,9 @@ class BatteryLegs(unittest.TestCase):
         self.assertIn("exit 1", check)
         want = {
             # With built_once empty (nightly, security-nightly, dispatch) exactly the old condition holds.
-            "Fixtures": "inputs.part != 'secureboot' && inputs.built_once == ''",
+            "Fixtures": "inputs.part != 'secureboot' && (inputs.built_once == '' || inputs.board == 'arm64-efi')",
             "Build rootfs": "inputs.built_once == ''",
-            "Built-once fixtures": "inputs.part != 'secureboot' && inputs.built_once != ''",
+            "Built-once fixtures": "inputs.board == 'x86_64-efi' && inputs.part != 'secureboot' && inputs.built_once != ''",
             "Secure Boot test image as built once": "inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''",
             "First boot into OneMind": "inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')",
             # Since the Secure Boot legs (2026-12-04): only when this leg owns SB cases; empty `cases` = always, as before.
@@ -144,17 +144,15 @@ class BatteryLegs(unittest.TestCase):
         # and used only after the checksum the caller passed matched.
         self.assertEqual(on["workflow_call"]["inputs"]["built_once"]["default"], "")
         self.assertNotIn("built_once", on["workflow_dispatch"]["inputs"])
-        self.assertIn('"x86_64-efi/debian/T5//"', check)
-        self.assertIn('[ "$PART" = all ]', check)
-        self.assertEqual(step(steps, "Built-once fixtures")["run"],
-                         'sh test/qemu/built-once.sh unpack built-once/fixtures-uki.tar "$SHA"')
-        self.assertEqual(step(steps, "Built-once fixtures")["env"], {"SHA": "${{ inputs.built_once }}"})
-        self.assertEqual(step(steps, "Secure Boot test image as built once")["run"],
-                         'sh test/qemu/built-once.sh unpack built-once/secureboot-image.tar "$SHA"')
-        dl = [s for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")]
-        self.assertEqual([(s["with"]["name"], s["if"]) for s in dl],
-                         [("built-once-fixtures-uki", want["Built-once fixtures"]),
-                          ("built-once-secureboot-image", want["Secure Boot test image as built once"])])
+        self.assertEqual(on["workflow_call"]["inputs"]["built_once_id"]["default"], "")
+        self.assertNotIn("built_once_id", on["workflow_dispatch"]["inputs"])
+        self.assertIn("x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04", check)
+        self.assertIn("arm64-efi/debian/T1///all/false/ubuntu-24.04-arm", check)
+        downloads = [s for s in steps if s.get("uses") == "./test/qemu/fetch-build"]
+        self.assertEqual([s["with"] for s in downloads], [
+            {"kind": kind, "artifact-id": "${{ inputs.built_once_id }}", "sha256": "${{ inputs.built_once }}"}
+            for kind in ("fixtures-uki", "rootfs-arm64-efi", "secureboot-image")])
+        self.assertEqual(downloads[1]["if"], "inputs.board == 'arm64-efi' && inputs.built_once != ''")
         # Same commands and the same pass/fail rules as before the split, Lane S's on this branch: SB1-SB9 and U1-U5
         # block (PR #1607, rv9 T1; test_check_release_runs pins it too), the rescue system (RS1-RS5) is non-blocking
         # until its first green run.

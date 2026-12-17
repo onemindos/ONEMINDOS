@@ -81,6 +81,7 @@ concurrency:
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
 env:
+  REQUIRE_PREBUILT: '1'
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
   # CI-14 (leap run): which part of this workflow the PR needs (scripts/ci-image-scope.py). A PR that only
@@ -140,15 +141,15 @@ jobs:
   # test image (3 times): about 20 heavy builds, 18 of them repeats, all at once on the same disks. On the R530's HDD
   # pool that took 50-75 minutes a build (PR #2383, run 49133358936) against 9-22 on a hosted runner. Now each is built
   # ONCE per run by the jobs below with exactly the command the legs ran, packed sparse, published as a one-day
-  # artifact with its SHA-256 as a job output, and every leg checks that SHA-256 (and the set's own SHA256SUMS) before
-  # it boots anything. The legs then run their unchanged test steps: the make targets skip the build when the disk is
-  # already there. "Rerun failed jobs" reuses the run's artifacts, so a rerun leg does not rebuild either.
+  # artifact. Each job publishes its artifact ID and payload SHA-256. Consumers resolve that ID within this run and
+  # verify the payload before any suite uses it. Builds retained from a previous attempt are addressable by their ID.
   build-rootfs:
     name: build-once (rootfs)
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.sum.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -166,11 +167,48 @@ jobs:
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
       - name: SHA-256
         id: sum
+        shell: bash
         run: sh test/qemu/built-once.sh sum out/rootfs-debian-x86_64-efi.tar | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: built-once-rootfs-x86_64-efi
+          name: built-once-rootfs-x86_64-efi-${{ github.run_attempt }}
           path: out/rootfs-debian-x86_64-efi.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+  build-rootfs-arm64:
+    name: build-once (arm64 rootfs)
+    needs: scope
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.full == 'true' && (inputs.only || 'all') == 'all' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.sum.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Build rootfs (arm64-efi)
+        run: |
+          mkdir -p out
+          sh os/rootfs/buildx-cache.sh rootfs-debian-arm64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-arg BOARD=arm64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --output type=tar,dest=out/rootfs-debian-arm64-efi.tar .
+      - name: SHA-256
+        id: sum
+        shell: bash
+        run: sh test/qemu/built-once.sh sum out/rootfs-debian-arm64-efi.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-rootfs-arm64-efi-${{ github.run_attempt }}
+          path: out/rootfs-debian-arm64-efi.tar
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
@@ -184,6 +222,7 @@ jobs:
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -193,14 +232,12 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
       - name: Rootfs as built once (checksum)
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -210,13 +247,15 @@ jobs:
         run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
       - name: Pack (sparse) with its SHA-256
         id: pack
+        shell: bash
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
           rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
-          sh test/qemu/built-once.sh pack fx-x86_64-efi built-once/fixtures-uki.tar | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          sh test/qemu/built-once.sh pack fixtures-uki built-once/fixtures-uki.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: built-once-fixtures-uki
+          name: built-once-fixtures-uki-${{ github.run_attempt }}
           path: built-once/fixtures-uki.tar
           retention-days: 1
           compression-level: 1
@@ -228,6 +267,7 @@ jobs:
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -237,14 +277,12 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
       - name: Rootfs as built once (checksum)
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -254,13 +292,15 @@ jobs:
         run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
       - name: Pack (sparse) with its SHA-256
         id: pack
+        shell: bash
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
           rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
-          sh test/qemu/built-once.sh pack fx-x86_64-efi built-once/fixtures-grub.tar | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          sh test/qemu/built-once.sh pack fixtures-grub built-once/fixtures-grub.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: built-once-fixtures-grub
+          name: built-once-fixtures-grub-${{ github.run_attempt }}
           path: built-once/fixtures-grub.tar
           retention-days: 1
           compression-level: 1
@@ -273,6 +313,7 @@ jobs:
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -282,14 +323,12 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
       - name: Rootfs as built once (checksum)
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -299,19 +338,21 @@ jobs:
         run: make secureboot-image BOARD=x86_64-efi TOOLS=onemind-tools:ci
       - name: Pack (sparse) with its SHA-256
         id: pack
+        shell: bash
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
           rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
           sh test/qemu/built-once.sh pack secureboot-image built-once/secureboot-image.tar | tee -a "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: built-once-secureboot-image
+          name: built-once-secureboot-image-${{ github.run_attempt }}
           path: built-once/secureboot-image.tar
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
   image:
-    needs: [scope, build-rootfs]
+    needs: [scope, build-rootfs, build-rootfs-arm64]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     strategy:
       fail-fast: false
@@ -328,20 +369,23 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      # x86_64-efi: the rootfs build-rootfs made once (BUILD ONCE above), checked against its SHA-256. The tier 3
-      # boards of a full dispatch still build their own.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.board == 'x86_64-efi'
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
+      # x86 and arm64 consume the matching rootfs. Pi has a single consumer.
       - name: Rootfs as built once (x86_64-efi)
         if: matrix.board == 'x86_64-efi'
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Rootfs as built once (arm64-efi)
+        if: matrix.board == 'arm64-efi'
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-arm64-efi
+          artifact-id: ${{ needs.build-rootfs-arm64.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs-arm64.outputs.sha256 }}
       - name: Build rootfs
-        if: matrix.board != 'x86_64-efi'
+        if: matrix.board == 'rpi5'
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-debian-${{ matrix.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
@@ -491,16 +535,13 @@ jobs:
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       # Built once by build-rootfs (BUILD ONCE above); only the print check reads the rootfs itself. The fixture legs
       # get their fixtures ready-made, so they need no rootfs.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.leg == 'rollback'
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
       - name: Rootfs as built once (x86_64-efi)
         if: matrix.leg == 'rollback'
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       # The marker results.json (case PRINT) is written only after check.py exited 0, so the gate can count the case.
       - name: Verify device TLS and owner-only print release
         if: matrix.leg == 'rollback'
@@ -518,20 +559,16 @@ jobs:
       # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
       # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
       # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures and the
-      # Ubuntu-leg nightly (the vm-do battery left with the cloud images, 2026-12-08). The bootlock leg makes only the
-      # GRUB-route fixtures.
+      # Ubuntu-leg nightly (the vm-do battery left with the cloud images, 2026-12-08).
       # Made once by build-fixtures (`make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci`, its T0 checks in
       # t0.json); this leg checks the SHA-256 the build job published and the set's SHA256SUMS before it boots anything.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
-        with:
-          name: built-once-fixtures-uki
-          path: built-once
       - name: Fixtures
         if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
-        env:
-          SHA: ${{ needs.build-fixtures.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh unpack built-once/fixtures-uki.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-uki
+          artifact-id: ${{ needs.build-fixtures.outputs.artifact_id }}
+          sha256: ${{ needs.build-fixtures.outputs.sha256 }}
       - name: First boot into OneMind (F0-F4)
         if: matrix.leg == 'firstboot'
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
@@ -546,18 +583,15 @@ jobs:
         if: matrix.leg == 'powercut'
         run: make powercut BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # The boot menu lock tests GRUB's menu, which the signed-UKI route does not have (vm, cloud, the GPU variant and
-      # the realtime board still ship it). It needs GRUB-route fixtures, made in its own leg: no KVM, container time.
+      # the realtime board still ship it). It needs the GRUB-route fixtures.
       # Made once by build-fixtures-grub (`make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci`).
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.leg == 'bootlock'
-        with:
-          name: built-once-fixtures-grub
-          path: built-once
       - name: GRUB-route fixtures for the boot menu lock
         if: matrix.leg == 'bootlock'
-        env:
-          SHA: ${{ needs.build-fixtures-grub.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh unpack built-once/fixtures-grub.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-grub
+          artifact-id: ${{ needs.build-fixtures-grub.outputs.artifact_id }}
+          sha256: ${{ needs.build-fixtures-grub.outputs.sha256 }}
       # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login.
       - name: Boot menu lock (B1-B6)
         if: matrix.leg == 'bootlock'
@@ -628,7 +662,8 @@ jobs:
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
   dataenc:
-    if: ${{ github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
+    needs: build-rootfs
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
     timeout-minutes: 120
@@ -645,12 +680,12 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build rootfs (x86_64-efi)
-        run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi --read-only -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
+      - name: Rootfs as built once (x86_64-efi)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --read-only -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -685,7 +720,7 @@ jobs:
   battery:
     name: battery-leg (${{ matrix.label }})
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.battery != '[]' }}
-    needs: [scope, build-fixtures]
+    needs: [scope, build-fixtures, build-rootfs-arm64]
     strategy:
       fail-fast: false
       matrix:
@@ -701,9 +736,9 @@ jobs:
       firstboot: ${{ matrix.firstboot }}
       secureboot: false   # the x86_64-efi Secure Boot part is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
-      # x86_64-efi boot and tests: the fixtures build-fixtures made once (BUILD ONCE above), checked against this
-      # SHA-256. The tier 3 boards build their own, exactly as before.
-      built_once: ${{ matrix.board == 'x86_64-efi' && (needs.build-fixtures.outputs.sha256 || 'missing') || '' }}
+      # A failed producer must fail its consumers, never fall back to a local build.
+      built_once: ${{ (matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.sha256 || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.sha256) || 'missing' }}
+      built_once_id: ${{ matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.artifact_id || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.artifact_id || '' }}
   # The Secure Boot part of the x86_64-efi battery, as parallel legs (founder, 2026-12-04): it was the slowest job of
   # every image run (133 min on main, run 47237421807: rootfs 22, SB1-SB9 68 with the Secure Boot test image, U1-U5 35,
   # RS1-RS5 8). test/qemu/battery_legs.py holds the one list of its cases and the leg assignment, balanced by measured
@@ -732,6 +767,7 @@ jobs:
       shard: ${{ matrix.shard }}
       # The Secure Boot test image build-secureboot-image made once, checked against this SHA-256.
       built_once: ${{ needs.build-secureboot-image.outputs.sha256 || 'missing' }}
+      built_once_id: ${{ needs.build-secureboot-image.outputs.artifact_id }}
   # The check named `battery-secureboot`: green only when every Secure Boot leg passed AND their results.json files
   # together hold every SB and U case of test/qemu/battery_legs.py exactly once, each PASS (RS1-RS5 are reported, not
   # required, as in battery.yml). always(): a failed or cancelled leg must turn this red, never `skipped`. Light job.
@@ -785,14 +821,12 @@ jobs:
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       # The rootfs build-rootfs made once (BUILD ONCE above), checked against its SHA-256. The stick's image and its
       # throwaway CA are still made here (`make image` below): only bundles built with that CA can update its box.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: built-once-rootfs-x86_64-efi
-          path: out
       - name: Rootfs as built once (x86_64-efi)
-        env:
-          SHA: ${{ needs.build-rootfs.outputs.sha256 }}
-        run: sh test/qemu/built-once.sh check out/rootfs-debian-x86_64-efi.tar "$SHA"
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build the x86_64-efi tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --read-only -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \

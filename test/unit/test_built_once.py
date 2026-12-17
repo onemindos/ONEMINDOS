@@ -1,113 +1,245 @@
 # SPDX-License-Identifier: Apache-2.0
-"""test/qemu/built-once.sh (BUILD ONCE, test/qemu/CRITERIA.md section 11): a leg uses a build made once per run only
-when the archive has exactly the SHA-256 its build job published AND the unpacked set matches its own SHA256SUMS.
-Each mutation test breaks one thing on purpose and expects the script to refuse. Needs GNU tar (CI's Linux runner)."""
+"""Exercise the real publication and consumption helpers with small on-disk fixtures."""
 import hashlib
+import io
+import json
 import os
-import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "test" / "qemu" / "built-once.sh"
+ENV = {"GITHUB_RUN_ID": "1234", "GITHUB_SHA": "b" * 40}
 
 
-def gnu_tar() -> bool:
-    try:
-        return "GNU tar" in subprocess.run(["tar", "--version"], capture_output=True, text=True).stdout
-    except OSError:
-        return False
-
-
-@unittest.skipUnless(gnu_tar() and shutil.which("sha256sum"), "needs GNU tar and sha256sum")
 class BuiltOnce(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp)
-        fx = self.tmp / "out" / "fx-x86_64-efi"
-        fx.mkdir(parents=True)
-        with open(fx / "disk.img", "wb") as f:          # sparse, like the 32 GiB fixture disk
-            f.write(b"ESP")
-            f.seek(64 * 1024 * 1024)
-            f.write(b"DATA")
-        (fx / "bundles.img").write_bytes(b"bundles")
-        (fx / "t0.json").write_text('{"test": "T0", "pass": true}')
-        subprocess.run("sha256sum disk.img bundles.img > SHA256SUMS", shell=True, cwd=fx, check=True)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.download = self.tmp / "download"
+        self.download.mkdir()
 
-    def sh(self, *args, check=True):
-        r = subprocess.run(["sh", str(SCRIPT), *args], cwd=self.tmp, capture_output=True, text=True)
+    def sh(self, *args, check=True, env=None, cwd=None):
+        proc = subprocess.run(["sh", str(SCRIPT), *args], cwd=cwd or self.tmp, capture_output=True, text=True,
+                              env=os.environ | ENV | (env or {}))
         if check:
-            self.assertEqual(r.returncode, 0, r.stderr)
-        return r
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc
 
-    def pack(self, name="fixtures-uki"):
-        out = self.sh("pack", "fx-x86_64-efi", f"built-once/{name}.tar").stdout.strip().splitlines()[-1]
-        self.assertTrue(out.startswith("sha256="), out)
-        return out.split("=", 1)[1]
+    def fixture_files(self, kind):
+        files = {"disk.img": b"disk", "bundles.img": b"bundle"}
+        if kind != "fixtures-grub":
+            files["db.crt"] = b"public cert"
+        if kind != "secureboot-image":
+            route = "efi" if kind == "fixtures-uki" else "grub"
+            files["dev-ca.cert.pem"] = b"public CA"
+            files["boot-route"] = f"{route}\n".encode()
+            bundles = {"bad-boot.raucb": {}} if route == "grub" else {}
+            files["t0.json"] = json.dumps({"test": "T0", "board": "x86_64-efi", "route": route, "bundles": bundles}).encode()
+        covered = {"disk.img", "bundles.img", "dev-ca.cert.pem", "db.crt"}
+        files["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                                     for name, data in files.items() if name in covered).encode()
+        files["build-origin.json"] = json.dumps({"run": ENV["GITHUB_RUN_ID"], "commit": ENV["GITHUB_SHA"],
+                                                "kind": kind}).encode()
+        return files
 
-    def test_round_trip_keeps_the_set_and_its_sparseness(self):
-        sha = self.pack()
-        self.assertEqual(sha, hashlib.sha256((self.tmp / "built-once/fixtures-uki.tar").read_bytes()).hexdigest())
-        before = (self.tmp / "out/fx-x86_64-efi/disk.img").read_bytes()
-        shutil.rmtree(self.tmp / "out")
-        self.sh("unpack", "built-once/fixtures-uki.tar", sha)
-        disk = self.tmp / "out/fx-x86_64-efi/disk.img"
-        self.assertEqual(disk.read_bytes(), before)
-        self.assertLess(os.stat(disk).st_blocks * 512, 16 * 1024 * 1024, "the disk came back dense")
-        self.assertTrue((self.tmp / "out/fx-x86_64-efi/t0.json").is_file())   # T0's verdict travels with the set
-        self.assertFalse((self.tmp / "built-once/fixtures-uki.tar").exists())  # no second copy left on disk
+    def archive(self, kind="fixtures-uki", files=None, extra=None):
+        name = "secureboot-image" if kind == "secureboot-image" else "fx-x86_64-efi"
+        archive = self.download / f"{kind}.tar"
+        with tarfile.open(archive, "w") as tar:
+            top = tarfile.TarInfo(name)
+            top.type = tarfile.DIRTYPE
+            top.mode = 0o755
+            tar.addfile(top)
+            for file, data in (self.fixture_files(kind) if files is None else files).items():
+                member = tarfile.TarInfo(f"{name}/{file}")
+                member.size = len(data)
+                tar.addfile(member, io.BytesIO(data))
+            if extra:
+                tar.addfile(extra)
+        return hashlib.sha256(archive.read_bytes()).hexdigest()
 
-    def test_a_wrong_checksum_is_refused(self):
-        sha = self.pack()
-        bad = ("0" if sha[0] != "0" else "1") + sha[1:]
-        r = self.sh("unpack", "built-once/fixtures-uki.tar", bad, check=False)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("refusing", r.stderr)
+    def install(self, sha, kind="fixtures-uki", **kwargs):
+        return self.sh("install", kind, str(self.download), sha, **kwargs)
 
-    def test_an_empty_checksum_is_refused(self):   # the build job failed: its output is empty
-        self.pack()
-        for value in ("", "missing"):
-            r = self.sh("unpack", "built-once/fixtures-uki.tar", value, check=False)
-            self.assertNotEqual(r.returncode, 0, value)
+    def refuse(self, sha, error, **kwargs):
+        result = self.install(sha, check=False, **kwargs)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(error, result.stderr)
+        self.assertFalse((self.tmp / "out" / "fx-x86_64-efi").exists())
 
-    def test_a_changed_archive_is_refused(self):
-        sha = self.pack()
-        with open(self.tmp / "built-once/fixtures-uki.tar", "r+b") as f:
-            f.seek(600)
-            f.write(b"X")
-        self.assertNotEqual(self.sh("unpack", "built-once/fixtures-uki.tar", sha, check=False).returncode, 0)
+    def test_each_fixture_recipe_installs(self):
+        for kind in ("fixtures-uki", "fixtures-grub", "secureboot-image"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as work:
+                self.install(self.archive(kind), kind, cwd=work)
+                path = Path(work) / "out" / ("secureboot-image" if kind == "secureboot-image" else "fx-x86_64-efi")
+                self.assertEqual((path / "disk.img").read_bytes(), b"disk")
+                self.assertEqual((path / "db.crt").exists(), kind != "fixtures-grub")
 
-    def test_a_set_that_does_not_match_its_sums_is_refused(self):
-        (self.tmp / "out/fx-x86_64-efi/bundles.img").write_bytes(b"other bundles")
-        r = self.sh("pack", "fx-x86_64-efi", "built-once/fixtures-uki.tar", check=False)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("SHA256SUMS", r.stderr)
+    def test_missing_archive_or_bad_sha_fails(self):
+        self.refuse("0" * 64, "expected only")
+        sha = self.archive()
+        for bad in ("", "missing", "0" * 64):
+            self.refuse(bad, "SHA-256")
+        (self.download / "fixtures-uki.tar").write_bytes(b"changed archive")
+        self.refuse(sha, "refusing")
 
-    def test_an_archive_with_two_top_folders_is_refused(self):
-        (self.tmp / "out/other").mkdir()
-        (self.tmp / "out/other/x").write_text("x")
-        (self.tmp / "built-once").mkdir()
-        subprocess.run(["tar", "-cf", "built-once/two.tar", "-C", "out", "fx-x86_64-efi", "other"], cwd=self.tmp, check=True)
-        sha = hashlib.sha256((self.tmp / "built-once/two.tar").read_bytes()).hexdigest()
-        self.assertNotEqual(self.sh("unpack", "built-once/two.tar", sha, check=False).returncode, 0)
+    def test_cross_run_or_cross_commit_fails_with_valid_archive_digest(self):
+        sha = self.archive()
+        for env in ({"GITHUB_RUN_ID": "9876"}, {"GITHUB_SHA": "a" * 40}):
+            self.refuse(sha, "recipe, commit or workflow run", env=env)
 
-    def test_pack_writes_sums_where_the_build_wrote_none(self):   # the Secure Boot test image has no SHA256SUMS
-        (self.tmp / "out/fx-x86_64-efi/SHA256SUMS").unlink()
-        sha = self.pack()
-        shutil.rmtree(self.tmp / "out")
-        self.sh("unpack", "built-once/fixtures-uki.tar", sha)
-        sums = (self.tmp / "out/fx-x86_64-efi/SHA256SUMS").read_text()
-        for f in ("disk.img", "bundles.img", "t0.json"):
-            self.assertIn(f, sums)
+    def test_wrong_route_or_fixture_limit_fails(self):
+        files = self.fixture_files("fixtures-uki")
+        files["boot-route"] = b"grub\n"
+        self.refuse(self.archive(files=files), "incompatible")
+        files = self.fixture_files("fixtures-uki")
+        t0 = json.loads(files["t0.json"])
+        t0["bundles"]["bad-boot.raucb"] = {}
+        files["t0.json"] = json.dumps(t0).encode()
+        self.refuse(self.archive(files=files), "incompatible")
 
-    def test_check_and_sum_agree(self):
-        f = self.tmp / "out/fx-x86_64-efi/bundles.img"
-        sha = self.sh("sum", str(f)).stdout.strip().split("=", 1)[1]
-        self.sh("check", str(f), sha)
-        self.assertNotEqual(self.sh("check", str(f), "f" * 64, check=False).returncode, 0)
+    def test_wrong_inner_checksum_and_missing_entries_fail(self):
+        files = self.fixture_files("fixtures-uki")
+        files["bundles.img"] = b"changed bundles"
+        self.refuse(self.archive(files=files), "checksum mismatch")
+        files["SHA256SUMS"] = b""
+        self.refuse(self.archive(files=files), "missing checksums")
+
+    def test_unsafe_missing_or_duplicate_members_fail(self):
+        for name in ("other", "fx-x86_64-efi/../escape", "fx-x86_64-efi/disk.img"):
+            self.refuse(self.archive(extra=tarfile.TarInfo(name)), "unexpected archive member")
+        files = self.fixture_files("fixtures-uki")
+        del files["disk.img"]
+        self.refuse(self.archive(files=files), "missing members")
+        link = tarfile.TarInfo("fx-x86_64-efi/disk.img")
+        for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.FIFOTYPE):
+            link.type = kind
+            link.linkname = "../../outside"
+            self.refuse(self.archive(files=files, extra=link), "unexpected archive member")
+
+    def test_manifest_cannot_read_arbitrary_file(self):
+        files = self.fixture_files("fixtures-uki")
+        files["SHA256SUMS"] = b"0" * 64 + b"  ../outside\n"
+        self.refuse(self.archive(files=files), "unexpected or duplicate checksum entry")
+
+    def test_rootfs_requires_exact_regular_name_and_fresh_destination(self):
+        valid = self.download / "rootfs-debian-x86_64-efi.tar"
+        target = self.tmp / "elsewhere"
+        target.write_bytes(b"rootfs")
+        sha = hashlib.sha256(target.read_bytes()).hexdigest()
+        valid.symlink_to(target)
+        result = self.install(sha, "rootfs-x86_64-efi", check=False)
+        self.assertIn("not a regular file", result.stderr)
+        valid.unlink()
+        valid.write_bytes(target.read_bytes())
+        self.install(sha, "rootfs-x86_64-efi")
+        out = self.tmp / "out" / valid.name
+        valid.write_bytes(target.read_bytes())
+        result = self.install(sha, "rootfs-x86_64-efi", check=False)
+        self.assertIn("refusing to overwrite", result.stderr)
+        self.assertEqual(out.read_bytes(), target.read_bytes())
+        self.assertIn("expected only", self.install(sha, "rootfs-arm64-efi", check=False).stderr)
+
+    @unittest.skipUnless("GNU tar" in subprocess.check_output(["tar", "--version"], text=True), "needs GNU tar")
+    def test_real_publisher_preserves_sparse_disk_and_checks_build_sums(self):
+        for kind in ("fixtures-uki", "fixtures-grub", "secureboot-image"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as consumer:
+                name = "secureboot-image" if kind == "secureboot-image" else "fx-x86_64-efi"
+                fx = Path(build) / "out" / name
+                fx.mkdir(parents=True)
+                files = self.fixture_files(kind)
+                del files["build-origin.json"]
+                files.pop("SHA256SUMS")
+                for file, data in files.items():
+                    (fx / file).write_bytes(data)
+                with (fx / "disk.img").open("r+b") as disk:
+                    disk.seek(16 * 1024 * 1024)
+                    disk.write(b"DATA")
+                if kind != "secureboot-image":
+                    (fx / "SHA256SUMS").write_text("".join(
+                        f"{hashlib.sha256((fx / f).read_bytes()).hexdigest()}  {f}\n"
+                        for f in sorted(files.keys() & {"disk.img", "bundles.img", "dev-ca.cert.pem", "db.crt"})))
+                archive = self.download / f"{kind}.tar"
+                result = self.sh("pack", kind, str(archive), cwd=build)
+                sha = result.stdout.strip().split("=", 1)[1]
+                self.assertLess(archive.stat().st_size, 1024 * 1024)
+                self.install(sha, kind, cwd=consumer)
+                disk = Path(consumer) / "out" / name / "disk.img"
+                self.assertEqual(disk.read_bytes(), (fx / "disk.img").read_bytes())
+                self.assertLess(disk.stat().st_blocks * 512, 1024 * 1024)
+                self.assertFalse(archive.exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
+class WorkflowBuildOnce(unittest.TestCase):
+    def test_image_consumers_require_the_right_producer(self):
+        import yaml
+
+        path = ROOT / ".github" / "workflows" / "image.yml"
+        workflow = yaml.safe_load(path.read_text())
+        jobs = workflow["jobs"]
+        self.assertEqual(workflow["env"]["REQUIRE_PREBUILT"], "1")
+        expected = {
+            "build-fixtures": {"rootfs-x86_64-efi": "build-rootfs"},
+            "build-fixtures-grub": {"rootfs-x86_64-efi": "build-rootfs"},
+            "build-secureboot-image": {"rootfs-x86_64-efi": "build-rootfs"},
+            "dataenc": {"rootfs-x86_64-efi": "build-rootfs"},
+            "image": {"rootfs-x86_64-efi": "build-rootfs", "rootfs-arm64-efi": "build-rootfs-arm64"},
+            "installer": {"rootfs-x86_64-efi": "build-rootfs"},
+            "smoke": {"rootfs-x86_64-efi": "build-rootfs", "fixtures-uki": "build-fixtures",
+                      "fixtures-grub": "build-fixtures-grub"},
+        }
+        for job, builds in expected.items():
+            needs = jobs[job]["needs"]
+            needs = [needs] if isinstance(needs, str) else needs
+            steps = [s["with"] for s in jobs[job]["steps"] if s.get("uses") == "./test/qemu/fetch-build"]
+            self.assertEqual(steps, [
+                {"kind": kind, "artifact-id": f"${{{{ needs.{producer}.outputs.artifact_id }}}}",
+                 "sha256": f"${{{{ needs.{producer}.outputs.sha256 }}}}"}
+                for kind, producer in builds.items()
+            ], job)
+            self.assertTrue(set(builds.values()) <= set(needs), job)
+        root_builds = [(name, step.get("if")) for name, job in jobs.items() for step in job.get("steps", [])
+                       if "--target rootfs" in step.get("run", "")]
+        self.assertEqual(root_builds, [("build-rootfs", None), ("build-rootfs-arm64", None),
+                                       ("image", "matrix.board == 'rpi5'")])
+        for producer in {producer for builds in expected.values() for producer in builds.values()} | {"build-secureboot-image"}:
+            output = jobs[producer]["outputs"]
+            self.assertEqual(output["artifact_id"], "${{ steps.upload.outputs.artifact-id }}")
+            upload = next(s for s in jobs[producer]["steps"] if s.get("id") == "upload")
+            self.assertTrue(upload["with"]["name"].endswith("-${{ github.run_attempt }}"))
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
+    def test_download_supplies_single_id_and_no_cross_run_credentials(self):
+        import yaml
+
+        action = yaml.safe_load((ROOT / "test/qemu/fetch-build/action.yml").read_text())
+        stage, download, install = action["runs"]["steps"]
+        self.assertEqual(set(download["with"]), {"artifact-ids", "path", "merge-multiple"})
+        self.assertEqual(download["with"]["artifact-ids"], "${{ inputs.artifact-id }}")
+        self.assertEqual(download["with"]["path"], "${{ steps.staging.outputs.path }}")
+        self.assertEqual(install["env"]["STAGING"], download["with"]["path"])
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = {"GITHUB_OUTPUT": str(Path(tmp) / "output"), "SHA": "b" * 64}
+            for id_, status in (("", 1), ("12,13", 1), ("3x", 1), ("456", 0)):
+                result = subprocess.run(["bash", "-e", "-c", stage["run"]], cwd=tmp, capture_output=True, text=True,
+                                        env=os.environ | inputs | {"ARTIFACT_ID": id_})
+                self.assertEqual(result.returncode, status, result.stderr)
+            stage_dir = Path((Path(tmp) / "output").read_text().strip().removeprefix("path="))
+            self.assertTrue(stage_dir.is_dir())
+
+    def test_make_consumers_fail_before_their_fallback_build(self):
+        # These targets begin with the input check. No tools target, Docker or VM is reached.
+        with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
+            output = Path(tmp).relative_to(ROOT)
+            for target in ("battery", "firstboot", "firewall", "bootlock", "rollback", "powercut",
+                           "dataenc", "secureboot-test", "ukiflows-test", "rescue-test"):
+                with self.subTest(target=target):
+                    result = subprocess.run(["make", target, "REQUIRE_PREBUILT=1", f"OUT={output}"],
+                                            cwd=ROOT, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Missing required build input", result.stderr)
