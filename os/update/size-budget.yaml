@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Final x86_64-efi RAUC file, including verity and signature.
+# Warn at 1920 MiB. Keep at least 64 MiB below the hosting limit.
+warn_bytes: 2013265920
+max_bytes: 2080374784
