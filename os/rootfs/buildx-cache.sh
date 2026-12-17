@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Run one `docker buildx build` with a BuildKit layer cache. The cache only skips steps whose inputs are unchanged;
 # what gets built is the same (the reproducible-build check, os/rootfs/repro-check.sh, still builds with --no-cache).
-#   sh os/rootfs/buildx-cache.sh <scope> [--read-only] -- docker buildx build ... .
+#   sh os/rootfs/buildx-cache.sh <scope> [--read-only] [--retry] -- docker buildx build ... .
 # The cache flags are appended to the command. Two caches, either or both:
 #   - The GitHub Actions cache (type=gha,scope=<scope>), only when the job exposes the runtime token
 #     (ACTIONS_RUNTIME_TOKEN plus ACTIONS_RESULTS_URL or ACTIONS_CACHE_URL; the workflows use
@@ -16,11 +16,16 @@
 #     swaps that in on success, so stale layers never pile up. Needs a builder that can export a cache (the
 #     docker-container driver, or the docker driver with the containerd image store, as on the build machines).
 # --read-only reads the caches and writes none. With neither cache set up, the command runs unchanged.
+# --retry runs the build a second time, unchanged, if the first attempt exits non-zero. Only the image workflow's
+# build-once jobs use it: one build there feeds every leg, so a BuildKit hiccup (run 50158354692: the rootfs was built
+# and sent, then the buildx client cancelled the solve and exited 130) would fail the whole run instead of one leg.
+# The second attempt reuses the layers the first one built; a real build error fails twice and keeps its exit code.
 set -eu
-[ $# -ge 3 ] || { echo "usage: buildx-cache.sh <scope> [--read-only] -- docker buildx build ..." >&2; exit 2; }
+[ $# -ge 3 ] || { echo "usage: buildx-cache.sh <scope> [--read-only] [--retry] -- docker buildx build ..." >&2; exit 2; }
 scope=$1; shift
 case "$scope" in ''|*[!A-Za-z0-9._-]*) echo "buildx-cache.sh: bad scope '$scope'" >&2; exit 2 ;; esac
 ro=0; [ "$1" = --read-only ] && { ro=1; shift; }
+retry=0; [ "$1" = --retry ] && { retry=1; shift; }
 [ "$1" = -- ] || { echo "buildx-cache.sh: expected -- before the build command" >&2; exit 2; }
 shift
 
@@ -54,6 +59,11 @@ if [ -n "$dir" ]; then
 fi
 
 rc=0; "$@" || rc=$?
+if [ "$rc" != 0 ] && [ "$retry" = 1 ]; then
+  echo "buildx-cache: build exited $rc, running it once more (--retry)" >&2
+  [ -z "$new" ] || rm -rf "$new"
+  rc=0; "$@" || rc=$?
+fi
 [ -n "$new" ] || exit "$rc"
 if [ "$rc" != 0 ] || [ ! -f "$new/index.json" ]; then rm -rf "$new"; exit "$rc"; fi
 # Swap the fresh copy in under a lock (two worktrees on one machine may finish the same scope together). The copy

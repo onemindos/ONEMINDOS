@@ -162,7 +162,7 @@ jobs:
       - name: Build rootfs (x86_64-efi)
         run: |
           mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi --retry -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
             --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
       - name: SHA-256
@@ -197,7 +197,7 @@ jobs:
       - name: Build rootfs (arm64-efi)
         run: |
           mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-arm64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+          sh os/rootfs/buildx-cache.sh rootfs-debian-arm64-efi --retry -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
             --build-arg BOARD=arm64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-arm64-efi.tar .
       - name: SHA-256
@@ -240,7 +240,7 @@ jobs:
           sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
-          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --retry -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
       - name: Fixtures
@@ -285,7 +285,7 @@ jobs:
           sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
-          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --retry -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
       - name: GRUB-route fixtures for the boot menu lock
@@ -331,7 +331,7 @@ jobs:
           sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
-          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --retry -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
       - name: Secure Boot test image

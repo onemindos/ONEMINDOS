@@ -6,7 +6,8 @@ The cache may only make builds faster. These tests fail if (1) an image-workflow
 goes back to inline type=gha flags (inert in a `run:` step: buildx drops them without the runtime token), (2) a job
 that builds loses the step that exposes that token, (3) pull requests start writing the shared cache, (4) a test step
 disappears from a job while the cache wiring is edited, (5) the reproducible-build check starts using a cache, or
-(6) the script changes the build command or loses a cache it was given. The script tests use a stub instead of
+(6) the script changes the build command or loses a cache it was given, or (7) a build-once job loses its one retry
+or another job gains one. The script tests use a stub instead of
 Docker, so they run anywhere.
 """
 import os
@@ -44,6 +45,10 @@ TEST_STEPS = {
 }
 # Read-only jobs: they share a scope with a job that already writes it in the same run.
 READ_ONLY = {("image.yml", "dataenc"), ("image.yml", "installer")}
+# Retry once: the build-once jobs (test/qemu/CRITERIA.md section 11). Each feeds every leg of the run, so a transient
+# BuildKit cancel there (run 50158354692) failed 15 jobs. Every other build fails on its first error as before.
+RETRY = {("image.yml", j) for j in ("build-rootfs", "build-rootfs-arm64", "build-fixtures", "build-fixtures-grub",
+                                    "build-secureboot-image")}
 
 
 def text(path):
@@ -73,12 +78,23 @@ class WorkflowWiring(unittest.TestCase):
             for name, job in load(wf)["jobs"].items():
                 for _, cmd in builds(job):
                     seen += 1
-                    self.assertRegex(cmd, r"^sh os/rootfs/buildx-cache\.sh [A-Za-z0-9._${}\- ]+?( --read-only)? -- docker buildx build ",
+                    self.assertRegex(cmd, r"^sh os/rootfs/buildx-cache\.sh [A-Za-z0-9._${}\- ]+?( --read-only)?( --retry)? -- docker buildx build ",
                                      f"{wf}:{name}: {cmd[:120]}")
                     self.assertNotIn("type=gha", cmd, f"{wf}:{name}: inline gha flags are inert in a run step")
                     ro = "--read-only" in cmd.split(" -- ")[0]
                     self.assertEqual(ro, (wf, name) in READ_ONLY, f"{wf}:{name}: read-only mode changed")
-        self.assertGreaterEqual(seen, 11)     # 12 with the cloud job's rootfs build, removed 2026-12-08
+        self.assertGreaterEqual(seen, 11)
+
+    def test_exactly_the_build_once_jobs_retry_once(self):
+        seen = set()
+        for wf in CACHED_WORKFLOWS:
+            for name, job in load(wf)["jobs"].items():
+                for _, cmd in builds(job):
+                    retry = "--retry" in cmd.split(" -- ")[0].split()
+                    self.assertEqual(retry, (wf, name) in RETRY, f"{wf}:{name}: retry mode changed")
+                    if retry:
+                        seen.add((wf, name))
+        self.assertEqual(seen, RETRY, "every build-once job retries its build")     # 12 with the cloud job's rootfs build, removed 2026-12-08
 
     def test_the_scopes_stay_per_board_and_runner(self):
         img = (WF / "image.yml").read_text()
@@ -155,9 +171,12 @@ class MakefileWiring(unittest.TestCase):
 STUB = """#!/bin/sh
 # Stands in for `docker`: records its arguments, writes a local cache where --cache-to asks, exits $STUB_RC.
 printf '%s\\n' "$@" > "$STUB_LOG"
+echo x >> "$STUB_LOG.calls"
 for a in "$@"; do
   case "$a" in type=local,dest=*) d=${a#type=local,dest=}; d=${d%%,*}; mkdir -p "$d"; echo "{\\"run\\": \\"$STUB_TAG\\"}" > "$d/index.json" ;; esac
 done
+# STUB_FAILS=n: only the first n calls exit $STUB_RC, later ones succeed.
+if [ -n "${STUB_FAILS:-}" ] && [ "$(wc -l < "$STUB_LOG.calls")" -gt "$STUB_FAILS" ]; then exit 0; fi
 exit "${STUB_RC:-0}"
 """
 
@@ -175,9 +194,15 @@ class Script(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_it(self, scope="rootfs-debian-x86_64-efi", ro=False, rc=0, tag="1", **env):
+    def calls(self):
+        p = self.log + ".calls"
+        return len(text(p).splitlines()) if os.path.exists(p) else 0
+
+    def run_it(self, scope="rootfs-debian-x86_64-efi", ro=False, rc=0, tag="1", retry=False, **env):
+        if os.path.exists(self.log + ".calls"):
+            os.remove(self.log + ".calls")
         e = {"PATH": os.environ["PATH"], "STUB_LOG": self.log, "STUB_RC": str(rc), "STUB_TAG": tag, **env}
-        cmd = ["sh", str(SCRIPT), scope] + (["--read-only"] if ro else []) + \
+        cmd = ["sh", str(SCRIPT), scope] + (["--read-only"] if ro else []) + (["--retry"] if retry else []) + \
               ["--", self.stub, "buildx", "build", "-f", "os/rootfs/Containerfile", "--target", "rootfs", "."]
         r = subprocess.run(cmd, capture_output=True, text=True, env=e)
         args = text(self.log).splitlines() if os.path.exists(self.log) else []
@@ -237,6 +262,32 @@ class Script(unittest.TestCase):
         self.assertEqual(r.returncode, 7)
         cur = os.path.join(self.cache, "rootfs-debian-x86_64-efi", "index.json")
         self.assertIn("good", text(cur))
+        self.assertEqual([n for n in os.listdir(self.cache) if ".new." in n], [])
+
+    def test_without_retry_a_failed_build_runs_once(self):
+        r, _ = self.run_it(rc=130, STUB_FAILS="1")
+        self.assertEqual((r.returncode, self.calls()), (130, 1))
+
+    def test_retry_runs_a_failed_build_once_more_unchanged(self):
+        # Run 50158354692: the build finished, then buildx cancelled and exited 130. The second attempt succeeds.
+        r, args = self.run_it(rc=130, retry=True, STUB_FAILS="1", **self.GHA, BUILDX_CACHE_WRITE="true")
+        self.assertEqual((r.returncode, self.calls()), (0, 2), r.stderr)
+        self.assertEqual(args, self.BASE + ["--cache-from", "type=gha,scope=rootfs-debian-x86_64-efi",
+                                            "--cache-to", "type=gha,mode=max,scope=rootfs-debian-x86_64-efi"])
+        self.assertIn("running it once more", r.stderr)
+
+    def test_retry_never_hides_a_real_failure(self):
+        # A build that fails twice fails, with its own exit code, after exactly two attempts; the old cache stays.
+        self.run_it(BUILDX_CACHE=self.cache, tag="good")
+        r, _ = self.run_it(BUILDX_CACHE=self.cache, tag="broken", rc=7, retry=True)
+        self.assertEqual((r.returncode, self.calls()), (7, 2))
+        self.assertIn("good", text(os.path.join(self.cache, "rootfs-debian-x86_64-efi", "index.json")))
+        self.assertEqual([n for n in os.listdir(self.cache) if ".new." in n], [])
+
+    def test_retry_swaps_in_the_cache_of_the_attempt_that_passed(self):
+        r, _ = self.run_it(BUILDX_CACHE=self.cache, tag="second-try", rc=1, retry=True, STUB_FAILS="1")
+        self.assertEqual((r.returncode, self.calls()), (0, 2), r.stderr)
+        self.assertIn("second-try", text(os.path.join(self.cache, "rootfs-debian-x86_64-efi", "index.json")))
         self.assertEqual([n for n in os.listdir(self.cache) if ".new." in n], [])
 
     def test_read_only_local_cache_writes_nothing(self):
