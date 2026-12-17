@@ -10,6 +10,7 @@
 | Doc | What it decides | Backlog items (core-alignment §5) |
 |---|---|---|
 | [FABRIC.md](FABRIC.md) | Hub, worker and leaf roles; join by QR code and one-time ticket; node keys and certificates; NATS leaf topology and auth; k3s join; health and stale states; failure modes; how it replaces a 3-node cluster | 15, 16, 23 (FAB-P1…P3, FAB-B1, FAB-B3, OSU-B1) |
+| [MACHINE-ROLES.md](MACHINE-ROLES.md) | The standard (D-047): what a machine can do, its job (hub, worker, leaf, chosen after install and changeable without erasing) and its build; the three ways any machine belongs | #2354 |
 | [BACKUPS.md](BACKUPS.md) | What is backed up, schedules, retention, targets, the three keys and the emergency kit, pre-update snapshots, verified restores and the badge, restore flows | 3, 4, 5, 6 (BAK-*, ONB-B2, ONB-P3) |
 | [DEPLOYMENTS.md](DEPLOYMENTS.md) | How core services and apps are deployed and updated; revisions, drift and rollback; health-gated app updates; your own services; the migration kit | 11, 12, 13, 14 (APP-P1…P4, APP-B1, DEP-P1, DEP-P2, DEP-B2) |
 | [AUTOMATION.md](AUTOMATION.md) | Schedules, event rules and webhooks that create actions; approval policies with limits; maintenance windows; dry run | 21 (AUT-*), parts of 10 and 20 |

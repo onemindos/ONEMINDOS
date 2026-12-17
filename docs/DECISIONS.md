@@ -455,3 +455,27 @@ This builds on D-045 and changes D-028's levels in practice, for a password-only
 - **One setting turns it off for the whole box:** `password_bootstrap` in the identity settings (`ONEMIND_IDENTITY_PASSWORD_BOOTSTRAP=false`). With it off, D-045 applies (password alone for L1 tiers only). Settings > Permissions says in plain words when it is in force: "Approvals use your password. Add an authenticator or passkey to protect high-risk actions."
 - **Unchanged safety:** only the person's own signed-in session (never a static or API token, never an agent; agents can never approve), on the home network only, as password sign-in is under D-034 (not over the onion address, the mesh or the internet). The same failure count and lockout as sign-in. One single-use challenge per action and plan (or per exact owner change). Each use is audited with `factor: "password"`, `policy: "password_bootstrap"` and the level the action normally needs. AI never actuates without human approval; a physical action still needs a person's approval each time.
 - **Not changed here:** shortening a recovery wait still needs a fresh passkey (`require_fresh_passkey`), and changing your own sign-in (password, authenticator) keeps its own checks.
+
+## D-047 · Machine roles: what a machine can do, what its job is, which build it carries (the standard)
+**Date:** 2026-12-12 · **Decided by:** Zeus
+> "yes ... i agree with your plan do it" (founder, 2026-12-12 about 10:30 PM ET, to the plan below, relayed by Legacy AI as its item 56), after asking how hub, worker and leaf should be organized so that every machine in the world can be used. He asked for it to be the standard now.
+
+One "role" word typed at install becomes **three separate questions**:
+1. **What can this machine do?** The box works it out itself from its hardware (memory, disk, graphics, a screen or none) and reports it. It is never typed in.
+2. **What is its job?** **Hub** (the brain: dashboard, sign-in, bus server, mesh), **worker** (the muscle: adds capacity and runs apps) or **leaf** (the outpost: a small or remote device that reports in). It is chosen **after** install, in the browser or on the box's own screen, and it can be changed later **without erasing** the disk.
+3. **Which build does it carry?** The full build (with a screen) or the lean node image (`x86_64-efi-node`, PR #1861). It follows from 1 and 2; nobody has to know it in advance.
+
+**Setup flow (the target):**
+- **Every box installs the same way and comes up unassigned.** The installer stops defaulting to hub: its existing `setup` choice ("choose later in the browser") becomes the default. Typing a role at install stays possible for unattended installs (`onemind.conf`, cloud user-data, the installer prompt).
+- **An unassigned box offers two choices:** "Start a new OneMind" (it becomes a hub) or "Join one". A box on the node image offers only Join.
+- **Join** finds the hub on the network, suggests worker or leaf from the box's hardware, takes the short join code (`7KQ4-M2XP-9D3F`) as well as the long one (`onemind-join:v1?…`/`v2?…`), shows the match code on the box's own screen (not only on a serial console), and is approved on the hub, as today (FABRIC.md §4).
+- **A role changes without erasing:** worker to leaf and back; a worker promoted to hub (which also covers a dead hub); a box rejoining after its hub was reinstalled. Worker ↔ leaf and rejoin come first. Promoting a worker to hub touches the box's data and identity (the CA, owner accounts, the database) and gets its own design before anything is built; until then moving the hub stays "restore the box onto another machine" (BACKUPS.md §7.3).
+
+**Three ways for any machine to belong** (the architecture standard: [`docs/architecture/MACHINE-ROLES.md`](architecture/MACHINE-ROLES.md)):
+- **Can run OneMind OS:** it becomes a hub, worker or leaf (PCs, mini PCs, Raspberry Pi, Jetson, servers, VMs).
+- **Runs its own system:** it joins through a OneMind app (phones, tablets, Macs, Windows laptops).
+- **Too small to run anything:** it connects through a nearby hub or leaf (sensors, cameras, radios, drones, robots, vehicles).
+
+**Later, not now:** hubs linking to hubs (Home, Homestead, Village). D-037 already designs hub-to-hub sharing in; no hub-to-hub link exists in the code today (2026-12-12, read from code).
+
+**What this changes elsewhere:** `docs/architecture/FABRIC.md` §2 says hub ↔ worker is not offered in phase 1; it now points here (promotion is planned, after its own design). `docs/leap/core/IMAGES.md` §3 (the wizard picks the role, hub first) changes in the PR that changes the installer and setup page. PR #1860 (hub-and-nodes track) and PR #1861 (node image) agree with this; #1860's table gains one line ("the job is chosen after install, D-047") when it next changes. Design issue: [#2354](https://github.com/onemindos/ONEMINDOS/issues/2354), with one sub-issue per build piece.
