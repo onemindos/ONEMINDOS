@@ -7,6 +7,7 @@ import { hash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fieldColors } from '../src/data/field-colors.mjs';
+import { change, sample } from '../src/demo/model.ts';
 import { PRODUCT_NAME, TAGLINE } from '../src/brand.mjs';
 import { isStable } from '../src/lib/stable.mjs';
 import { embeds, communityUrl, PERSONAL_FIELD_LABEL, fieldVideos } from '../src/data/experience.mjs';
@@ -54,7 +55,44 @@ const pages = [
   ...Object.keys(embeds),
 ];
 const main = (route) => page(route).split('<main id="main"')[1].split('</main>')[0];
-const htmlFiles = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html'));
+// The private workspace has no public navigation, share cards or canonical.
+const demo = 'demo/index.html';
+const htmlFiles = readdirSync(dist, { recursive: true }).filter((f) => f.endsWith('.html') && f !== demo);
+
+test('the opt-in workspace stays out of public navigation, sitemaps, search and feeds', () => {
+  for (const file of [...htmlFiles, 'rss.xml', 'sitemap-0.xml']) {
+    assert.doesNotMatch(readFileSync(path.join(dist, file), 'utf8'), /(?:href="[^"]*|<loc>[^<]*|<link>[^<]*)\/demo\/?(?:["<#?])/, file);
+  }
+  const optedIn = process.env.PRIVATE_HUB_DEMO === '1';
+  assert.equal(existsSync(path.join(dist, demo)), optedIn, 'use the same PRIVATE_HUB_DEMO flag for build and test');
+  if (!optedIn) return;
+  const html = page('demo');
+  assert.match(html, /data-pagefind-ignore="all"/);
+  assert.match(html, /name="robots" content="noindex, nofollow, noarchive"/);
+  assert.match(html, /connect-src 'none'/);
+  assert.match(html, /data-astro-prefetch="false"/);
+  assert.doesNotMatch(html, /<(?:form|input|iframe)|(?:src|href)="(?:https?:)?\/\//);
+  for (const text of ['Demo · Sample data', 'Reset', 'Enable JavaScript', 'Hub dock', 'Sample trust card']) {
+    assert.ok(html.includes(text), text);
+  }
+});
+
+test('sample decisions are independent, retryable after decline and lost on reset', () => {
+  const session = sample();
+  assert.deepEqual(session.status, { note: 'pending', ntfy: 'available' });
+  assert.equal(change(session, 'ntfy', 'approved'), undefined);
+  assert.equal(change(session, 'ntfy', 'pending').screen, 'approvals');
+  assert.equal(change(session, 'ntfy', 'pending'), undefined);
+  for (const item of ['note', 'ntfy']) {
+    assert.equal(change(session, item, 'declined').screen, 'approvals');
+    assert.equal(change(session, item, 'pending').screen, 'approvals');
+    assert.equal(change(session, item, 'approved').screen, item === 'note' ? 'greenhouse' : 'ntfy');
+    assert.equal(change(session, item, 'declined'), undefined);
+  }
+  assert.deepEqual(session.status, { note: 'approved', ntfy: 'approved' });
+  assert.equal(session.history.length, sample().history.length + 7);
+  assert.deepEqual(sample().status, { note: 'pending', ntfy: 'available' });
+});
 
 test('navigation, skip links and founder routes work without scripts', () => {
   for (const name of [...pages, 'docs', 'blog', 'apps/memos']) {

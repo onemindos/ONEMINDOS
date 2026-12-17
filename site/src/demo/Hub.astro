@@ -1,0 +1,242 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import './hub.css';
+import { PRODUCT_NAME } from '../brand.mjs';
+import Icons from '../components/Icons.astro';
+import { Image } from 'astro:assets';
+import grower from '../assets/photography/grower.png';
+import Illustration from '../components/Illustration.astro';
+import mark from '../assets/brand/onemind-mark-on-dark.svg';
+import { loadApps } from '../lib/apps';
+import Icon from './Icon.astro';
+import Tile from './Tile.astro';
+import Trend from './Trend.astro';
+import { requests, screens } from './model';
+const ntfy = loadApps().find(app => app.id === 'ntfy')!;
+const dock = ['overview', 'legacy', 'apps', 'approvals', 'market', 'activity'] as const;
+const launcher = ['greenhouse', 'legacy', 'approvals', 'market', 'activity'] as const;
+const base = import.meta.env.BASE_URL;
+---
+<!doctype html>
+<html lang="en" data-pagefind-ignore="all">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <title>Home hub demo | {PRODUCT_NAME}</title>
+    <Icons />
+  </head>
+  <body style={`--art: url("${base}screens/hub-dock-live.webp")`}>
+    <header class="toolbar">
+      <div class="brand"><img src={mark.src} width="32" height="32" alt="" /><span>{PRODUCT_NAME}</span></div>
+      <span class="tag">Demo · Sample data</span>
+      <div class="tools">
+        <button id="reset" hidden><Icon name="reset" size={16} />Reset</button>
+        <a href={base} data-astro-prefetch="false" aria-label={`Back to the ${PRODUCT_NAME} website`}><Icon name="back" size={17} />Website</a>
+      </div>
+    </header>
+    <div id="fallback" class="panel narrow">
+      <h1>Greenhouse · Bay 2</h1>
+      <p>Humidity climbed from 82% to 91% after watering. Legacy is asking to save a note for the next check.</p>
+      <p>Enable JavaScript to explore the sample hub, approve or decline requests and see the results. Everything resets when you reload.</p>
+    </div>
+    <main id="workspace" hidden>
+      <div class="workspace-inner">
+        <div class="between heading">
+          <div class="row">
+            <button class="square" id="back" aria-label="Back to overview" hidden><Icon name="back" /></button>
+            <h1 tabindex="-1">Overview</h1>
+          </div>
+          <button class="ask" data-go="legacy"><Tile id="legacy" />Ask Legacy</button>
+          <span class="counter" hidden><b data-count></b> pending</span>
+        </div>
+
+        <section id="overview" aria-label="Home overview" class="overview-layout">
+          <div class="scene">
+            <Image src={grower} alt="A sensor beside tomato plants in the greenhouse" widths={[400,640,828,1080,1344,1536]}
+              sizes="(max-width: 48rem) 96vw, (max-width: 74rem) 56vw, 680px" quality={83} format="webp" priority />
+            <div class="scene-content">
+              <span class="place-label"><Icon name="leaf" /> Greenhouse <span>· Bay 2</span></span>
+              <div class="between reading">
+                <div>
+                  <div class="row"><Icon name="drop" size={19}/>Humidity</div>
+                  <strong>91<span>%</span></strong>
+                </div>
+                <Trend compact />
+              </div>
+              <div class="between scene-actions">
+                <button class="bright" data-go="greenhouse">Open greenhouse <Icon name="arrow" size={17} /></button>
+                <span>Above your 85% limit</span>
+              </div>
+            </div>
+          </div>
+          <div class="panel attention">
+            <div class="row"><span class="signal"><Icon name="shield" /></span><h2>Approvals</h2><span class="pill"><b data-count></b> pending</span></div>
+            <div id="priority">
+              <h3></h3><p></p>
+            </div>
+            <button id="review" class="primary" aria-haspopup="dialog"><span>Review request</span><Icon name="arrow" size={17} /></button>
+          </div>
+          <div class="panel home">
+            <Illustration scene="home" fill sizes="128px" />
+            <div><h2>Home hub</h2><p><span id="app-count">5</span> apps in your launcher</p></div>
+            <button class="quiet" data-go="apps">Open Apps <Icon name="arrow" size={17} /></button>
+          </div>
+          <div class="panel recent">
+            <div class="between"><h2>Recent activity</h2><button class="text" data-go="activity">View all<Icon name="chevron" size={14} /></button></div>
+            <ol data-history="3"></ol>
+          </div>
+        </section>
+
+        <section id="greenhouse" class="split" hidden>
+          <div class="panel climate">
+            <div class="between"><h2>Bay 2 humidity</h2><span class="pill amber">Above 85%</span></div>
+            <div class="row current"><strong>91%</strong><span>Up 9 percentage points<br/>in one hour</span></div>
+            <Trend />
+            <p>Watering started at 5 AM with humidity at 82%. It crossed your limit around 5:30 AM and reached 91% at 6 AM.</p>
+            <button class="quiet" data-ask="why"><Tile id="legacy" />Ask Legacy why</button>
+          </div>
+          <div class="stack">
+            <div class="panel">
+              <h2 class="row"><Icon name="note" />Greenhouse notes</h2>
+              <div data-when="note:pending">
+                <p>Legacy drafted a note about the rise in humidity. You decide whether to keep it.</p>
+                <button class="primary" data-open="note" aria-haspopup="dialog">Review note <Icon name="arrow" size={17} /></button>
+              </div>
+              <div data-when="note:approved">
+                <p>{requests.note.detail}</p><span class="done">Saved with your approval</span>
+              </div>
+              <div data-when="note:declined">
+                <p>You declined the note. Nothing was saved.</p><button class="quiet" data-request="note">Request again</button>
+              </div>
+            </div>
+            <div class="panel">
+              <h2 class="row"><Icon name="bell" />Humidity alerts</h2>
+              <p>See how a notification about Bay 2 could look.</p>
+              <button class="text" data-go="market">Find ntfy in Market <Icon name="arrow" size={17} /></button>
+            </div>
+          </div>
+        </section>
+
+        <section id="legacy" class="panel narrow" hidden>
+          <div class="row"><Tile id="legacy" /><h2>Ask about Bay 2</h2></div>
+          <p>Choose a question for the sample assistant. Replies are prewritten.</p>
+          <div class="choices">
+            <button class="quiet" data-ask="why" aria-pressed="false">Why did humidity rise?</button>
+            <button class="quiet" data-ask="log" aria-pressed="false">What should I record?</button>
+            <button class="quiet" data-ask="alert" aria-pressed="false">Could I get an alert?</button>
+          </div>
+          <div aria-live="polite">
+            <div class="answer" id="why" hidden>
+              <p>Humidity rose from 82% to 91% after the 5 AM watering. Water evaporating from the soil could explain the rise. The sensor alone can’t confirm the cause.</p>
+              <button class="text" data-go="greenhouse">See the trend <Icon name="arrow" size={17}/></button>
+            </div>
+            <div class="answer" id="log" hidden>
+              <p>Keep the watering time, both readings and a reminder to check the vents. You can see the note and your decision in Approvals.</p>
+              <button class="text" data-go="approvals">Open Approvals <Icon name="arrow" size={17}/></button>
+            </div>
+            <div class="answer" id="alert" hidden>
+              <p>ntfy can show notifications. Try requesting it from Market to preview an alert here. No messages leave this demo.</p>
+              <button class="text" data-go="market">Open Market <Icon name="arrow" size={17}/></button>
+            </div>
+          </div>
+        </section>
+
+        <section id="apps" hidden>
+          <div class="launcher">
+            {launcher.map(id => <button data-go={id}><Tile id={id} />{screens[id]}</button>)}
+            <button data-when="ntfy:approved" data-go="ntfy"><img src={ntfy.iconDataUri} alt="" />ntfy</button>
+          </div>
+          <p class="hint" data-when="ntfy:available ntfy:declined">Try adding a notification app. <button class="text" data-go="market">Explore Market <Icon name="arrow" size={16}/></button></p>
+          <button data-when="ntfy:pending" class="quiet" data-go="approvals">ntfy needs your approval <Icon name="arrow" size={16}/></button>
+        </section>
+
+        <section id="market" class="panel narrow" hidden>
+          <div class="row app-name"><img src={ntfy.iconDataUri} alt="" /><div><h2>ntfy</h2>Notifications</div></div>
+          <p>Get alerts on a phone or desktop. In this demo, you can preview a greenhouse alert in Apps.</p>
+          <div class="choices">
+            <button class="quiet" data-open="trust" aria-haspopup="dialog">View trust card <Icon name="shield" size={18} /></button>
+            <button class="primary" data-open="ntfy" data-when="ntfy:pending" aria-haspopup="dialog">Review request</button>
+            <button class="primary" data-when="ntfy:approved" data-go="ntfy">Open ntfy</button>
+          </div>
+          <p data-when="ntfy:available">Read the trust card to request a sample install.</p>
+          <p data-when="ntfy:pending">Waiting for your decision in Approvals.</p>
+          <p data-when="ntfy:declined">You declined this request. To try again, open the trust card.</p>
+          <p data-when="ntfy:approved">Approved. The demo tile is now in Apps.</p>
+        </section>
+
+        <section id="ntfy" class="panel narrow" hidden>
+          <div class="row app-name"><img src={ntfy.iconDataUri} alt="" /><h2>Sample notification</h2></div>
+          <div class="answer"><h3>Greenhouse · Bay 2</h3><p>Humidity reached 91% at 6 AM, above the 85% limit.</p></div>
+          <p>Preview only. No message was sent.</p>
+          <button class="quiet" data-go="greenhouse">Open greenhouse <Icon name="arrow" size={17} /></button>
+        </section>
+
+        <section id="approvals" class="stack narrow" hidden>
+          {(['note', 'ntfy'] as const).map(item =>
+            <article class="panel" data-item={item}>
+              <div>
+                <span class="sub">{requests[item].byline}</span>
+                <h2 id={item + '-name'}>{requests[item].title}</h2>
+                <p data-when={item + ':pending'}>Waiting for your decision</p>
+                <p class="done" data-when={item + ':approved'}>{requests[item].approved}</p>
+                <p data-when={item + ':declined'}>Declined · No changes made</p>
+              </div>
+              <button class="primary" data-when={item + ':pending'} data-open={item} aria-haspopup="dialog" aria-describedby={item + '-name'}>Review request</button>
+              <button class="quiet" data-when={item + ':declined'} data-request={item} aria-describedby={item + '-name'}>Request again</button>
+              <button class="quiet" data-when={item + ':approved'} data-go={item === 'note' ? 'greenhouse' : 'ntfy'}>{item === 'note' ? 'Read note' : 'Open ntfy'}</button>
+            </article>
+          )}
+          <button class="text" data-when="ntfy:available" data-go="market">Explore a sample install in Market <Icon name="arrow" size={17} /></button>
+        </section>
+
+        <section id="activity" class="panel narrow" hidden>
+          <h2>Home hub</h2><p>Sample events, newest first. Reset clears your choices.</p>
+          <ol data-history="all"></ol>
+        </section>
+      </div>
+    </main>
+    <template id="event">
+      <li><button><span class="signal">
+        {(['note','drop','leaf','bell','check','close'] as const).map(name => <span data-icon={name} hidden><Icon name={name} size={17} /></span>)}
+      </span><span class="event-text"></span><time></time></button></li>
+    </template>
+    <nav aria-label="Hub dock" hidden>
+      {dock.map(id => <button data-go={id}>
+        <Tile id={id} /><span>{screens[id]}</span>
+        {id === 'approvals' && <><b data-count></b><span class="sr-only">pending</span></>}
+      </button>)}
+    </nav>
+    <div id="notice" class="sr-only" role="status" aria-atomic="true"></div>
+    <dialog id="trust" aria-labelledby="trust-title">
+      <div class="between"><span class="tag">Demo · Sample data</span><button class="square" data-close aria-label="Close trust card"><Icon name="close" /></button></div>
+      <div class="row app-name"><img src={ntfy.iconDataUri} alt="" /><div><h2 id="trust-title">ntfy</h2>Sample trust card</div></div>
+      <p>Messages are shared by topic. A topic can receive messages from outside your home.</p>
+      <dl>
+        <div><dt>Version</dt><dd>{ntfy.version}</dd></div>
+        <div><dt>Memory</dt><dd>{ntfy.minMemoryMb} MB minimum</dd></div>
+        <div><dt>License</dt><dd>{ntfy.license}</dd></div>
+      </dl>
+      <p>This exercise adds a tile to Apps. It doesn’t check security, install software or connect to a service.</p>
+      <button class="primary" data-request="ntfy" data-when="ntfy:available">Request install</button>
+      <button class="primary" data-request="ntfy" data-when="ntfy:declined">Request again</button>
+      <button class="quiet" data-go="approvals" data-when="ntfy:pending">Open Approvals</button>
+      <button class="quiet" data-go="ntfy" data-when="ntfy:approved">Open ntfy</button>
+    </dialog>
+    {(['note', 'ntfy'] as const).map(item =>
+      <dialog id={'review-' + item} aria-labelledby={item + '-title'}>
+        <div class="between"><span class="tag">Demo · Sample data</span><button class="square" data-close aria-label="Close request"><Icon name="close" /></button></div>
+        <span class="sub">{requests[item].byline}</span>
+        <h2 id={item + '-title'}>{requests[item].prompt}</h2>
+        <p class="proposal">{requests[item].detail}</p>
+        <p>{requests[item].scope}</p>
+        <div class="choices">
+          <button class="quiet" data-decide={item} data-outcome="declined">Decline</button>
+          <button class="primary" data-decide={item} data-outcome="approved">Approve <Icon name="check" size={17} /></button>
+        </div>
+      </dialog>
+    )}
+    <script src="./hub.ts"></script>
+  </body>
+</html>

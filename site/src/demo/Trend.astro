@@ -1,0 +1,25 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+interface Props { compact?: boolean }
+const { compact = false } = Astro.props;
+const humidity = [82, 82.5, 83, 84, 84, 85, 86, 86.5, 88, 88.5, 89, 90, 91];
+const points = humidity.map((value, index) => [index * 32 + 8, 128 - (value - 80) * 10]);
+const line = points.map(pair => pair.join(',')).join(' ');
+const id = compact ? 'small' : 'full';
+---
+<div class:list={['trend', { compact }]} aria-hidden="true">
+  <svg viewBox="0 0 400 132" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id={id} x2="0" y2="1">
+        <stop offset="0" stop-color="currentColor" stop-opacity=".38" />
+        <stop offset="1" stop-color="currentColor" stop-opacity="0" />
+      </linearGradient>
+    </defs>
+    {!compact && <path d="M8 28h384M8 128h384" stroke="#ffffff25" />}
+    <path d="M8 78h384" stroke={compact ? '#ffffffac' : '#ffbc75'} stroke-dasharray="4 5" vector-effect="non-scaling-stroke" />
+    <polygon points={`8,132 ${line} 392,132`} fill={`url(#${id})`} />
+    <polyline points={line} fill="none" stroke="currentColor" stroke-width={compact ? 2 : 3} stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+    <circle cx="392" cy="18" r={compact ? 8 : 4} fill="currentColor" />
+  </svg>
+  <div class="between"><span>5 AM</span><span>6 AM</span></div>
+</div>

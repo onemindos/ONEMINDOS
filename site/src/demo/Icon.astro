@@ -1,0 +1,21 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Small controls and readings. Dock tiles use the actual product artwork.
+const paths = {
+  arrow: 'M4 12h16m-7-7 7 7-7 7',
+  back: 'M20 12H4m7 7-7-7 7-7',
+  reset: 'M3 4v6h6M3 10a9 9 0 1 1 2 8',
+  close: 'm6 6 12 12M6 18 18 6',
+  chevron: 'm9 5 7 7-7 7',
+  leaf: 'M5 18C-2 4 15 7 21 3c1 9-1 20-14 16M3 22l12-11',
+  drop: 'M12 2Q5 11 5 15a7 7 0 0 0 14 0Q19 11 12 2ZM8.5 15q0 2.5 2.5 3',
+  note: 'M6 3h12q2 0 2 2v10l-6 6H6q-2 0-2-2V5q0-2 2-2ZM8 8h8m-8 4h5m1 9v-6h6',
+  pulse: 'M2 12h5l3-9 4 18 3-9h5',
+  check: 'M4 12l5 5L20 6',
+  shield: 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6',
+  bell: 'M5 10a7 7 0 1 1 14 0q0 4 2 7H3q2-3 2-7M9 20q3 3 6 0',
+};
+interface Props { name: keyof typeof paths; size?: number }
+const { name, size = 20 } = Astro.props;
+---
+<svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d={paths[name]} /></svg>

@@ -1,0 +1,16 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Icon from './Icon.astro';
+import mark from '../assets/brand/onemind-mark-color.svg';
+// Horizontal origins of the 44px tiles in the approved 1192 × 91 dock crop.
+// Use only the individual icons, with real buttons and labels in the page.
+const origins = { legacy: 82, apps: 146, approvals: 347, market: 471 };
+interface Props { id: keyof typeof origins | 'overview' | 'activity' | 'greenhouse' }
+const { id } = Astro.props;
+---
+<span class:list={['tile', id]} aria-hidden="true">
+  {id === 'overview' ? <img src={mark.src} width="40" height="40" alt="" />
+    : id === 'activity' ? <Icon name="pulse" />
+    : id === 'greenhouse' ? <Icon name="leaf" />
+    : <span class="glyph" style={`--x:${origins[id]}`}></span>}
+</span>

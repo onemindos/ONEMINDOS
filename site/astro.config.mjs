@@ -55,7 +55,20 @@ export default defineConfig({
       },
     },
     react(),
-    sitemap({ filter: page => !oldFieldPaths.has(new URL(page).pathname) }),
+    {
+      name: 'private-hub-demo',
+      hooks: {
+        'astro:config:setup': ({ injectRoute }) => {
+          if (process.env.PRIVATE_HUB_DEMO === '1') {
+            injectRoute({ pattern: '/demo', entrypoint: new URL('./src/demo/Hub.astro', import.meta.url) });
+          }
+        },
+      },
+    },
+    sitemap({ filter: page => {
+      const path = new URL(page).pathname;
+      return path !== ROOT + 'demo/' && !oldFieldPaths.has(path);
+    } }),
     starlight({
       title: brand.name,
       description: brand.description,
