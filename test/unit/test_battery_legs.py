@@ -196,7 +196,9 @@ class Workflows(unittest.TestCase):
                                       "secureboot": True, "cases": "${{ matrix.cases }}", "shard": "${{ matrix.shard }}",
                                       # BUILD ONCE (test/qemu/CRITERIA.md section 11): the image its build job made,
                                       # never an empty value (that would mean "build your own").
-                                      "built_once": "${{ needs.build-secureboot-image.outputs.sha256 || 'missing' }}"})
+                                      "built_once": "${{ needs.build-secureboot-image.outputs.sha256 || 'missing' }}",
+                                      # The same-run artifact battery.yml downloads and verifies against built_once.
+                                      "built_once_id": "${{ needs.build-secureboot-image.outputs.artifact_id }}"})
         self.assertIs(sb["strategy"]["fail-fast"], False)
         self.assertEqual(sb["strategy"]["matrix"], {"include": "${{ fromJSON(needs.scope.outputs.secureboot) }}"})
         self.assertEqual(sb["name"], "battery-leg (secureboot, ${{ matrix.shard }}/${{ matrix.of }})")
