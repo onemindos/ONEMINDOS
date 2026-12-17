@@ -15,6 +15,14 @@ WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
 LABEL = "onemind-r530"
+APP_LABEL = "onemind-r530-apps"
+APP_POOL_JOBS = {"validate", "plan", "gate-kvm"}
+APP_POOL_ROUTES = {("ci-apps.yml", name) for name in APP_POOL_JOBS}
+R530_SELECTOR = """fromJSON('["self-hosted","onemind-r530"]')"""
+APP_SELECTOR = (
+    f"(vars.R530_APP_POOL == 'on' && fromJSON('[\"self-hosted\",\"onemind-r530\",\"{APP_LABEL}\"]')"
+    f" || {R530_SELECTOR})"
+)
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
@@ -80,12 +88,13 @@ class KvmRunnerPolicy(unittest.TestCase):
     def test_selection_is_exactly_the_reviewed_expression(self):
         # Match the whole expression so a missing guard or a swapped operator fails the test.
         want = {}
-        for key in MOVED | EXCEPTIONS.keys():
+        for key in MOVED | EXCEPTIONS.keys() | APP_POOL_ROUTES:
             condition, fallback = EXCEPTIONS.get(key, ("", "'ubuntu-24.04'"))
             selector = f"({condition} && {GUARD[1:]}" if condition else GUARD
+            if key in APP_POOL_ROUTES:
+                selector = selector.replace(R530_SELECTOR, APP_SELECTOR)
             want[key] = f"${{{{ {selector} || {fallback} }}}}"
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
-        self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), R530)
         self.assertEqual(got, want)
 
         # The hosted and KVM app gates have the same eligibility and complementary dispatch conditions.
@@ -95,6 +104,26 @@ class KvmRunnerPolicy(unittest.TestCase):
         self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {eligible} && {guard} }}}}")
         self.assertEqual(apps["gate"]["if"], f"${{{{ {eligible} && !{guard} }}}}")
         self.assertEqual(apps["gate"]["runs-on"], HOSTED)
+
+    def test_only_r530_app_jobs_opt_into_the_shared_pool(self):
+        routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
+        self.assertEqual({key for key, route in routes.items() if APP_LABEL in str(route)}, APP_POOL_ROUTES)
+        queue_ref = "refs/heads/gh-readonly-queue/main/pr-1"
+        for pool in ({}, {"R530_APP_POOL": "off"}, {"R530_APP_POOL": "on"}):
+            variables = {**EVERY_VAR_ON, **pool}
+            expected = [*R530, APP_LABEL] if pool.get("R530_APP_POOL") == "on" else R530
+            for name in APP_POOL_JOBS:
+                route = routes["ci-apps.yml", name]
+                # These event types can overlap and must all ask for the same runner labels.
+                for event in ("schedule", "workflow_dispatch", "merge_group", "pull_request"):
+                    with self.subTest(pool=pool, job=name, event=event):
+                        ref = queue_ref if event == "merge_group" else None
+                        self.assertEqual(evaluate(route, event, variables=variables, ref=ref), expected)
+                self.assertEqual(evaluate(route, "pull_request", fork=True, variables=variables), HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", variables=variables, sha="b" * 40), HOSTED)
+                self.assertEqual(evaluate(route, "merge_group", variables=variables, sha="b" * 40,
+                                          ref=queue_ref), HOSTED)
+                self.assertEqual(evaluate(route, "schedule", variables=pool), HOSTED)
 
     def test_gate_kvm_is_the_hosted_gate_without_its_secret(self):
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
