@@ -190,24 +190,65 @@ def f5(vm):
            f"out={out.strip()[-300:]!r}")
 
 
+F6_STATUS_HEADER = r"^[ \t]*Encryption Status[ \t]*:"
+F6_ENABLED_LINE = "Encryption Status: Enabled"
+F6_ATTEMPT_S = 20
+F6_WAIT_S = 120   # CRITERIA-FIRSTBOOT.md section 65: k3s answers Enabled only once its status handler can run
+
+
+def f6_judge(out):
+    """F6's verdict from the guest's output (pure, so test/unit can feed it canned text): (passed, detail)."""
+    g = lambda k: (re.findall(rf"^{k}=(\S*)\s*$", out, re.M) or [""])[-1]
+    try:
+        status = base64.b64decode(g("SEC_B64"), validate=True).decode("utf-8", "replace")
+    except ValueError:
+        status = ""
+    headers = [line for line in status.splitlines() if re.match(F6_STATUS_HEADER, line)]
+    enabled = (g("SEC_ENABLED") == "yes" and g("SEC_RC") == "0" and g("SEC_INVALID") == "no"
+               and headers == [F6_ENABLED_LINE])
+    num = lambda k: int(g(k)) if g(k).isdigit() else -1
+    passed = (enabled and g("CREATE_RC") == "0" and g("READBACK") == "yes" and num("DBSIZE") > 0
+              and g("PLAIN") == "0" and num("ENVELOPE") >= 1 and g("DELETE_RC") == "0")
+    return passed, (f"status_enabled={enabled} status_tries={g('SEC_TRIES')} status_rc={g('SEC_RC')} "
+                    f"status_invalid_reply={g('SEC_INVALID')} create_rc={g('CREATE_RC')} "
+                    f"readback={g('READBACK')} db_bytes={g('DBSIZE')} plaintext_hits={g('PLAIN')} "
+                    f"envelope_hits={g('ENVELOPE')} delete_rc={g('DELETE_RC')} status={status.strip()!r}")
+
+
+def f6_status_command():
+    # Inspect all output and preserve the timeout/k3s exit status before limiting the diagnostic to 12 lines.
+    # A successful but non-enabled reply is definitive evidence; a later reply cannot erase it.
+    awk = (f'/{F6_STATUS_HEADER}/ {{ count++; enabled = ($0 == "{F6_ENABLED_LINE}") }} '
+           'END { exit !(count == 1 && enabled) }')
+    return (
+        f'( end=$((SECONDS + {F6_WAIT_S})); n=0; rc=; s=; invalid=no; enabled=no; '
+        'while (( (left = end - SECONDS) > 0 )); do n=$((n+1)); '
+        f'limit=$((left < {F6_ATTEMPT_S} ? left : {F6_ATTEMPT_S})); '
+        's=$(timeout -s KILL "$limit" k3s secrets-encrypt status --data-dir /data/k3s 2>&1); rc=$?; '
+        'if [ "$rc" = 0 ]; then '
+        f'if printf "%s\\n" "$s" | LC_ALL=C awk {shlex.quote(awk)}; then '
+        '[ "$invalid" = no ] && enabled=yes; break; fi; invalid=yes; fi; '
+        'left=$((end - SECONDS)); (( left > 0 )) || break; sleep "$((left < 2 ? left : 2))"; done; '
+        # The serial console echoes the command. Only its output contains literal SEC_* field assignments.
+        'printf "SEC_%s=%s\\n" TRIES "$n" RC "$rc" ENABLED "$enabled" INVALID "$invalid" '
+        'B64 "$(printf "%s" "$s" | head -12 | base64 -w0)" )'
+    )
+
+
 def f6(vm):
-    """H-12: Secrets are encrypted at rest in the k3s datastore (CRITERIA-FIRSTBOOT.md section 4)."""
+    """H-12: Secrets are encrypted at rest in the k3s datastore (CRITERIA-FIRSTBOOT.md sections 4 and 65)."""
     db = "/data/k3s/server/db/state.db"
-    _, out = vm.run("k3s secrets-encrypt status --data-dir /data/k3s 2>&1 | head -12; echo SEC-STATUS-E''ND; "
+    _, out = vm.run(f6_status_command() + "; "
                     "v=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \\n'); "
                     "k3s kubectl -n default create secret generic f6-probe --from-literal=v=$v >/dev/null 2>&1; echo CREATE_RC=$?; "
-                    "echo READBACK=$([ \"$(k3s kubectl -n default get secret f6-probe -o jsonpath='{.data.v}' | base64 -d)\" = \"$v\" ] && echo yes || echo no); "
+                    "echo READBACK=$(encoded=$(k3s kubectl -n default get secret f6-probe -o jsonpath='{.data.v}') "
+                    "&& decoded=$(printf '%s' \"$encoded\" | base64 -d) "
+                    "&& [ \"${#v}\" = 64 ] && [ \"$decoded\" = \"$v\" ] && echo yes || echo no); "
                     f"sync; echo DBSIZE=$(stat -c %s {db} 2>/dev/null || echo 0); "
                     f"echo PLAIN=$(cat {db} {db}-wal 2>/dev/null | grep -a -c \"$v\"); "
                     f"echo ENVELOPE=$(cat {db} {db}-wal 2>/dev/null | grep -a -c 'k8s:enc:aescbc:v1:'); "
-                    "k3s kubectl -n default delete secret f6-probe >/dev/null 2>&1; echo DELETE_RC=$?", 300)
-    g = lambda k: (re.findall(rf"^{k}=(\S*)\s*$", out, re.M) or [""])[-1]
-    status = out.split("SEC-STATUS-END")[0]
-    enabled = re.search(r"Encryption Status:\s*Enabled", status) is not None
-    record("F6", enabled and g("CREATE_RC") == "0" and g("READBACK") == "yes" and int(g("DBSIZE") or 0) > 0
-           and g("PLAIN") == "0" and int(g("ENVELOPE") or 0) >= 1 and g("DELETE_RC") == "0",
-           f"status_enabled={enabled} create_rc={g('CREATE_RC')} readback={g('READBACK')} db_bytes={g('DBSIZE')} "
-           f"plaintext_hits={g('PLAIN')} envelope_hits={g('ENVELOPE')} delete_rc={g('DELETE_RC')} status={status.strip()[:160]!r}")
+                    "k3s kubectl -n default delete secret f6-probe >/dev/null 2>&1; echo DELETE_RC=$?", 300 + F6_WAIT_S)
+    record("F6", *f6_judge(out))
 
 
 HS = "headscale -c /data/onemind/etc/headscale/config.yaml"

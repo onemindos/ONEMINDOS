@@ -733,3 +733,148 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertLess(f85.index("os.replace(seed, aside)"), f85.index("vm.start()"))
         self.assertIn("finally:", f85)
         self.assertGreater(f85.index("os.replace(aside, seed)"), f85.index("finally:"))
+
+
+class F6SecretsEncryption(unittest.TestCase):
+    """F6 (CRITERIA-FIRSTBOOT.md sections 4 and 65, #2395): the verdict read from canned guest output."""
+    ENABLED = ("Encryption Status: Enabled\nCurrent Rotation Stage: start\nServer Encryption Hashes: All hashes match\n\n"
+               "Active  Key Type  Name\n------  --------  ----\n *      AES-CBC   aescbckey")
+    ERROR = "time=\"2026-12-13T05:22:09Z\" level=fatal msg=\"see server log for details: missing annotation on node onemind-v1g5wz\""
+    DISABLED = "Encryption Status: Disabled\nCurrent Rotation Stage: start\nServer Encryption Hashes: All hashes match"
+
+    def setUp(self):
+        self.fb = load_firstboot()
+        self.fb.RESULTS.clear()
+
+    @staticmethod
+    def out(status, enabled, tries="1", rc="0", **over):
+        import base64
+        facts = {"CREATE_RC": "0", "READBACK": "yes", "DBSIZE": "1245184", "PLAIN": "0", "ENVELOPE": "9", "DELETE_RC": "0", **over}
+        # The console first echoes the command (it names every marker), then prints the real lines.
+        echo = "end=$(( $(date +%s) + 120 )); ... echo SEC_TRIES=$n; echo SEC_ENABLED=$(printf ...); echo SEC_B64=$(printf ...)\n"
+        return (echo + f"SEC_TRIES={tries}\nSEC_ENABLED={enabled}\nSEC_RC={rc}\nSEC_INVALID=no\n"
+                + f"SEC_B64={base64.b64encode(status.encode()).decode()}\n"
+                + "".join(f"{k}={v}\n" for k, v in facts.items()))
+
+    def test_encryption_working_passes_and_reports_the_raw_status(self):
+        ok, detail = self.fb.f6_judge(self.out(self.ENABLED, "yes", tries="4"))
+        self.assertTrue(ok, detail)
+        self.assertIn("Server Encryption Hashes: All hashes match", detail)
+        self.assertIn("status_tries=4", detail)
+
+    def test_encryption_really_off_fails(self):
+        # The guest waited the whole 120 s: Disabled never becomes Enabled. Even with the datastore evidence clean.
+        ok, detail = self.fb.f6_judge(self.out(self.DISABLED, "no", tries="45"))
+        self.assertFalse(ok)
+        self.assertIn("Encryption Status: Disabled", detail)
+
+    def test_status_still_erroring_at_the_deadline_fails(self):
+        ok, detail = self.fb.f6_judge(self.out(self.ERROR, "no", tries="45", rc="1"))
+        self.assertFalse(ok)
+        self.assertIn("missing annotation", detail)
+
+    def test_guest_and_status_text_must_agree(self):
+        self.assertFalse(self.fb.f6_judge(self.out(self.DISABLED, "yes"))[0])   # a guest yes without the Enabled line
+        self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "no"))[0])
+        cut = self.out(self.ENABLED, "yes").replace("SEC_B64=", "SEC_B64=@@")   # a mangled status line
+        self.assertFalse(self.fb.f6_judge(cut)[0])
+
+    def test_each_datastore_failure_is_caught(self):
+        for key, value in {"CREATE_RC": "1", "READBACK": "no", "DBSIZE": "0", "PLAIN": "1", "ENVELOPE": "0",
+                           "DELETE_RC": "1"}.items():
+            self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "yes", **{key: value}))[0], key)
+
+    def test_missing_output_fails(self):
+        self.assertFalse(self.fb.f6_judge("")[0])
+        self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "yes").replace("SEC_ENABLED=yes\n", ""))[0])
+
+    def test_previous_failed_shape_and_echo_cannot_supply_status(self):
+        for dbsize, hits in ((1073152, 4), (1277952, 10)):
+            previous = ("k3s secrets-encrypt status --data-dir /data/k3s 2>&1 | head -12; "
+                        "echo SEC-STATUS-E''ND; v=$(head -c 32 /dev/urandom)\r\nSEC-STATUS-END\r\n"
+                        f"CREATE_RC=0\r\nREADBACK=yes\r\nDBSIZE={dbsize}\r\nPLAIN=0\r\nENVELOPE={hits}\r\nDELETE_RC=0\r\n")
+            ok, detail = self.fb.f6_judge(previous)
+            self.assertFalse(ok)
+            self.assertIn(f"readback=yes db_bytes={dbsize} plaintext_hits=0 envelope_hits={hits} delete_rc=0", detail)
+            self.assertFalse(self.fb.f6_judge(self.fb.f6_status_command() + "\r\n" + previous)[0])
+
+    def test_enabled_claims_must_be_complete_and_successful(self):
+        for status in (self.ENABLED.replace("Enabled", "Enabled?"), "log: " + self.ENABLED,
+                       self.ENABLED + "\n" + self.DISABLED, self.ENABLED + "\n" + self.ENABLED):
+            self.assertFalse(self.fb.f6_judge(self.out(status, "yes"))[0], status)
+        for rc in ("1", "124", "137", ""):
+            self.assertFalse(self.fb.f6_judge(self.out(self.ENABLED, "yes", rc=rc))[0], rc)
+
+    def run_guest_shell(self, status_script, *, wait=4, readback_rc=0, plaintext=False):
+        import shlex
+        import subprocess
+        from unittest.mock import patch
+
+        # Run the actual guest command in Bash, including the system timeout and base64.
+        # Stub the k3s process and datastore operations. Advance the polling clock without sleeping.
+        prelude = r'''
+timeout() {
+    [ "$1 $2" = "-s KILL" ] && [ "$3" -gt 0 ] && [ "$3" -le 20 ] &&
+    [ "$4 $5 $6 $7 $8" = "k3s secrets-encrypt status --data-dir /data/k3s" ] || return 99
+    command timeout "$1" "$2" "$3" bash -c STATUS_SCRIPT k3s "$n"
+}
+sleep() { SECONDS=$((SECONDS + $1)); }
+k3s() {
+    case "$4" in
+        create) value=${8#--from-literal=v=} ;;
+        get) printf '%s' "$value" | base64 -w0; return READBACK_RC ;;
+        delete) return 0 ;;
+        *) return 99 ;;
+    esac
+}
+sync() { :; }
+stat() { echo 1073152; }
+cat() { printf '%s\n' 'k8s:enc:aescbc:v1:' PLAINTEXT; }
+'''.replace("STATUS_SCRIPT", shlex.quote(status_script)).replace("READBACK_RC", str(readback_rc))
+        prelude = prelude.replace("PLAINTEXT", '"$value"' if plaintext else '""')
+
+        class ShellVM:
+            def run(self, cmd, timeout):
+                result = subprocess.run(["bash", "-c", prelude + cmd], text=True, capture_output=True,
+                                        check=True, timeout=5)
+                return result.returncode, cmd + "\r\n" + result.stdout.replace("\n", "\r\n")
+
+        with patch.object(self.fb, "F6_WAIT_S", wait):
+            quiet(self.fb.f6, ShellVM())
+        return self.fb.RESULTS[-1]
+
+    def test_guest_shell_waits_for_late_ready_and_checks_readback_exit(self):
+        late = 'if [ "$1" = 1 ]; then echo "missing annotation" >&2; exit 1; fi; '
+        late += "printf '%s\\n' 'Encryption Status: Enabled'"
+        result = self.run_guest_shell(late)
+        self.assertEqual(result["verdict"], "PASS", result)
+        self.assertIn("status_tries=2 status_rc=0", result["detail"])
+        result = self.run_guest_shell(late, readback_rc=1)
+        self.assertEqual(result["verdict"], "FAIL", result)
+        self.assertIn("readback=no", result["detail"])
+        result = self.run_guest_shell(late, plaintext=True)
+        self.assertEqual(result["verdict"], "FAIL", result)
+        self.assertIn("plaintext_hits=1 envelope_hits=1", result["detail"])
+
+    def test_guest_shell_rejects_bad_status_and_still_runs_other_checks(self):
+        cases = [
+            ("echo 'Encryption Status: Disabled'", "status_rc=0"),
+            ("echo 'Encryption Status: Enabled?' ", "status_rc=0"),
+            ("echo 'Encryption Status: Enabled'; seq 13; echo 'Encryption Status: Disabled'", "status_rc=0"),
+            ("echo 'Encryption Status: Enabled'; exit 1", "status_rc=1"),
+            ("echo 'Encryption Status: Enabled'; exec sleep 10", "status_rc=137"),
+            ("""if [ "$1" = 1 ]; then echo 'Encryption Status: Disabled'; else echo 'Encryption Status: Enabled'; fi""",
+             "status_invalid_reply=yes"),
+        ]
+        for script, evidence in cases:
+            with self.subTest(script=script):
+                result = self.run_guest_shell(script, wait=1 if "exec sleep" in script else 4)
+                self.assertEqual(result["verdict"], "FAIL", result)
+                self.assertIn(evidence, result["detail"])
+                self.assertIn("readback=yes db_bytes=1073152 plaintext_hits=0 envelope_hits=1 delete_rc=0", result["detail"])
+
+    def test_f6_records_through_the_judge_and_waits_boundedly(self):
+        quiet(self.fb.f6, FakeVM(self.out(self.ENABLED, "yes")))
+        self.assertEqual((self.fb.RESULTS[-1]["test"], self.fb.RESULTS[-1]["verdict"]), ("F6", "PASS"))
+        self.assertEqual(self.fb.F6_WAIT_S, 120)   # CRITERIA-FIRSTBOOT.md section 65
+        self.assertEqual(self.fb.F6_ATTEMPT_S, 20)
