@@ -11,6 +11,11 @@ inputs:
   kind:
     description: Expected board rootfs or fixture recipe
     required: true
+# Up to three attempts, each downloads into a fresh folder and runs the same check (built-once.sh install: SHA-256,
+# layout, recipe; nothing reaches out/ unless every check passes). Run 50227041417: download-artifact v4.3.0 ended
+# success on 2 of 9 big downloads that stopped at half the usual time, without its digest and "completed" lines; the
+# SHA-256 check caught both. A failed attempt's folder is kept (no deletes in CI without the owner); the runner's
+# job-start cleanup clears it before the next job. The final step fails unless one attempt passed every check.
 runs:
   using: composite
   steps:
@@ -25,15 +30,91 @@ runs:
           exit 1
         }
         echo "path=$(mktemp -d "$PWD/.built-once.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+    - shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        STAGING: ${{ steps.staging.outputs.path }}
+      run: |
+        echo "built-once: attempt 1 of 3, artifact $ARTIFACT_ID into $STAGING"
     # Without a GitHub token this action resolves IDs only within this workflow run.
-    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+    - id: download-1
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
       with:
         artifact-ids: ${{ inputs.artifact-id }}
         path: ${{ steps.staging.outputs.path }}
         merge-multiple: true
-    - shell: bash
+    - id: check-1
+      continue-on-error: true
+      shell: bash
       env:
         KIND: ${{ inputs.kind }}
         STAGING: ${{ steps.staging.outputs.path }}
         SHA: ${{ inputs.sha256 }}
       run: sh test/qemu/built-once.sh install "$KIND" "$STAGING" "$SHA"
+    - id: staging-2
+      if: steps.check-1.outcome == 'failure'
+      shell: bash
+      run: echo "path=$(mktemp -d "$PWD/.built-once.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+    - shell: bash
+      if: steps.check-1.outcome == 'failure'
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        STAGING: ${{ steps.staging-2.outputs.path }}
+      run: |
+        echo "built-once: attempt 2 of 3, artifact $ARTIFACT_ID into $STAGING"
+    # Without a GitHub token this action resolves IDs only within this workflow run.
+    - id: download-2
+      if: steps.check-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ steps.staging-2.outputs.path }}
+        merge-multiple: true
+    - id: check-2
+      if: steps.check-1.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        STAGING: ${{ steps.staging-2.outputs.path }}
+        SHA: ${{ inputs.sha256 }}
+      run: sh test/qemu/built-once.sh install "$KIND" "$STAGING" "$SHA"
+    - id: staging-3
+      if: steps.check-2.outcome == 'failure'
+      shell: bash
+      run: echo "path=$(mktemp -d "$PWD/.built-once.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+    - shell: bash
+      if: steps.check-2.outcome == 'failure'
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+        STAGING: ${{ steps.staging-3.outputs.path }}
+      run: |
+        echo "built-once: attempt 3 of 3, artifact $ARTIFACT_ID into $STAGING"
+    # Without a GitHub token this action resolves IDs only within this workflow run.
+    - id: download-3
+      if: steps.check-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ steps.staging-3.outputs.path }}
+        merge-multiple: true
+    - id: check-3
+      if: steps.check-2.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        STAGING: ${{ steps.staging-3.outputs.path }}
+        SHA: ${{ inputs.sha256 }}
+      run: sh test/qemu/built-once.sh install "$KIND" "$STAGING" "$SHA"
+    - shell: bash
+      env:
+        CHECKS: ${{ steps.check-1.outcome }} ${{ steps.check-2.outcome }} ${{ steps.check-3.outcome }}
+      run: |
+        case " $CHECKS " in
+          *" success "*) echo "built-once: checks per attempt: $CHECKS" ;;
+          *) echo "::error::built-once: all three downloads failed the check (outcomes: $CHECKS)"; exit 1 ;;
+        esac

@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import tarfile
 import tempfile
@@ -218,11 +219,14 @@ class WorkflowBuildOnce(unittest.TestCase):
         import yaml
 
         action = yaml.safe_load((ROOT / "test/qemu/fetch-build/action.yml").read_text())
-        stage, download, install = action["runs"]["steps"]
-        self.assertEqual(set(download["with"]), {"artifact-ids", "path", "merge-multiple"})
-        self.assertEqual(download["with"]["artifact-ids"], "${{ inputs.artifact-id }}")
-        self.assertEqual(download["with"]["path"], "${{ steps.staging.outputs.path }}")
-        self.assertEqual(install["env"]["STAGING"], download["with"]["path"])
+        steps = {st["id"]: st for st in action["runs"]["steps"] if "id" in st}
+        stage = steps["staging"]
+        for n, folder in ((1, "staging"), (2, "staging-2"), (3, "staging-3")):
+            download, install = steps[f"download-{n}"], steps[f"check-{n}"]
+            self.assertEqual(set(download["with"]), {"artifact-ids", "path", "merge-multiple"})
+            self.assertEqual(download["with"]["artifact-ids"], "${{ inputs.artifact-id }}")
+            self.assertEqual(download["with"]["path"], f"${{{{ steps.{folder}.outputs.path }}}}")
+            self.assertEqual(install["env"]["STAGING"], download["with"]["path"])
         with tempfile.TemporaryDirectory() as tmp:
             inputs = {"GITHUB_OUTPUT": str(Path(tmp) / "output"), "SHA": "b" * 64}
             for id_, status in (("", 1), ("12,13", 1), ("3x", 1), ("456", 0)):
@@ -231,6 +235,77 @@ class WorkflowBuildOnce(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
             stage_dir = Path((Path(tmp) / "output").read_text().strip().removeprefix("path="))
             self.assertTrue(stage_dir.is_dir())
+
+    def fetch_steps(self):
+        import yaml
+
+        return yaml.safe_load((ROOT / "test/qemu/fetch-build/action.yml").read_text())["runs"]["steps"]
+
+    def test_fetch_retries_three_times_each_into_a_fresh_folder_with_the_same_check(self):
+        # Run 50227041417: download-artifact ended success on two truncated downloads; only the SHA-256 check caught
+        # them. Every attempt downloads into its own new mktemp folder and runs the unchanged install check.
+        steps = self.fetch_steps()
+        ids = [st.get("id") for st in steps]
+        mktemp = 'echo "path=$(mktemp -d "$PWD/.built-once.XXXXXXXX")" >> "$GITHUB_OUTPUT"'
+        check = 'sh test/qemu/built-once.sh install "$KIND" "$STAGING" "$SHA"'
+        folders = ("staging", "staging-2", "staging-3")
+        for n, folder in enumerate(folders, 1):
+            with self.subTest(attempt=n):
+                stage, download, install = (steps[ids.index(i)] for i in (folder, f"download-{n}", f"check-{n}"))
+                self.assertIn(mktemp, stage["run"])
+                self.assertTrue(ids.index(folder) < ids.index(f"download-{n}") < ids.index(f"check-{n}"))
+                self.assertTrue(download["uses"].startswith("actions/download-artifact@"))
+                self.assertEqual(download["with"]["path"], f"${{{{ steps.{folder}.outputs.path }}}}")
+                self.assertEqual(install["run"], check)
+                self.assertEqual(install["env"], {"KIND": "${{ inputs.kind }}", "SHA": "${{ inputs.sha256 }}",
+                                                  "STAGING": f"${{{{ steps.{folder}.outputs.path }}}}"})
+                self.assertIs(download.get("continue-on-error"), True)
+                self.assertIs(install.get("continue-on-error"), True)
+                cond = None if n == 1 else f"steps.check-{n - 1}.outcome == 'failure'"
+                for st in (download, install) + ((stage,) if n > 1 else ()):
+                    self.assertEqual(st.get("if"), cond)
+                logs = [st for st in steps if f"attempt {n} of 3" in st.get("run", "")]
+                self.assertEqual(len(logs), 1)
+        self.assertEqual(sum(1 for st in steps if "download-artifact" in st.get("uses", "")), 3)
+        self.assertEqual(sum(1 for st in steps if st.get("run") == check), 3)
+        self.assertNotIn("staging-4", ids)
+        self.assertFalse(any(word in st.get("run", "") for st in steps for word in ("rm ", "rmdir", "unlink")))
+
+    def simulate_fetch(self, outcomes):
+        """Walk the action's steps the way the runner does: an `if` on a previous check outcome decides whether a
+        step runs; `outcomes` gives each check's result in turn. Returns (checks run, folders made, final status)."""
+        steps = self.fetch_steps()
+        results, made, ran = {}, [], []
+        tries = iter(outcomes)
+        for st in steps[:-1]:
+            cond = st.get("if")
+            if cond:
+                prev, want = re.fullmatch(r"steps\.(check-\d)\.outcome == '(\w+)'", cond).groups()
+                if results.get(prev) != want:
+                    continue
+            sid = st.get("id", "")
+            if sid.startswith("staging"):
+                made.append(sid)
+            if sid.startswith("check-"):
+                results[sid] = next(tries)
+                ran.append(sid)
+        final = steps[-1]
+        env = {"CHECKS": " ".join(results.get(f"check-{n}", "") for n in (1, 2, 3))}
+        status = subprocess.run(["bash", "-e", "-c", final["run"]], capture_output=True, text=True,
+                                env=os.environ | env).returncode
+        return ran, made, status
+
+    def test_fetch_stops_at_the_first_attempt_that_passes(self):
+        self.assertEqual(self.simulate_fetch(["success"]), (["check-1"], ["staging"], 0))
+        self.assertEqual(self.simulate_fetch(["failure", "success"]),
+                         (["check-1", "check-2"], ["staging", "staging-2"], 0))
+        self.assertEqual(self.simulate_fetch(["failure", "failure", "success"]),
+                         (["check-1", "check-2", "check-3"], ["staging", "staging-2", "staging-3"], 0))
+
+    def test_fetch_fails_when_all_three_attempts_fail_the_check(self):
+        ran, made, status = self.simulate_fetch(["failure", "failure", "failure"])
+        self.assertEqual((ran, made), (["check-1", "check-2", "check-3"], ["staging", "staging-2", "staging-3"]))
+        self.assertNotEqual(status, 0)
 
     def test_build_jobs_have_room_for_their_loaded_r530_time(self):
         # A timeout only catches a hang, so it must sit above the slowest real pass. Measured on the R530 under the
