@@ -34,7 +34,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: searxng
-          image: docker.io/searxng/searxng:2026.11.11-626105eec@sha256:606fc8852a53f0be4ac05116950ff480f6f56b8ef7d77b366868cc76478036e5
+          image: docker.io/searxng/searxng:2026.12.18-2396f9f9c@sha256:fac7b5e8227f41df60aaaa8126b049d69d0a4aa965dfef7dda92785ca497e460
           ports:
             - name: http
               containerPort: 8080

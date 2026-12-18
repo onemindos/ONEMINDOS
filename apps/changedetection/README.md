@@ -7,8 +7,8 @@ Watches web pages for changes and sends an alert when they change.
 
 | | |
 |---|---|
-| Version | 0.70.3 (upstream release `0.70.3`, published 2026-11-09) |
-| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-13) |
+| Version | 0.71.4 (upstream release `0.71.4`, published 2026-12-17) |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-18) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | news |
@@ -33,7 +33,7 @@ Storage: PVC `changedetection-data` 2Gi.
 
 Images:
 
-- `ghcr.io/dgtlmoon/changedetection.io:0.70.3@sha256:47b1e9cc3eff820e6022b655e3fcc948625f60c1770ae8b9c30aa3bf104dc255`
+- `ghcr.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -79,10 +79,10 @@ Source: [the upstream wiki](https://github.com/dgtlmoon/changedetection.io/wiki)
 
 ## Latest security scan
 
-Scanned 2026-12-13T19:31:19Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
+Scanned 2026-12-18T10:13:46Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/dgtlmoon/changedetection.io:0.70.3@sha256:47b1e9cc3eff820e6022b655e3fcc948625f60c1770ae8b9c30aa3bf104dc255` | amd64, arm64 | 4 (0) | 114 | 0 infected (daily-28210) | 0 | unsigned |
+| `ghcr.io/dgtlmoon/changedetection.io:0.71.4@sha256:444db9ddda32fbec09b1026d3f9664367209fa1376b7e4f6cb11660fff45eb05` | amd64, arm64 | 1 (0) | 93 | 0 infected (daily-28215) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

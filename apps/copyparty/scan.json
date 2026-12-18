@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-12-13T19:22:42Z",
+  "scanned_at": "2026-12-18T10:10:52Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/copyparty/ac:1.20.29@sha256:ffcff10d6af531bc237ab09a2df6e591fb46bfd580366e956f8c964f138d2a1c",
+      "ref": "docker.io/copyparty/ac:1.20.29@sha256:49ce86721f5506dbc4338c565a9a078c93d3ea5d582bfce6b2f0575cffa7b9b1",
       "archs": [
         "amd64",
         "arm64"
@@ -12,21 +12,19 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 0
+        "high": 7
       },
       "clamav": {
-        "signatures": "daily-28210",
+        "signatures": "daily-28215",
         "infected": 0
       },
       "secrets": 0,
       "cves": [
-        "CVE-2026-107784",
-        "CVE-2026-115559",
-        "CVE-2026-115791",
-        "CVE-2026-116566",
-        "CVE-2026-119170",
-        "CVE-2026-124249",
-        "CVE-2026-16052"
+        "CVE-2025-60876",
+        "CVE-2026-119586",
+        "CVE-2026-124747",
+        "CVE-2026-38753",
+        "CVE-2026-38755"
       ],
       "cosign": "unsigned"
     }

@@ -7,8 +7,8 @@ The Cyber Swiss Army Knife: encode, decode, encrypt, compress and analyse data i
 
 | | |
 |---|---|
-| Version | 11.6.0 (upstream release `v11.6.0`, published 2026-11-20) |
-| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-13) |
+| Version | 11.7.0 (upstream release `v11.7.0`, published 2026-12-07) |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-18) |
 | Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | developer |
@@ -31,7 +31,7 @@ The Market lists `minMemoryMb: 32`, no GPU.
 
 Images:
 
-- `ghcr.io/gchq/cyberchef:11.6.0@sha256:847b3a20804815014babe9cfa628a1fd1980d92f98240f48cfc6c8e2f5ff7a14`
+- `ghcr.io/gchq/cyberchef:11.7.0@sha256:a9a35401a497fa2319d920e06b9e9bfeecb19b99fc9331ce21a5eefc61256c87`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -77,10 +77,10 @@ Source: [CyberChef README](https://github.com/gchq/CyberChef#readme).
 
 ## Latest security scan
 
-Scanned 2026-12-13T19:28:31Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
+Scanned 2026-12-18T10:13:09Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `ghcr.io/gchq/cyberchef:11.6.0@sha256:847b3a20804815014babe9cfa628a1fd1980d92f98240f48cfc6c8e2f5ff7a14` | amd64, arm64 | 0 (0) | 14 | 0 infected (daily-28210) | 0 | unsigned |
+| `ghcr.io/gchq/cyberchef:11.7.0@sha256:a9a35401a497fa2319d920e06b9e9bfeecb19b99fc9331ce21a5eefc61256c87` | amd64, arm64 | 0 (0) | 20 | 0 infected (daily-28215) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.
