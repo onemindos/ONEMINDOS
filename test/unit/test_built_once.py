@@ -307,6 +307,53 @@ class WorkflowBuildOnce(unittest.TestCase):
         self.assertEqual((ran, made), (["check-1", "check-2", "check-3"], ["staging", "staging-2", "staging-3"]))
         self.assertNotEqual(status, 0)
 
+    HEAVY = ("build-rootfs", "build-fixtures", "build-fixtures-grub", "build-secureboot-image", "image", "installer",
+             "smoke", "battery", "battery-secureboot", "dataenc")
+
+    def test_at_most_four_heavy_jobs_can_run_at_once(self):
+        # R530 CAP (run 50261988188: six heavy jobs at once starved the R530's disks). Two jobs can overlap unless
+        # one (transitively) needs the other, so the most that can ever run at once is the heaviest set of jobs none
+        # of which needs another; a matrix job counts as its max-parallel. This holds whatever each job takes.
+        import itertools
+
+        import yaml
+
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "image.yml").read_text())["jobs"]
+
+        def needs(name):
+            n = jobs[name].get("needs", [])
+            return [n] if isinstance(n, str) else n
+
+        def before(name, seen=None):
+            seen = set() if seen is None else seen
+            for n in needs(name):
+                if n not in seen:
+                    seen.add(n)
+                    before(n, seen)
+            return seen
+
+        weight = {}
+        for name in self.HEAVY:
+            strategy = jobs[name].get("strategy") or {}
+            if name == "image":
+                weight[name] = 1   # one R530 entry (x86_64-efi); the arm64 and rpi5 entries run hosted
+            elif "matrix" in strategy:
+                self.assertIn("max-parallel", strategy, f"{name}: a heavy matrix needs max-parallel")
+                weight[name] = strategy["max-parallel"]
+            else:
+                weight[name] = 1
+        order = {name: before(name) for name in self.HEAVY}
+        worst = max(sum(weight[n] for n in group)
+                    for r in range(1, len(self.HEAVY) + 1) for group in itertools.combinations(self.HEAVY, r)
+                    if not any(a in order[b] for a in group for b in group))
+        self.assertEqual(worst, 4)
+        self.assertEqual({n: weight[n] for n in ("smoke", "battery", "battery-secureboot")},
+                         {"smoke": 2, "battery": 1, "battery-secureboot": 1})
+        # The lanes: nothing waits for the smoke but its gate, and every heavy job comes after the rootfs build.
+        for name in self.HEAVY[1:]:
+            self.assertIn("build-rootfs", order[name], name)
+        self.assertEqual([n for n, j in jobs.items() if "smoke" in needs(n)], ["smoke-gate"])
+
     def test_build_jobs_have_room_for_their_loaded_r530_time(self):
         # A timeout only catches a hang, so it must sit above the slowest real pass. Measured on the R530 under the
         # real concurrency (run 50188766375; GRUB from its 6-of-8 bundle progress, dataenc from its per-boot times,
@@ -315,7 +362,8 @@ class WorkflowBuildOnce(unittest.TestCase):
         import yaml
 
         jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "image.yml").read_text())["jobs"]
-        loaded = {"build-fixtures": 97, "build-fixtures-grub": 120, "build-secureboot-image": 100, "dataenc": 175}
+        # Run 50261988188 (six heavy jobs at once): fixtures 131 min, GRUB fixtures about 185 (stopped in its upload).
+        loaded = {"build-fixtures": 131, "build-fixtures-grub": 185, "build-secureboot-image": 100, "dataenc": 175}
         for job, minutes in loaded.items():
             with self.subTest(job=job):
                 self.assertGreaterEqual(jobs[job]["timeout-minutes"], minutes * 3 // 2)

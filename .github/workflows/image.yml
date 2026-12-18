@@ -143,6 +143,18 @@ jobs:
   # ONCE per run by the jobs below with exactly the command the legs ran, packed sparse, published as a one-day
   # artifact. Each job publishes its artifact ID and payload SHA-256. Consumers resolve that ID within this run and
   # verify the payload before any suite uses it. Builds retained from a previous attempt are addressable by their ID.
+  # R530 CAP (run 50261988188): at most 4 heavy R530 jobs at once. Six heavy jobs started together there (image, the
+  # Secure Boot image, installer, fixtures, GRUB fixtures, dataenc) and the R530's disks could not feed them: three
+  # 12 GB downloads in a row came back truncated on runner 06, dataenc waited out a 30-minute harness timeout and the
+  # GRUB fixtures ran past 180 minutes. The rootfs is built first, alone; then four lanes, each a chain of `needs:`,
+  # so the cap holds whatever each job takes:
+  #   lane 1: build-fixtures-grub, then smoke (max-parallel 2, sharing lane 4)
+  #   lane 2: build-fixtures, then battery (max-parallel 1), then dataenc
+  #   lane 3: build-secureboot-image, then battery-secureboot (max-parallel 1)
+  #   lane 4: installer, then image, then smoke (with lane 1)
+  # Every job keeps its tests and criteria; only the start order changes, and nothing waits for the smoke. Jobs that
+  # move a file over 4 GB (the fixture sets, the Secure Boot image) and dataenc run on the runners labelled
+  # onemind-r530-tank (runners 01-05, disks on the R530's tank pool); light jobs keep plain onemind-r530.
   build-rootfs:
     name: build-once (rootfs)
     if: ${{ !github.event.pull_request.draft }}
@@ -219,12 +231,13 @@ jobs:
     # `make fixtures BOARD=x86_64-efi LEG=debian UPTO=T5`, is the same build (LEG defaults to debian).
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): run 50188766375 on the R530 under the real concurrency (fixtures, GRUB
     # fixtures, installer, dataenc, image and Secure Boot image at once; this runner's disk on the 2-HDD pool) took
     # 77 min to build and was cancelled at 90 while packing (about 10 min), with the upload still to go (about 5):
-    # about 97 min loaded against 50-52 unloaded (#2383). 150 is 1.5 times the loaded figure.
-    timeout-minutes: 150
+    # about 97 min loaded against 50-52 unloaded (#2383). Run 50261988188 (six heavy jobs at once, runner 06 on the
+    # 2-HDD pool) took 131 min in all. 200 is 1.5 times that, and the R530 CAP above keeps the load lower.
+    timeout-minutes: 200
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -268,11 +281,13 @@ jobs:
     name: GRUB-route fixtures for the boot menu lock
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): unloaded on the R530 the step took 75 min (run 49133358936). Under the
     # real concurrency (run 50188766375, 2-HDD pool) it had built 6 of its 8 bundles at 85 min when 90 cancelled it:
-    # about 105 min for the build, plus pack and upload (about 15): about 120 loaded. 180 is 1.5 times that.
-    timeout-minutes: 180
+    # about 105 min for the build, plus pack and upload (about 15): about 120 loaded. Run 50261988188 (six heavy jobs
+    # at once, runner 07 on the 2-HDD pool): build 125, pack 27, and the upload still running when 180 stopped it,
+    # about 185 in all. 280 is 1.5 times that, and the R530 CAP above keeps the load lower.
+    timeout-minutes: 280
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -317,7 +332,7 @@ jobs:
     # The Secure Boot legs' image (SB1-SB9, U1-U5, RS1-RS5 all boot copies of it), as `make secureboot-test` built it.
     needs: [build-rootfs, scope]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): run 50188766375 took 56 min (27 build, 9 pack, 15 upload) on a runner
     # on the larger disk pool; the same run's image build was 2.6 times slower on the 2-HDD pool (57 against 22 min),
     # which puts this job near 100 min there. 150 is 1.5 times that.
@@ -362,7 +377,8 @@ jobs:
           compression-level: 1
           if-no-files-found: error
   image:
-    needs: [scope, build-rootfs, build-rootfs-arm64]
+    # R530 CAP lane 4: after the installer (see R530 CAP at build-rootfs).
+    needs: [scope, build-rootfs, build-rootfs-arm64, installer]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     strategy:
       fail-fast: false
@@ -514,14 +530,16 @@ jobs:
   smoke:
     # !cancelled(): the legs run even when a build-once job failed or was skipped, and then fail at their checksum
     # step, so a broken build shows up red in every leg that needed it instead of as a quietly skipped leg.
-    needs: [build-rootfs, build-fixtures, build-fixtures-grub]
+    # R530 CAP lanes 1 and 4: after the GRUB fixtures (lane 1) and the image (lane 4), two legs at a time.
+    needs: [build-rootfs, build-fixtures, build-fixtures-grub, image]
     if: ${{ !cancelled() && !github.event.pull_request.draft && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
     name: smoke-leg (${{ matrix.leg }})
     strategy:
       fail-fast: false
+      max-parallel: 2   # R530 CAP: lanes 1 and 4
       matrix:
         leg: ${{ fromJSON((inputs.only || 'all') == 'all' && '["firstboot","rollback","powercut","bootlock"]' || format('["{0}"]', inputs.only)) }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 120: a leg takes about 50-55 minutes on a droplet (the serial job, 2 h 13 min, had 150). Still more than double,
     # so a busy KVM host never turns a pass into a cancel. A broken image still fails early: test/qemu/firstboot.py
     # has its own per-step timeouts (10 to 15 minutes).
@@ -672,9 +690,10 @@ jobs:
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
   dataenc:
-    needs: build-rootfs
+    # R530 CAP lane 2: after the battery legs (see R530 CAP at build-rootfs).
+    needs: [build-rootfs, battery]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
     # Limit (only catches a hang; no criterion; every case keeps its own boot timeouts): on the R530 under the real
     # concurrency (run 50188766375) fixtures took 40 min and the suite passed E1-E9 and F45A in 77 min, each boot
@@ -738,6 +757,7 @@ jobs:
     needs: [scope, build-fixtures, build-rootfs-arm64]
     strategy:
       fail-fast: false
+      max-parallel: 1   # R530 CAP lane 2: one leg at a time
       matrix:
         # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds arm64-efi (T1: its F11
         # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
@@ -769,6 +789,7 @@ jobs:
     needs: [scope, build-secureboot-image]
     strategy:
       fail-fast: false
+      max-parallel: 1   # R530 CAP lane 3: one leg at a time
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.secureboot) }}
     uses: ./.github/workflows/battery.yml

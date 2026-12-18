@@ -66,7 +66,9 @@ jobs:
   battery:
     # The R530 runs trusted x86 batteries. Security-nightly always uses GitHub-hosted runners.
     # A reusable workflow caller can supply inputs. Keep the fallback limited to hosted labels.
-    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
+    # A leg that boots a build-once input from image.yml (built_once set: the 12 GB fixtures or the 8 GB Secure Boot
+    # image) runs on the R530's tank-pool runners (label onemind-r530-tank); nightly and manual legs keep onemind-r530.
+    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (inputs.built_once != '' && fromJSON('["self-hosted","onemind-r530-tank"]') || fromJSON('["self-hosted","onemind-r530"]')) || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
