@@ -232,6 +232,20 @@ class WorkflowBuildOnce(unittest.TestCase):
             stage_dir = Path((Path(tmp) / "output").read_text().strip().removeprefix("path="))
             self.assertTrue(stage_dir.is_dir())
 
+    def test_build_jobs_have_room_for_their_loaded_r530_time(self):
+        # A timeout only catches a hang, so it must sit above the slowest real pass. Measured on the R530 under the
+        # real concurrency (run 50188766375; GRUB from its 6-of-8 bundle progress, dataenc from its per-boot times,
+        # the Secure Boot image from the 2-HDD pool's 2.6x slowdown): loaded minutes per job, and each limit keeps
+        # at least half as much again. 90 and 120 cancelled all three while their work was still passing.
+        import yaml
+
+        jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "image.yml").read_text())["jobs"]
+        loaded = {"build-fixtures": 97, "build-fixtures-grub": 120, "build-secureboot-image": 100, "dataenc": 175}
+        for job, minutes in loaded.items():
+            with self.subTest(job=job):
+                self.assertGreaterEqual(jobs[job]["timeout-minutes"], minutes * 3 // 2)
+                self.assertLessEqual(jobs[job]["timeout-minutes"], 360)   # a GitHub-hosted job (the fallback) stops at 360
+
     def test_make_consumers_fail_before_their_fallback_build(self):
         # These targets begin with the input check. No tools target, Docker or VM is reached.
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:

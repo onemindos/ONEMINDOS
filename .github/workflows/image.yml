@@ -220,7 +220,11 @@ jobs:
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    # Limit (only catches a hang; no criterion): run 50188766375 on the R530 under the real concurrency (fixtures, GRUB
+    # fixtures, installer, dataenc, image and Secure Boot image at once; this runner's disk on the 2-HDD pool) took
+    # 77 min to build and was cancelled at 90 while packing (about 10 min), with the upload still to go (about 5):
+    # about 97 min loaded against 50-52 unloaded (#2383). 150 is 1.5 times the loaded figure.
+    timeout-minutes: 150
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -265,7 +269,10 @@ jobs:
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    # Limit (only catches a hang; no criterion): unloaded on the R530 the step took 75 min (run 49133358936). Under the
+    # real concurrency (run 50188766375, 2-HDD pool) it had built 6 of its 8 bundles at 85 min when 90 cancelled it:
+    # about 105 min for the build, plus pack and upload (about 15): about 120 loaded. 180 is 1.5 times that.
+    timeout-minutes: 180
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -311,7 +318,10 @@ jobs:
     needs: [build-rootfs, scope]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 90
+    # Limit (only catches a hang; no criterion): run 50188766375 took 56 min (27 build, 9 pack, 15 upload) on a runner
+    # on the larger disk pool; the same run's image build was 2.6 times slower on the 2-HDD pool (57 against 22 min),
+    # which puts this job near 100 min there. 150 is 1.5 times that.
+    timeout-minutes: 150
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
@@ -666,7 +676,12 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
-    timeout-minutes: 120
+    # Limit (only catches a hang; no criterion; every case keeps its own boot timeouts): on the R530 under the real
+    # concurrency (run 50188766375) fixtures took 40 min and the suite passed E1-E9 and F45A in 77 min, each boot
+    # 5-8 min, before 120 cancelled it in F45B with ES1-ES3, F46, R1 and R2 still to run: about 175 min in all (fixtures
+    # took 64 min on 2026-12-13). Hosted it takes 52 min, DigitalOcean 75-93. 270 is 1.5 times the loaded figure and
+    # stays under the 360-minute ceiling of a GitHub-hosted job (the fallback runner).
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: KVM
