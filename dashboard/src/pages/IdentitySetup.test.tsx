@@ -104,6 +104,45 @@ it('uses the screen during first run and waits for a file download and explicit 
   expect(JSON.stringify({ ...window.sessionStorage, ...window.localStorage })).not.toContain('test-owner-key');
 });
 
+it('renews the screen code from owner details and submits the replacement', async () => {
+  let codeRequests = 0;
+  let pending = false;
+  const call = vi.fn<Route>((_method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'unclaimed', screen: true });
+    if (path === '/v1/auth/setup/options') return json(codeRequests++ === 0 ? challenge : { ...challenge, challenge_id: 'replacement-challenge' });
+    if (path === '/v1/auth/setup') {
+      pending = true;
+      return json({ access_token: 'owner-demo' }, 201);
+    }
+  });
+  mount(call, () => pending);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
+  await user.type(await screen.findByLabelText(/Code on the box/), '012345');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.type(screen.getByLabelText('Your name'), 'Bea Example');
+  const details = screen.getByLabelText('Your name').closest('form')!;
+  for (const field of details.querySelectorAll('input[autocomplete="new-password"]')) {
+    await user.type(field, 'a long passphrase');
+  }
+
+  await user.click(screen.getByRole('button', { name: 'Show a new code' }));
+  const digits = await screen.findByLabelText(/Code on the box/);
+  expect(digits).toHaveValue('');
+  expect(digits).toHaveFocus();
+  expect(codeRequests).toBe(2);
+  expect(call.mock.calls.some(([, path]) => path === '/v1/auth/setup')).toBe(false);
+  await user.type(digits, '654321');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(screen.getByLabelText('Your name')).toHaveValue('Bea Example');
+  expect(screen.getByLabelText(/^Password/)).toHaveValue('a long passphrase');
+  await user.click(screen.getByRole('button', { name: 'Create the owner' }));
+  expect(await screen.findByRole('heading', { name: 'Finish setting up your account' })).toBeVisible();
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/setup').map(([, , body]) => body)).toEqual([
+    expect.objectContaining({ challenge_id: 'replacement-challenge', box_code: '654321' }),
+  ]);
+});
+
 it('confirms a saved encrypted recovery kit after a reboot clears the handoff', async () => {
   let pending = true;
   const call = vi.fn<Route>((method, path, body) => {
