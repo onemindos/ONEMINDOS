@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Home health card, live indicator and Open app, against a recorded /v1/status and a fake gateway.
 import { NavigationContainer } from '@react-navigation/native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { Linking } from 'react-native';
 import { Features, OP } from '../api/client';
@@ -97,6 +97,17 @@ it('shows the hub request and hides the sensor card when the hub has no readings
   expect(card).toHaveTextContent(/agent ops-agent/);
   expect(card).toHaveTextContent(/Hold to approve on the next screen/);
   expect(screen.queryByTestId('live-temperature')).toBeNull();
+});
+
+it('shows the most recent waiting request and the queue size', async () => {
+  const now = Date.now();
+  const first = makeActions(now)[0]!;
+  const other = { ...first, id: 'act-0002', plan: { summary: 'Older request' }, updated_at: new Date(now - 300_000).toISOString() };
+  await mount(<HomeScreen />, { actions: async () => [other, first] });
+  const card = await screen.findByTestId('pending-card');
+  expect(within(card).getByText('1 of 2')).toBeTruthy();
+  expect(within(card).getByText(first.plan!.summary!)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Review and decide' })).toHaveStyle({ minHeight: 48 });
 });
 
 it('shows a fresh hub temperature with its age', async () => {
