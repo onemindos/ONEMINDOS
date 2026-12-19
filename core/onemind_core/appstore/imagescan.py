@@ -107,6 +107,49 @@ FRESHCLAM = ('mkdir -p ' + CLAM_SYNC_DIR + ' && rm -rf ' + CLAM_SYNC_DIR + '/tmp
              + CLAM_SYNC_DIR + '\\nDatabaseMirror database.clamav.net\\n" > /tmp/freshclam.conf'
              + ' && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
 
+# A ClamAV signature mirror on the owner's network (ONEMIND_APPSTORE_CLAMAV_MIRROR; issue #2399 follow-up): an
+# http(s) URL with an IPv4 address and an optional port, for example a cvdupdate server or a plain folder of
+# daily/main/bytecode.cvd behind a web server. freshclam then downloads from it (PrivateMirror) instead of the
+# internet CDN. It weakens nothing: freshclam checks the ClamAV signing key on every .cvd it downloads and refuses one
+# that does not verify ("Can't verify database integrity"), whichever server sent it. The address must be a literal
+# IPv4 address so the box can allow exactly that address and port to the signature update and nothing else.
+MIRROR_RE = re.compile(r"^(https?)://((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?::([0-9]{1,5}))?/?$")
+CLAM_MIRROR_POLICY = "clam-mirror"
+
+
+def parse_mirror(url: str) -> tuple[str, str, int] | None:
+    """(scheme, IPv4 address, port) of a ClamAV mirror URL, None for "" (the internet CDN). ValueError otherwise."""
+    if not url:
+        return None
+    m = MIRROR_RE.match(url)
+    if not m or any(int(o) > 255 for o in m.group(2).split(".")):
+        raise ValueError("ONEMIND_APPSTORE_CLAMAV_MIRROR must be http(s)://<IPv4 address>[:port]")
+    port = int(m.group(3) or (443 if m.group(1) == "https" else 80))
+    if not 1 <= port <= 65535:
+        raise ValueError("ONEMIND_APPSTORE_CLAMAV_MIRROR has a port outside 1-65535")
+    return m.group(1), m.group(2), port
+
+
+def freshclam_command(mirror: str = "") -> str:
+    """The signature update: from the internet CDN (FRESHCLAM), or with a mirror only from that mirror."""
+    found = parse_mirror(mirror)
+    if found is None:
+        return FRESHCLAM
+    scheme, ip, port = found
+    return FRESHCLAM.replace("DatabaseMirror database.clamav.net", f"PrivateMirror {scheme}://{ip}:{port}")
+
+
+def clam_mirror_policy_doc(mirror: str = "") -> dict:
+    """Lets the signature update pod (and no other) reach the mirror's one address and port. Without a mirror the
+    policy allows nothing (NetworkPolicies only add allowances), so removing the setting removes the allowance."""
+    found = parse_mirror(mirror)
+    egress = [] if found is None else [{"to": [{"ipBlock": {"cidr": f"{found[1]}/32"}}],
+                                        "ports": [{"protocol": "TCP", "port": found[2]}]}]
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": CLAM_MIRROR_POLICY, "namespace": NAMESPACE, "labels": _labels("policy")},
+            "spec": {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "clamsync"}},
+                     "policyTypes": ["Egress"], "egress": egress}}
+
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
 # address literal sits in the source).
 NOT_REACHABLE = tuple(f"{a}.{b}.0.0/{n}" for a, b, n in ((10, 0, 8), (172, 16, 12), (192, 168, 16), (169, 254, 16),
@@ -222,10 +265,10 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
     }
 
 
-def clamsync_doc(name: str) -> dict:
-    """The ClamAV signature update: the cache volume is also mounted at CLAM_MOUNT, where a host's freshclam
-    AppArmor profile lets freshclam write (see FRESHCLAM)."""
-    doc = job_doc(name, "clamsync", CLAMAV_IMAGE, [], command=["sh", "-c", FRESHCLAM], deadline_s=900)
+def clamsync_doc(name: str, mirror: str = "") -> dict:
+    """The ClamAV signature update (from the owner's mirror when one is set, see freshclam_command): the cache volume
+    is also mounted at CLAM_MOUNT, where a host's freshclam AppArmor profile lets freshclam write (see FRESHCLAM)."""
+    doc = job_doc(name, "clamsync", CLAMAV_IMAGE, [], command=["sh", "-c", freshclam_command(mirror)], deadline_s=900)
     doc["spec"]["template"]["spec"]["containers"][0]["volumeMounts"].append({"name": "cache", "mountPath": CLAM_MOUNT})
     return doc
 
@@ -495,6 +538,7 @@ class KubeJobImageScanner:
     _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
     vex: dict[str, str] = field(default_factory=dict)  # the release's mirrored VEX documents (set_vex)
     arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
+    clam_mirror: str = ""  # ONEMIND_APPSTORE_CLAMAV_MIRROR: freshclam's only source when set (parse_mirror)
 
     # -- kubectl plumbing
     def _kc(self, *args: str, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -515,7 +559,7 @@ class KubeJobImageScanner:
 
     def ensure_namespace(self) -> None:
         if not self._ready:
-            self._apply(namespace_docs() + [offline_policy_doc()])
+            self._apply(namespace_docs() + [offline_policy_doc(), clam_mirror_policy_doc(self.clam_mirror)])
             self._ready = True
 
     def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = (),
@@ -702,7 +746,7 @@ class KubeJobImageScanner:
         CLAM_SYNC_ATTEMPTS, except when the CDN put this address on cool-down or the run hit its deadline."""
         why, tries = "no output", 0
         for tries in range(1, CLAM_SYNC_ATTEMPTS + 1):
-            ok, out = self._run_job(clamsync_doc(self._job_name("clamsync", ref)), 900)
+            ok, out = self._run_job(clamsync_doc(self._job_name("clamsync", ref), self.clam_mirror), 900)
             if ok:
                 self._clam_at = self._clock()
                 return
@@ -811,9 +855,12 @@ def _last(text: str | None) -> str:
     return (lines[-1] if lines else "no output")[:200]
 
 
-def make_image_scanner(mode: str, executor_name: str, kubectl: str) -> Any:
+def make_image_scanner(mode: str, executor_name: str, kubectl: str, clam_mirror: str = "") -> Any:
     """`none` | `kubernetes` | `auto` (kubernetes when the gateway applies apps through kubectl)."""
     from .sources import NoImageScanner
 
     use = mode == "kubernetes" or (mode == "auto" and executor_name == "kubernetes")
-    return KubeJobImageScanner(kubectl=kubectl) if use else NoImageScanner()
+    if not use:
+        return NoImageScanner()
+    parse_mirror(clam_mirror)  # a bad mirror setting stops the gateway at start, never at the first scan
+    return KubeJobImageScanner(kubectl=kubectl, clam_mirror=clam_mirror)

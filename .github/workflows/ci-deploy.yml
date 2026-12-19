@@ -131,7 +131,8 @@ jobs:
   e2e-systemd:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 45
+    # 60: the owner's install now runs the on-box scan first (CRITERIA-ONBOX-SCAN.md; first use fetches Trivy's databases)
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
