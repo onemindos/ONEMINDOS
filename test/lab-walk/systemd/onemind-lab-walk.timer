@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# 3:30 AM New York time every night (test/lab-walk/README.md).
+[Unit]
+Description=OneMind nightly read-only lab walk
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 America/New_York
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
