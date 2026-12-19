@@ -16,7 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
-LEGS = {"boot", "secureboot", "tests"}
+LEGS = {"boot", "secureboot", "tests", "datafail"}
 _spec = importlib.util.spec_from_file_location("battery_legs", ROOT / "test" / "qemu" / "battery_legs.py")
 bl = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bl)
@@ -136,7 +136,8 @@ class BatteryLegs(unittest.TestCase):
                 "steps.sbtest.outcome == 'failure' || (success() && inputs.secureboot && (inputs.part == 'all' || "
                 "inputs.part == 'secureboot') && steps.cases.outputs.sb != 'true')) }}",
             "Host firewall scan": "inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')",
-            "Battery up to": "inputs.part == 'all' || inputs.part == 'tests'",
+            # CRITERIA-DATAFAIL.md section 5 (2026-12-19): the datafail leg runs the same step with DATAFAIL=only.
+            "Battery up to": "inputs.part == 'all' || inputs.part == 'tests' || inputs.part == 'datafail'",
         }
         for prefix, cond in want.items():
             self.assertEqual(step(steps, prefix)["if"], cond, prefix)

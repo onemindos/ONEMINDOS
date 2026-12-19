@@ -127,7 +127,11 @@ class BatteryStep(unittest.TestCase):
     def test_run_tests_calls_the_step_for_t5_runs(self):
         rt = read("test", "qemu", "run-tests.py")
         self.assertIn('"nasmount.py"', rt)
-        self.assertRegex(rt, r'if upto >= ORDER\.index\("T5"\):[^\n]*\n\s+try:\n\s+nasmount\.run\(vm, record, tag, a\.board\)')
+        # Since CRITERIA-DATAFAIL.md section 5 (2026-12-19) run-tests.py's plan() decides it: every run with --upto T5
+        # or later, except the separate datafail leg (T0, T1, TD1-TD3 only).
+        self.assertRegex(rt, r'if nas:[^\n]*\n\s+try:\n\s+nasmount\.run\(vm, record, tag, a\.board\)')
+        self.assertIn('to_t5 = u >= ORDER.index("T5")', rt)
+        self.assertIn("return (lambda t: ORDER.index(t) <= u), to_t5, to_t5 and datafail == \"after\"", rt)
         self.assertLess(rt.index("nasmount.run("), rt.index('vm.mark("T2 wrong-key bundle")'))
 
     def test_budget_is_the_slot_size_of_every_booted_board(self):

@@ -23,12 +23,16 @@ Why `boot` and `tests` stay one leg each: the T tests are one harness run on one
 cases TD1-TD3 must run "after the last test the run selected ... on the battery's own disk and VM" (pre-registered,
 test/qemu/CRITERIA-DATAFAIL.md section 1), so that chain cannot be split without changing its criteria. With the
 tests leg at about 100 minutes, splitting `boot` (73) would cost a runner and save no wall-clock time.
+Since 2026-12-19 (founder decision, CRITERIA-DATAFAIL.md section 5, a dated amendment) pull_request and merge_group
+runs, and only those, split TD1-TD3 off: the `tests` leg runs with datafail=skip and a `datafail` leg runs T0, T1 and
+then TD1-TD3 on its own copy of the same fixtures (79 min on run 50455598019, TD1-TD3 about 21 of it). Every other
+event (schedule, push, workflow_dispatch; and every caller of battery.yml but image.yml) keeps the full order.
 
 Pass rules are unchanged: SB1-SB9 and U1-U5 block, RS1-RS5 do not until their first green run (battery.yml's
 continue-on-error on the rescue step), so the evidence check below reports a missing or red RS but fails only on SB
 and U cases.
 
-  python3 -I test/qemu/battery_legs.py matrix --full false --only all   # image.yml scope: the legs to run
+  python3 -I test/qemu/battery_legs.py matrix --full false --only all --event pull_request   # image.yml scope
   python3 -I test/qemu/battery_legs.py select --cases SB1,SB2,RS          # battery.yml: which steps, which --only
   python3 -I test/qemu/battery_legs.py union DIR                          # image.yml battery-secureboot-gate
 """
@@ -67,6 +71,11 @@ BOOT_ROW = {"label": "boot", "board": "x86_64-efi", "upto": "T5", "runner": "ubu
             "firstboot": True, "firewall": True}
 TESTS_ROW = {"label": "tests", "board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "tests",
              "firstboot": False, "firewall": False}
+# CRITERIA-DATAFAIL.md section 5: the split pair, on pull_request and merge_group runs only.
+SPLIT_EVENTS = ("pull_request", "merge_group")
+TESTS_SPLIT_ROW = {**TESTS_ROW, "datafail": "skip"}
+DATAFAIL_ROW = {"label": "datafail", "board": "x86_64-efi", "upto": "T5", "runner": "ubuntu-24.04", "part": "datafail",
+                "firstboot": False, "firewall": False}
 # No vm-do row since 2026-12-08 (founder: no cloud images are built or tested; CRITERIA.md section 8). To bring it
 # back: {"label": "vm-do", "board": "vm-do", "upto": "T5", "runner": "ubuntu-24.04", "part": "all",
 # "firstboot": False, "firewall": False}.
@@ -127,14 +136,18 @@ def leg_minutes(leg: str) -> float:
     return round(LEG_BASE_MINUTES + sum(MINUTES[u] for u in SECUREBOOT_LEGS[leg]), 1)
 
 
-def matrices(full: bool, only: str) -> dict[str, list[dict]]:
-    """The two matrices image.yml runs: `battery` (boot, tests, tier 3 boards) and `secureboot` (the SB legs)."""
+def matrices(full: bool, only: str, event: str = "") -> dict[str, list[dict]]:
+    """The two matrices image.yml runs: `battery` (boot, tests, tier 3 boards) and `secureboot` (the SB legs).
+    `event` is image.yml's github.event_name: pull_request and merge_group get the split tests + datafail pair
+    (CRITERIA-DATAFAIL.md section 5); every other event, and an empty one, the full-order tests leg (section 1). The full-order rows carry no `datafail` key: image.yml passes
+    `matrix.datafail || 'after'`, so they are byte for byte the rows from before the split."""
     if only not in ONLY_CHOICES:
         raise ValueError(f"unknown leg {only!r}; one of {ONLY_CHOICES}")
     sb_rows = [{"shard": leg, "of": len(SECUREBOOT_LEGS), "cases": cases_arg(units)}
                for leg, units in SECUREBOOT_LEGS.items()]
     if only == "all":
-        return {"battery": [BOOT_ROW, TESTS_ROW] + (TIER3_ROWS if full else []), "secureboot": sb_rows}
+        tests = [TESTS_SPLIT_ROW, DATAFAIL_ROW] if event in SPLIT_EVENTS else [TESTS_ROW]
+        return {"battery": [BOOT_ROW] + tests + (TIER3_ROWS if full else []), "secureboot": sb_rows}
     battery = [BATTERY_ONLY[only]] if only in BATTERY_ONLY else []
     secureboot = [r for r in sb_rows if f"battery-secureboot-{r['shard']}" == only]
     return {"battery": battery, "secureboot": secureboot}
@@ -239,6 +252,7 @@ def main(argv: list[str]) -> int:
     m = sub.add_parser("matrix")
     m.add_argument("--full", default="false")
     m.add_argument("--only", default="all")
+    m.add_argument("--event", default="")
     s = sub.add_parser("select")
     s.add_argument("--cases", default="")
     u = sub.add_parser("union")
@@ -252,7 +266,7 @@ def main(argv: list[str]) -> int:
         return _emit(check_model(), [], "")
     try:
         if a.cmd == "matrix":
-            out = matrices(a.full == "true", a.only or "all")
+            out = matrices(a.full == "true", a.only or "all", a.event)
             print(f"battery={json.dumps(out['battery'], separators=(',', ':'))}")
             print(f"secureboot={json.dumps(out['secureboot'], separators=(',', ':'))}")
             return 0

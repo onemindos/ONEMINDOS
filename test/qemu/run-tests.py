@@ -13,6 +13,11 @@ state is read and how many trial boots a new slot gets.
 Power cut = SIGKILL of the QEMU process. Runs in the tools container (QEMU + firmware pinned):
 
   python3 -I run-tests.py --board x86_64-efi --fixtures DIR --log serial.log [--upto T5] [--results r.json]
+                         [--datafail after|skip|only]
+
+--datafail (CRITERIA-DATAFAIL.md section 5): `after` (the default, section 1) runs TD1..TD3 after the last test the
+run selected, on the same disk and VM. Only image.yml's pull_request and merge_group runs split them: `skip` there runs
+everything except TD1..TD3, and `only`, the separate datafail leg, runs T0 and T1 and then TD1..TD3, nothing else.
 """
 import argparse, importlib.util, json, os, platform, re, shutil, subprocess, sys, threading, time
 import urllib.error, urllib.request
@@ -90,6 +95,28 @@ def log_lines(pending, text, known, flush=False, quiet=None):
     return "".join(out), pending[cut:]
 B = "/run/onemind-test/bundles"
 ORDER = ["T1", "TC1", "T2", "T11", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10"]
+DATAFAIL_MODES = ("after", "skip", "only")   # CRITERIA-DATAFAIL.md sections 1 and 5; `after` is section 1
+DATAFAIL_CASES = ("TD1", "TD2", "TD3")
+
+
+def plan(upto, datafail):
+    """Which parts of the battery run: (want(test id), NAS step, data-failure tests). Section 1 order for `after`;
+    section 5 for `skip` (no TD) and `only` (T0, T1, then TD1..TD3)."""
+    if datafail not in DATAFAIL_MODES:
+        raise ValueError(f"unknown --datafail {datafail!r}; one of {DATAFAIL_MODES}")
+    u = ORDER.index(upto)
+    to_t5 = u >= ORDER.index("T5")
+    if datafail == "only":
+        if not to_t5:
+            raise ValueError("--datafail only needs --upto T5 or later (TD1..TD3 run only then)")
+        return (lambda t: t == "T1"), False, True
+    return (lambda t: ORDER.index(t) <= u), to_t5, to_t5 and datafail == "after"
+
+
+def datafail_complete(results):
+    """Section 5: the datafail leg passes only when it recorded TD1, TD2 and TD3, each exactly once."""
+    ids = [r["test"] for r in results]
+    return all(ids.count(c) == 1 for c in DATAFAIL_CASES)
 # Data disk failure (CRITERIA-DATAFAIL.md): the GPT name the box mounts /data by, and the renamed one.
 DATA_LABEL, DETACHED = "onemind-data", "onemind-data-detached"
 RECOV = r"ONEMIND-RECOVERY: entered slot=(\w) version=(\S+) reason=(\S+) decision=(\S+)"
@@ -628,14 +655,17 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="T5", choices=ORDER)
     ap.add_argument("--results")
+    ap.add_argument("--datafail", default="after", choices=DATAFAIL_MODES)
     a = ap.parse_args()
-    upto = ORDER.index(a.upto)
-    want = lambda t: ORDER.index(t) <= upto
+    try:
+        want, nas, run_datafail = plan(a.upto, a.datafail)
+    except ValueError as e:
+        ap.error(str(e))
     logf = open(a.log, "w")
     t0 = time.time()
     vm = VM(a.board, a.fixtures, logf, os.path.dirname(os.path.abspath(a.log)))
     env_info = {"board": a.board, "accel": vm.accel, "cpu": vm.cpu, "host_cpus": os.cpu_count(),
-                "host_machine": platform.machine(), "upto": a.upto}
+                "host_machine": platform.machine(), "upto": a.upto, "datafail": a.datafail}
     print(f"ENV {json.dumps(env_info)}", flush=True)
 
     # T0 build: checks made by mkfixtures.sh on the build it just did.
@@ -672,7 +702,7 @@ def main():
         record("TC1", done and key and active and hostkeys,
                f"cloud_init_done={done} key_installed={key} sshd_active={active} hostkeys_on_data_only={hostkeys}")
 
-    if upto >= ORDER.index("T5"):   # NAS client step, TN0-TN2 (CRITERIA-NAS.md, #871)
+    if nas:   # NAS client step, TN0-TN2 (CRITERIA-NAS.md, #871), whenever --upto is T5 or later
         try:
             nasmount.run(vm, record, tag, a.board)
         except (TimeoutError, RuntimeError, ValueError, OSError) as e:
@@ -837,7 +867,7 @@ def main():
                 record("T10m", not marker_left and floor2 == "2",
                        f"rollback marker used up={not marker_left} uki-floor={floor2}")
 
-        if upto >= ORDER.index("T5"):
+        if run_datafail:
             datafail(vm)
     except (TimeoutError, RuntimeError) as e:
         record("HARNESS", False, f"aborted: {e}")
@@ -847,6 +877,8 @@ def main():
 
 
 def finish(vm, a, env_info, t0, logf, alive):
+    if a.datafail == "only" and not datafail_complete(RESULTS):
+        record("TD", False, "datafail leg ended without TD1, TD2 and TD3 each recorded once (CRITERIA-DATAFAIL.md section 5)")
     if alive:
         vm.run("echo '--- gate log'; cut -c1-220 /data/onemind/gate.log; echo '--- bad-releases'; cat /data/onemind/bad-releases 2>/dev/null")
         vm.poweroff()

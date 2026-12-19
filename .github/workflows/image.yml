@@ -136,7 +136,9 @@ jobs:
         env:
           FULL: ${{ steps.full.outputs.full }}
           ONLY: ${{ inputs.only }}
-        run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" | tee -a "$GITHUB_OUTPUT"
+        # The event decides the data-failure tests (CRITERIA-DATAFAIL.md section 5): pull_request and merge_group run
+        # them in their own datafail leg, every other event in the tests leg after T5 (section 1).
+        run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" --event "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
       # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
       # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
   # BUILD ONCE, CHECK BEFORE USE (2026-12-13, test/qemu/CRITERIA.md section 11). Until now every leg built its own
@@ -162,8 +164,8 @@ jobs:
   # ubuntu-24.04 (4 cores, 16 GB, KVM, 145 GB disk) unless the repo variable R530_IMAGE is 'on' (the local build path:
   # the same jobs, commands and checks on our own hardware). The CAP above was for the R530's disks, so the
   # max-parallel limits apply only when scope says the run is on the R530 (scope output r530); hosted, every leg starts
-  # at once: smoke 4, battery 3 (boot, tests; arm64-efi on a full dispatch), Secure Boot 3. A run's peak is then about
-  # 11 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
+  # at once: smoke 4, battery 3 (boot, tests and on pull requests datafail; arm64-efi on a full dispatch), Secure
+  # Boot 3. A run's peak is then about 12 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
   # battery tests leg (79 min) waiting for the boot leg (38). The `needs:` order of lane 4 stays: on hosted it is off the
   # critical path (rootfs 4 + fixtures 28 + tests 79 min).
   build-rootfs:
@@ -824,6 +826,8 @@ jobs:
       firstboot: ${{ matrix.firstboot }}
       secureboot: false   # the x86_64-efi Secure Boot part is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
+      # CRITERIA-DATAFAIL.md: `after` (section 1) unless this is a pull_request or merge_group run (section 5)
+      datafail: ${{ matrix.datafail || 'after' }}
       # A failed producer must fail its consumers, never fall back to a local build.
       built_once: ${{ (matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.sha256 || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.sha256) || 'missing' }}
       built_once_id: ${{ matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.artifact_id || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.artifact_id || '' }}
