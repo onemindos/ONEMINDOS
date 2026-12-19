@@ -21,6 +21,14 @@ class RelayLinkImage(unittest.TestCase):
         self.assertNotIn("wireguard", pkgs)            # no meta package: it Recommends a DKMS module
         self.assertIn('command -v wg >/dev/null || { echo "missing wg (wireguard-tools)"; exit 1; }', rd("os/rootfs/Containerfile"))
 
+    def test_wireguard_tools_on_the_ubuntu_hedge_too(self):
+        # The `command -v wg` check above runs on every leg, so the Ubuntu hedge list needs the package as well
+        # (nightly ubuntu-hedge failed at rootfs 44/46 "missing wg (wireguard-tools)" from 2026-12-02 on).
+        pkgs = [w for line in rd("os/rootfs/packages/ubuntu-common.txt").splitlines()
+                if not line.startswith("#") for w in line.split()]
+        self.assertIn("wireguard-tools", pkgs)
+        self.assertNotIn("wireguard", pkgs)
+
     def test_unit_renders_the_saved_link_before_networkd(self):
         u = rd(UNIT)
         for line in ("ExecStart=/usr/bin/onemindd relay link apply", "Before=systemd-networkd.service",
