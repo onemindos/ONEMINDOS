@@ -5,6 +5,10 @@ switch = true
 
 [general]
 source_profile = false
+# greetd runs [initial_session] once per boot: this file (in RAM, gone after a reboot) marks that it ran. The kiosk
+# switch (onemind-kiosk-apply.service.d/20-onemind-desktop.conf) removes it to start the desktop again. greetd's
+# default, written out so the two stay together.
+runfile = "/run/greetd.run"
 
 # Live bug #1849: when the desktop session ends or cannot start, greetd shows its greeter. That is the safe screen
 # (the box name, its addresses and a QR code, never a secret), not a sign-in prompt a box without a console account

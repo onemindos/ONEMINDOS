@@ -278,6 +278,33 @@ class Files(unittest.TestCase):
         kept = fb.keep_operator_env(base + fb.VOICE_ENV, "ONEMIND_PORT=8080\n")
         self.assertIn("ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng", kept)
 
+    def test_the_screen_can_see_that_a_fresh_box_has_no_state(self):
+        # R530 boot-lock check of #2387 (2026-12-14): on a fresh box the kiosk marker made /data/onemind/firstboot
+        # under UMask=0077 (root 0700), the screen's stat of state.json failed with EACCES, counted as set up, and
+        # the box locked its screen over the setup code. The folder is made 0711 first, and an old 0700 one opened.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                folder = os.path.dirname(p.state)
+                fb.ensure_state_folder(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                fb.write(p.kiosk_marker, "kiosk switched on by first boot\n", 0o644)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                os.chmod(folder, 0o700)                              # what the fresh box had
+                fb.ensure_state_folder(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                self.assertFalse(os.path.exists(p.state))
+        finally:
+            os.umask(old)
+
+    def test_every_boot_opens_the_state_folder_before_writing_into_it(self):
+        src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
+        body = src[src.index("def apply(p: Paths)"):src.index("def join_hint(")]
+        first = body.index("ensure_state_folder(p)")
+        for later in ("load_state(p)", "mark_trial(p)", "trial_profile(p)", "kiosk_default(p)", "find_config(p)"):
+            self.assertLess(first, body.index(later), later)
+
     def test_the_gateway_profile_may_run_the_box_voice(self):
         prof = open(os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "apparmor.d", "onemind-gateway")).read()
         self.assertRegex(prof, r"(?m)^\s*/usr/bin/espeak-ng ix,")

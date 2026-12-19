@@ -3,8 +3,9 @@
 import { PRODUCT_NAME } from '../brand.mjs';
 // About OneMind: the business and method, kept apart from the person (Zeus Delacruz) and the
 // software. The founder's words are quoted from his own site's pages.
-import Box from '../components/Box.astro';
+import Illustration from '../components/Illustration.astro';
 import Site from '../layouts/Site.astro';
+import { founderUrl } from '../data/experience.mjs';
 import brand from '../brand.mjs';
 import { loadApps } from '../lib/apps';
 import { loadLessons } from '../lib/lessons';
@@ -23,7 +24,7 @@ const lessons = loadLessons();
         <h1 class="display">Understand your tools. <span class="act">Own what you build.</span></h1>
         <p class="lede">OneMind is a business and a method built around education and sovereign systems. The operating system is one part of that work. Helping people understand and operate it is the other.</p>
       </div>
-      <Box />
+      <Illustration scene="home" eager />
     </div>
   </section>
 
@@ -37,7 +38,7 @@ const lessons = loadLessons();
         <div class="who">
           <span class="k">Person</span>
           <h3>Zeus Delacruz</h3>
-          <p>The founder of OneMind writes about this work in his own voice on <a href="https://zeusdelacruz.com">zeusdelacruz.com</a>.</p>
+          <p>The founder of OneMind writes about this work in his own voice on <a href={founderUrl}>zeusdelacruz.com</a>.</p>
         </div>
         <div class="who">
           <span class="k">Business and method</span>
@@ -47,7 +48,7 @@ const lessons = loadLessons();
         <div class="who">
           <span class="k">Software, in progress</span>
           <h3>{brand.name}</h3>
-          <p>The open-source operating system. It is unfinished, and <a href={`${base}#works`}>the status board</a> says exactly what works today.</p>
+          <p>The open-source operating system. It is unfinished, and <a href={`${base}os/#works`}>the status board</a> says exactly what works today.</p>
         </div>
       </div>
     </div>
@@ -92,7 +93,7 @@ const lessons = loadLessons();
         <h2 class="display">Three rules we hold ourselves to.</h2>
       </div>
       <div class="board">
-        <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>A human says yes</b><p>AI never acts without a human yes. That holds for the people building {PRODUCT_NAME} too. agents write pull requests, people merge them.</p></div>
+        <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>A human says yes</b><p>AI never acts without a human yes. That holds for the people building {PRODUCT_NAME} too. Agents write pull requests, people merge them.</p></div>
         <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>No guessing</b><p>Claims link to a source, and anything unverified says so.</p></div>
         <div class="board-row" style="grid-template-columns:minmax(0,14rem) minmax(0,1fr)"><b>Honest status</b><p>If it is not on main, the site says "in review" or "planned". Nothing is for sale here today: no course, no subscription, no hardware.</p></div>
       </div>

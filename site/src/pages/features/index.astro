@@ -1,7 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 import Site from '../../layouts/Site.astro';
-import Box from '../../components/Box.astro';
+import Screen from '../../components/Screen.astro';
 import { PRODUCT_NAME } from '../../brand.mjs';
 import { features, featureIds } from '../../data/features';
 import { stateLabel } from '../../data/status';
@@ -17,7 +17,7 @@ const description = 'See what works in the developer build, what’s in progress
         <p class="lede">{description}</p>
         <a href="#directory" class="btn btn-act">Browse features</a>
       </div>
-      <Box />
+      <Screen name="apps" crop eager />
     </div>
   </section>
   <section id="directory" class="sec">

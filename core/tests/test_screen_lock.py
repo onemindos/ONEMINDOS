@@ -87,6 +87,23 @@ def test_the_screen_timer_locks_and_only_a_password_at_the_box_unlocks(screen):
     assert box.get("/v1/auth/sessions").status_code == 200
 
 
+def test_the_screen_timers_late_lock_asks_for_no_second_lock(screen):
+    """Issue #2384: the idle lock shows swaylock first and its gateway call may arrive late (a gateway restart). That
+    call locks the sessions, again harmlessly if already locked, and writes no lock-request, so the screen loop never
+    shows a second swaylock."""
+    app, lan, display = screen
+    owner_with_totp(app, lan)
+    box = sign_in(app, BOX)
+    for _ in range(2):
+        r = TestClient(app, client=BOX).post("/v1/auth/screen/lock")
+        assert r.status_code == 200 and r.json()["lock_screen"] is True
+    assert not (display / "lock-request").exists()
+    assert box.get("/v1/auth/sessions").json()["reason"] == "screen_locked"
+    ok = TestClient(app, client=BOX).post("/v1/auth/screen/unlock", json={"password": PASSWORD})
+    assert ok.status_code == 200 and ok.json()["unlocked_sessions"] == 1
+    assert box.get("/v1/auth/sessions").status_code == 200
+
+
 def test_a_screen_session_nobody_used_locks_itself(screen, clock):
     app, lan, _ = screen
     owner_with_totp(app, lan)
