@@ -41,7 +41,12 @@ func download(ctx context.Context, hc *http.Client, url, dir string, t *Target, 
 	if verifyFile(dst, t) == nil {
 		return dst, nil
 	}
+	tmp := dst + ".part"
 	if free != nil {
+		// A retry starts over. Reclaim its partial bytes before measuring room for the new copy.
+		if err := os.Remove(tmp); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("remove interrupted download: %w", err)
+		}
 		if n, err := free(dir); err == nil && n < uint64(t.Length)+freeMargin {
 			return "", fmt.Errorf("not enough space in %s: %d MiB free, need %d MiB", dir, n>>20, (uint64(t.Length)+freeMargin)>>20)
 		}
@@ -61,7 +66,6 @@ func download(ctx context.Context, hc *http.Client, url, dir string, t *Target, 
 	if resp.ContentLength > t.Length {
 		return "", fmt.Errorf("server announces %d bytes, metadata says %d", resp.ContentLength, t.Length)
 	}
-	tmp := dst + ".part"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return "", err
