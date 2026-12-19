@@ -190,10 +190,10 @@ describe('what the phone says after pairing (issue 716)', () => {
     );
   });
 
-  it('in system mode says nothing is pinned and only the phone trust store is used', () => {
+  it('in system mode explains how password sign-in and regular app connections are checked', () => {
     const text = trustNotice({ hubUrl: 'https://box1.local:8443', mode: 'system' });
     expect(text).not.toMatch(/is pinned here/);
-    expect(text).toMatch(/does not pin it/);
-    expect(text).toMatch(/only the phone's own trust store/);
+    expect(text).toMatch(/Password sign-in checks against the box's verified certificate authority/);
+    expect(text).toMatch(/phone's own trust store checks other app connections/);
   });
 });

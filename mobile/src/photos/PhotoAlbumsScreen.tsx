@@ -1,17 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Choose what to back up: the whole library, or some albums.
-import { useEffect } from 'react';
-import { Switch, Text, View } from 'react-native';
-import { Card, Loading, P, Screen, s } from '../ui/bits';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking, Switch, Text, View } from 'react-native';
+import { Button, Card, Loading, Notice, P, Screen, s } from '../ui/bits';
 import { useTheme } from '../ui/theme';
-import { usePhotoBackup } from './context';
+import { type AlbumAccess, usePhotoBackup } from './context';
+
+type AlbumState = AlbumAccess | { kind: 'loading' | 'error' };
 
 export function PhotoAlbumsScreen() {
   const t = useTheme();
-  const { albums, loadAlbums, settings, updateSettings } = usePhotoBackup();
-  useEffect(() => {
-    void loadAlbums();
+  const { loadAlbums, settings, updateSettings } = usePhotoBackup();
+  const [state, setState] = useState<AlbumState>({ kind: 'loading' });
+  const [settingsFailed, setSettingsFailed] = useState(false);
+  const loading = useRef(false);
+  const load = useCallback(async (request = false) => {
+    // The permission dialog can resume the app while a request is already running.
+    if (loading.current) return;
+    loading.current = true;
+    setState({ kind: 'loading' });
+    try {
+      setState(await loadAlbums(request));
+    } catch {
+      setState({ kind: 'error' });
+    } finally {
+      loading.current = false;
+    }
   }, [loadAlbums]);
+
+  useEffect(() => {
+    void load();
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active') void load();
+    });
+    return () => subscription.remove();
+  }, [load]);
   const all = settings.albums === 'all';
   const chosen = new Set(all ? [] : settings.albums);
 
@@ -36,11 +59,33 @@ export function PhotoAlbumsScreen() {
         </View>
       </Card>
       {!all && chosen.size === 0 ? <P muted small>Pick at least one album, or nothing is backed up.</P> : null}
-      {albums === undefined ? (
-        <Loading what="albums" />
-      ) : (
+      {state.kind === 'loading' && <Loading what="albums" />}
+      {state.kind === 'error' && (
         <Card>
-          {albums.map((a) => (
+          <Notice tone="warn" text="Could not load the albums on this phone." />
+          <Button label="Try again" onPress={() => void load()} />
+        </Card>
+      )}
+      {state.kind === 'undetermined' && (
+        <Card>
+          <P>Allow photo access to see the albums on this phone.</P>
+          <Button label="Allow photo access" onPress={() => void load(true)} />
+        </Card>
+      )}
+      {(state.kind === 'denied' || (state.kind === 'ready' && state.limited)) && (
+        <Card>
+          <P>{state.kind === 'denied' ? 'Allow photo access in phone settings to see your albums.' : 'OneMind can see only the photos and videos you allowed.'}</P>
+          <Button label="Open phone settings" variant="secondary" onPress={() => {
+            setSettingsFailed(false);
+            void Linking.openSettings().catch(() => setSettingsFailed(true));
+          }} />
+          {settingsFailed && <Notice text="Open your phone’s Settings and choose OneMind to change access." />}
+        </Card>
+      )}
+      {state.kind === 'ready' && (
+        <Card>
+          {state.albums.length === 0 && <P muted>No albums with photos or videos are available to OneMind.</P>}
+          {state.albums.map((a) => (
             <View key={a.id} style={[s.row, { alignItems: 'center', opacity: all ? 0.5 : 1 }]}>
               <View style={{ flexShrink: 1 }}>
                 <Text style={{ color: t.text, fontSize: 15 }}>{a.title}</Text>
@@ -51,7 +96,7 @@ export function PhotoAlbumsScreen() {
               <Switch accessibilityLabel={a.title} value={all || chosen.has(a.id)} disabled={all} onValueChange={(on) => toggle(a.id, on)} testID={`album-${a.id}`} />
             </View>
           ))}
-          <P muted small>An item in several chosen albums is sent once.</P>
+          {state.albums.length > 0 && <P muted small>An item in several chosen albums is sent once.</P>}
         </Card>
       )}
     </Screen>

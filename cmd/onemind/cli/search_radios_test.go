@@ -87,6 +87,22 @@ func TestSearchPrintsHitsAndSendsTheWordsOnce(t *testing.T) {
 	}
 }
 
+func TestFilesSearchUsesFileAndFolderTypes(t *testing.T) {
+	isolate(t)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	g := newAreaGW(t, func(_ *areaGW, w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		jsonOut(w, 200, []any{map[string]any{"type": "folder", "title": "Garden"}})
+	})
+	r := run(t, "", false, "files", "search", "garden", "--json")
+	if r.code != 0 || len(mustJSON2(t, r.out).([]any)) != 1 {
+		t.Fatalf("files search %+v", r)
+	}
+	got := g.requests("GET", "/v1/search")
+	if len(got) != 1 || !strings.Contains(got[0].query, "types=file%2Cfolder") {
+		t.Fatalf("query %+v", got)
+	}
+}
+
 func TestRadiosListAndConfirmUsesTheCardsOwnProfile(t *testing.T) {
 	isolate(t)
 	t.Setenv("ONEMIND_TOKEN", ownerTok)

@@ -7,7 +7,7 @@ import { View } from 'react-native';
 import { Button, Notice, P, s as base } from '../ui/bits';
 import { radiusControl } from '../ui/theme';
 
-export function JoinScanner({ onCode, onCancel }: { onCode: (text: string) => void; onCancel: () => void }) {
+export function JoinScanner({ onCode, onManual }: { onCode: (text: string) => void; onManual: () => void }) {
   const [permission, ask] = useCameraPermissions();
   const done = useRef(false);
 
@@ -17,8 +17,8 @@ export function JoinScanner({ onCode, onCancel }: { onCode: (text: string) => vo
     onCode(r.data);
   };
 
-  const cancel = <Button testID="scan-cancel" variant="secondary" label="Cancel" onPress={onCancel} />;
-  if (!permission) return <View style={base.wrap}>{cancel}</View>;
+  const manual = <Button variant="secondary" label="Enter pairing text" onPress={onManual} />;
+  if (!permission) return <View style={base.wrap}>{manual}</View>;
   if (!permission.granted)
     return (
       <View style={{ gap: 8 }}>
@@ -26,13 +26,13 @@ export function JoinScanner({ onCode, onCancel }: { onCode: (text: string) => vo
           tone="warn"
           text={
             permission.canAskAgain
-              ? 'OneMind needs the camera to read the code on your box. Nothing is recorded or sent.'
-              : 'Camera access is off for OneMind. Turn it on in the phone settings, or type the code below.'
+              ? 'Allow camera access to scan the pairing QR on your box.'
+              : 'Camera access is off. You can still pair using the text your box shows.'
           }
         />
         <View style={base.wrap}>
           {permission.canAskAgain && <Button testID="scan-allow" label="Allow the camera" onPress={() => void ask()} />}
-          {cancel}
+          {manual}
         </View>
       </View>
     );
@@ -45,8 +45,8 @@ export function JoinScanner({ onCode, onCancel }: { onCode: (text: string) => vo
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={seen}
       />
-      <P muted small>Point the camera at the join code your box shows (Add a machine on the dashboard).</P>
-      <View style={base.wrap}>{cancel}</View>
+      <P muted small>Point the camera at the pairing QR on your box.</P>
+      <View style={base.wrap}>{manual}</View>
     </View>
   );
 }

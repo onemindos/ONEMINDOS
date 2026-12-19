@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Photos on the box: what OneMind holds of your photos and how safe each one is, one photo in full, the ones with
 // a place, what this phone has sent, and the Photos on/off switch (turning it on or off asks an owner to approve).
+import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { OP } from '../api/client';
 import type { PhotoItem, PhotoLevel } from '../api/types';
 import { formatBytes, requestError } from '../lib/manage';
-import { useLoad } from '../lib/useLoad';
+import { useLoad, type Loaded } from '../lib/useLoad';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { Badge, Button, Card, H1, H2, Loading, Notice, P, Screen, s } from '../ui/bits';
 import { font, space, useTheme } from '../ui/theme';
+import type { PhotoBackupState } from './context';
 import { usePhotoBackup } from './context';
 
 const LEVEL: Record<PhotoLevel, { label: string; tone: 'ok' | 'warn' }> = {
@@ -19,10 +21,29 @@ const LEVEL: Record<PhotoLevel, { label: string; tone: 'ok' | 'warn' }> = {
   in_verified_backup: { label: 'In a backup, restore-checked', tone: 'ok' },
 };
 
+function emptyLibraryHint(backup: PhotoBackupState, sw: Loaded<{ enabled: boolean } | undefined>) {
+  if (sw.loading) return 'Checking whether Photos is turned on.';
+  if (sw.error || !sw.data) return 'The Photos switch status is unavailable.';
+  if (!sw.data.enabled) return 'Photos is turned off on this box.';
+  switch (backup.availability.state) {
+    case 'checking': return 'Checking whether this phone can send photos.';
+    case 'not_in_catalog': return 'This box does not offer phone backup. Photos already received by the library can still be viewed here.';
+    case 'not_installed': return 'An owner can install the Photos service in Market to receive photos from this phone.';
+    case 'not_running': return 'The Photos service must be running to receive photos from this phone.';
+    case 'needs_https': return 'Connect to your box over HTTPS to send photos from this phone.';
+    case 'ok':
+      if (backup.permission === 'denied') return 'Allow OneMind to access photos in your phone settings to send photos.';
+      return backup.settings.enabled
+        ? 'Photos appear here when your phone finishes sending them.'
+        : 'Turn on photo backup to send selected photos from this phone.';
+  }
+}
+
 export function PhotoLibraryScreen() {
   const t = useTheme();
   const { api, features } = useSignedIn();
   const backup = usePhotoBackup();
+  const nav = useNavigation();
   const sourceId = backup.ledger?.sourceId;
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [next, setNext] = useState<string | null | undefined>();
@@ -53,7 +74,7 @@ export function PhotoLibraryScreen() {
   }
 
   if (first.loading) return <Loading what="photos" />;
-  const sv = sw.data;
+  const sv = sw.error ? undefined : sw.data;
   const thumb = (id: string) => api.photoThumbnailRequest!(id, 256);
   return (
     <Screen testID="photo-library">
@@ -72,7 +93,15 @@ export function PhotoLibraryScreen() {
         </Card>
       ) : null}
       {first.error ? <Notice tone="bad" text={requestError(first.error, 'reading the photo library').text} /> : null}
-      {!first.error && items.length === 0 ? <P muted>No photos on the box yet. Turn on photo backup to send some.</P> : null}
+      {!first.error && items.length === 0 ? (
+        <Card>
+          <H2>No photos on the box yet</H2>
+          <P muted>{emptyLibraryHint(backup, sw)}</P>
+          {sv?.enabled && backup.availability.state === 'ok' ? (
+            <Button label="Photo backup settings" variant="secondary" onPress={() => nav.navigate('PhotoBackup')} />
+          ) : null}
+        </Card>
+      ) : null}
       <View style={s.wrap}>
         {items.map((it) => (
           <Pressable key={it.id} testID={`photo-${it.id}`} accessibilityRole="button" accessibilityLabel={it.file_name} onPress={() => void show(it)}>
