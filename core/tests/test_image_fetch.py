@@ -66,6 +66,7 @@ class FakeKubectl:
 
 
 def scanner(fake, **kw):
+    kw.setdefault("_sleep", lambda _s: None)  # no real pauses (poll, freshclam retry) in a unit test
     return im.KubeJobImageScanner(runner=fake, poll_s=0, **kw)
 
 
@@ -141,6 +142,97 @@ def test_a_failed_job_is_unavailable_and_every_job_is_deleted(kind, words):
     fake.fail.add(kind)
     result, detail, _ = scanner(fake).scan_digest(REF, "amd64")
     assert result == "unavailable" and words in detail and fake.deleted == len(fake.created)
+
+
+# What freshclam 1.4.6 printed in the scan Job when the e2e approval was refused (PR #2387, job 151204636208): the
+# gateway kept only the last line, "ERROR: Initialization error!", which hides the cause printed before it.
+INIT_FAIL = ("ClamAV update process started at Sun Dec 13 20:11:40 2026\n"
+             "WARNING: Your ClamAV installation is OUTDATED!\n"
+             "WARNING: Local version: 1.4.6 Recommended version: 1.4.7\n"
+             "DON'T PANIC! Read https://docs.clamav.net/manual/Installing.html\n"
+             "WARNING: Failed to create a new freshclam.dat!\n"
+             "ERROR: Initialization error!\n")
+COOL_DOWN = ("WARNING: FreshClam received error code 429 from the ClamAV Content Delivery Network (CDN).\n"
+             "WARNING: You are on cool-down until after: 2026-12-14 08:11:40\n"
+             "ERROR: Update failed for database: daily\n")
+
+
+class FlakyClam(FakeKubectl):
+    """freshclam fails the first `bad` runs with `out`, then works."""
+
+    def __init__(self, bad, out=INIT_FAIL):
+        super().__init__()
+        self.bad, self.out = bad, out
+        self.fail.add("clamsync")
+        self.logs["clamsync"] = out
+
+    def __call__(self, argv, input=None, **kw):
+        if argv[1] == "create" and "clamsync" in input:
+            self.bad -= 1
+            if self.bad < 0:
+                self.fail.discard("clamsync")
+                self.logs["clamsync"] = "bytecode.cvd updated (version: 339)"
+        return super().__call__(argv, input, **kw)
+
+
+def test_a_signature_update_that_failed_once_is_tried_again_after_a_pause_and_the_scan_finishes():
+    fake, slept = FlakyClam(bad=1), []
+    result, _, rec = scanner(fake, _sleep=slept.append).scan_digest(REF, "amd64")
+    assert result == "pass" and rec is not None
+    assert fake.created == ["resolve", "fetch", "clamsync", "clamsync", "offscan"]
+    assert slept == [im.CLAM_SYNC_BACKOFF_S[0]] and fake.deleted == len(fake.created)
+
+
+def test_a_signature_update_that_keeps_failing_refuses_the_scan_and_says_why():
+    fake, slept = FlakyClam(bad=99), []
+    s = scanner(fake, _sleep=slept.append)
+    result, detail, rec = s.scan_digest(REF, "amd64")
+    # nothing unscanned runs: no offline scan, no record, and the cause freshclam printed first is kept
+    assert result == "unavailable" and rec is None and "offscan" not in fake.created
+    assert fake.created.count("clamsync") == im.CLAM_SYNC_ATTEMPTS and slept == list(im.CLAM_SYNC_BACKOFF_S)
+    assert "Failed to create a new freshclam.dat" in detail and "Initialization error" in detail
+    assert "OUTDATED" not in detail and f"({im.CLAM_SYNC_ATTEMPTS} tries)" in detail
+    assert s._clam_at is None  # the next scan tries the update again
+
+
+def test_a_cdn_cool_down_is_not_retried():
+    fake, slept = FlakyClam(bad=99, out=COOL_DOWN), []
+    result, detail, _ = scanner(fake, _sleep=slept.append).scan_digest(REF, "amd64")
+    assert result == "unavailable" and fake.created.count("clamsync") == 1 and slept == []
+    assert "error code 429" in detail and "cool-down" in detail and "(1 try)" in detail
+
+
+@pytest.mark.parametrize("out, want", [
+    (INIT_FAIL, "WARNING: Failed to create a new freshclam.dat! | ERROR: Initialization error!"),
+    ("", "no output"),
+    ("just one line\n", "just one line"),
+    ("ERROR: x\nERROR: x\n", "ERROR: x"),
+])
+def test_freshclam_reason_keeps_the_cause_and_drops_the_version_nag(out, want):
+    assert im.freshclam_reason(out) == want
+    assert len(im.freshclam_reason("ERROR: " + "y" * 500)) == 280
+
+
+def test_the_signature_update_clears_a_killed_run_and_writes_only_to_the_volume():
+    assert f"rm -rf {im.CLAM_SYNC_DIR}/tmp.* " in im.FRESHCLAM
+    assert f"DatabaseDirectory {im.CLAM_SYNC_DIR}" in im.FRESHCLAM and "DatabaseMirror database.clamav.net" in im.FRESHCLAM
+
+
+def test_freshclam_writes_where_a_hosts_apparmor_profile_allows_and_clamscan_reads_the_same_folder():
+    # #2399: on a host with clamav-freshclam installed, the profile /usr/bin/freshclam allows writes only under
+    # /var/lib/clamav/** and refused /cache/clamav/freshclam.dat ("Initialization error!" on every R530 runner).
+    assert im.CLAM_SYNC_DIR.startswith("/var/lib/clamav/")
+    doc = im.clamsync_doc("clamsync-x")
+    pod = doc["spec"]["template"]["spec"]
+    mounts = {m["mountPath"]: m["name"] for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["/cache"] == mounts[im.CLAM_MOUNT] == "cache"  # one volume, two paths
+    claim = next(v for v in pod["volumes"] if v["name"] == "cache")["persistentVolumeClaim"]["claimName"]
+    assert claim == im.CACHE_PVC
+    # the same folder: CLAM_SYNC_DIR under CLAM_MOUNT is CLAM_DIR under /cache, where clamscan reads it
+    assert im.CLAM_SYNC_DIR[len(im.CLAM_MOUNT):] == im.CLAM_DIR[len("/cache"):]
+    assert f"--database={im.CLAM_DIR}" in im.CLAMSCAN
+    sc = pod["containers"][0]["securityContext"]
+    assert sc["readOnlyRootFilesystem"] and sc["runAsNonRoot"] and sc["capabilities"] == {"drop": ["ALL"]}
 
 
 def test_first_use_fetches_the_trivy_database_then_scans_offline_again():
