@@ -149,3 +149,34 @@ three steps. On the GRUB route (no anti-downgrade check) T10r runs as written in
 No other test changes. T10g adds one `image-bad` line for version 2 to `bad-releases`; TD1–TD3 compare that file
 before and after their own boots, so their verdicts do not change. Cost: one more install and two more boots in the
 nightly (about 4 minutes).
+
+## 11. Amendment 2026-12-13: build once, check before use (CI provenance of the rootfs, fixtures and Secure Boot image)
+
+**Pre-registered before the first CI run that uses it. No criterion changes.** Every test ID, every PASS/FAIL text,
+every harness, timeout and gate in this file and in `CRITERIA-FIRSTBOOT.md`, `-ROLLBACK.md`, `-BOOTLOCK.md`,
+`-FIREWALL.md`, `-SECUREBOOT.md`, `-UKIFLOWS.md` and `-RESCUE.md` stay as written. What changes is only where the disks
+the tests boot are built, in `image.yml` (pull requests, pushes and the nightly image run):
+
+- **Before:** each leg built its own rootfs tar (11 times a run), the same signed-UKI-route fixtures (`make fixtures
+  BOARD=x86_64-efi UPTO=T5`, 5 times), the GRUB-route fixtures and the Secure Boot test image (`make
+  secureboot-image`, 3 times). On the R530 runner pool these parallel builds took 50 to 75 minutes each.
+- **Now:** the x86 Debian rootfs, the UKI/T5 and GRUB/T1 fixture sets, and the Secure Boot test image each have a
+  single producer. A full dispatch also shares its arm64 Debian rootfs between the image and battery. Each upload
+  publishes its immutable artifact ID and the producer publishes the payload SHA-256. The downloader selects that
+  single ID in the current workflow run, uses a fresh directory, and verifies the expected filename and digest.
+  A fixture archive also has an exact file layout, a recipe, run and commit record, and the build's disk and
+  certificate checksums. The consumer installs it only after verification. Missing inputs fail CI instead of
+  invoking Make's standalone rebuild path.
+- **T0** is checked once, in `build-fixtures` (or `build-fixtures-grub`). Its `t0.json` travels inside the checked
+  set, and `run-tests.py` reads it exactly as before. The battery `tests` leg still uploads it.
+- **Throwaway keys: one set per run instead of one per leg.** `mkfixtures.sh` and `secureboot-image.sh` make fresh
+  throwaway keys on every build, so today's legs were never byte-identical to each other either. No check can pass
+  with a shared set that would fail with per-leg keys. Every leg boots its own copy of the disk in its own VM, with
+  its own firmware variables, and no test compares keys across legs. Each check compares the box only with the keys
+  of the build it booted: signed versus wrong key (T2, T3), the db certificate in its own firmware (SB1 to SB9) and the
+  dev CA on its own disk. Those relations are the same in one build whether one leg or five use it.
+- **Standalone runs:** nightly, security-nightly and direct battery dispatch keep their own builds. The encrypted
+  data test uses the shared x86 rootfs and makes its own LUKS fixtures. The USB installer uses the shared rootfs and
+  assembles its own disk and matching throwaway CA and bundles. Pi 5 builds its own rootfs for its single image job.
+- **Completeness:** the smoke and Secure Boot gates still check the same suite commands and verdicts. The unit tests
+  check producer wiring, sparse archives, missing and changed inputs, and the workflow-run and recipe checks.

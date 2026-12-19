@@ -40,7 +40,7 @@ git clone https://github.com/onemindos/ONEMINDOS.git
 cd ONEMINDOS
 ```
 
-The script builds OneMind's own programs from this copy of the code, because no ready-made release is published yet.
+The script builds PRODUCT_NAME's own programs from this copy of the code, because no ready-made release is published yet.
 
 ## 2. Install the hub
 

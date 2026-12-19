@@ -1,0 +1,81 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Screen from './Screen.astro';
+const base = import.meta.env.BASE_URL;
+const tour = [
+  {id:'apps', screen:'apps', label:'Apps', title:'Start with the launcher.',
+    text:'Open Apps from the dock. You’ll see tiles for everyday tools like Calendar alongside Backups and Approvals. Look for the Installed badge in Market to check an app.',
+    path:'apps/', link:'Browse the catalog'},
+  {id:'market', screen:'market', label:'Market', title:'Request an app.',
+    text:'In Market, check what an app needs and request an install. The hub checks the latest scan before an install can go ahead.',
+    path:'docs/concepts/apps-and-trust-cards/', link:'Read a trust card'},
+  {id:'approval', screen:'approvals', label:'Approvals', title:'You decide.',
+    text:'In this example, a request to install ntfy is waiting for an owner. You can approve or refuse it. An AI agent can’t approve its own request.',
+    path:'os/#approval', link:'Try the approval example'},
+] as const;
+---
+<div class="wrap" data-tour>
+  <div class="heading">
+    <h2 class="display">Inside the hub</h2>
+    <nav aria-label="Tour screens" id="decision">
+      {tour.map(step => <a href={'#'+step.id}>{step.label}</a>)}
+    </nav>
+  </div>
+  {tour.map((step,i) => (
+    <article id={step.id}>
+      <Screen name={step.screen} eager={i===0} crop />
+      <div class="stack">
+        <h3>{step.title}</h3>
+        <p class="sub">{step.text}</p>
+        <a href={base+step.path}>{step.link} →</a>
+      </div>
+    </article>
+  ))}
+</div>
+<script>
+  const tour = document.querySelector('[data-tour]')!;
+  const links = [...tour.querySelectorAll('nav a')];
+  const panels = [...tour.querySelectorAll('article')];
+  function select(index: number) {
+    links.forEach((link,i) => link.setAttribute('aria-current', String(i === index)));
+    panels.forEach((panel,i) => panel.hidden = i !== index);
+  }
+  function follow() {
+    const index = location.hash === '#decision' ? 2 : panels.findIndex(p => '#' + p.id === location.hash);
+    select(Math.max(0,index));
+    if (index >= 0) tour.scrollIntoView({block:'start'});
+  }
+  links.forEach((link,index) => {
+    link.addEventListener('click', event => {
+      if (event instanceof MouseEvent && (event.ctrlKey || event.metaKey || event.shiftKey)) return;
+      event.preventDefault();
+      history.replaceState(null, '', link.getAttribute('href')!);
+      select(index);
+    });
+  });
+  follow();
+  tour.setAttribute('data-ready','');
+  window.addEventListener('hashchange', follow);
+</script>
+<style>
+  /* Keep inactive screenshots out of the first request until the tour is ready. */
+  @media (scripting:enabled) {
+    [data-tour]:not([data-ready]) article:not(:first-of-type) {display:none}
+  }
+  .heading, nav {display:flex; align-items:center; flex-wrap:wrap; gap:.85rem}
+  .heading {justify-content:space-between; margin-bottom:1.3rem}
+  nav {gap:1.3rem}
+  nav a {font-weight:570; color:#bbb; display:flex; align-items:center; min-height:44px; border-bottom:2px solid transparent; text-decoration:none}
+  nav a:hover, nav a[aria-current=true] {color:white; border-color:var(--red)}
+  article {display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(0,.4fr); gap:clamp(2rem,4vw,5rem)}
+  article h3 {font-size:clamp(1.5rem,2.5vw,2.3rem); line-height:1.12}
+  article p {font-size:clamp(1rem,1.4vw,1.18rem)}
+  article a {font-weight:600; min-height:44px; display:flex; align-items:center}
+  [data-tour] {scroll-margin-top:1rem}
+  @media(max-width:52rem) {
+    article {grid-template-columns:minmax(0,1fr); gap:1.25rem}
+    .heading {margin-bottom:.25rem}
+    .stack {gap:.6rem}
+    article:not([hidden])+article {margin-top:1.5rem}
+  }
+</style>

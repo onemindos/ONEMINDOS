@@ -1,5 +1,5 @@
 {
-  "scanned_at": "2026-12-08T15:02:21Z",
+  "scanned_at": "2026-12-13T19:22:42Z",
   "result": "pass",
   "images": [
     {
@@ -15,11 +15,19 @@
         "high": 0
       },
       "clamav": {
-        "signatures": "daily-28205",
+        "signatures": "daily-28210",
         "infected": 0
       },
       "secrets": 0,
-      "cves": [],
+      "cves": [
+        "CVE-2026-107784",
+        "CVE-2026-115559",
+        "CVE-2026-115791",
+        "CVE-2026-116566",
+        "CVE-2026-119170",
+        "CVE-2026-124249",
+        "CVE-2026-16052"
+      ],
       "cosign": "unsigned"
     }
   ],

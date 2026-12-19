@@ -214,8 +214,25 @@ def test_freshclam_reason_keeps_the_cause_and_drops_the_version_nag(out, want):
 
 
 def test_the_signature_update_clears_a_killed_run_and_writes_only_to_the_volume():
-    assert f"rm -rf {im.CLAM_DIR}/tmp.* " in im.FRESHCLAM
-    assert f"DatabaseDirectory {im.CLAM_DIR}" in im.FRESHCLAM and "DatabaseMirror database.clamav.net" in im.FRESHCLAM
+    assert f"rm -rf {im.CLAM_SYNC_DIR}/tmp.* " in im.FRESHCLAM
+    assert f"DatabaseDirectory {im.CLAM_SYNC_DIR}" in im.FRESHCLAM and "DatabaseMirror database.clamav.net" in im.FRESHCLAM
+
+
+def test_freshclam_writes_where_a_hosts_apparmor_profile_allows_and_clamscan_reads_the_same_folder():
+    # #2399: on a host with clamav-freshclam installed, the profile /usr/bin/freshclam allows writes only under
+    # /var/lib/clamav/** and refused /cache/clamav/freshclam.dat ("Initialization error!" on every R530 runner).
+    assert im.CLAM_SYNC_DIR.startswith("/var/lib/clamav/")
+    doc = im.clamsync_doc("clamsync-x")
+    pod = doc["spec"]["template"]["spec"]
+    mounts = {m["mountPath"]: m["name"] for m in pod["containers"][0]["volumeMounts"]}
+    assert mounts["/cache"] == mounts[im.CLAM_MOUNT] == "cache"  # one volume, two paths
+    claim = next(v for v in pod["volumes"] if v["name"] == "cache")["persistentVolumeClaim"]["claimName"]
+    assert claim == im.CACHE_PVC
+    # the same folder: CLAM_SYNC_DIR under CLAM_MOUNT is CLAM_DIR under /cache, where clamscan reads it
+    assert im.CLAM_SYNC_DIR[len(im.CLAM_MOUNT):] == im.CLAM_DIR[len("/cache"):]
+    assert f"--database={im.CLAM_DIR}" in im.CLAMSCAN
+    sc = pod["containers"][0]["securityContext"]
+    assert sc["readOnlyRootFilesystem"] and sc["runAsNonRoot"] and sc["capabilities"] == {"drop": ["ALL"]}
 
 
 def test_first_use_fetches_the_trivy_database_then_scans_offline_again():
@@ -373,6 +390,15 @@ def test_a_mirror_url_is_read_to_scheme_address_and_port(url, want):
 def test_a_mirror_that_is_not_an_ipv4_http_url_is_refused(url):
     with pytest.raises(ValueError):
         im.parse_mirror(url)
+
+
+def test_the_update_job_from_a_mirror_still_writes_where_the_hosts_apparmor_profile_allows():
+    # #2399: the mirror (PrivateMirror) and the AppArmor fix (second mount at CLAM_MOUNT) meet in one Job.
+    for mirror, want in (("", "DatabaseMirror database.clamav.net"), (MIRROR, f"PrivateMirror {MIRROR}")):
+        container = im.clamsync_doc("clamsync-x", mirror)["spec"]["template"]["spec"]["containers"][0]
+        assert container["command"] == ["sh", "-c", im.freshclam_command(mirror)]
+        assert want in container["command"][2] and f"DatabaseDirectory {im.CLAM_SYNC_DIR}" in container["command"][2]
+        assert {m["mountPath"]: m["name"] for m in container["volumeMounts"]}[im.CLAM_MOUNT] == "cache"
 
 
 def test_without_a_mirror_the_update_uses_the_cdn_and_the_mirror_policy_allows_nothing():

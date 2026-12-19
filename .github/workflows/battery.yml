@@ -15,8 +15,9 @@
 # holds the one list and the assignment). SB cases boot their own fresh disk each, the UKI-route flows run as whole
 # chains (U1+U2, U3+U4, U5), the rescue system as one suite (RS); empty `cases` runs every one of them, as before.
 # `shard` names the leg (concurrency group and artifact name), so the legs of one part never cancel each other.
-# Every leg builds its own rootfs and tools image, so no leg waits for another or shares a disk with it. The
-# fixture build (with its T0 build checks) runs in each leg that boots the fixture disk: boot and tests.
+# Standalone callers build their own inputs. The image workflow supplies shared, verified inputs.
+# `built_once` and `built_once_id` (image.yml only): identify the same-run x86 fixture set, Secure Boot image or
+# arm64 rootfs. All suites keep their original commands and verdicts.
 name: battery
 on:
   workflow_call:
@@ -35,6 +36,10 @@ on:
       part: {type: string, default: all}
       cases: {type: string, default: ''}
       shard: {type: string, default: ''}
+      # image.yml only (BUILD ONCE, test/qemu/CRITERIA.md section 11): the SHA-256 of the fixture set (parts boot and
+      # tests), Secure Boot image (part secureboot) or arm64 rootfs (part all). Empty for standalone callers.
+      built_once: {type: string, default: ''}
+      built_once_id: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -55,12 +60,15 @@ concurrency:
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
 env:
+  REQUIRE_PREBUILT: ${{ inputs.built_once != '' && '1' || '0' }}
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
   battery:
     # The R530 runs trusted x86 batteries. Security-nightly always uses GitHub-hosted runners.
     # A reusable workflow caller can supply inputs. Keep the fallback limited to hosted labels.
-    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
+    # A leg that boots a build-once input from image.yml (built_once set: the 12 GB fixtures or the 8 GB Secure Boot
+    # image) runs on the R530's tank-pool runners (label onemind-r530-tank); nightly and manual legs keep onemind-r530.
+    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (inputs.built_once != '' && fromJSON('["self-hosted","onemind-r530-tank"]') || fromJSON('["self-hosted","onemind-r530"]')) || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
@@ -68,6 +76,15 @@ jobs:
         env:
           PART: ${{ inputs.part }}
           BATTERY_RUNNER: ${{ inputs.runner }}
+          BUILT_ONCE: ${{ inputs.built_once }}
+          BOARD: ${{ inputs.board }}
+          LEG: ${{ inputs.leg }}
+          UPTO: ${{ inputs.upto }}
+          ROUTE: ${{ inputs.route }}
+          SNAPSHOT: ${{ inputs.snapshot }}
+          ARTIFACT_ID: ${{ inputs.built_once_id }}
+          SECUREBOOT: ${{ inputs.secureboot }}
+        shell: bash
         run: |
           case "$BATTERY_RUNNER" in
             ubuntu-24.04|ubuntu-24.04-arm) ;;
@@ -77,6 +94,16 @@ jobs:
             all|boot|secureboot|tests) echo "battery part: $PART" ;;
             *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
           esac
+          if [[ -n "$BUILT_ONCE$ARTIFACT_ID" ]]; then
+            [[ "$BUILT_ONCE" =~ ^[0-9a-f]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
+              echo "::error::shared build requires a producer artifact ID and SHA-256"
+              exit 1
+            }
+            case "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT/$PART/$SECUREBOOT/$BATTERY_RUNNER" in
+              x86_64-efi/debian/T5///boot/false/ubuntu-24.04|x86_64-efi/debian/T5///tests/false/ubuntu-24.04|x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04|arm64-efi/debian/T1///all/false/ubuntu-24.04-arm) ;;
+              *) echo "::error::incompatible shared battery build inputs"; exit 1 ;;
+            esac
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # Which Secure Boot steps this leg runs, and the --only each harness gets. Unknown ids or a split UKI-route
       # chain fail the job here, before any build. Empty `cases`: all three steps, no --only (exactly as before).
@@ -109,6 +136,7 @@ jobs:
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       - name: Build rootfs (${{ inputs.leg }}, ${{ inputs.board }})
+        if: inputs.built_once == ''
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-${{ inputs.leg }}-${{ inputs.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
@@ -119,8 +147,24 @@ jobs:
           sh os/rootfs/buildx-cache.sh tools-${{ inputs.runner }} -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
+      # With built_once: the fixtures image.yml's build-fixtures made with this very line (its T0 checks in t0.json,
+      # which run-tests.py reads), checked against the SHA-256 it published.
+      - name: Built-once fixtures (T0 build checks)
+        if: inputs.board == 'x86_64-efi' && inputs.part != 'secureboot' && inputs.built_once != ''
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-uki
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
+      - name: Built-once rootfs (arm64-efi)
+        if: inputs.board == 'arm64-efi' && inputs.built_once != ''
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-arm64-efi
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
       - name: Fixtures (T0 build checks)
-        if: inputs.part != 'secureboot'
+        if: inputs.part != 'secureboot' && (inputs.built_once == '' || inputs.board == 'arm64-efi')
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
@@ -152,6 +196,15 @@ jobs:
       # built from the rootfs tar, never the fixtures, so they are that leg's tests and block there exactly as in `all`.
       # In a leg (`cases` set) this step runs only the SB cases the leg owns (secureboot.py --only; every SB case boots
       # its own fresh disk copy with its own firmware variables, so the cases share no state).
+      # With built_once: the Secure Boot test image image.yml's build-secureboot-image made once (`make
+      # secureboot-image`, the build the three make targets below would otherwise run first), checked against its SHA-256.
+      - name: Secure Boot test image as built once
+        if: inputs.secureboot && inputs.part == 'secureboot' && inputs.built_once != ''
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: secureboot-image
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
       - name: Secure Boot and signed UKI (SB1-SB9)
         id: sbtest
         if: inputs.secureboot && (inputs.part == 'all' || inputs.part == 'secureboot') && steps.cases.outputs.sb == 'true'

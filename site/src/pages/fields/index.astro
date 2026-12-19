@@ -1,25 +1,24 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 import Site from '../../layouts/Site.astro';
-import Scene from '../../components/Scene.astro';
 import { fields } from '../../data/fields';
 import { PRODUCT_NAME } from '../../brand.mjs';
 
 const base = import.meta.env.BASE_URL;
-const description = `Explore how ${PRODUCT_NAME} could fit into your home, community or business, and see what’s ready today.`;
+const description = `Explore how ${PRODUCT_NAME} could fit into your home, community or work, and see what’s ready today.`;
 ---
 <Site title="Fields" description={description} current="fields">
   <section class="hero directory">
     <div class="wrap">
       <div class="hero-copy">
-        <h1 class="display">Fields we<br /> <span class="act">work in.</span></h1>
+        <h1 class="display">Fields we work in</h1>
         <p class="lede">{description}</p>
         <a class="btn btn-act" href={base + 'contact/'}>Work with us</a>
       </div>
       <nav aria-label="All fields">
-        {fields.map((field, i) => (
-          <a style={`--field:var(--field-${field.slug})`} href={base + 'fields/' + field.slug + '/'}>
-            <Scene name={field.slug} lazy={i > 1} />
+        {fields.map((field) => (
+          <a href={base + 'fields/' + field.slug + '/'}>
+            <svg viewBox="0 0 24 24" width="32" height="32" stroke="currentColor" fill="none" stroke-width="1.6" aria-hidden="true"><path d={field.icon}/></svg>
             <div>
               <h2>{field.name}</h2>
               <p>{field.headline}</p>
@@ -35,7 +34,7 @@ const description = `Explore how ${PRODUCT_NAME} could fit into your home, commu
 </Site>
 
 <style>
-  .directory { overflow: clip; }
+  .directory {padding-block:0}
   .directory::after { background: color-mix(in srgb, var(--night) 90%, transparent); }
   .directory .wrap { padding-block: clamp(2rem, 5vw, 5rem); }
   .hero-copy { gap: 1.2rem; }
@@ -43,22 +42,22 @@ const description = `Explore how ${PRODUCT_NAME} could fit into your home, commu
   nav { border-bottom: 1px solid var(--line); }
   nav a {
     display: grid;
-    grid-template-columns: 28% minmax(0,1fr) 1.25rem;
+    grid-template-columns: 2.1rem minmax(0,1fr) 1.25rem;
     align-items: center;
     gap: clamp(.65rem, 2vw, 1.8rem);
     padding-block: .95rem;
-    color: var(--field);
+    color: var(--accent);
     text-decoration: none;
     border-top: 1px solid var(--line);
   }
   h2 { font: 700 clamp(1.2rem, 2.25vw, 2rem)/1.1 var(--display); letter-spacing: -.02em; }
   nav p { font-size: clamp(.88rem, 1.25vw, 1rem); color: var(--soft); line-height: 1.45; margin-top: .4rem; }
-  svg { color: var(--field); transition: transform var(--motion); }
+  svg { color: var(--accent); transition: transform var(--motion); }
   nav a:is(:hover, :focus-visible) { color: var(--text); }
-  nav a:is(:hover, :focus-visible) svg { transform: translateX(.3rem); }
+  nav a:is(:hover, :focus-visible) svg:last-child { transform: translateX(.3rem); }
   @media (min-width: 800px) {
     .directory .wrap { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); align-items: start; }
     .hero-copy { position: sticky; top: 8rem; padding-top: 2.5rem; }
-    nav a { grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr) 1.5rem; }
+    nav a { grid-template-columns: 3rem minmax(0, 1fr) 1.5rem; }
   }
 </style>

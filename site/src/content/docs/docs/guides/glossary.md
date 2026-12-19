@@ -1,6 +1,6 @@
 ---
 title: Glossary
-description: Every OneMind word in plain English, from action to TUF.
+description: Every PRODUCT_NAME word in plain English, from action to TUF.
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
@@ -29,11 +29,11 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **Community (tier)**: An app whose checks pass but whose upstream project is archived or has not released in 18 months.
 
-- **Contract**: The written agreement between OneMind's parts on how they talk to each other: [`sdk/contracts/poc-v0.md`](https://github.com/onemindos/ONEMINDOS/blob/main/sdk/contracts/poc-v0.md). Summary: [Contract API](../../reference/contract-api/).
+- **Contract**: The written agreement between PRODUCT_NAME's parts on how they talk to each other: [`sdk/contracts/poc-v0.md`](https://github.com/onemindos/ONEMINDOS/blob/main/sdk/contracts/poc-v0.md). Summary: [Contract API](../../reference/contract-api/).
 
 - **CVE**: A publicly listed security vulnerability. A *critical* CVE that already has a fix blocks an app.
 
-- **Dashboard**: The web screens of your OneMind: Home, Nodes, Market and Approvals, at `http://<hub-address>:8080`.
+- **Dashboard**: The web screens of your hub: Home, Nodes, Market and Approvals, at `http://<hub-address>:8080`.
 
 - **Developer install**: PRODUCT_NAME installed on top of a normal Debian system with `deploy/install.sh`. Quick, but nothing can roll back a bad OS update. The only way to install today.
 
@@ -71,7 +71,7 @@ description: Every OneMind word in plain English, from action to TUF.
 
 - **NATS**: The message bus: programs publish short messages on named subjects, and anyone subscribed receives them. Heartbeats travel over it.
 
-- **Node**: Any machine in your OneMind. The hub is a node too.
+- **Node**: Any machine in your hub. The hub is a node too.
 
 - **`onemind`**: The command-line tool: `onemind node info`, `onemind nodes`, `onemind version`, and `onemind update` for the image.
 

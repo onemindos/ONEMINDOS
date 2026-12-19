@@ -82,9 +82,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Opt-in: give onemind-r530-apps to at most six of the eight R530 runners before enabling R530_APP_POOL.
+  # Every app job eligible for the R530 uses that subset, even when multiple runs overlap.
   validate:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -179,7 +181,7 @@ jobs:
   # Scan artifacts must be available even when validation detects stale committed scans.
   plan:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
       apps: ${{ steps.changed.outputs.apps }}
@@ -326,7 +328,8 @@ jobs:
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
     if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
-    runs-on: [self-hosted, onemind-r530]
+    # Keep the same routing guard as validate and plan. The job-level if still chooses which gate runs.
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false

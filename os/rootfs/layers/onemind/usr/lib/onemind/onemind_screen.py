@@ -217,7 +217,25 @@ def render(info, width=80, height=None):
 # shows a secret: no owner token, recovery key, setup code, box code or pairing code.
 SAFE_HEAD = "THE SCREEN COULD NOT START. THIS BOX IS STILL RUNNING."
 SAFE_LINE = "Open this address on your phone or computer to finish setup or send diagnostics."
+# Issue #2385: greetd shows this page after a sign-out too. The desktop session (onemind-desktop) leaves a mark when
+# it ends cleanly and removes it before every start; a fresh mark means the person signed out, nothing failed.
+SIGNED_OUT_HEAD = "SIGNED OUT OF THE BOX'S SCREEN. THIS BOX IS STILL RUNNING."
+SIGNED_OUT_LINE = "Open this address on your phone or computer to keep using OneMind."
+SIGN_IN_LINE = "Press Enter to sign in on this screen."
+SESSION_ENDED = "/run/onemind-session/ended"
+SIGNED_OUT_FRESH_S = 60   # greetd starts its greeter within a second or two of the session's end
 SAFE_USAGE = "Usage: onemind-screen [--safe [--for SECONDS] [--sign-in COMMAND...]]"
+
+
+def signed_out(path=SESSION_ENDED, now=time.time, stat=os.stat, read=lambda p: open(p).read(64)):
+    """True when the screen's session just ended by a sign-out: a mark that says so, written in the last minute.
+    Anything else (no mark, an old one, an unreadable one) is a start that failed."""
+    try:
+        st = stat(path)
+        text = read(path)
+    except OSError:
+        return False
+    return text.strip() == "signed-out" and 0 <= now() - st.st_mtime <= SIGNED_OUT_FRESH_S
 
 
 def safe_view(info):
@@ -238,9 +256,13 @@ def safe_view(info):
     return [*lines, "", SAFE_LINE], url
 
 
-def render_safe(info):
+def render_safe(info, ended_by_sign_out=False, sign_in=False):
     lines, url = safe_view(info)
-    out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{SAFE_HEAD}\x1b[0m", ""] + ["  " + line for line in lines]
+    head = SAFE_HEAD
+    if ended_by_sign_out:
+        head = SIGNED_OUT_HEAD
+        lines = [*lines[:-1], SIGNED_OUT_LINE] + ([SIGN_IN_LINE] if sign_in else [])
+    out = ["\x1b[2J\x1b[H", "", f"  \x1b[1m{head}\x1b[0m", ""] + ["  " + line for line in lines]
     rows = qr_lines(url)
     if rows:
         out += [""] + ["  " + row for row in rows]
@@ -261,18 +283,19 @@ def safe_options(args):
     return seconds, sign_in
 
 
-def safe_main(args, gather=gather, clock=time.monotonic, wait=select.select, execv=os.execv):
+def safe_main(args, gather=gather, clock=time.monotonic, wait=select.select, execv=os.execv, ended=signed_out):
     """Draw the safe screen every 5 seconds. With --for it returns after that many seconds (onemind-desktop then
     tries the session again). With --sign-in (greetd's greeter) Enter on this terminal starts that command in its
     place, so an owner with a console account can still sign in."""
     seconds, sign_in = safe_options(args)
     end = None if seconds is None else clock() + seconds
+    by_sign_out = ended()   # read once: the page keeps its first answer while it is up
     last = None
     with console() as tty:
         keys = sys.stdin if sign_in and sys.stdin.isatty() else None
         while end is None or clock() < end:
             info = {**gather(), "setup_code": None, "box_code": None, "phone_pair": None}
-            text = render_safe(info)
+            text = render_safe(info, by_sign_out, bool(sign_in))
             if text != last:
                 tty.write(text)
                 tty.flush()

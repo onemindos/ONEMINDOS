@@ -5,6 +5,9 @@ The monitor file is `wlr-randr --json` in the shape wlr-randr 0.4 prints (name, 
 height, refresh, preferred, current, transform). It is written here by the test; the session writes it on the box."""
 
 import json
+import os
+import stat
+from pathlib import Path
 from dataclasses import replace
 
 import pytest
@@ -63,6 +66,21 @@ def test_saving_writes_the_three_files_the_session_reads(box):
     assert json.loads((d / "settings.json").read_text())["blank_after_minutes"] == 15
     assert c.get("/v1/system/display", headers=OWNER).json()["outputs"][0]["output"] == DELL
     assert not list(d.glob(".*.tmp"))
+
+
+def test_the_screen_session_can_read_every_file_under_the_gateways_umask(box):
+    """Issue #2384 (R530 FDESKTOP run on 912152c59): the gateway runs with UMask=0027 and the screen session reads
+    these files as another user; at 0640 it never saw the owner's lock timer."""
+    c, tmp = box
+    old = os.umask(0o027)
+    try:
+        assert put(c, lock_after_minutes=1, brightness_percent=60,
+                   outputs=[{"output": DELL, "rotation": "180"}]).status_code == 200
+    finally:
+        os.umask(old)
+    d = tmp / "display"
+    modes = {f.name: stat.S_IMODE(f.stat().st_mode) for f in d.iterdir()}
+    assert modes == {"settings.json": 0o644, "swayidle.conf": 0o644, "kanshi.conf": 0o644, "brightness": 0o644}
 
 
 def test_never_blank_and_no_brightness_leave_the_session_nothing_to_run(box):
@@ -157,3 +175,24 @@ def test_the_screen_locks_by_default_and_the_owner_can_change_or_turn_it_off(box
     assert put(c, lock_after_minutes=0).status_code == 200
     assert "onemind-display lock" not in (tmp / "display" / "swayidle.conf").read_text()
     assert put(c, lock_after_minutes=721).status_code == 422
+
+
+def test_a_screen_that_locks_when_idle_also_locks_before_sleep(box):
+    """Issue #2384: swayidle's before-sleep runs the same lock command; an owner who chose never to lock gets neither."""
+    c, tmp = box
+    assert put(c, lock_after_minutes=5).status_code == 200
+    lines = (tmp / "display" / "swayidle.conf").read_text().splitlines()
+    assert "timeout 300 '/usr/lib/onemind/onemind-display lock'" in lines
+    assert "before-sleep '/usr/lib/onemind/onemind-display lock'" in lines
+    assert put(c, lock_after_minutes=0).status_code == 200
+    assert "before-sleep" not in (tmp / "display" / "swayidle.conf").read_text()
+
+
+def test_the_images_idle_default_matches_the_settings_default():
+    """Issue #2384: until the owner saves screen settings the screen uses the image's swayidle file; it must say what
+    GET /v1/system/display says for an unchanged box (lock after DEFAULT_LOCK_MINUTES), with the same lock command."""
+    image = Path(__file__).resolve().parents[2] / "os/rootfs/layers/onemind/usr/share/onemind/display/swayidle.conf"
+    rules = [line for line in image.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    assert rules == [f"timeout {display.DEFAULT_LOCK_MINUTES * 60} '{display.LOCK_COMMAND}'",
+                     f"before-sleep '{display.LOCK_COMMAND}'"]
+    assert display.swayidle_conf(display.DEFAULT).splitlines()[1:3] == rules

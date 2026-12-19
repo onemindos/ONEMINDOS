@@ -177,12 +177,14 @@ class MovedJobs(unittest.TestCase):
 
     def test_the_evaluator_reads_the_reviewed_pattern(self):
         image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]["smoke"]["runs-on"]
-        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON), R530)
+        # The smoke legs ask for the R530's tank-pool runners (R530 CAP, image.yml); the guard around it is the same.
+        tank = ["self-hosted", "onemind-r530-tank"]
+        self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON), tank)
         self.assertEqual(evaluate(image, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
         self.assertEqual(evaluate(image, "merge_group", variables={"R530_RUNNER": "off"}), HOSTED)
         self.assertEqual(evaluate(image, "pull_request", variables={"R530_RUNNER": "on"}), HOSTED)
         self.assertEqual(evaluate(image, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
-        self.assertEqual(evaluate(image, "workflow_dispatch", variables=EVERY_VAR_ON, ref="refs/heads/train/ci"), R530)
+        self.assertEqual(evaluate(image, "workflow_dispatch", variables=EVERY_VAR_ON, ref="refs/heads/train/ci"), tank)
 
     @staticmethod
     def matrices(j):

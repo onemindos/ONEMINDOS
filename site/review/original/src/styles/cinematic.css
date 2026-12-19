@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Reuse the stage lighting on the smaller sets. Left side stays in shadow for text. */
 body {
-  --key:var(--field-security);
-  --gel:var(--light-security);
+  --key:var(--field-defense);
+  --gel:var(--light-defense);
 }
 [data-page=apps], [data-feature=market], [data-feature=desktop], #growth, [data-page=book-a-call], #founder {
-  --key:var(--field-business); --gel:var(--light-business);
+  --key:var(--field-entrepreneurship); --gel:var(--light-entrepreneurship);
 }
 [data-page=contact], [data-feature=approvals], [data-feature=ai], #approval, #why {
-  --key:var(--field-personal-optimization); --gel:var(--light-personal-optimization);
+  --key:var(--field-personal-performance); --gel:var(--light-personal-performance);
 }
 [data-page=about], [data-feature=backups], [data-feature=activity], #impact, #install {
   --key:var(--field-homesteading); --gel:var(--light-homesteading);
@@ -17,7 +17,7 @@ body {
   --key:var(--field-agriculture); --gel:var(--light-agriculture);
 }
 [data-page=learn], [data-page=downloads], [data-feature=gateway], [data-feature=fabric], #work, #works {
-  --key:var(--field-education); --gel:var(--light-education);
+  --key:var(--field-home-education); --gel:var(--light-home-education);
 }
 .hero, .sec { --lamp:var(--field,var(--key)); }
 :root[data-theme=dark] main .hero {

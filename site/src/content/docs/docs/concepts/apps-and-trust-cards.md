@@ -1,6 +1,6 @@
 ---
 title: Apps and trust cards
-description: How an app gets into OneMind, what is checked, and what the trust card on each app tells you.
+description: How an app gets into PRODUCT_NAME, what is checked, and what the trust card on each app tells you.
 status: mixed
 ---
 
@@ -46,4 +46,4 @@ The tier is set by CI, never by hand. OneMind's own apps pass the same checks: n
 
 - **Grants and a trust rating.** Apps that need a device, the host network or a GPU will declare it, you will see each grant before you approve, and each one lowers the app's visible trust rating.
 - **Publisher signing with a OneMind countersignature**, and a signed revocation list.
-- **"Open in OneMind" buttons** on these pages: the website sends you to your own box, which shows the permissions and asks you to confirm. The website never learns your box's address.
+- **"Open in PRODUCT_NAME" buttons** on these pages: the website sends you to your own box, which shows the permissions and asks you to confirm. The website never learns your box's address.
