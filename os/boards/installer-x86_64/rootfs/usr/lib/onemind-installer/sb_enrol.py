@@ -16,8 +16,13 @@ uses that moment to write OneMind's keys:
 Each write is read back and compared. If any write fails or reads back wrong, every variable already written is put
 back as it was, and the box installs with Secure Boot off. No private key is on the stick: setup mode needs none,
 which is why PK and KEK can stay offline (os/update/KEYS.md). The writes go through efivarfs: one write() per
-variable, 4 bytes of attributes, then an EFI_VARIABLE_AUTHENTICATION_2 header with an empty signature (accepted in
-setup mode by the UEFI spec and by edk2; some firmware may still want a signed PK: UNVERIFIED, see README).
+variable, 4 bytes of attributes, then an EFI_VARIABLE_AUTHENTICATION_2 header. db, KEK and dbx carry an empty
+signature (accepted in setup mode by the UEFI spec and by edk2). PK may need more: edk2 built with
+PcdRequireSelfSignedPk=TRUE, which OVMF was from edk2-stable202302 until 2026-04 (Debian 13's and Ubuntu 24.04's
+ovmf included), refuses an unsigned PK in setup mode with EFI_SECURITY_VIOLATION, which efivarfs reports as
+EACCES. So the stick may carry PK.auth: the PK write already signed by the PK key itself, made where that key lives
+(build.sh for throwaway keys, make_pk_auth at the ceremony for release keys). The installer then writes PK.auth as
+it is, after checking it holds exactly the stick's PK.crt. Without PK.auth the PK write is unsigned, as before.
 """
 from __future__ import annotations
 
@@ -96,11 +101,75 @@ def entries(data: bytes | None) -> set[tuple[uuid.UUID, bytes]]:
     return {(t, d) for t, _, d in parse_esl(data or b"")}
 
 
-def auth2(payload: bytes, now: datetime.datetime | None = None) -> bytes:
-    """EFI_VARIABLE_AUTHENTICATION_2 with an empty PKCS#7 signature, then the payload (setup mode only)."""
+def efi_time(now: datetime.datetime | None = None) -> bytes:
+    """EFI_TIME as time-based authenticated writes want it: pad, nanoseconds, time zone and daylight all zero."""
     t = now or datetime.datetime.now(datetime.timezone.utc)
-    stamp = struct.pack("<HBBBBBBIhBB", t.year, t.month, t.day, t.hour, t.minute, t.second, 0, 0, 0, 0, 0)
-    return stamp + struct.pack("<IHH", 24, 0x0200, 0x0EF1) + CERT_PKCS7.bytes_le + payload
+    return struct.pack("<HBBBBBBIhBB", t.year, t.month, t.day, t.hour, t.minute, t.second, 0, 0, 0, 0, 0)
+
+
+def auth2(payload: bytes, now: datetime.datetime | None = None, signature: bytes = b"",
+          stamp: bytes | None = None) -> bytes:
+    """EFI_VARIABLE_AUTHENTICATION_2 (empty PKCS#7 signature unless one is given), then the payload."""
+    stamp = stamp if stamp is not None else efi_time(now)
+    return (stamp + struct.pack("<IHH", 24 + len(signature), 0x0200, 0x0EF1) + CERT_PKCS7.bytes_le + signature
+            + payload)
+
+
+def split_auth2(blob: bytes) -> tuple[bytes, bytes, bytes]:
+    """An EFI_VARIABLE_AUTHENTICATION_2 write -> (timestamp, signature, payload). Raises EnrolError when malformed."""
+    if len(blob) < 40:
+        raise EnrolError("authenticated variable header cut short")
+    length, rev, ctype = struct.unpack_from("<IHH", blob, 16)
+    if rev != 0x0200 or ctype != 0x0EF1 or uuid.UUID(bytes_le=blob[24:40]) != CERT_PKCS7 or length < 24 \
+            or 16 + length > len(blob):
+        raise EnrolError("not an EFI_VARIABLE_AUTHENTICATION_2 write with a PKCS#7 signature")
+    return blob[:16], blob[40:16 + length], blob[16 + length:]
+
+
+def signed_data(name: str, stamp: bytes, payload: bytes, attrs: int = ATTRS) -> bytes:
+    """What a time-based authenticated write signs: name (UTF-16, no terminator), vendor GUID, attributes, time,
+    payload (UEFI spec 8.2.2)."""
+    return (name.encode("utf-16-le") + uuid.UUID(GUIDS.get(name, GLOBAL)).bytes_le + struct.pack("<I", attrs)
+            + stamp + payload)
+
+
+def _der_len(b: bytes, i: int) -> tuple[int, int]:
+    """DER length at b[i] -> (length, index of the first content byte)."""
+    n = b[i]
+    if n < 0x80:
+        return n, i + 1
+    k = n & 0x7F
+    return int.from_bytes(b[i + 1:i + 1 + k], "big"), i + 1 + k
+
+
+def bare_signed_data(der: bytes) -> bytes:
+    """openssl writes PKCS#7 as ContentInfo{signedData, [0] SignedData}; edk2 wants the SignedData alone (it looks
+    for the SHA-256 OID at a fixed offset inside it, AuthService.c). Already bare input comes back unchanged."""
+    if der[:1] != b"\x30":
+        raise EnrolError("signature is not DER")
+    _, i = _der_len(der, 1)
+    if der[i:i + 11] != bytes.fromhex("06092a864886f70d010702"):        # OID 1.2.840.113549.1.7.2 signedData
+        return der
+    i += 11
+    if der[i:i + 1] != b"\xa0":
+        raise EnrolError("PKCS#7 ContentInfo without its [0] content")
+    n, j = _der_len(der, i + 1)
+    return der[j:j + n]
+
+
+def make_pk_auth(pk_key: str, pk_crt: str, out: str, now: datetime.datetime | None = None,
+                 openssl: str = "openssl") -> bytes:
+    """Write PK.auth: the setup-mode PK write signed by the PK key itself, for firmware that wants a self-signed PK.
+    Runs where the PK key is (build.sh for throwaway keys; the key ceremony for release keys). Public output."""
+    payload = esl([pem_to_der(open(pk_crt, encoding="ascii").read())])
+    stamp = efi_time(now)
+    r = subprocess.run([openssl, "smime", "-sign", "-binary", "-noattr", "-md", "sha256", "-outform", "DER",
+                        "-signer", pk_crt, "-inkey", pk_key], input=signed_data("PK", stamp, payload),
+                       capture_output=True, check=True)
+    blob = auth2(payload, signature=bare_signed_data(r.stdout), stamp=stamp)
+    with open(out, "wb") as f:
+        f.write(blob)
+    return blob
 
 
 # ------------------------------------------------------------------ firmware variables
@@ -180,8 +249,12 @@ def load_certs(d: str = CERT_DIR) -> dict | None:
     if "PK.crt" not in names or "KEK.crt" not in names or not dbs:
         return None
     der = lambda n: pem_to_der(open(os.path.join(d, n), encoding="ascii").read())
+    pk_auth = None
+    if "PK.auth" in names:
+        with open(os.path.join(d, "PK.auth"), "rb") as f:
+            pk_auth = f.read()
     return {"PK": der("PK.crt"), "KEK": der("KEK.crt"), "db": [der(n) for n in dbs],
-            "db_paths": [os.path.join(d, n) for n in dbs], "throwaway": "THROWAWAY" in names}
+            "db_paths": [os.path.join(d, n) for n in dbs], "throwaway": "THROWAWAY" in names, "PK_auth": pk_auth}
 
 
 def is_vm() -> bool:
@@ -206,8 +279,16 @@ def build_plan(ev: Efivars, certs: dict, keep_vendor: bool = KEEP_VENDOR_KEYS, v
     if vdbx:
         order.append(("dbx", vdbx))
         note += f"; the firmware's {len(entries(vdbx))} dbx revocations kept"
-    order.append(("PK", esl([certs["PK"]])))
-    return {"order": order, "note": note}
+    pk = esl([certs["PK"]])
+    order.append(("PK", pk))
+    signed = {}
+    if certs.get("PK_auth"):
+        stamp, sig, payload = split_auth2(certs["PK_auth"])
+        if payload != pk or not sig:
+            raise EnrolError("the stick's PK.auth is not a signed write of its PK.crt")
+        signed["PK"] = certs["PK_auth"]
+        note += "; PK self-signed"
+    return {"order": order, "note": note, "signed": signed}
 
 
 def signed_by(boot_file: str, cert_paths: list[str], run) -> bool:
@@ -225,7 +306,7 @@ def enrol(ev: Efivars, plan: dict) -> list[str]:
     done = []
     try:
         for name, payload in plan["order"]:
-            ev.write(name, ATTRS, auth2(payload))
+            ev.write(name, ATTRS, plan.get("signed", {}).get(name) or auth2(payload))
             done.append(name)
             got, want = entries(ev.read(name)), entries(payload)
             if (got != want) if name == "PK" else not want <= got:
