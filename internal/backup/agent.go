@@ -257,11 +257,15 @@ func (a *Agent) runLocked(ctx context.Context, req RunRequest) (Run, error) {
 		} else {
 			failed++
 		}
-		if ctx.Err() != nil {
-			break
+		if err := ctx.Err(); err != nil {
+			state := StatePartial
+			if succeeded == 0 {
+				state = StateFailed
+			}
+			return finish(state, "backup interrupted: "+err.Error())
 		}
 	}
-	if a.conf().ExactRecovery && ctx.Err() == nil && len(req.Units) == 0 && failed == 0 && succeeded == len(units) {
+	if a.conf().ExactRecovery && len(req.Units) == 0 && failed == 0 && succeeded == len(units) {
 		if err := a.recordRecoveryPoint(ctx, repo, t, run); err != nil {
 			return finish(StatePartial, "recovery point was not recorded: "+err.Error())
 		}
