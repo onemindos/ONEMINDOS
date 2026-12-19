@@ -7,7 +7,7 @@ name: ci-deploy
 on:
   workflow_dispatch:   # docs/testing/README.md §2 (test-all)
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths: ["deploy/**", "core/**", "cmd/**", "internal/**", "dashboard/**", "ui/src/**", "apps/**", "os/versions.lock.yaml", ".github/workflows/ci-deploy.yml"]
   push:
     branches: [main]
