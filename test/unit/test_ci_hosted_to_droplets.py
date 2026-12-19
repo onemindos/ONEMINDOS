@@ -34,8 +34,10 @@ STAY_HOSTED = {("ci-mobile.yml", "android"), ("ci-mobile.yml", "ios"), ("gate.ym
 HOSTED = "ubuntu-24.04"
 R530 = ["self-hosted", "onemind-r530"]
 TRAIN_SHA = "a" * 40
+# R530_IMAGE (2026-12-19): the image workflow and the battery run on the R530 only with this switch on as well (the
+# local build path); unset, they run GitHub-hosted. test_kvm_runner_policy.ImageHosted checks the unset case.
 EVERY_VAR_ON = {
-    "R530_RUNNER": "on", "R530_TRAIN_SHAS": json.dumps([TRAIN_SHA]),
+    "R530_RUNNER": "on", "R530_IMAGE": "on", "R530_TRAIN_SHAS": json.dumps([TRAIN_SHA]),
     "KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "LOCAL_GATE": "on", "DO_RUNNER": "on",
 }
 
