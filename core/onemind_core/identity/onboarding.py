@@ -218,7 +218,7 @@ class AccountSetup:
         if not saved or not user.recovery_hash or not hmac.compare_digest(
             user.recovery_hash, self._kit_hash(recovery_code, self._disk_key(saved_disk_key))
         ):
-            raise ApiError(422, "conflict", "download or print the recovery kit and confirm you saved it",
+            raise ApiError(422, "conflict", "save a private copy of the recovery kit and confirm you saved it",
                            reason="recovery_kit_required")
         if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.setup_pending.is_(True),
                                           UserRow.recovery_hash == user.recovery_hash],
