@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-11-21T15:56:02Z",
+  "scanned_at": "2026-12-19T15:10:55Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/vikunja/vikunja:2.8.0@sha256:35d937baf3b5d5803bed6b9e11d007448b7b536df9e4346dc35551e1072636c3",
+      "ref": "docker.io/vikunja/vikunja:2.9.1@sha256:16a1048ae97df4a591b5f58e7481445c96a1fbc66bf63c0d76533259612f200a",
       "archs": [
         "amd64",
         "arm64"
@@ -12,13 +12,16 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 1
+        "high": 0
       },
       "clamav": {
-        "signatures": "daily-28190",
+        "signatures": "daily-28216",
         "infected": 0
       },
       "secrets": 0,
+      "cves": [
+        "CVE-2023-36308"
+      ],
       "cosign": "unsigned"
     }
   ],
@@ -26,5 +29,29 @@
     "spdx": "AGPL-3.0",
     "class": "L2"
   },
-  "smoke": "pass"
+  "smoke": "pass",
+  "quality": {
+    "tier": "bronze",
+    "evidence": {
+      "bronze": {
+        "gate_pass": true,
+        "licence_green": true,
+        "images_clean": true,
+        "upstream_alive": true,
+        "nothing_unverified": true
+      },
+      "silver": {
+        "smoke_pass": true,
+        "non_root": true,
+        "support_links": true,
+        "security_updates": false
+      },
+      "gold": {
+        "images_signed": false,
+        "no_critical": true,
+        "patch_automerge": false,
+        "backup_declared": false
+      }
+    }
+  }
 }
