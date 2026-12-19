@@ -10,7 +10,9 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -191,6 +193,21 @@ class PlanTests(unittest.TestCase):
         self.assertIn("docker.io/acme/demo:1.4.0: skipped, no arm64 image", plan.notes)
         self.assertEqual(plan.held, ["docker.io/acme/demo: 2.0.0 is newer but outside the range '>=1.2.3 <2'"])
         self.assertEqual(plan.primary, "docker.io/acme/demo")
+
+    def test_plan_file_lists_new_pins_and_rescans_in_the_matrix(self):
+        refs = [f"docker.io/acme/demo:1.2.3@{D[1]}"]
+        make_app(self.tmp, refs)
+        make_app(self.tmp, [f"ghcr.io/acme/recheck:1.2.3@{D[2]}"], app="recheck")
+        current = make_app(self.tmp, [f"ghcr.io/acme/current:1.2.3@{D[3]}"], app="current")
+        (current / "scan.json").write_text(json.dumps({"images": [{"ref": f"ghcr.io/acme/current:1.2.3@{D[3]}"}]}))
+        reg = FakeRegistry({"docker.io/acme/demo": ["1.2.4"]}, {"docker.io/acme/demo:1.2.4": D[4]},
+                           {D[4]: ["amd64", "arm64"]})
+        path = self.tmp / "plan.json"
+        output = io.StringIO()
+        with unittest.mock.patch.object(pins, "RefreshRegistry", return_value=reg), unittest.mock.patch("sys.stdout", output):
+            self.assertEqual(refresh.main(["--apps-dir", str(self.tmp), "plan", "--out", str(path)]), 0)
+        self.assertEqual(json.loads(path.read_text())["matrix"], ["demo", "recheck"])
+        self.assertEqual(json.loads(output.getvalue()), ["demo", "recheck"])
 
     def test_nothing_newer_is_no_change_and_a_rebuilt_tag_is_a_digest_change(self):
         app = make_app(self.tmp, [f"docker.io/acme/demo:1.2.3@{D[1]}"])
@@ -523,6 +540,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertRegex(on["schedule"][0]["cron"], r"^\d+ \d+ \* \* \*$")
         self.assertIn("workflow_dispatch", on)
         self.assertEqual(set(on), {"schedule", "workflow_dispatch"})   # never on pull requests: blocks no OS merge
+
+    def test_plan_step_reads_the_matrix_file_even_with_extra_tool_output(self):
+        run = next(s["run"] for s in self.jobs["plan"]["steps"] if s.get("id") == "plan")
+        with tempfile.TemporaryDirectory() as scratch:
+            temp = Path(scratch)
+            tool = temp / "sdk" / "tools" / "app-refresh"
+            tool.parent.mkdir(parents=True)
+            tool.write_text(
+                "import pathlib, sys\n"
+                "print('registry startup trace')\n"
+                "pathlib.Path(sys.argv[sys.argv.index('--out') + 1]).write_text('{\"matrix\": [\"demo\"]}')\n"
+                "print('[\"demo\"]')\n"
+            )
+            out = temp / "workflow-output"
+            result = subprocess.run(["bash", "-c", run], cwd=temp, capture_output=True, text=True,
+                                    env={**os.environ, "APPS": "", "RUNNER_TEMP": scratch, "GITHUB_OUTPUT": str(out)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(out.read_text(), 'apps=["demo"]\n')
 
     def test_only_jobs_that_run_no_app_code_can_write(self):
         self.assertEqual(self.wf["permissions"], {"contents": "read"})
