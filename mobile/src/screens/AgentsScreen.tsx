@@ -14,8 +14,9 @@ import { useLoad } from '../lib/useLoad';
 import { useHubData } from '../data';
 import { useDeepGate } from '../lock/deepAction';
 import { useSignedIn } from '../session';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Row, Screen, StateBadge, s } from '../ui/bits';
+import { Badge, Button, Card, H2, Notice, P, Row, StateBadge, s } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
+import { ScreenFrame } from './ScreenFrame';
 
 export function AgentsScreen() {
   const t = useTheme();
@@ -27,8 +28,6 @@ export function AgentsScreen() {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
-  if (sw.loading) return <Loading what="agents" />;
-
   const isOwner = principal?.role === 'owner' && features.has(OP.killSwitchSet);
   const on = !!sw.data?.on;
   const agents = summarizeAgents(actions ?? [], tokens.data);
@@ -58,8 +57,7 @@ export function AgentsScreen() {
   }
 
   return (
-    <Screen testID="agents">
-      <H1>Agents</H1>
+    <ScreenFrame testID="agents" title="Agents" loading={sw.loading ? 'agents' : undefined}>
       <P muted small>AI agents such as Hermes only ask. An owner approves each request in Needs you; nothing an agent asks happens before that.</P>
       <Card testID="kill-switch">
         {!sw.data ? (
@@ -116,6 +114,6 @@ export function AgentsScreen() {
           ))}
         </Card>
       ))}
-    </Screen>
+    </ScreenFrame>
   );
 }
