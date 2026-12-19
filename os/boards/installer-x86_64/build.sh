@@ -89,6 +89,9 @@ if [ -n "$SIGN_KEY" ]; then
   if grep -q "PRIVATE KEY" "$SIGN_CERT" "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt"; then
     echo "SB_CERT and SB_ENROL must hold public certificates only" >&2; exit 2; fi
   mkdir -p "$SBD"; cp "$SB_ENROL/PK.crt" "$SB_ENROL/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db.crt"
+  # PK.auth (optional, public): the PK write signed by the PK key at the ceremony (sb_enrol.make_pk_auth), for firmware
+  # that refuses an unsigned PK in setup mode. sb_enrol checks it holds exactly PK.crt before using it.
+  if [ -f "$SB_ENROL/PK.auth" ]; then cp "$SB_ENROL/PK.auth" "$SBD/"; fi
 elif [ -d "$IMGDIR/secureboot" ]; then
   # A release image (installer-payload.py filled <image-dir>/secureboot/, checked above) and no db key here: never
   # throwaway keys on such a stick. The installer offers the ceremony's PK and KEK with the release db certificate
@@ -96,6 +99,7 @@ elif [ -d "$IMGDIR/secureboot" ]; then
   # starts with Secure Boot off and in setup mode, the only states the installer installs in.
   if [ -s "$IMGDIR/secureboot/PK.crt" ] && [ -s "$IMGDIR/secureboot/KEK.crt" ]; then
     mkdir -p "$SBD"; cp "$IMGDIR/secureboot/PK.crt" "$IMGDIR/secureboot/KEK.crt" "$IMGDIR/secureboot/db.crt" "$SBD/"
+    if [ -s "$IMGDIR/secureboot/PK.auth" ]; then cp "$IMGDIR/secureboot/PK.auth" "$SBD/"; fi
     log "Secure Boot enrolment from the release: PK.crt KEK.crt db.crt"
   else
     log "the release carries no PK.crt and KEK.crt: the installer will not offer Secure Boot enrolment"
@@ -105,6 +109,10 @@ elif [ -f "$IMGDIR/db.crt" ] && [ "${SB_TEST_KEYS:-1}" = 1 ]; then
     "$SRC/os/assemble" "$W/sbkeys" >/dev/null
   SIGN_KEY=$W/sbkeys/db.key; SIGN_CERT=$W/sbkeys/db.crt
   mkdir -p "$SBD"; cp "$W/sbkeys/PK.crt" "$W/sbkeys/KEK.crt" "$SBD/"; cp "$SIGN_CERT" "$SBD/db-installer.crt"
+  # Debian's OVMF (edk2 PcdRequireSelfSignedPk=TRUE) refuses an unsigned PK in setup mode: sign the PK write with the
+  # throwaway PK key now, while it still exists (I6; sb_enrol.py docstring).
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import sb_enrol; sb_enrol.make_pk_auth(*sys.argv[2:])' \
+    "$HERE/rootfs/usr/lib/onemind-installer" "$W/sbkeys/PK.key" "$W/sbkeys/PK.crt" "$SBD/PK.auth"
   echo "Throwaway test keys made by build.sh. Their private halves are gone: never enrol them on a box you keep." > "$SBD/THROWAWAY"
 fi
 # The image's own db certificate, when it differs from the stick's (a dev image has its own throwaway db key).
