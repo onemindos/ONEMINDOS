@@ -116,7 +116,8 @@ class KvmRunnerPolicy(unittest.TestCase):
         # used to split it (test_ci_apps_plan.R530Split runs the split itself).
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
         guard = GUARD.rsplit(" && fromJSON", 1)[0]
-        draft = "!github.event.pull_request.draft"
+        # !cancelled() and plan's result: queue-key (merge queue only, PR #2467) sits above plan and is skipped otherwise.
+        draft = "!cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success'"
         self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps_r530 != '[]') && {guard} }}}}")
         self.assertEqual(apps["gate"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps != '[]') }}}}")
         split = next(st for st in apps["plan"]["steps"] if st.get("id") == "changed")

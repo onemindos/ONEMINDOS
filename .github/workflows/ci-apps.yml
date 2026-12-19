@@ -290,7 +290,9 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # The hosted gate: every planned app except the ones the plan hands to gate-kvm. This copy keeps the optional
     # Docker Hub login (D18) and its secret, so it only ever runs on GitHub-hosted runners.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') }}
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue,
+    # and the implicit success() would then skip this job too.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && (needs.plan.outputs.apps != '[]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -409,7 +411,9 @@ jobs:
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
     # Only the apps measured not to fit a hosted runner (plan: R530_ONLY_APPS), and only under the R530 routing guard.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps_r530 != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue,
+    # and the implicit success() would then skip this job too.
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && (needs.plan.outputs.apps_r530 != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
     # Keep the same routing guard as validate and plan. The job-level if still chooses which gate runs.
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 120
