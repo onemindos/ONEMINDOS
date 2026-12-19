@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+# Lab ring only: removes the throwaway side copies of apps that scripts/lab-dev.sh app ran on this box (namespaces
+# labelled onemind.io/lab-dev=true, their volumes and the images that push imported), once per boot. Does nothing
+# (the condition is false) on a box that never had one. See onemind_labdev_clean.py.
+[Unit]
+Description=OneMind: remove lab side copies of apps (lab ring)
+After=k3s.service
+RequiresMountsFor=/data
+ConditionPathExists=/data/onemind/lab-dev-apps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/lib/onemind/onemind_labdev_clean.py
+TimeoutStartSec=20min
+UMask=0077
+# Sandbox: it reads k3s's root-only kubeconfig, calls kubectl and k3s ctr (containerd's socket) on this box only, and
+# removes only its own record under /data.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ReadWritePaths=/data/onemind/lab-dev-apps
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=k3s.service

@@ -6,7 +6,7 @@ root script the real one would send (base64 inside the command), answers the rea
 settings, and swallows any tarball on stdin. The tests prove the script refuses before any change unless the host is
 in the founder's allow-list file AND the box carries the lab-ring marker, and that the scripts it sends parse.
 """
-import os, pty, select, shutil, stat, subprocess, sys, tempfile, time, unittest
+import io, os, pty, select, shutil, stat, subprocess, sys, tarfile, tempfile, time, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,6 +41,7 @@ if "# lab-dev:preflight" in script:
     print("unit=onemind-gateway active=active code=image")
     print("unit=onemindd active=active code=image")
     print("devdir=none")
+    print("k3s=yes")
     if os.environ.get("FAKE_UNLOCK_UNTIL"):
         print("unlock_until=" + os.environ["FAKE_UNLOCK_UNTIL"])
 else:
@@ -404,6 +405,94 @@ class LabDev(unittest.TestCase):
             self.assertEqual(body[1], "need_marker", tag)
             self.assertTrue(body[2].startswith("lab_log "), f"{tag}: the change is logged before it is made")
         self.assertIn(">> /data/onemind/lab-dev.log", script)
+
+    # ---- app: the throwaway side copy (founder, 2026-12-12, option 1) ---------------------------------------------
+    def make_app(self, name="demo"):
+        app = self.tmp / "apps" / name
+        (app / "manifests").mkdir(parents=True)
+        (app / "onemind.app.yaml").write_text(f"metadata:\n  id: {name}\nspec: {{}}\n")
+        (app / "manifests" / "kustomization.yaml").write_text("resources: []\n")
+        return app
+
+    def pushed_names(self, call):
+        data = (self.log / f"{call.stem}.stdin").read_bytes()
+        payload = data.split(b"\n", 1)[1]  # after the sudo password line
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as t:
+            return {m.name.lstrip("./") for m in t.getmembers()}
+
+    def test_app_push_sends_the_app_its_images_and_the_sandbox_check_and_runs_it_apart(self):
+        app = self.make_app()
+        img = self.tmp / "demo-image.tar"
+        img.write_bytes(b"not really an image")
+        r = self.run_script("app", "192.0.2.10", str(app), "--image", str(img), "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("approval", r.stdout)  # the plan says what is skipped
+        call = self.calls()[1]
+        script = call.read_text()
+        self.assertIn("# lab-dev:install-app", script)
+        names = self.pushed_names(call)
+        for want in ("app/onemind.app.yaml", "app/manifests/kustomization.yaml", "images/0.tar",
+                     "tool/onemind_core/labdev_app.py", "tool/onemind_core/policy.py", "tool/app-objects.yaml"):
+            self.assertIn(want, names)
+        self.assertFalse(any("__pycache__" in n for n in names))
+        # the sandbox check runs as the gateway's user, never as root, and nothing is applied when it refuses
+        self.assertIn("runuser -u onemind -- env -i", script)
+        self.assertIn("from onemind_core.labdev_app import main", script)
+        refused = script.index("the install sandbox refused the copy")
+        record = script.index(">> /data/onemind/lab-dev-apps/$id")
+        fresh = script.index('delete namespace "$ns"')
+        apply = script.index('apply -n "$ns" -f "$work/out/objects.yaml"')
+        self.assertLess(refused, record)
+        self.assertLess(record, fresh, "recorded before anything runs, so undo and boot always find it")
+        self.assertLess(fresh, apply, "every push starts with empty data")
+        self.assertIn("ns=labdev-$id", script)
+        self.assertNotIn("app-$id", script)
+        self.assertIn('comm -13 "$work/before" "$work/after" > "$work/imported"', script)
+        self.assertIn("port-forward", r.stdout)
+
+    def test_app_push_refuses_a_bad_folder_or_image_before_any_ssh(self):
+        app = self.make_app()
+        cases = [((str(self.tmp / "nope"),), "not an app folder")]
+        bad = self.make_app("Bad_Name")
+        cases.append(((str(bad),), "not an app id"))
+        linked = self.make_app("linked")
+        (linked / "manifests" / "evil.yaml").symlink_to("/etc/passwd")
+        cases.append(((str(linked),), "link or special file"))
+        cases.append(((str(app), "--image", str(self.tmp / "missing.tar")), "not a plain file"))
+        for args, needle in cases:
+            r = self.run_script("app", "192.0.2.10", *args, "--yes")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn(needle, r.stderr)
+            self.assertEqual(self.calls(), [])
+
+    def test_app_push_on_an_unmarked_box_is_refused(self):
+        r = self.run_script("app", "192.0.2.10", str(self.make_app()), "--yes", marker="no")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_undo_also_removes_the_app_copies_by_their_label(self):
+        r = self.run_script("undo", "192.0.2.10", "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        undo = self.calls()[1].read_text()
+        self.assertIn("delete namespace -l onemind.io/lab-dev=true", undo)
+        self.assertIn("rm -rf /data/onemind/lab-dev-apps", undo)
+        self.assertLess(undo.index("delete namespace -l"), undo.index("rm -rf /data/onemind/lab-dev-apps"),
+                        "the record goes only after the copies are gone (else boot could not find them)")
+
+    def test_the_app_push_script_parses_and_logs_first(self):
+        r = self.run_script("app", "192.0.2.10", str(self.make_app()), "--yes")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        script = self.calls()[1]
+        p = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        body = script.read_text().split("# lab-dev:install-app", 1)[1].splitlines()
+        self.assertEqual(body[1:3], ["need_marker", "lab_log \"${1:-password}\" 'app demo " + body[2].split("app demo ")[1]])
+
+    def test_the_boot_clean_up_unit_is_enabled_and_conditional(self):
+        unit = (ROOT / "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-labdev-clean.service").read_text()
+        self.assertIn("ConditionPathExists=/data/onemind/lab-dev-apps\n", unit)
+        self.assertIn("ReadWritePaths=/data/onemind/lab-dev-apps\n", unit)
+        self.assertIn("onemind-labdev-clean.service", (ROOT / "os/rootfs/Containerfile").read_text())
 
     def test_the_image_includes_only_the_run_folder_unlock_writes(self):
         inc = ROOT / "os/rootfs/layers/onemind/etc/sudoers.d/zz-onemind-lab-unlock"
