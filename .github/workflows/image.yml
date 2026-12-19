@@ -90,7 +90,7 @@ jobs:
   # and installer jobs run for OS PRs, on every push and on every dispatch. arm64-efi and rpi5 only on a full dispatch.
   scope:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -100,6 +100,9 @@ jobs:
       full: ${{ steps.full.outputs.full }}
       battery: ${{ steps.legs.outputs.battery }}
       secureboot: ${{ steps.legs.outputs.secureboot }}
+      # Whether this run's heavy jobs run on the R530 pool: scope's runs-on is the same selection as theirs, so its own
+      # runner tells. The R530 CAP's max-parallel limits apply only then (HOSTED, below the R530 CAP comment).
+      r530: ${{ runner.environment == 'self-hosted' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full
@@ -155,16 +158,27 @@ jobs:
   # Every job keeps its tests and criteria; only the start order changes, and nothing waits for the smoke. Jobs that
   # move a file over 4 GB (the fixture sets, the Secure Boot image) and dataenc run on the runners labelled
   # onemind-r530-tank (runners 01-05, disks on the R530's tank pool); light jobs keep plain onemind-r530.
+  # HOSTED (2026-12-19, approved by Zeus through Legacy AI): the image jobs and the battery legs run on GitHub-hosted
+  # ubuntu-24.04 (4 cores, 16 GB, KVM, 145 GB disk) unless the repo variable R530_IMAGE is 'on' (the local build path:
+  # the same jobs, commands and checks on our own hardware). The CAP above was for the R530's disks, so the
+  # max-parallel limits apply only when scope says the run is on the R530 (scope output r530); hosted, every leg starts
+  # at once: smoke 4, battery 3 (boot, tests; arm64-efi on a full dispatch), Secure Boot 3. A run's peak is then about
+  # 11 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
+  # battery tests leg (79 min) waiting for the boot leg (38). The `needs:` order of lane 4 stays: on hosted it is off the
+  # critical path (rootfs 4 + fixtures 28 + tests 79 min).
   build-rootfs:
     name: build-once (rootfs)
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.sum.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -189,6 +203,9 @@ jobs:
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   build-rootfs-arm64:
     name: build-once (arm64 rootfs)
     needs: scope
@@ -231,7 +248,7 @@ jobs:
     # `make fixtures BOARD=x86_64-efi LEG=debian UPTO=T5`, is the same build (LEG defaults to debian).
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): run 50188766375 on the R530 under the real concurrency (fixtures, GRUB
     # fixtures, installer, dataenc, image and Secure Boot image at once; this runner's disk on the 2-HDD pool) took
     # 77 min to build and was cancelled at 90 while packing (about 10 min), with the upload still to go (about 5):
@@ -243,6 +260,9 @@ jobs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -277,11 +297,14 @@ jobs:
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   build-fixtures-grub:
     name: GRUB-route fixtures for the boot menu lock
     needs: build-rootfs
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): unloaded on the R530 the step took 75 min (run 49133358936). Under the
     # real concurrency (run 50188766375, 2-HDD pool) it had built 6 of its 8 bundles at 85 min when 90 cancelled it:
     # about 105 min for the build, plus pack and upload (about 15): about 120 loaded. Run 50261988188 (six heavy jobs
@@ -293,6 +316,9 @@ jobs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -327,12 +353,15 @@ jobs:
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   build-secureboot-image:
     name: Secure Boot test image
     # The Secure Boot legs' image (SB1-SB9, U1-U5, RS1-RS5 all boot copies of it), as `make secureboot-test` built it.
     needs: [build-rootfs, scope]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): run 50188766375 took 56 min (27 build, 9 pack, 15 upload) on a runner
     # on the larger disk pool; the same run's image build was 2.6 times slower on the 2-HDD pool (57 against 22 min),
     # which puts this job near 100 min there. 150 is 1.5 times that.
@@ -342,6 +371,9 @@ jobs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -376,6 +408,9 @@ jobs:
           retention-days: 1
           compression-level: 1
           if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   image:
     # R530 CAP lane 4: after the installer (see R530 CAP at build-rootfs).
     needs: [scope, build-rootfs, build-rootfs-arm64, installer]
@@ -385,10 +420,13 @@ jobs:
       matrix:
         # tier 1: x86_64-efi. A full dispatch adds arm64-efi and rpi5 (no QEMU boot: structure check + LT-PI5-01).
         include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"},{"board":"rpi5","runner":"ubuntu-24.04-arm"}]' || '[{"board":"x86_64-efi","runner":"ubuntu-24.04"}]') }}
-    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || matrix.runner }}
+    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
@@ -477,6 +515,9 @@ jobs:
           path: out/image-${{ matrix.board }}/
           retention-days: 14
           compression-level: 0
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   # Lane L1: trial VM files for people who want to try OneMind in a VM (UTM on an Apple-silicon Mac, VirtualBox or
   # VMware via OVA, Hyper-V via VHDX). Converts the artifacts the image job just built; nothing is rebuilt. Runs on
   # push to main, the nightly and a dispatch that ticks `trial`, never on a pull request, so a PR's image time does
@@ -531,21 +572,24 @@ jobs:
     # !cancelled(): the legs run even when a build-once job failed or was skipped, and then fail at their checksum
     # step, so a broken build shows up red in every leg that needed it instead of as a quietly skipped leg.
     # R530 CAP lanes 1 and 4: after the GRUB fixtures (lane 1) and the image (lane 4), two legs at a time.
-    needs: [build-rootfs, build-fixtures, build-fixtures-grub, image]
+    needs: [scope, build-rootfs, build-fixtures, build-fixtures-grub, image]
     if: ${{ !cancelled() && !github.event.pull_request.draft && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
     name: smoke-leg (${{ matrix.leg }})
     strategy:
       fail-fast: false
-      max-parallel: 2   # R530 CAP: lanes 1 and 4
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 2 || 4 }}   # R530 CAP: lanes 1 and 4; hosted: all four legs
       matrix:
         leg: ${{ fromJSON((inputs.only || 'all') == 'all' && '["firstboot","rollback","powercut","bootlock"]' || format('["{0}"]', inputs.only)) }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 120: a leg takes about 50-55 minutes on a droplet (the serial job, 2 h 13 min, had 150). Still more than double,
     # so a busy KVM host never turns a pass into a cancel. A broken image still fails early: test/qemu/firstboot.py
     # has its own per-step timeouts (10 to 15 minutes).
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
@@ -648,6 +692,9 @@ jobs:
             test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
             rm -f $d/serial.log
           fi
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -693,7 +740,7 @@ jobs:
     # R530 CAP lane 2: after the battery legs (see R530 CAP at build-rootfs).
     needs: [build-rootfs, battery]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
     # Limit (only catches a hang; no criterion; every case keeps its own boot timeouts): on the R530 under the real
     # concurrency (run 50188766375) fixtures took 40 min and the suite passed E1-E9 and F45A in 77 min, each boot
@@ -703,6 +750,9 @@ jobs:
     timeout-minutes: 270
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: KVM
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
@@ -743,6 +793,9 @@ jobs:
             out/dataenc-x86_64-efi/results.json
             out/dataenc-x86_64-efi/serial-trimmed.log
           retention-days: 14
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   # The battery, in legs that run side by side (battery.yml, input `part`). x86_64-efi to T5 is two legs here:
   # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its Secure Boot
   # part (SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5) is the battery-secureboot legs below.
@@ -757,7 +810,7 @@ jobs:
     needs: [scope, build-fixtures, build-rootfs-arm64]
     strategy:
       fail-fast: false
-      max-parallel: 1   # R530 CAP lane 2: one leg at a time
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 1 || 3 }}   # R530 CAP lane 2: one leg at a time; hosted: all legs
       matrix:
         # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds arm64-efi (T1: its F11
         # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
@@ -789,7 +842,7 @@ jobs:
     needs: [scope, build-secureboot-image]
     strategy:
       fail-fast: false
-      max-parallel: 1   # R530 CAP lane 3: one leg at a time
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 1 || 3 }}   # R530 CAP lane 3: one leg at a time; hosted: all three
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.secureboot) }}
     uses: ./.github/workflows/battery.yml
@@ -834,10 +887,13 @@ jobs:
     # tier 1 (see the rule at the top): every run that builds images
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     needs: [scope, build-rootfs]   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: |
@@ -920,3 +976,6 @@ jobs:
             out/test-installer-x86_64/
           retention-days: 14
           compression-level: 0
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
