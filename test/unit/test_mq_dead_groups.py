@@ -5,7 +5,7 @@ merge_group, so nothing cancelled a superseded group. Now a cheap queue-key job 
 number, the heavy jobs key their job-level concurrency on it for merge_group only (a newer group for the same PR cancels
 the older one), and a run whose queue branch is already gone cancels itself. merge-gate keeps its shape (no needs, no if, actions:
 read) and only gets a first step that fails at once for a gone group instead of polling for up to 320 minutes. pull_request, push and schedule keep their
-groups and never cancel more than before. ci-apps.yml has the same pattern and is left to its owner (#2452)."""
+groups and never cancel more than before. ci-apps.yml got the same fix once #2452 (its owner) landed."""
 import os
 import subprocess
 import tempfile
@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 SCRIPT = ROOT / "scripts" / "mq-key.sh"
 KEYED = {"ci.yml": ("lint", "unit", "mqtt-bridge", "changes", "rauc-build"),
-         "ci-core.yml": ("plan", "test", "test-postgresql")}
+         "ci-core.yml": ("plan", "test", "test-postgresql"),
+         "ci-apps.yml": ("plan", "gate", "gate-kvm")}   # validate keeps no needs: 15 min, every manifest
 QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-2440-a2872905a890e6ac566d14c2c35bc52816ff16ad"
 
 
@@ -86,6 +87,8 @@ class Workflows(unittest.TestCase):
                        "${{ github.event_name == 'pull_request' }}"),
             "ci-core.yml": ("ci-core-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}",
                             "${{ github.event_name == 'pull_request' }}"),
+            "ci-apps.yml": ("ci-apps-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+                            "${{ github.event_name == 'pull_request' }}"),
             "gate.yml": ("merge-gate-${{ github.event.pull_request.number || github.sha }}",
                          "${{ github.event_name == 'pull_request' }}"),
         }
@@ -119,8 +122,10 @@ class Workflows(unittest.TestCase):
         self.assertIn("scripts/mq-key.sh", gate["steps"][0]["with"]["sparse-checkout"])
         self.assertIn("ci-gate.py", gate["steps"][2]["run"])
 
-    def test_ci_apps_is_left_to_its_owner(self):
-        self.assertNotIn("queue-key", jobs("ci-apps.yml"))
+    def test_ci_apps_tests_through_plan_keep_the_pr_key(self):
+        self.assertEqual(jobs("ci-apps.yml")["plan"]["outputs"]["mq_pr"], "${{ needs.queue-key.outputs.pr }}")
+        for name in ("gate", "gate-kvm"):
+            self.assertIn("needs.plan.outputs.mq_pr", jobs("ci-apps.yml")[name]["concurrency"]["group"], name)
 
 
 class Script(unittest.TestCase):

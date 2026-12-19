@@ -94,7 +94,33 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Merge queue only (epic #2454): the PR number of this queue group (scripts/mq-key.sh), for the job-level
+  # concurrency below, and a run whose queue branch is already gone (group dropped or rebuilt) cancels itself.
+  # Every other event skips it, and the jobs that need it run exactly as before.
+  queue-key:
+    if: ${{ github.event_name == 'merge_group' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write   # cancel this run when its queue group is gone
+    outputs:
+      pr: ${{ steps.key.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts/mq-key.sh
+          sparse-checkout-cone-mode: false
+      - id: key
+        name: Queue group key, and stop if the group is gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: sh scripts/mq-key.sh
   validate:
+    # Not keyed on the queue group: it checks every manifest, has no needs (test_ci_apps_plan) and takes 15 min.
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -190,10 +216,15 @@ jobs:
 
   # Scan artifacts must be available even when validation detects stale committed scans.
   plan:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: queue-key
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-plan-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-apps-plan-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      mq_pr: ${{ needs.queue-key.outputs.pr }}
       apps: ${{ steps.changed.outputs.apps }}
       apps_r530: ${{ steps.changed.outputs.apps_r530 }}
     steps:
@@ -214,8 +245,9 @@ jobs:
       - name: Apps to gate
         id: changed
         env:
-          # Apps that do not fit a standard hosted runner (14 GB free disk, 4 cores, the 120-minute job limit),
-          # measured on hosted runs; see the PR that set this list. Empty means every app runs hosted.
+          # Apps that do not fit a standard hosted runner (4 cores, the 120-minute job limit, or disk: a hosted
+          # ubuntu-24.04 runner has a 145 GB root with 72-81 GB free, measured by scripts/ci-disk-peak.sh on image runs
+          # 50470445761 and 50488168667, 2026-12-19), measured on hosted runs; see the PR that set this list. Empty means every app runs hosted.
           R530_ONLY_APPS: ""
           R530_OK: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
           REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || '' }}
@@ -253,6 +285,9 @@ jobs:
 
   gate:
     needs: plan
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-gate-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-apps-gate-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # The hosted gate: every planned app except the ones the plan hands to gate-kvm. This copy keeps the optional
     # Docker Hub login (D18) and its secret, so it only ever runs on GitHub-hosted runners.
     if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') }}
@@ -367,6 +402,9 @@ jobs:
 
   gate-kvm:
     needs: plan
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-gate-kvm-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-apps-gate-kvm-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # Same steps as `gate` minus the Docker Hub login and every secret: a job that mentions secrets.* gets them
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
