@@ -11,6 +11,7 @@ import { SpaceDisplayContext } from './spaceDisplay';
 import { routeFor } from './wm/ScreenRoutes';
 import { WORKSPACES } from './wm/store';
 import { QuickExtraContext } from './quick/quickExtra';
+import { useStopControls } from './stop/StopControls';
 import './preview-menu-bar.css';
 
 interface FrontWindow {
@@ -30,7 +31,6 @@ interface PreviewMenuBarProps {
   account: ReactNode;
   demo?: boolean;
   attention?: boolean;
-  canStop?: boolean;
   onSearch: () => void;
   front?: FrontWindow;
 }
@@ -40,7 +40,7 @@ const titles: Record<Sheet, string> = { spaces: 'Spaces', voice: 'Voice', stop: 
 
 export function PreviewMenuBar({
   workspace, onSwitchWorkspace, clock, controlCentre, notifications, account,
-  demo, attention, canStop, onSearch, front,
+  demo, attention, onSearch, front,
 }: PreviewMenuBarProps) {
   const [sheet, setSheet] = useState<Sheet>();
   const close = () => setSheet(undefined);
@@ -54,7 +54,7 @@ export function PreviewMenuBar({
   const overview = spaces ? '/spaces?show=overview' : routeFor('/overview') ? '/overview' : href.home;
   const modes = routeFor('/modes') ? '/modes' : undefined;
   const ask = routeFor('/ask') ? '/ask' : undefined;
-  const stop = routeFor('/stop') ? '/stop' : undefined;
+  const stop = useStopControls();
 
   // The active Space stays beside the window menu. Other shortcuts live in Control Centre.
   const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
@@ -91,9 +91,8 @@ export function PreviewMenuBar({
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Alerts">
       {notifications}
       {clock}
-      {stop
-        ? <a className="dsk-preview-control dsk-preview-stop" href={stop}>STOP</a>
-        : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setSheet('stop')} aria-haspopup="dialog">STOP</button>}
+      <button type="button" className="dsk-preview-control dsk-preview-stop" ref={stop?.trigger}
+        onClick={stop?.openReview ?? (() => setSheet('stop'))} aria-haspopup="dialog">STOP</button>
     </div>
     <div className="dsk-preview-group dsk-preview-tools" role="group" aria-label="Tools">
       <QuickExtraContext.Provider value={shortcuts}>{controlCentre}</QuickExtraContext.Provider>
@@ -109,10 +108,7 @@ export function PreviewMenuBar({
         ))}
       </div>}
       {sheet === 'voice' && <p>Voice is not connected yet.</p>}
-      {sheet === 'stop' && <>
-        <p>The Stop panel is not connected yet.</p>
-        {canStop && <a href={href.setting('agents')} onClick={close}>Open the agent kill switch</a>}
-      </>}
+      {sheet === 'stop' && <p>Stop is unavailable in this session.</p>}
     </Dialog>
   </>;
 }
