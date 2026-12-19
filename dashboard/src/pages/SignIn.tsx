@@ -101,9 +101,11 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   const [busy, setBusy] = useState(false);
   const errId = useId();
   const hintId = useId();
+  const passwordMismatchId = useId();
   const [token, setToken] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [totp, setTotp] = useState('');
   const [setupToken, setSetupToken] = useState('');
   const [challengeId, setChallengeId] = useState<string>();
@@ -113,6 +115,8 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   const [code, setCode] = useState(hashCode);
   const [chipGone, setChipGone] = useState(false);
   const legacySetup = !anon.setupAtBox || (setupStatus != null && !setupStatus.screen);
+  const passwordsMatch = password !== '' && password === confirmPassword;
+  const passwordMismatch = confirmPassword !== '' && password !== confirmPassword;
   const setupAvailable = setupStatus?.state === 'unclaimed' || (!anon.setupStatus && !lockedBox);
   const recoveryAvailable = !!anon.recoveryOptions && setupStatus?.screen && setupStatus.state === 'ready';
   // A box nobody owns yet opens on "Set up this box", not on a sign-in form no one can pass (onboarding pass
@@ -194,6 +198,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     );
   const onSetup = (e: FormEvent) => {
     e.preventDefault();
+    if (!passwordsMatch) return;
     if ([...password].length < 12) return fail('password', t('setup.short'));
     if (!legacySetup && !displayName.trim()) return fail('display-name', t('setup.nameRequired'));
     void run(
@@ -238,6 +243,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     setView(v);
     setError(undefined);
     setPassword('');
+    setConfirmPassword('');
     setTotp('');
     setSetupToken('');
     setChallengeId(undefined);
@@ -305,7 +311,11 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
               <Field label={t('setup.displayName')} name="display-name" autoComplete="name" value={displayName} onChange={setDisplayName} invalid={bad('display-name')} describedBy={describe('display-name')} />
               {!legacySetup && displayName.trim() && <p className="om-hint">{t('setup.signinAs', { username: ownerUsername(displayName) })}</p>}
               <Field label={t('setup.password')} name="password" type="password" autoComplete="new-password" value={password} onChange={setPassword} invalid={bad('password')} describedBy={describe('password')} />
-              <Button type="submit" variant="primary" disabled={busy}>{t('setup.submit')}</Button>
+              <Field label={t('setup.confirmPassword')} name="confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={setConfirmPassword} invalid={passwordMismatch} describedBy={passwordMismatch ? passwordMismatchId : undefined} />
+              <p id={passwordMismatchId} className={passwordMismatch ? 'om-note om-tone-bad' : undefined} role="status">
+                {passwordMismatch ? t('setup.passwordMismatch') : null}
+              </p>
+              <Button type="submit" variant="primary" disabled={busy || !passwordsMatch}>{t('setup.submit')}</Button>
             </form> : challengeId ? <form onSubmit={(e) => { e.preventDefault(); if (/^\d{6}$/.test(boxCode)) { setCodeEntered(true); setError(undefined); } }} className="dash-signin-form">
               <p className="om-hint">{t('setup.codeShown')}</p>
               <Field label={t('setup.boxCode')} name="box-setup-code" autoComplete="one-time-code" inputMode="numeric" maxLength={6} value={boxCode} onChange={setBoxCode} invalid={bad('box-setup-code')} describedBy={describe('box-setup-code')} />
