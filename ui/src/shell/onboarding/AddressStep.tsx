@@ -60,12 +60,15 @@ export function browserLocation(): AddressStepProps['deviceLocation'] {
 }
 
 export function AddressStep({ address, location, onChange, deviceLocation, lookupPlace }: AddressStepProps) {
-  const ids = { address: useId(), coords: useId(), status: useId(), device: useId() };
+  const ids = { address: useId(), town: useId(), coords: useId(), status: useId(), device: useId() };
   const [coords, setCoords] = useState(location ? `${location.lat}, ${location.lon}` : '');
   const [note, setNote] = useState<{ tone: 'ok' | 'warn' | 'bad'; text: string }>();
   const [asking, setAsking] = useState(false);
   const [looking, setLooking] = useState(false);
+  const [offerTown, setOfferTown] = useState(false);
+  const [town, setTown] = useState('');
   const [matches, setMatches] = useState<PlaceMatch[]>([]);
+  const [choosingTown, setChoosingTown] = useState(false);
   const [credit, setCredit] = useState<string>();
 
   const place = (where: PlaceLocation) => {
@@ -81,29 +84,37 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
     setNote({ tone: 'ok', text: `Your map moved to the centre of ${match.label}. The box finds towns and cities, not streets yet: enter coordinates below to be exact.` });
   };
 
-  const find = async () => {
+  const find = async (townOnly = false) => {
+    if (looking) return;
     // A pasted link or coordinates in the address box count too: read on this device, never opened.
-    const fromAddress = parseLocation(address);
+    const fromAddress = townOnly ? undefined : parseLocation(address);
     setMatches([]);
     if (fromAddress) return place(fromAddress);
-    if (!address.trim()) return setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
+    const query = townOnly ? town.trim() : address;
+    if (!query.trim()) return setNote({ tone: 'warn', text: 'Type your address first, or enter coordinates below.' });
     if (!lookupPlace) {
       return setNote({ tone: 'warn', text: 'This box has no address index yet, so it cannot turn a street address into a position by itself. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
     }
     setLooking(true);
     try {
-      const found = await lookupPlace(address);
+      const found = await lookupPlace(query);
       setCredit(found.attribution);
       if (found.state === 'not_installed') {
         setNote({ tone: 'warn', text: 'This box has no place list installed, so it cannot find a town by name. Nothing was sent anywhere. Enter the coordinates below, or ask this device.' });
       } else if (found.places.length === 0) {
-        setNote({ tone: 'warn', text: 'No town or city by that name on this box. Add the town after a comma (for example "12 Orchard Lane, Springfield, IL"), or enter coordinates below. Nothing was sent anywhere.' });
+        setOfferTown(true);
+        setNote({ tone: 'warn', text: 'No town or city by that name on this box. Try the town with its region or country, enter coordinates, or skip this step.' });
       } else {
-        pick(found.places[0]!);
+        setChoosingTown(townOnly);
+        if (townOnly) setNote(undefined);
+        else pick(found.places[0]!);
         setMatches(found.places);
       }
-    } catch (e) {
-      setNote({ tone: 'bad', text: `The box could not look the place up: ${e instanceof Error ? e.message : 'unknown error'}. Enter the coordinates below.` });
+    } catch {
+      setOfferTown(true);
+      setNote({ tone: 'warn', text: townOnly
+        ? 'The town search is unavailable. Enter coordinates or skip this step.'
+        : 'The address lookup is unavailable. Search for the town or city offline, enter coordinates, or skip this step.' });
     } finally {
       setLooking(false);
     }
@@ -128,9 +139,21 @@ export function AddressStep({ address, location, onChange, deviceLocation, looku
           <button type="button" className="om-btn om-btn-secondary" aria-busy={looking || undefined} disabled={looking} onClick={() => void find()}><ShellIcon name="search" size={16} /> {looking ? 'Looking on this box…' : 'Find it on this box'}</button>
         </div>
         <p id={`${ids.address}-msg`} className="oms-field-hint">Kept on this box as the place’s address. OneMind never sends it to an outside service.{lookupPlace ? ' The town or city is found on this box, offline.' : ''}</p>
-        {matches.length > 1 && (
+        {offerTown && lookupPlace && (
+          <>
+            <label htmlFor={ids.town} className="oms-label">Town or city</label>
+            <div className="oms-input-row">
+              <input id={ids.town} className="oms-input" value={town} maxLength={256} disabled={looking}
+                placeholder="Town, region, country"
+                onChange={(e) => { setTown(cleanAddress(e.target.value)); setMatches([]); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (town.trim()) void find(true); } }} />
+              <button type="button" className="om-btn om-btn-secondary" disabled={looking || !town.trim()} onClick={() => void find(true)}>Find town or city</button>
+            </div>
+          </>
+        )}
+        {(matches.length > 1 || (choosingTown && matches.length === 1)) && (
           <div className="oms-place-matches" role="group" aria-label="Places with this name">
-            <p className="oms-field-hint">Not this one? Pick the right place:</p>
+            <p className="oms-field-hint">Choose a town centre for the map.</p>
             {matches.map((m) => (
               <button key={`${m.label}:${m.lat},${m.lon}`} type="button" className="om-btn om-btn-ghost"
                 aria-pressed={location?.source === 'place' && location.lat === m.lat && location.lon === m.lon}
