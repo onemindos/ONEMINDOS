@@ -42,6 +42,8 @@ EXPECT = {
     "no-idempotency": r"FAIL  §3 same idempotency key -> 200, same action",
     "params-changed": r"FAIL  §3 GET /v1/actions/\{id\} shows the exact params",
     "install-fails": r"FAIL  §3 owner approve ended in 'failed'",
+    "scan-unavailable": r"FAIL  §3 owner approve refused: 409 stale_precondition \(scan_unavailable\)",
+    "scan-stale": r"FAIL  §3 owner approve refused: 409 stale_precondition \(no reason\): app was last scanned",
     "no-online-node": r"FAIL  §3 at least one node is online",
     "leak-ip": r"FAIL  §2 no MAC, serial, IP, user name or machine-id in node data",
     "bad-board": r"FAIL  §2 board and secure_boot use the contract values",
@@ -135,6 +137,17 @@ class VerifyAgainstMock(unittest.TestCase):
             with self.subTest(bug=bug):
                 self.assertEqual(code, 1, out)
                 self.assertRegex(out, EXPECT[bug])
+
+    def test_a_scan_refusal_is_never_counted_as_a_pass(self):
+        """#2399: verify.sh counted "409 stale_precondition" on the install approval as the §10.3 check passing,
+        so a hub whose on-box scanner could not update ClamAV looked healthy. A refused install fails the run."""
+        for bug in ("scan-unavailable", "scan-stale"):
+            with self.subTest(bug=bug), Mock("--bug", bug) as m:
+                code, out = run_verify(m)
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("PASS  §10.3", out)
+                self.assertNotIn("PASS  §3 owner approve", out)
+                self.assertIn("FAIL  §3 owner approve refused: 409 stale_precondition", out)
 
     def test_hostile_ids_from_the_hub_are_never_run(self):
         """#26/#27 review: a hub-supplied id pasted into eval() ran code. It must stay data."""

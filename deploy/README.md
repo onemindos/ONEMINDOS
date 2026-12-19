@@ -192,7 +192,8 @@ from the gateway. Both are cluster-start settings: an upgrade restarts k3s once.
   `kubectl create secret` command until `deploy/install.sh` (Lane B) drops it.
 - `ONEMIND_ALLOW_UNSCANNED` is **not** set on the hub (the contract refuses it with the kubernetes
   executor). With the wave-2 gateway, installs of apps without a fresh passing `scan.json` return
-  `409 stale_precondition`; `verify.sh` counts that as the §10.3 check passing.
+  `409 stale_precondition`; `verify.sh` fails on that refusal (#2399): a hub that cannot install an app,
+  because its scan record is stale or its on-box scan could not finish, is not a passing hub.
 
 ### Choices to flag for the contract owner
 - *(Retired by H-05, CORE-NET-11.)* **Gateway bound to `0.0.0.0:8080`.** Plain HTTP now listens on loopback only
