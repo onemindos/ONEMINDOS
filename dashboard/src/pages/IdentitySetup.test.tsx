@@ -47,6 +47,63 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
+async function openOwnerAccountForm() {
+  const call = vi.fn<Route>((_method, path) => {
+    if (path === '/v1/auth/setup/status') return json({ state: 'unclaimed', screen: true });
+    if (path === '/v1/auth/setup/options') return json(challenge);
+  });
+  mount(call);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
+  await user.type(await screen.findByLabelText(/Code on the box/), '012345');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  await user.type(screen.getByLabelText('Your name'), 'Bea Example');
+  const password = screen.getByLabelText(/^Password/);
+  await user.type(password, 'a long passphrase');
+  return { call, user, password };
+}
+
+it('reports a password mismatch on blur or submit and blocks owner creation', async () => {
+  const { call, user, password } = await openOwnerAccountForm();
+  const confirmation = screen.getByLabelText('Type it again');
+  const mismatch = 'The two passwords do not match';
+  await user.type(confirmation, 'a different passphrase');
+  expect(screen.queryByText(mismatch)).toBeNull();
+  await user.tab();
+  expect(screen.getByText(mismatch)).toBeVisible();
+  expect(confirmation).toHaveAttribute('aria-invalid', 'true');
+  expect(confirmation).toHaveAccessibleDescription(mismatch);
+
+  await user.clear(confirmation);
+  await user.type(confirmation, 'a long passphrase');
+  expect(screen.queryByText(mismatch)).toBeNull();
+  expect(confirmation).not.toHaveAttribute('aria-invalid');
+  await user.type(confirmation, 'x');
+  expect(screen.queryByText(mismatch)).toBeNull();
+  await user.keyboard('{Enter}');
+  expect(screen.getByText(mismatch)).toBeVisible();
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/setup')).toHaveLength(0);
+  expect(password).toHaveValue('a long passphrase');
+});
+
+it('shows and hides both new passwords without submitting owner creation', async () => {
+  const { call, user, password } = await openOwnerAccountForm();
+  const show = screen.getByRole('button', { name: 'Show passwords' });
+  const confirmation = screen.getByLabelText('Type it again');
+  await user.type(confirmation, 'a long passphrase');
+  for (const field of [password, confirmation]) {
+    expect(field).toHaveAttribute('autocomplete', 'new-password');
+    expect(field).toHaveAttribute('type', 'password');
+  }
+  await user.click(show);
+  expect(password).toHaveAttribute('type', 'text');
+  expect(confirmation).toHaveAttribute('type', 'text');
+  await user.click(screen.getByRole('button', { name: 'Hide passwords' }));
+  expect(password).toHaveAttribute('type', 'password');
+  expect(confirmation).toHaveAttribute('type', 'password');
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/setup')).toHaveLength(0);
+});
+
 it('uses the screen during first run and waits for a file download and explicit kit confirmation', async () => {
   let pending = false;
   const call = vi.fn<Route>((method, path) => {
@@ -73,11 +130,13 @@ it('uses the screen during first run and waits for a file download and explicit 
   await user.type(screen.getByLabelText('Your name'), 'Bea Example');
   await user.click(screen.getByLabelText(/^Password/));
   await user.paste('a long passphrase');
+  await user.click(screen.getByLabelText('Type it again'));
+  await user.paste('a long passphrase');
   await user.click(screen.getByRole('button', { name: 'Create the owner' }));
   expect(await screen.findByRole('heading', { name: 'Finish setting up your account' })).toBeVisible();
-  expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup')?.[2]).toEqual({
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/setup').map(([, , body]) => body)).toEqual([{
     challenge_id: 'screen-challenge', box_code: '012345', username: 'bea-example', display_name: 'Bea Example', password: 'a long passphrase', client: 'app',
-  });
+  }]);
   // D-045: with no passkey or authenticator yet, setup says approvals will ask for the password.
   expect(screen.getByText(/approving an install or a change on your home network asks for your password each time/i)).toBeVisible();
   // The optional steps can all be skipped.
@@ -188,6 +247,13 @@ it('accepts an invite link and offers optional authenticator enrolment for the n
   expect(window.location.hash).toBe('');
   await user.type(screen.getByLabelText('Username'), 'bea');
   await user.type(screen.getByLabelText(/^Password/), 'a long passphrase');
+  const confirmation = screen.getByLabelText('Type it again');
+  await user.type(confirmation, 'a different passphrase');
+  await user.click(screen.getByRole('button', { name: 'Join' }));
+  expect(screen.getByText('The two passwords do not match')).toBeVisible();
+  expect(call.mock.calls.filter(([, path]) => path === '/v1/auth/enrol')).toHaveLength(0);
+  await user.clear(confirmation);
+  await user.type(confirmation, 'a long passphrase');
   await user.click(screen.getByRole('button', { name: 'Join' }));
   expect(await screen.findByRole('heading', { name: 'Set up your sign-in methods' })).toBeVisible();
   expect(call.mock.calls.find(([, path]) => path === '/v1/auth/enrol')?.[2]).toMatchObject({ code: 'invite-test-code', username: 'bea', password: 'a long passphrase' });

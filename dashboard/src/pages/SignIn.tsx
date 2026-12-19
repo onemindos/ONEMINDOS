@@ -16,7 +16,7 @@ import { TrustThisBox } from './TrustThisBox';
 
 type View = 'signin' | 'setup' | 'enrol' | 'recovery' | 'recover';
 
-function Field(props: { label: string; name: string; type?: string; value: string; onChange: (v: string) => void; autoComplete?: string; inputMode?: 'numeric'; maxLength?: number; describedBy?: string; invalid?: boolean }) {
+function Field(props: { label: string; name: string; type?: string; value: string; onChange: (v: string) => void; onBlur?: () => void; autoComplete?: string; inputMode?: 'numeric'; maxLength?: number; describedBy?: string; invalid?: boolean }) {
   return (
     <>
       <label htmlFor={props.name}>{props.label}</label>
@@ -29,6 +29,7 @@ function Field(props: { label: string; name: string; type?: string; value: strin
         maxLength={props.maxLength}
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
+        onBlur={props.onBlur}
         aria-invalid={props.invalid ? true : undefined}
         aria-describedby={props.describedBy}
       />
@@ -101,9 +102,13 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   const [busy, setBusy] = useState(false);
   const errId = useId();
   const hintId = useId();
+  const mismatchId = useId();
   const [token, setToken] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const [passwordMismatch, setPasswordMismatch] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
   const [totp, setTotp] = useState('');
   const [setupToken, setSetupToken] = useState('');
   const [challengeId, setChallengeId] = useState<string>();
@@ -192,10 +197,23 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
       },
       (er) => (er.code === 'unauthenticated' ? t('signin.passkey.bad') : unreachable(er)),
     );
+  const validateNewPassword = () => {
+    if (password !== confirmation) {
+      setError(undefined);
+      setPasswordMismatch(true);
+      return false;
+    }
+    if ([...password].length < 12) {
+      fail('password', t('setup.short'));
+      return false;
+    }
+    return true;
+  };
   const onSetup = (e: FormEvent) => {
     e.preventDefault();
-    if ([...password].length < 12) return fail('password', t('setup.short'));
+    if (busy || !validateNewPassword()) return;
     if (!legacySetup && !displayName.trim()) return fail('display-name', t('setup.nameRequired'));
+    setShowPasswords(false);
     void run(
       legacySetup ? 'setup-token' : 'box-setup-code',
       async () => {
@@ -220,7 +238,8 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
   }, (e) => e.message);
   const onEnrol = (e: FormEvent) => {
     e.preventDefault();
-    if ([...password].length < 12) return fail('password', t('setup.short'));
+    if (busy || !validateNewPassword()) return;
+    setShowPasswords(false);
     void run('code', async () => {
       await finish(await anon.enrol({ code: code.trim(), username: username.trim() || undefined, password }));
       if (!mock) onEnrolled?.();
@@ -229,6 +248,20 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
 
   const describe = (field: string, extra?: string) => [extra ?? '', error && errorFor === field ? errId : ''].filter(Boolean).join(' ') || undefined;
   const bad = (field: string) => !!error && errorFor === field;
+  const passwordType = showPasswords ? 'text' : 'password';
+  const newPasswordFields = <>
+    <Field label={t('setup.password')} name="password" type={passwordType} autoComplete="new-password"
+      value={password} invalid={bad('password')} describedBy={describe('password')}
+      onChange={(value) => { setPassword(value); setPasswordMismatch(false); }} />
+    <Field label={t('setup.passwordAgain')} name="password-confirmation" type={passwordType} autoComplete="new-password"
+      value={confirmation} invalid={passwordMismatch} describedBy={passwordMismatch ? mismatchId : undefined}
+      onChange={(value) => { setConfirmation(value); setPasswordMismatch(false); }}
+      onBlur={() => setPasswordMismatch(password !== confirmation)} />
+    {passwordMismatch && <p id={mismatchId} className="om-note om-tone-bad" role="alert">{t('setup.passwordMismatch')}</p>}
+    <button type="button" className="om-link" aria-controls="password password-confirmation" onClick={() => setShowPasswords((show) => !show)}>
+      {t(showPasswords ? 'setup.hidePasswords' : 'setup.showPasswords')}
+    </button>
+  </>;
   const alert: ReactNode = error && (
     <p id={errId} className="om-note om-tone-bad" role="alert">
       {error}
@@ -238,6 +271,9 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     setView(v);
     setError(undefined);
     setPassword('');
+    setConfirmation('');
+    setPasswordMismatch(false);
+    setShowPasswords(false);
     setTotp('');
     setSetupToken('');
     setChallengeId(undefined);
@@ -304,7 +340,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
               </>}
               <Field label={t('setup.displayName')} name="display-name" autoComplete="name" value={displayName} onChange={setDisplayName} invalid={bad('display-name')} describedBy={describe('display-name')} />
               {!legacySetup && displayName.trim() && <p className="om-hint">{t('setup.signinAs', { username: ownerUsername(displayName) })}</p>}
-              <Field label={t('setup.password')} name="password" type="password" autoComplete="new-password" value={password} onChange={setPassword} invalid={bad('password')} describedBy={describe('password')} />
+              {newPasswordFields}
               <Button type="submit" variant="primary" disabled={busy}>{t('setup.submit')}</Button>
             </form> : challengeId ? <form onSubmit={(e) => { e.preventDefault(); if (/^\d{6}$/.test(boxCode)) { setCodeEntered(true); setError(undefined); } }} className="dash-signin-form">
               <p className="om-hint">{t('setup.codeShown')}</p>
@@ -328,7 +364,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
             <form onSubmit={onEnrol} noValidate className="dash-signin-form">
               <Field label={t('enrol.code')} name="code" autoComplete="off" value={code} onChange={setCode} invalid={bad('code')} describedBy={describe('code')} />
               <Field label={t('setup.username')} name="username" autoComplete="username" value={username} onChange={setUsername} />
-              <Field label={t('setup.password')} name="password" type="password" autoComplete="new-password" value={password} onChange={setPassword} invalid={bad('password')} describedBy={describe('password')} />
+              {newPasswordFields}
               <Button type="submit" variant="primary" disabled={busy}>
                 {t('enrol.submit')}
               </Button>
