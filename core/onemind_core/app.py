@@ -112,7 +112,9 @@ def create_app(
     from .appstore.imagescan import make_image_scanner
     from .appstore.service import AppStoreSettings
 
-    gw.image_scanner = make_image_scanner(settings.section(AppStoreSettings).scanner, executor.name, settings.kubectl)
+    store_settings = settings.section(AppStoreSettings)
+    gw.image_scanner = make_image_scanner(store_settings.scanner, executor.name, settings.kubectl,
+                                          store_settings.clamav_mirror)
     gw.principal = principal_dependency(gw)
     # PD-03: what an executor reports while it works becomes an event (and is stored on the action).
     actions.progress_listeners.append(lambda action_id, p: gw.events.publish_event(
