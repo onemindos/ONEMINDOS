@@ -9,12 +9,15 @@ and opens every backup. The box keeps only salted hashes; a box that already has
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
 
 from onemind_core.errors import ApiError
 from onemind_core.backups.kit import check_group_ok, parse_typed_key
+from onemind_core.backups.store import DestinationRow
 from onemind_core.identity.kit_recovery import CONSOLE
 
 from conftest import OWNER
@@ -101,6 +104,24 @@ def test_with_a_destination_already_set_up_setup_mints_no_key(client, bk, home):
     assert client.get("/v1/backups/kit", headers=OWNER).json()["state"] == "missing"
 
 
+def test_adding_a_destination_during_setup_does_not_split_the_previously_issued_kit(bk, home):
+    headers = claim(home)
+    path = "/v1/auth/setup/kit"
+    saved = home.post(path, headers=headers).json()
+    assert saved["owner_key"]
+    # Model a destination already present in the ledger when the owner asks to reissue the kit.
+    bk.repo.add_destination(DestinationRow(
+        id="test-usb-destination", kind="usb", label="USB disk",
+        config={"usb_uuid": "1234-ABCD"}, created_at=bk.gw.clock(),
+    ))
+    refused = home.post(path, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["reason"] == "setup_kit_changed"
+    finish(home, headers, saved)
+    assert bk.repo.kit().state == "confirmed"
+    assert bk.verify_console_kit(CONSOLE, saved["owner_key"])
+
+
 def test_the_setup_page_alone_opens_the_box_recovery_menu(client, bk, home):
     """An owner who never issued a backups kit can still recover at the box (25c) with the page setup made them save."""
     headers = claim(home)
@@ -111,3 +132,50 @@ def test_the_setup_page_alone_opens_the_box_recovery_menu(client, bk, home):
     r = console.post("/v1/auth/recovery/kit", json={"groups": kit["owner_key"].split("-"), "check": kit["owner_key_check"]})
     assert r.status_code == 200, r.text
     assert [o["username"] for o in r.json()["owners"]] == ["zeus"]
+
+
+def test_failed_reissue_keeps_the_previous_kit_valid(client, bk, home, monkeypatch):
+    headers = claim(home)
+    path = "/v1/auth/setup/kit"
+    saved = home.post(path, headers=headers).json()
+    issue = bk.setup_owner_key
+
+    def fail_commit(*args, **kwargs):
+        issue(*args, **kwargs)
+        raise RuntimeError("simulated issuance write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bk, "setup_owner_key", fail_commit)
+        with pytest.raises(RuntimeError, match="simulated issuance write failure"):
+            home.post(path, headers=headers)
+
+    finish(home, headers, saved)
+    assert bk.repo.kit().state == "confirmed"
+    assert bk.verify_console_kit(CONSOLE, saved["owner_key"])
+
+
+def test_concurrent_kit_requests_leave_one_confirmable_owner_key(client, bk, home):
+    headers = claim(home)
+    ready = Barrier(2)
+
+    def request_kit():
+        ready.wait(timeout=5)
+        response = home.post("/v1/auth/setup/kit", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        requests = [workers.submit(request_kit) for _ in range(2)]
+        kits = [request.result(timeout=10) for request in requests]
+
+    assert kits[0]["owner_key"] != kits[1]["owner_key"]
+    for kit in kits:
+        response = home.post("/v1/auth/setup/finish", headers=headers,
+                             json={"saved": True, "method": "print", "recovery_code": kit["recovery_code"]})
+        if response.status_code == 204:
+            assert bk.repo.kit().state == "confirmed"
+            assert bk.verify_console_kit(CONSOLE, kit["owner_key"])
+            break
+        assert response.status_code == 422
+    else:
+        pytest.fail("Neither issued kit could complete setup")
