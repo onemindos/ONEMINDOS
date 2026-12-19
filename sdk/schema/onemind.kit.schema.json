@@ -1,0 +1,89 @@
+{
+  "$comment": "SPDX-License-Identifier: Apache-2.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/onemindos/ONEMINDOS/sdk/schema/onemind.kit.schema.json",
+  "title": "OneMind kit manifest (onemind.kit/v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "id", "version", "name", "description", "delivery", "os_match",
+    "packages", "licences", "hardware", "tier", "tests", "removes"],
+  "properties": {
+    "schema": {"const": "onemind.kit/v1"},
+    "id": {"$ref": "#/$defs/id"},
+    "version": {"type": "string", "maxLength": 40, "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?![\\s\\S])"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S"},
+    "description": {"type": "string", "minLength": 1, "maxLength": 280, "pattern": "\\S"},
+    "status": {"enum": ["active", "parked"], "default": "active"},
+    "delivery": {"enum": ["data", "flatpak", "sysext", "confext", "image", "offline-pack", "app-container"]},
+    "os_match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version_id", "level"],
+      "properties": {
+        "id": {"const": "onemind"},
+        "version_id": {"type": "string", "maxLength": 40, "pattern": "^(>=)?[0-9]+(\\.[0-9]+)+(?![\\s\\S])"},
+        "level": {"type": "integer", "minimum": 1}
+      }
+    },
+    "packages": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {"$ref": "#/$defs/package"}
+    },
+    "licences": {
+      "description": "Direct package licence notices from copyright evidence. The archive index does not contain licences.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1, "maxLength": 160, "pattern": "\\S"}
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arch"],
+      "properties": {
+        "arch": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["amd64", "arm64"]}},
+        "ram_mb": {"type": "integer", "minimum": 1},
+        "needs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "tier": {"enum": ["data", "config", "tool-pack", "unsigned"]},
+    "tests": {
+      "description": "Pack health checks declared for the later pack builder.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run"],
+        "properties": {"run": {"type": "string", "maxLength": 512, "pattern": "\\S"}}
+      }
+    },
+    "removes": {"const": "clean"},
+    "requires": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}},
+    "already_in_image": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/packageName"}
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "maxLength": 63, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*(?![\\s\\S])"},
+    "packageName": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9+.-]+(?![\\s\\S])"},
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "section", "description_contains"],
+      "properties": {
+        "name": {"$ref": "#/$defs/packageName"},
+        "min": {"type": "string", "maxLength": 80, "pattern": "^([0-9]+:)?[0-9][a-zA-Z0-9.+~-]*(?![\\s\\S])"},
+        "suite": {"enum": ["trixie", "trixie-updates", "trixie-security", "trixie-backports"], "default": "trixie"},
+        "section": {"enum": ["main", "contrib", "non-free", "non-free-firmware"]},
+        "description_contains": {"type": "string", "minLength": 3, "maxLength": 160, "pattern": "\\S"},
+        "needs_internet": {"type": "boolean", "default": false}
+      }
+    }
+  }
+}
