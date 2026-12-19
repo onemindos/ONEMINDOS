@@ -14,17 +14,22 @@ const ENGINES = [{ id: 'tak-server', name: 'TAK Server' }, { id: 'cloudtak', nam
 
 function Engine({ id, name, app }: { id: string; name: string; app: CatalogApp | undefined }) {
   const nav = useNavigation<NavigationProp<RootParams>>();
+  const status = app?.status || 'unknown';
+  // The catalog's installed flag is false during configuration and when a service is stopped.
+  const installed = app?.installed || status === 'stopped' || status === 'running' || status === 'configuring';
+  const notInstalled = status === 'not_installed';
+  const serviceState = status !== 'installed' && !notInstalled ? status.replaceAll('_', ' ') : undefined;
   return (
     <Card testID={`tak-${id}`}>
       <H2>{name}</H2>
       {!app ? <P muted>Not in this box's catalog.</P> : (
         <>
           <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-            <Badge label={app.installed ? 'installed' : 'not installed'} tone={app.installed ? 'ok' : 'neutral'} />
-            <Badge label={(app.status || 'unknown').replaceAll('_', ' ')} tone={app.status === 'running' ? 'ok' : 'neutral'} />
+            {(installed || notInstalled) && <Badge label={installed ? 'installed' : 'not installed'} tone={installed ? 'ok' : 'neutral'} />}
+            {serviceState && <Badge label={`Service ${serviceState}`} tone={status === 'running' ? 'ok' : 'neutral'} />}
           </View>
-          {app.tier === 'blocked' && !app.installed ? <P muted small>The Market is withholding installation for this release.</P> : null}
-          {!app.installed ? <Button testID={`tak-page-${id}`} variant="secondary" label={`View ${name} in Market`} onPress={() => nav.navigate('AppDetail', { id })} /> : null}
+          {app.tier === 'blocked' && notInstalled ? <P muted small>The Market is withholding installation for this release.</P> : null}
+          {notInstalled ? <Button testID={`tak-page-${id}`} variant="secondary" label={`View ${name} in Market`} onPress={() => nav.navigate('AppDetail', { id })} /> : null}
         </>
       )}
     </Card>

@@ -35,10 +35,21 @@ describe('TAK', () => {
   it('shows each engine as the catalog reports it and invents no devices', async () => {
     await mount(<TakApp />, { apps: async () => [app({ id: 'tak-server', installed: true, status: 'running' }), app({ id: 'cloudtak', installed: false, status: 'not_installed', tier: 'blocked' })] });
     expect(await screen.findByTestId('tak-tak-server')).toBeTruthy();
-    expect(screen.getByText('running')).toBeTruthy();
+    expect(screen.getByText('Service running')).toBeTruthy();
+    expect(screen.getAllByText('not installed')).toHaveLength(1);
     expect(screen.getByText('The Market is withholding installation for this release.')).toBeTruthy();
     expect(screen.getByTestId('tak-page-cloudtak')).toBeTruthy();
     expect(screen.getByText(/does not report connected TAK devices or positions/)).toBeTruthy();
+  });
+  it.each(['stopped', 'configuring'])('keeps a %s service installed and shows its separate service state', async (status) => {
+    await mount(<TakApp />, { apps: async () => [
+      app({ id: 'tak-server', installed: false, status }),
+      app({ id: 'cloudtak', installed: true, status: 'installed' }),
+    ] });
+    expect(await screen.findByText(`Service ${status}`)).toBeTruthy();
+    expect(screen.getAllByText('installed')).toHaveLength(2);
+    expect(screen.queryByText('not installed')).toBeNull();
+    expect(screen.queryByTestId('tak-page-tak-server')).toBeNull();
   });
   it('says when an engine is not in the catalog', async () => {
     await mount(<TakApp />, { apps: async () => [] });
