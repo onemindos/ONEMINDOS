@@ -339,7 +339,12 @@ class WorkflowBuildOnce(unittest.TestCase):
                 weight[name] = 1   # one R530 entry (x86_64-efi); the arm64 and rpi5 entries run hosted
             elif "matrix" in strategy:
                 self.assertIn("max-parallel", strategy, f"{name}: a heavy matrix needs max-parallel")
-                weight[name] = strategy["max-parallel"]
+                # HOSTED (image.yml, 2026-12-19): `${{ needs.scope.outputs.r530 == 'true' && R || H }}`; the CAP is
+                # about the R530, so the R530 value R counts here.
+                m = re.fullmatch(r"\$\{\{ needs\.scope\.outputs\.r530 == 'true' && (\d+) \|\| (\d+) \}\}",
+                                 str(strategy["max-parallel"]))
+                self.assertTrue(m, f"{name}: max-parallel must follow the route: {strategy['max-parallel']}")
+                weight[name] = int(m.group(1))
             else:
                 weight[name] = 1
         order = {name: before(name) for name in self.HEAVY}
