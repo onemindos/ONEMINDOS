@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# runner.env, the VM list, logs and host keys are machine-specific: they stay out of the repository.
+runner.env
+vms.txt
+known_hosts*
+logs/
