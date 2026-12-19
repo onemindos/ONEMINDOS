@@ -46,6 +46,19 @@ class HostFirewall(unittest.TestCase):
         self.assertEqual([l.strip() for l in pods.splitlines() if l.strip() and not l.strip().startswith("#")],
                          ["tcp dport { 443, 8443 } accept", "drop"])
 
+    def test_relay_link_reaches_only_the_gateway_and_mesh_coordinator(self):
+        # The relay passes internet traffic on from its private link address: it must never reach the lan chain.
+        r = rd(RULES)
+        inp = re.search(r"chain input \{(.*?)\n  \}", r, re.S).group(1)
+        lines = [l.strip() for l in inp.splitlines() if l.strip() and not l.strip().startswith("#")]
+        self.assertIn('iifname "om-relay" jump relay', lines)
+        self.assertLess(lines.index('iifname "om-relay" jump relay'), lines.index("ip saddr @lan4 jump lan"))
+        self.assertLess(lines.index('iifname "om-relay" jump relay'), lines.index("ip saddr @pod4 jump pods"))
+        relay = re.search(r"chain relay \{(.*?)\n  \}", r, re.S).group(1)
+        self.assertEqual([l.strip() for l in relay.splitlines() if l.strip() and not l.strip().startswith("#")],
+                         ["tcp dport { 443, 8444 } accept", "drop"])
+        self.assertNotRegex(inp, r'iifname "om-relay" (?!jump relay)')
+
     def test_unit_loads_before_network_and_is_enabled(self):
         u = rd(UNIT)
         self.assertIn("Before=network-pre.target", u)
