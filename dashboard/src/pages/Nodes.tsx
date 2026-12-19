@@ -10,6 +10,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { NodeMetrics } from './nodes/NodeMetrics';
+import { OpenNodesWorkspace } from './nodes/OpenNodesWorkspace';
 import { Radios } from './nodes/Radios';
 import { PhonesCard } from './PhonesCard';
 import { useGateway } from '../lib/gateway';
@@ -75,7 +76,7 @@ export function Nodes() {
   const stale = hub.freshness === 'stale' || hub.freshness === 'offline';
   return (
     <>
-      <PageHeader title="Nodes" lede="The machines in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
+      <PageHeader title="Nodes" actions={<OpenNodesWorkspace />} lede="The machines in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
       <p><Link to="/add-machine">Add a machine</Link></p>
       {nodes === undefined ? (
         hub.nodes.error ? (
