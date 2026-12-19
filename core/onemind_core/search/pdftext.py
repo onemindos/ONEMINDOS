@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from functools import partial
 
 from .. import sandbox
 
@@ -38,6 +39,6 @@ def extract(data: bytes, *, prefix: list[str] | None = None, seconds: int = sand
     return " ".join(out.decode("utf-8", "replace").split())[:TEXT_MAX]
 
 
-def default_extractor() -> Extractor | None:
+def default_extractor(*, seconds: int = sandbox.DEFAULT_SECONDS) -> Extractor | None:
     """The sandboxed extractor, or None where systemd-run or pdftotext is missing (never run unsandboxed)."""
-    return extract if sandbox.available("pdftotext") else None
+    return partial(extract, seconds=seconds) if sandbox.available("pdftotext") else None
