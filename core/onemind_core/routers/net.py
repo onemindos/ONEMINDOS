@@ -61,7 +61,7 @@ from ..mesh_devices import (
 )
 from ..netconf import FabricSettings, MeshSettings, NetSettings
 from ..phonepair import PhoneDisplay
-from ..reach import ReachBody, ReachParams, ReachService
+from ..reach import HostRemote, ReachBody, ReachParams, ReachService
 from ..netpath import PathClassifier, parse_networks
 from ..proxy import (
     SESSION_COOKIE, AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check,
@@ -124,12 +124,17 @@ def web_apps(gw: Gateway) -> list[str]:
     return sorted(out)
 
 
-def relay_view(cfg: MeshSettings, show_addr: bool = False) -> dict:
+def relay_view(cfg: MeshSettings, show_addr: bool = False, remote: dict | None = None) -> dict:
     """What the box says about the owner's relay: plainly, never an error (NETWORKING §4.3).
 
     The mesh works on the home network with or without a relay, and with no internet at all; the
     relay only adds reach from outside. The address is an internet-facing machine, so like every
-    address it is left out unless the owner asks (?addresses=1, contract §2)."""
+    address it is left out unless the owner asks (?addresses=1, contract §2).
+
+    `remote` is Remote access with the relay method on (reach.py ReachService.relay_status): then the box dials the
+    relay itself and the state is the link's own, on or connecting."""
+    if remote is not None:
+        return {"state": remote["state"], "last_handshake": remote.get("last_handshake"), "detail": remote["detail"]}
     if cfg.relay_addr:
         return {"state": "configured", **({"addr": cfg.relay_addr} if show_addr else {}),
                 "detail": "Your relay's address is saved, but reaching this box from outside does not work yet: "
@@ -330,7 +335,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     devices = MeshDevices(gw, lambda: mesh, lambda: mesh_cfg.control_url, people, owner_devices=lambda: mesh_people())
     app.state.mesh_devices = devices
     reach = ReachService(gw, lan_ip=net.lan_addr, control_url=lambda: mesh_cfg.control_url,
-                         mesh_on=lambda: mesh is not None, ca_file=lambda: box_ca.dir / "ca.crt")
+                         mesh_on=lambda: mesh is not None, ca_file=lambda: box_ca.dir / "ca.crt",
+                         host=lambda: HostRemote(net.host_socket, net.host_timeout_s))
     app.state.reach = reach
 
     def mesh_settings_json() -> dict:
@@ -537,7 +543,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         out: dict = {
             "mode": "lan" if mesh_cfg.enabled else "off", "box": box,
             "control": {"state": "off", "checked_at": None},
-            "relay": relay_view(mesh_cfg, show_ips), "nodes": [], "devices": [],
+            "relay": relay_view(mesh_cfg, show_ips, reach.relay_status()), "nodes": [], "devices": [],
             "names": {"lan": ["onemind.local", f"{box}.local"], "mesh": ["hub.onemind.internal"] if mesh_cfg.enabled else []},
             "apps": apps, "https": net.tls,
             # Reading the view never creates the CA: it starts with the mesh, HTTPS or a join ticket.
@@ -642,8 +648,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/mesh/reach", operation_id="mesh.reach_get", tags=["mesh"], responses=error_responses(401, 403),
              openapi_extra={"security": [{"bearer": ["fabric:read"]}]})
     def reach_view(p: Principal = Depends(principal)):
-        """How this box is reached away from home: the mode, and `away` (domain, relay) that the desktop and phone apps
-        dial while still checking the box's own certificate. An owner also sees the router's answer and the last test."""
+        """Remote access, read (the owner API behind Settings > Remote access and `onemind mesh remote-access`; the
+        page and the CLI have no other path). How this box is reached away from home: `mode` (off, port_forward: your
+        home router's port, relay: your own relay, domain), and `away` (domain, relay) that the desktop and phone apps
+        dial while still checking the box's own certificate. An owner also sees `status` (state off, connecting or on;
+        detail; last_handshake for the relay; last_check_passed), the approved `params`, what the box set up (`router`:
+        the router's answer and the firewall opening, or the relay link) and the last live test."""
         return reach.view(p)
 
     @app.post("/v1/mesh/reach", operation_id="mesh.reach_set", tags=["mesh"],
@@ -652,8 +662,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
               openapi_extra={"security": [{"bearer": ["fabric:admin"]}]})
     def reach_set(body: ReachBody, p: Principal = Depends(principal),
                   idem_header: str | None = Header(default=None, alias="Idempotency-Key", min_length=1, max_length=200)):
-        """The Reach from anywhere switch (owner only). Off applies at once (it only takes reach away). Any other mode
-        files mesh.reach.set: it adds exposure, so it waits for an owner's approval with step-up."""
+        """Remote access, change (owner only; the same call for the Settings page and the CLI). `off` applies at once:
+        it closes the router forward (and checks it is gone), the firewall opening and the relay link, and answers the
+        view with `closed`. Any other mode files mesh.reach.set: it adds exposure, so it waits for the owner's approval
+        with a passkey every time once passkeys are active. `relay` takes `relay_pairing`, the text `onemindd relay
+        pair` printed on the relay (public values only); the box then dials the relay itself."""
         if body.mode == "off":
             return reach.turn_off(p)
         try:

@@ -1,0 +1,18 @@
+{
+  "about": "Settings > Remote access and the owner API behind it (/v1/mesh/reach) must agree. The page reads only these view fields, sends only these body fields and methods, and answers each refusal with the text below. core/tests/test_remote_access_agreement.py sends each request to the real API and checks the status and reason; dashboard/src/pages/RemoteAccessCard.test.tsx feeds the same answers to the page and checks the text. Public example values only: no key, token or join code.",
+  "methods": ["port_forward", "relay"],
+  "body_fields": ["mode", "relay_pairing"],
+  "view_fields": ["mode", "params", "status.state", "status.detail", "status.last_handshake", "status.last_check_passed"],
+  "states": ["off", "connecting", "on"],
+  "pairing": "onemind-relay:v2?host=relay.example.net&port=51821&key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE%3D&url=https%3A%2F%2Frelay.example.net",
+  "refusals": [
+    {"name": "not_owner", "who": "adult", "send": {"mode": "port_forward"}, "status": 403, "error": "permission_denied", "reason": null,
+     "page": "Only an owner can change Remote access."},
+    {"name": "no_step_up", "who": "owner", "send": {"mode": "port_forward"}, "approve": true, "status": 401, "error": "unauthenticated", "reason": "step_up_required",
+     "page": "Turning Remote access on, or changing how, needs your passkey. Nothing changed."},
+    {"name": "bad_pairing", "who": "owner", "send": {"mode": "relay", "relay_pairing": "onemind-relay:v1?host=relay.example.net&port=51821&key=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE%3D&url=https%3A%2F%2Frelay.example.net"}, "status": 422, "error": "conflict", "reason": "invalid_request",
+     "page": "That is not the pairing text your relay printed. Nothing changed."},
+    {"name": "wrong_method", "who": "owner", "send": {"mode": "tunnel"}, "status": 422, "error": "conflict", "reason": null,
+     "page": "This box does not offer that way in. Nothing changed."}
+  ]
+}
