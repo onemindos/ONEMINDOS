@@ -32,7 +32,7 @@ Click an app's name to open its own page (`/market/<app-id>`). It adds the requi
 
 ## Reading the trust card
 
-Every fact on the card comes from a file in the OneMind repository, written by an automatic check, never typed by hand.
+Every fact on the card comes from a file in the PRODUCT_NAME repository, written by an automatic check, never typed by hand.
 
 | Fact | What it tells you |
 |---|---|
@@ -82,7 +82,7 @@ For example, the scans of 12 November 2026 blocked Home Assistant, Node-RED, Upt
 
 ## Open an installed app
 
-The tiles under **Your apps** on Home link to the app's web port on the hub. On `main` today, apps are reachable only inside the hub's cluster, so that link does not open the app yet. A built-in way to open apps, with your OneMind sign-in in front of them, is <span class="om-tag om-tag--unknown">coming soon</span>.
+The tiles under **Your apps** on Home link to the app's web port on the hub. On `main` today, apps are reachable only inside the hub's cluster, so that link does not open the app yet. A built-in way to open apps, with your PRODUCT_NAME sign-in in front of them, is <span class="om-tag om-tag--unknown">coming soon</span>.
 
 Until then, forward the app's port from the hub (this example uses ntfy; the app's page in the Market shows its web port):
 
@@ -117,7 +117,7 @@ There is no "update app" action yet. When the catalog gets a newer version of an
 
 - **Grants**: apps that need a device, the host network or a GPU will say so, and you will see each permission before you approve.
 - **App sandboxing**: restricted containers and default-deny network rules for every app. The rules are on `main`; the host firewall part is still open.
-- **"Open in OneMind"** buttons on this website that hand an app to your own hub, which asks you to confirm.
+- **"Open in PRODUCT_NAME"** buttons on this website that hand an app to your own hub, which asks you to confirm.
 - **Alerts** when an app you have installed becomes blocked.
 
 ## Suggest an app

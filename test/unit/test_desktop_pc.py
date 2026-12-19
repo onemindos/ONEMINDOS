@@ -168,6 +168,33 @@ class KeepScreen(unittest.TestCase):
         self.assertNotIn(self.SAFE, [c[0] for c in self.calls])
         self.assertEqual(self.sleeps, [2, 5, 2, 5])
 
+    def test_a_sign_out_leaves_a_mark_the_greeter_can_read_and_a_failure_does_not(self):
+        """Issue #2385: after `labwc --exit` the safe screen said THE SCREEN COULD NOT START. A clean end marks the
+        sign-out (mode 0644 despite the session's umask 0077, for greetd's _greetd account); every start clears it."""
+        import stat as st
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            mark = os.path.join(d, "ended")
+            old = os.umask(0o077)
+            try:
+                with patch("sys.stderr"):
+                    self.assertEqual(self.launcher["keep_screen"](self.LABWC, {}, run=lambda argv, **kw: type(
+                        "R", (), {"returncode": 0})(), sleep=self.sleeps.append, clock=lambda: 0.0, rounds=1,
+                        ended=mark), 0)
+            finally:
+                os.umask(old)
+            self.assertEqual(open(mark).read(), "signed-out\n")
+            self.assertEqual(st.S_IMODE(os.stat(mark).st_mode), 0o644)
+            with patch("sys.stderr"):
+                self.launcher["keep_screen"](self.LABWC, {}, run=lambda argv, **kw: type("R", (), {"returncode": 1})(),
+                                             sleep=self.sleeps.append, clock=lambda: 0.0, rounds=1, ended=mark)
+            self.assertFalse(os.path.exists(mark))                 # a start clears it; a failure leaves none
+        self.assertEqual(self.launcher["SESSION_ENDED"], "/run/onemind-session/ended")
+        self.assertIn("d /run/onemind-session 0755 onemind-kiosk onemind-kiosk -",
+                      (LAYER / "usr/lib/tmpfiles.d/onemind-desktop.conf").read_text().splitlines())
+        session = (LAYER / "usr/share/wayland-sessions/onemind-desktop.desktop").read_text()
+        self.assertIn("Exec=/usr/lib/onemind/onemind-desktop", session)
+
     def test_greetd_auto_login_and_choices_use_the_same_unprivileged_launcher(self):
         config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
         self.assertEqual(config["terminal"], {"vt": 7, "switch": True})

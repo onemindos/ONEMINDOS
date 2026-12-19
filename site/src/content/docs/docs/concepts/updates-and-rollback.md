@@ -10,7 +10,7 @@ A box that updates itself must be able to undo a bad update by itself. PRODUCT_N
 
 ## The health gate <span class="om-tag om-tag--unknown">being built</span>
 
-Most systems that do A/B updates mark the new copy good as soon as one of their own programs starts, or when boot reaches a certain point. OneMind waits for **fresh** signs that it is doing its job: k3s ready and the core services answering, measured after this boot, never read from saved state. The gate is on `main` in [`os/gate/`](https://github.com/onemindos/ONEMINDOS/tree/main/os/gate) and is tested in QEMU in CI as part of the image battery.
+Most systems that do A/B updates mark the new copy good as soon as one of their own programs starts, or when boot reaches a certain point. PRODUCT_NAME waits for **fresh** signs that it is doing its job: k3s ready and the core services answering, measured after this boot, never read from saved state. The gate is on `main` in [`os/gate/`](https://github.com/onemindos/ONEMINDOS/tree/main/os/gate) and is tested in QEMU in CI as part of the image battery.
 
 - **RAUC** manages the slots.
 - **Debian 13** is the base. The root filesystem is read-only, so packages are never upgraded in place.

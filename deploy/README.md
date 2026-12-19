@@ -169,7 +169,9 @@ Secret. The k3s admin file stays root-only. `kubectl` is k3s's own, called throu
 `/opt/onemind/bin/kubectl` so it always uses that kubeconfig.
 
 The k3s config also turns on **Secrets encryption** (H-12; the install refuses to continue unless
-`k3s secrets-encrypt status` says Enabled, and rewrites existing Secrets once) and **Pod Security
+`k3s secrets-encrypt status` says Enabled, rewrites existing Secrets once, one by one with a retry when k3s
+updates one at the same time, and then fails unless every Secret in the datastore carries the `k8s:enc:`
+envelope) and **Pod Security
 defaults** for every namespace ([`k8s/psa.yaml`](k8s/psa.yaml): enforce `baseline`, warn and audit
 `restricted`; only `kube-system` and `onemind-system` are exempt). App namespaces get `restricted`
 from the gateway. Both are cluster-start settings: an upgrade restarts k3s once.

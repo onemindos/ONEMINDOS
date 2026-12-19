@@ -25,7 +25,7 @@ const num = (i:number) => String(i+1).padStart(2, '0');
 const light = (key:keyof typeof fieldColors) => `--beam:${fieldColors[key].dark};--sky:${fieldColors[key].partner}`;
 ---
 <div class="cinema" style={`--mist:url(${clip}nebula.webp);--poster:url(${clip}poster.webp)`}>
-  <section class="opening" style={light('security')}>
+  <section class="opening" style={light('defense')}>
     <div class="atmosphere"></div>
     <div class="wrap">
       <div class="opening-copy">
@@ -106,7 +106,7 @@ const light = (key:keyof typeof fieldColors) => `--beam:${fieldColors[key].dark}
               </>}
               {id==='place' && <>
                 <div class="map-plane">
-                  <img src={models+'security.webp'} loading="lazy" alt=""/>
+                  <img src={models+'defense.webp'} loading="lazy" alt=""/>
                   <svg viewBox="0 0 500 386" fill="none" aria-hidden="true">
                     <path d="M105 205L184 246 270 208 381 265" stroke="currentColor" stroke-width="5" pathLength="1"/>
                     <path d="M189 128L268 208 212 277" stroke="currentColor" stroke-width="5" pathLength="1"/>

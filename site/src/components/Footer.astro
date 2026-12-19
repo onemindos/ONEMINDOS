@@ -1,0 +1,30 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import brand from '../brand.mjs';
+import { classesUrl, founderUrl } from '../data/experience.mjs';
+const base = import.meta.env.BASE_URL;
+---
+<footer class="site-end" data-pagefind-ignore>
+  <div class="identity"><a href={base}>{brand.name}</a><p>{brand.tagline}</p></div>
+  <nav aria-label="Product links">
+    <a href={base+'features/'}>Features</a><a href={base+'hardware/'}>Hardware</a>
+    <a href={base+'fields/'}>Fields</a><a href={base+'downloads/'}>Downloads</a>
+  </nav>
+  <nav aria-label="Learning">
+    <a href={base+'docs/'}>Docs</a><a href={base+'blog/'}>Blog</a>
+    <a href={base+'rss.xml'}>RSS feed</a><a href={classesUrl}>Classes with Zeus ↗</a>
+  </nav>
+  <nav aria-label="Connect">
+    <a href={base+'community/'}>Community</a><a href={base+'contact/'}>Contact</a>
+    <a href={founderUrl}>Zeus Delacruz ↗</a><a href={brand.homepage}>GitHub ↗</a>
+  </nav>
+</footer>
+<style>
+  .site-end {display:flex; flex-wrap:wrap; justify-content:space-between; gap:1.5rem; padding:clamp(2rem,4vw,4rem) 0;
+    max-width:80rem; margin:0 auto; border-top:1px solid #303030; font:500 .92rem/1.45 'Inter Variable',sans-serif; letter-spacing:-.02em}
+  a {display:flex; min-height:40px; align-items:center; color:#d4d4d4; text-decoration:none}
+  a:hover {color:#ff7579}
+  p {color:#bcbcbc; margin:0}
+  .identity a {font-weight:750; font-size:1.35rem; letter-spacing:-.05em; color:white}
+  @media(max-width:46rem) {.identity{width:100%}.site-end{gap:.85rem 1rem}}
+</style>
