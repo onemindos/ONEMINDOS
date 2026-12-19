@@ -190,6 +190,23 @@ pub fn args(control: &str, state: &Path, key_file: Option<&Path>, ca_file: Optio
     Ok(a)
 }
 
+/// The name the owner's relay carries for the box's Headscale (the relay routes only this name and
+/// hub.onemind.internal; NETWORKING.md §4.4).
+pub const CONTROL_NAME: &str = "control.onemind.internal";
+
+/// `--control-via`: away from home through the owner's own relay, the sidecar reaches the box's Headscale at the
+/// relay (`away.relay` of GET /v1/mesh/reach, saved as `relay_url`), still pinned to the box CA for the control name
+/// (cmd/onemind-meshd/via.go refuses any relay that presents anything else). Only when the control URL is the
+/// name the relay carries; a control URL on the owner's own public name needs no relay.
+pub fn control_via(control: &str, relay_url: Option<&str>) -> Option<String> {
+    let (host, _) = crate::path::host_port(control.trim_end_matches('/'))?;
+    if host != CONTROL_NAME {
+        return None;
+    }
+    let (relay, _) = crate::path::host_port(relay_url?.trim_end_matches('/'))?;
+    (!relay.is_empty() && !relay.contains(['/', '@', ' ']) && relay != CONTROL_NAME).then_some(relay)
+}
+
 /// Standard base64 with padding.
 pub fn b64(der: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -441,6 +458,17 @@ mod tests {
         let mut s = Status { state: "connected".into(), ..Status::off(true) };
         ended(&mut s, &mut None);
         assert_eq!(s.state, "stopped");
+    }
+
+    #[test]
+    fn the_relay_is_named_only_for_the_control_name_it_carries() {
+        let c = "https://control.onemind.internal:8444";
+        assert_eq!(control_via(c, Some("https://relay.example.net")).as_deref(), Some("relay.example.net"));
+        assert_eq!(control_via(c, Some("https://relay.example.net:443/")).as_deref(), Some("relay.example.net"));
+        assert_eq!(control_via(c, None), None, "no relay: nothing changes");
+        assert_eq!(control_via("https://mesh.example.org", Some("https://relay.example.net")), None, "the owner's own public name needs no relay");
+        assert_eq!(control_via(c, Some("http://relay.example.net")), None);
+        assert_eq!(control_via(c, Some("https://user@relay.example.net")), None);
     }
 
     #[test]
