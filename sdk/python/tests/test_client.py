@@ -38,6 +38,7 @@ def test_get_retries_and_typed_errors():
 
     def h(req: httpx.Request):
         assert req.headers["authorization"] == f"Bearer {TOKEN}"
+        assert req.headers["OneMind-Errors"] == "2"
         p = req.url.path
         if p == "/v1/nodes":
             n["nodes"] += 1
@@ -189,6 +190,7 @@ def test_subscribe_resumes_with_last_event_id():
     seen_last = []
 
     def h(req):
+        assert req.headers["OneMind-Errors"] == "2"
         seen_last.append(req.headers.get("last-event-id"))
         if len(seen_last) == 1:
             body = "id: 7\nevent: action.requested\ndata: {\"id\":\"7\",\"type\":\"action.requested\"}\n\n"
@@ -206,6 +208,7 @@ def test_subscribe_resumes_with_last_event_id():
 def test_async_client_same_surface():
     async def scenario():
         async def h(req):
+            assert req.headers["OneMind-Errors"] == "2"
             if req.method == "POST":
                 return httpx.Response(502)
             return httpx.Response(200, json=action("succeeded", "owner"))

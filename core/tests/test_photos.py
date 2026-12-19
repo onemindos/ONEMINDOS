@@ -248,8 +248,8 @@ def test_register_source_is_idempotent_per_person(pc, settings):
     other = pc.post("/v1/photos/sources", json=body, headers=ADULT)
     assert other.status_code == 201 and other.json()["id"] != r1.json()["id"]
     assert audit_types(settings).count("photos.source.registered") == 2
-    bad = pc.post("/v1/photos/sources", json={**body, "platform": "symbian"}, headers=OWNER)
-    assert bad.status_code == 422 and bad.json()["error"] == "conflict"
+    bad = pc.post("/v1/photos/sources", json={**body, "platform": "symbian"}, headers={**OWNER, "OneMind-Errors": "2"})
+    assert bad.status_code == 422 and bad.json()["error"] == "invalid_request"
 
 
 # ---- the happy path ------------------------------------------------------------------------------
@@ -624,8 +624,9 @@ def test_check_validates_its_items(pc):
     url = f"/v1/photos/sources/{phone.source}/check"
     too_many = [{"client_key": "a" * 64, "size": 1, "hash": "sha256:" + "0" * 64}] * 501
     assert pc.post(url, json={"items": too_many}, headers=OWNER).status_code == 422
-    bad = pc.post(url, json={"items": [{"client_key": "A" * 64, "size": 1, "hash": "md5:x"}]}, headers=OWNER)
-    assert bad.status_code == 422 and bad.json()["error"] == "conflict"
+    bad = pc.post(url, json={"items": [{"client_key": "A" * 64, "size": 1, "hash": "md5:x"}]},
+                  headers={**OWNER, "OneMind-Errors": "2"})
+    assert bad.status_code == 422 and bad.json()["error"] == "invalid_request"
     assert pc.post(url, json={"items": []}, headers=OWNER).json() == {"items": []}
 
 

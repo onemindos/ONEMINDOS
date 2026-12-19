@@ -12851,7 +12851,7 @@
         "type": "object"
       },
       "ErrorBody": {
-        "description": "The section 3 error envelope, published in /openapi.json.",
+        "description": "The section 3 error envelope. For HTTP 422 request validation and HTTP 405, clients can\nsend OneMind-Errors: 2 to receive invalid_request and method_not_allowed respectively.\nOther clients receive conflict and not_found for those cases.",
         "properties": {
           "details": {
             "anyOf": [
@@ -12874,6 +12874,8 @@
               "stale_precondition",
               "expired",
               "conflict",
+              "invalid_request",
+              "method_not_allowed",
               "outcome_unknown",
               "not_found",
               "unauthenticated",
@@ -40520,7 +40522,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Actions",
@@ -40642,7 +40644,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -40714,7 +40716,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Action",
@@ -40824,7 +40826,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Approve Action",
@@ -40933,7 +40935,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Approve Options",
@@ -41015,7 +41017,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Deny Action",
@@ -41215,7 +41217,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -41297,7 +41299,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "End Session",
@@ -41427,7 +41429,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -41601,7 +41603,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -41683,7 +41685,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Remove Site",
@@ -41887,7 +41889,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Set Kill Switch",
@@ -42028,7 +42030,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -42167,7 +42169,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42265,7 +42267,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42354,7 +42356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42463,7 +42465,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42532,7 +42534,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Agent",
@@ -42614,7 +42616,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Set Budget",
@@ -42676,7 +42678,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -42748,7 +42750,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42835,7 +42837,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -42904,7 +42906,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -42974,7 +42976,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Nats Key",
@@ -43054,7 +43056,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -43126,7 +43128,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Resume Agent",
@@ -43189,7 +43191,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -43340,7 +43342,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -43452,7 +43454,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -43544,7 +43546,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -43655,7 +43657,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Alerts",
@@ -43717,7 +43719,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Alert",
@@ -43799,7 +43801,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Ack Alert",
@@ -43906,7 +43908,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Fix Alert",
@@ -43988,7 +43990,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Resolve Alert",
@@ -44262,7 +44264,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44334,7 +44336,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44465,7 +44467,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Policy",
@@ -44534,7 +44536,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44606,7 +44608,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Delete Policy",
@@ -44704,7 +44706,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44783,7 +44785,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44860,7 +44862,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -44937,7 +44939,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -45039,7 +45041,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get App",
@@ -45111,7 +45113,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Access",
@@ -45201,7 +45203,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Access",
@@ -45274,7 +45276,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Credentials",
@@ -45334,7 +45336,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Dependencies",
@@ -45394,7 +45396,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Exposure",
@@ -45471,7 +45473,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Host Ports",
@@ -45598,7 +45600,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "description": "rate_limited: too many open log streams"
@@ -45661,7 +45663,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Metrics",
@@ -45731,7 +45733,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Describe",
@@ -45804,7 +45806,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Placement",
@@ -45898,7 +45900,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Plan",
@@ -45971,7 +45973,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -46061,7 +46063,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -46128,7 +46130,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Describe",
@@ -46246,7 +46248,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Change",
@@ -46316,7 +46318,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "App Settings",
@@ -46390,7 +46392,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -46499,7 +46501,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -46742,7 +46744,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Events",
@@ -46814,7 +46816,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Event",
@@ -46884,7 +46886,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Verify",
@@ -47057,7 +47059,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Approver Key Register",
@@ -47174,7 +47176,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Approver Key Revoke",
@@ -47303,7 +47305,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -47462,7 +47464,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -47558,7 +47560,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -47635,7 +47637,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Forward Auth",
@@ -47788,7 +47790,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -47869,7 +47871,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -47959,7 +47961,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -48098,7 +48100,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -48198,7 +48200,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -48278,7 +48280,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -48406,7 +48408,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -48664,7 +48666,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Passkey Register",
@@ -48737,7 +48739,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Passkey Options",
@@ -48812,7 +48814,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Passkey Delete",
@@ -48876,7 +48878,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -49009,7 +49011,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -49153,7 +49155,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -49233,7 +49235,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -49364,7 +49366,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -49540,7 +49542,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -49609,7 +49611,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -49689,7 +49691,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -49779,7 +49781,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -49867,7 +49869,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -49945,7 +49947,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -50023,7 +50025,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -50151,7 +50153,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -50217,7 +50219,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -50341,7 +50343,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -50455,7 +50457,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke Session",
@@ -50535,7 +50537,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -50619,7 +50621,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -50709,7 +50711,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -50879,7 +50881,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -50968,7 +50970,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -51060,7 +51062,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Totp Confirm",
@@ -51124,7 +51126,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -51216,7 +51218,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -51322,7 +51324,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -51408,7 +51410,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Pause",
@@ -51484,7 +51486,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Resume",
@@ -51600,7 +51602,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Rule",
@@ -51665,7 +51667,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Delete Rule",
@@ -51733,7 +51735,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Rule",
@@ -51831,7 +51833,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Update Rule",
@@ -51901,7 +51903,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Disable Rule",
@@ -51998,7 +52000,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Dry Run",
@@ -52105,7 +52107,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Enable Rule",
@@ -52185,7 +52187,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Runs",
@@ -52327,7 +52329,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -52501,7 +52503,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -52621,7 +52623,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -52790,7 +52792,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -52888,7 +52890,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53074,7 +53076,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53196,7 +53198,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53304,7 +53306,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53396,7 +53398,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53496,7 +53498,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53659,7 +53661,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53739,7 +53741,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53843,7 +53845,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -53923,7 +53925,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -54014,7 +54016,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -54105,7 +54107,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -54314,7 +54316,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -54485,7 +54487,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -54566,7 +54568,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -54675,7 +54677,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -54764,7 +54766,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -54889,7 +54891,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Bridge",
@@ -54982,7 +54984,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -55069,7 +55071,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Latest",
@@ -55142,7 +55144,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Resume",
@@ -55225,7 +55227,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Reset Profile",
@@ -55308,7 +55310,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -55401,7 +55403,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -55550,7 +55552,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -55689,7 +55691,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -55799,7 +55801,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -55958,7 +55960,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56090,7 +56092,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56277,7 +56279,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56415,7 +56417,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56527,7 +56529,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56634,7 +56636,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56761,7 +56763,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56905,7 +56907,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -56987,7 +56989,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -57078,7 +57080,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -57217,7 +57219,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -57382,7 +57384,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -57481,7 +57483,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -57689,7 +57691,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -57779,7 +57781,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -57900,7 +57902,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -58031,7 +58033,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -58179,7 +58181,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -58268,7 +58270,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -58377,7 +58379,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -58539,7 +58541,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -58691,7 +58693,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -58770,7 +58772,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -58880,7 +58882,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59013,7 +59015,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59134,7 +59136,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59262,7 +59264,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59444,7 +59446,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -59610,7 +59612,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59699,7 +59701,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59788,7 +59790,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -59877,7 +59879,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -60001,7 +60003,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Desktop Apps Search",
@@ -60128,7 +60130,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -60232,7 +60234,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -60316,7 +60318,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -60394,7 +60396,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -60535,7 +60537,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -60643,7 +60645,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -60771,7 +60773,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -60867,7 +60869,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -60964,7 +60966,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61049,7 +61051,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61159,7 +61161,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61244,7 +61246,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61334,7 +61336,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61444,7 +61446,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -61697,7 +61699,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -61803,7 +61805,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -61880,7 +61882,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -61971,7 +61973,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -62108,7 +62110,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Ticket",
@@ -62183,7 +62185,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke Ticket",
@@ -62248,7 +62250,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -62379,7 +62381,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Classification",
@@ -62469,7 +62471,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Classification",
@@ -62590,7 +62592,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Profile",
@@ -62681,7 +62683,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Profile",
@@ -62808,7 +62810,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -62897,7 +62899,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -62998,7 +63000,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -63225,7 +63227,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Discard",
@@ -63326,7 +63328,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Release",
@@ -63370,7 +63372,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Grants",
@@ -63496,7 +63498,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke Grant",
@@ -63905,7 +63907,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Requests",
@@ -63951,7 +63953,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Request",
@@ -64022,7 +64024,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Approve",
@@ -64071,7 +64073,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Cancel",
@@ -64142,7 +64144,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Deny",
@@ -64368,7 +64370,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -64555,7 +64557,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -64646,7 +64648,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
@@ -64897,7 +64899,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Tus Delete",
@@ -64941,7 +64943,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Upload Status",
@@ -65000,7 +65002,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Tus Head",
@@ -65100,7 +65102,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "460": {
             "description": "tus checksum mismatch: the chunk was discarded"
@@ -65201,7 +65203,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -65366,7 +65368,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -65637,7 +65639,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -65984,7 +65986,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -66106,7 +66108,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -66218,7 +66220,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -66425,7 +66427,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -66506,7 +66508,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Grants",
@@ -66597,7 +66599,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request",
@@ -66669,7 +66671,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke",
@@ -66831,7 +66833,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -66873,7 +66875,7 @@
                 }
               }
             },
-            "description": "No such resource (not_found)"
+            "description": "Caller is outside the local kiosk account (not_found), including owner API clients"
           }
         },
         "summary": "Kiosk Screen",
@@ -66992,7 +66994,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67130,7 +67132,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -67315,7 +67317,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67414,7 +67416,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67500,7 +67502,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67586,7 +67588,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67710,7 +67712,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -67821,7 +67823,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -68059,7 +68061,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -68202,7 +68204,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -68309,7 +68311,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -68448,7 +68450,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -68548,7 +68550,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -68933,7 +68935,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -69037,7 +69039,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -69285,7 +69287,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -69524,7 +69526,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Machines Get",
@@ -69605,7 +69607,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Machines Console",
@@ -69668,7 +69670,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Machines Devices",
@@ -69729,7 +69731,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Machines Snapshots",
@@ -69822,7 +69824,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -69907,7 +69909,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70057,7 +70059,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70156,7 +70158,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70277,7 +70279,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70455,7 +70457,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70578,7 +70580,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70708,7 +70710,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70802,7 +70804,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -70983,7 +70985,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71072,7 +71074,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71326,7 +71328,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71457,7 +71459,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71577,7 +71579,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71693,7 +71695,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Update Me",
@@ -71751,7 +71753,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71822,7 +71824,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -71899,7 +71901,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -72024,7 +72026,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Save Card",
@@ -72162,7 +72164,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -72287,7 +72289,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Remove My Device",
@@ -72418,7 +72420,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "428": {
             "content": {
@@ -72546,7 +72548,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -72633,7 +72635,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -72759,7 +72761,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -72859,7 +72861,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -72962,7 +72964,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -73137,7 +73139,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -73298,7 +73300,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "428": {
             "content": {
@@ -73366,7 +73368,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Mesh View",
@@ -73448,7 +73450,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -73624,7 +73626,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -73753,7 +73755,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -73854,7 +73856,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -73955,7 +73957,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -74127,7 +74129,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -74291,7 +74293,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Mesh Settings",
@@ -74399,7 +74401,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -74560,7 +74562,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -74692,7 +74694,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -74879,7 +74881,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Plan",
@@ -74949,7 +74951,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Plan",
@@ -75066,7 +75068,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request Copy",
@@ -75183,7 +75185,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request Cutover",
@@ -75263,7 +75265,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Helper Preview",
@@ -75380,7 +75382,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request Import",
@@ -75497,7 +75499,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request Revert",
@@ -75717,7 +75719,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -75827,7 +75829,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -75937,7 +75939,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -76047,7 +76049,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -76175,7 +76177,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -76264,7 +76266,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -76411,7 +76413,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -76559,7 +76561,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Network Check",
@@ -76713,7 +76715,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -76804,7 +76806,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Network Firewall Allow Remove",
@@ -76885,7 +76887,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Network Firewall Allow Confirm",
@@ -77016,7 +77018,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -77129,7 +77131,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Network Confirm",
@@ -77226,7 +77228,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Node",
@@ -77321,7 +77323,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Node Metrics",
@@ -77383,7 +77385,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Wake Capability",
@@ -77533,7 +77535,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Inbox",
@@ -77639,7 +77641,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Add Channel",
@@ -77704,7 +77706,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Delete Channel",
@@ -77792,7 +77794,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Patch Channel",
@@ -77862,7 +77864,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "description": "rate_limited (Retry-After)"
@@ -78111,7 +78113,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Preferences",
@@ -78219,7 +78221,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "description": "rate_limited (Retry-After)"
@@ -78349,7 +78351,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Set Source",
@@ -78518,7 +78520,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Notification",
@@ -78588,7 +78590,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Read One",
@@ -78698,7 +78700,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -78800,7 +78802,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -78902,7 +78904,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -79029,7 +79031,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Save",
@@ -79303,7 +79305,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Os Rollout",
@@ -79384,7 +79386,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Os Rollout Cancel",
@@ -79496,7 +79498,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -79695,7 +79697,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -79764,7 +79766,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -79861,7 +79863,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -80036,7 +80038,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -80114,7 +80116,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Asset Content",
@@ -80185,7 +80187,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -80289,7 +80291,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -80390,7 +80392,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Library",
@@ -80489,7 +80491,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -80583,7 +80585,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Register Source",
@@ -80675,7 +80677,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Check",
@@ -80747,7 +80749,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Coverage",
@@ -80847,7 +80849,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Receipts",
@@ -81031,7 +81033,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Upload",
@@ -81122,7 +81124,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Upload Offset",
@@ -81254,7 +81256,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Append",
@@ -81366,7 +81368,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Set Lockout",
@@ -81479,7 +81481,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Plan",
@@ -81601,7 +81603,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Enroll",
@@ -81703,7 +81705,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke",
@@ -81822,7 +81824,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Plugin",
@@ -81904,7 +81906,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Settings",
@@ -82004,7 +82006,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Request Settings",
@@ -82081,7 +82083,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Tools",
@@ -82194,7 +82196,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -82348,7 +82350,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Add Device",
@@ -82413,7 +82415,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Delete Device",
@@ -82594,7 +82596,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Confirm Radio",
@@ -82675,7 +82677,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -82814,7 +82816,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -82934,7 +82936,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -83205,7 +83207,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -83352,7 +83354,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -83462,7 +83464,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -83625,7 +83627,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -83705,7 +83707,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -83863,7 +83865,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -84063,7 +84065,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Query",
@@ -84222,7 +84224,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -84351,7 +84353,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Share Send",
@@ -84425,7 +84427,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Share Targets",
@@ -84557,7 +84559,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Open Share",
@@ -84671,7 +84673,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Download Share Item",
@@ -84842,7 +84844,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Shares Stop",
@@ -84966,7 +84968,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Site",
@@ -85055,7 +85057,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Source",
@@ -85214,7 +85216,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -85390,7 +85392,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -85534,7 +85536,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -85643,7 +85645,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -85875,7 +85877,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -85975,7 +85977,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -86116,7 +86118,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Storage Request",
@@ -86286,7 +86288,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Storage Operation",
@@ -86366,7 +86368,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Storage Plan",
@@ -86564,7 +86566,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -86663,7 +86665,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -86850,7 +86852,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -87568,7 +87570,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -87788,7 +87790,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -87877,7 +87879,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -88113,7 +88115,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -88326,7 +88328,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "503": {
             "content": {
@@ -88531,7 +88533,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -88717,7 +88719,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -88931,7 +88933,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -89079,7 +89081,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -89250,7 +89252,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -89515,7 +89517,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -89604,7 +89606,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -89713,7 +89715,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -89860,7 +89862,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Tips",
@@ -90044,7 +90046,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Tip",
@@ -90146,7 +90148,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Set State",
@@ -90225,7 +90227,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Ca Cert",
@@ -90354,7 +90356,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Token",
@@ -90419,7 +90421,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Revoke Token",
@@ -90526,7 +90528,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Rotate Token",
@@ -90624,7 +90626,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Update Policy",
@@ -90756,7 +90758,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -90863,7 +90865,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Resume Auto Update",
@@ -91019,7 +91021,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create User",
@@ -91120,7 +91122,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91199,7 +91201,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91306,7 +91308,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Update User",
@@ -91386,7 +91388,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Disable User",
@@ -91486,7 +91488,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91587,7 +91589,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91696,7 +91698,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91808,7 +91810,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -91948,7 +91950,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           },
           "429": {
             "content": {
@@ -92133,7 +92135,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Put Window",
@@ -92247,7 +92249,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Capture",
@@ -92319,7 +92321,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92470,7 +92472,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Create Project",
@@ -92545,7 +92547,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92622,7 +92624,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92729,7 +92731,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92812,7 +92814,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92903,7 +92905,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -92982,7 +92984,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93065,7 +93067,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93173,7 +93175,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93254,7 +93256,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93360,7 +93362,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93463,7 +93465,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Delete Task",
@@ -93542,7 +93544,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Get Task",
@@ -93663,7 +93665,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "Change Task",
@@ -93749,7 +93751,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93842,7 +93844,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -93959,7 +93961,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -94049,7 +94051,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -94170,7 +94172,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "security": [
@@ -94334,7 +94336,7 @@
                 }
               }
             },
-            "description": "Request failed validation (conflict, with the bad fields in message)"
+            "description": "Request failed validation (invalid_request with OneMind-Errors: 2, otherwise conflict; the message names the bad fields)"
           }
         },
         "summary": "List Tasks",

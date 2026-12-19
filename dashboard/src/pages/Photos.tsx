@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The built-in Photos window (UMB-P12, #430): browse phone backups and photos in Files.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { nextCursor, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
+import { ERRORS_HEADER, nextCursor, OneMindError, PROTOCOL_HEADER, PROTOCOL_VERSION, type components } from '@onemind/sdk';
 import { Button, Dialog, PageHeader } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { FilesPhotos } from '../apps/photos/FilesPhotos';
@@ -42,7 +42,7 @@ function usePhotoUrl(token: string, id: string, enabled = true, details = false,
   const read = useCallback(async () => {
     const get = async (path: string) => {
       const response = await fetch(path, {
-        headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+        headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), [ERRORS_HEADER]: '2' },
       });
       if (!response.ok) throw new Error(String(response.status));
       return response.blob();
