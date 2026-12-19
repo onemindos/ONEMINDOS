@@ -29,13 +29,18 @@ HUB = f"https://127.0.0.1:{TLS_PORT}"
 NO_VERIFY = ssl.create_default_context()
 NO_VERIFY.check_hostname = False
 NO_VERIFY.verify_mode = ssl.CERT_NONE
-READY = r"ONEMIND-INSTALLER: ready disks=(\d+)"
+READY = r"ONEMIND-INSTALLER: ready disks=(\d+)(?=\D)"
 PROMPT = r"Install OneMind on disk number: "
 # The first-boot line counts only once it is whole: the serial reader hands over whatever the pipe holds, so an
 # unanchored match fired on "...source=es" and I5 then failed its "source=esp" check (run 50307334148). The
 # lookahead waits for the line end without taking it into group(0). The installer's "ready" needs no end: only its
 # prefix is read, to take the restart path.
 AFTER = r"(ONEMIND-FIRSTBOOT: configured role=\w+ source=\w+[^\r\n]*(?=\r?\n)|ONEMIND-INSTALLER: ready)"
+# I3 reads two more lines the same way: "done" counted as soon as "role=hu" had arrived and I3 failed its "role=hub"
+# check with a matching read-back sha (image schedule run 50321279744, job 155224793118). Both wait for the whole
+# line (or the whole number) now; the I3 check is unchanged.
+VERIFIED = r"ONEMIND-INSTALLER: verified sha256=([0-9a-f]{64}) bytes=(\d+)(?=\D)"
+DONE = r"ONEMIND-INSTALLER: done target=(\S+) role=(\S+)[^\r\n]*(?=\r?\n)"
 TOKEN = re.compile(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})")
 TARGET_GIB = 40
 WRITE_BUDGET = 3600   # CRITERIA-INSTALLER.md §1: write + verify from the confirmation
@@ -264,9 +269,9 @@ def main():
         sb_asked = confirm(vm, "ERASE") or sb_asked
         slack = 1 if vm.accel == "kvm" else TCG_SLACK
         pv = vm.expect(r"ONEMIND-INSTALLER: payload verified sha256=[0-9a-f]{64}", WRITE_BUDGET * slack).group(0)
-        ver = vm.expect(r"ONEMIND-INSTALLER: verified sha256=([0-9a-f]{64}) bytes=(\d+)", WRITE_BUDGET * slack)
+        ver = vm.expect(VERIFIED, WRITE_BUDGET * slack)
         t_ver = time.time() - t3
-        done = vm.expect(r"ONEMIND-INSTALLER: done target=(\S+) role=(\S+)[^\n]*", 600).group(0)
+        done = vm.expect(DONE, 600).group(0)
         rb = vm.expect(r"reboot: Restarting system", 300) is not None
         out = vm.since(seg)
         nb = re.findall(r"ONEMIND-INSTALLER: (firmware boot entry[^\n]*|could not add[^\n]*|no EFI[^\n]*)", out)

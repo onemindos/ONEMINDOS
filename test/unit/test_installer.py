@@ -288,5 +288,28 @@ class AfterMarkerWaitsForTheWholeLine(unittest.TestCase):
             self.assertTrue(first.startswith("ONEMIND-INSTALLER"))
 
 
+    def test_partial_done_line_does_not_match(self):
+        # image schedule run 50321279744 (job 155224793118): I3 read "role=hu" and failed with a matching sha
+        vm = self.vm("ONEMIND-INSTALLER: verified sha256=" + "a" * 64 + " bytes=34359738368\r\n"
+                     "ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hu")
+        self.assertEqual(vm.expect(self.qi.VERIFIED, 1).group(2), "34359738368")
+        with self.assertRaises(TimeoutError):
+            vm.expect(self.qi.DONE, 0.3)
+
+    def test_whole_done_line_matches_without_its_line_end(self):
+        for end in ("\n", "\r\n"):
+            done = self.vm("ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hub name=box" + end).expect(self.qi.DONE, 1)
+            self.assertEqual(done.group(0), "ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hub name=box")
+            self.assertEqual(done.group(2), "hub")
+            self.assertIn("role=hub", done.group(0))   # the I3 check
+
+    def test_partial_numbers_do_not_match(self):
+        with self.assertRaises(TimeoutError):
+            self.vm("ONEMIND-INSTALLER: verified sha256=" + "b" * 64 + " bytes=3435").expect(self.qi.VERIFIED, 0.3)
+        with self.assertRaises(TimeoutError):
+            self.vm("ONEMIND-INSTALLER: ready disks=1").expect(self.qi.READY, 0.3)
+        self.assertEqual(self.vm("ONEMIND-INSTALLER: ready disks=12\r\n").expect(self.qi.READY, 1).group(1), "12")
+
+
 if __name__ == "__main__":
     unittest.main()
