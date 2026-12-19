@@ -6,6 +6,8 @@ import type { LoginResult, Me, Principal } from './api/types';
 import { clearConnection, loadConnection, saveConnection, type Connection, type LiveConnection } from './storage';
 import { forgetBox, listBoxes, loadBox, movedHub, pickAddress, pinBox, rememberBox, type BoxSummary } from './boxes/boxes';
 import { forgetPin, loadPin, loadPinDer, restorePin } from './pair/pair';
+import { defaultTrust } from './pair/trust';
+import { learnRelay, withRelay } from './boxes/relay';
 import { activateLocalDatabases, lockLocalDatabases, resumeLocalDatabases, wipeLocalDatabases } from './device/localDb';
 
 /**
@@ -190,9 +192,11 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
         // .local name, then the mesh) and switch over, in the background so the app still shows at once.
         void (async () => {
           const rec = (await listBoxes()).find((b) => b.addresses.includes(c.hubUrl));
-          const url = rec ? await movedHub(c.hubUrl, rec.addresses) : undefined;
+          const url = rec ? await movedHub(c.hubUrl, withRelay(rec.addresses, defaultTrust())) : undefined;
           if (url && alive && conn.current === c) await connectRef.current?.({ ...c, hubUrl: url });
         })().catch(() => undefined);
+        // Away from home: learn the owner's relay (Remote access), a way in held to the box CA alone (boxes/relay.ts).
+        void learnRelay(s.api.meshReach?.bind(s.api), defaultTrust()).catch(() => undefined);
         // Show the app at once; features and identity follow (an unreachable hub must not block the start).
         void enrich(s).then(async (e) => {
           // A sign-in saved before local data existed has no account key: derive it once the hub names the person.
@@ -246,6 +250,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       setExpiredHub(undefined);
       setAddingBox(false);
       setSession({ ...verified, api: s.api, connection: c, remembered });
+      void learnRelay(s.api.meshReach?.bind(s.api), defaultTrust()).catch(() => undefined);
     },
     [adopt, makeApi, persist],
   );
@@ -287,8 +292,11 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       const [prevPin, prevDer] = [await loadPin(), await loadPinDer()];
       const restore = () => (prevPin && prevDer ? restorePin(prevPin, prevDer) : forgetPin()).catch(() => undefined);
       await pinBox(rec);
+      const trust = defaultTrust();
+      // The relay belongs to the box that named it; the next box names its own once signed in.
+      trust.setRelay?.(null);
       try {
-        const url = await pickAddress(rec.addresses);
+        const url = await pickAddress(withRelay(rec.addresses, trust));
         if (!url) throw new Error(`Could not reach ${rec.label}. Join its Wi-Fi, or turn on the mesh app (Tailscale) when you are away, then try again.`);
         let c: LiveConnection = { ...rec.connection, hubUrl: url };
         if (c.auth === 'passkey' && c.refreshToken) {

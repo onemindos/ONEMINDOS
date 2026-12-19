@@ -21,6 +21,9 @@ export interface BoxTrust {
   claimPhone?(url: string, caDer: string, joinCode: string): Promise<number>;
   pin(caDer: string): void;
   clear(): void;
+  /** Android only: route the box's own names through the owner's relay (boxes/relay.ts); box CA only for them. */
+  setRelay?(host: string | null): void;
+  relay?(): string | null;
 }
 
 export const caSha256 = (der: Uint8Array): string => bytesToHex(sha256(der));
@@ -38,6 +41,10 @@ export function nativeTrust(n: NonNullable<typeof boxTrust>): BoxTrust {
     ...(claimPhone ? { claimPhone: (url, der, code) => claimPhone(url, der, code, PROTOCOL_VERSION, CLAIM_TIMEOUT_MS) } : {}),
     pin: (der) => n.pin(der),
     clear: () => n.clear(),
+    // Only where the pin covers the app's own HTTPS (Android): elsewhere a relay could not be held to the box CA.
+    ...(n.pinsAppTraffic !== false && n.setRelay && n.relay
+      ? { setRelay: (h: string | null) => n.setRelay!(h), relay: () => n.relay!() }
+      : {}),
   };
 }
 
