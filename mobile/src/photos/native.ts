@@ -12,6 +12,7 @@ import type { AlbumSelection, MediaAsset, MediaPermission, MediaSource } from '.
 import type { Platform } from './protocol';
 
 export const PLATFORM: Platform = RNPlatform.OS === 'ios' ? 'ios' : RNPlatform.OS === 'android' ? 'android' : 'other';
+const PHOTO_VIDEO_PERMISSIONS: MediaLibrary.GranularPermission[] = ['photo', 'video'];
 
 function toPermission(p: MediaLibrary.PermissionResponse): MediaPermission {
   if (p.granted) return p.accessPrivileges === 'limited' ? 'limited' : 'granted';
@@ -22,9 +23,9 @@ export class ExpoMedia implements MediaSource {
   private readonly uris = new Map<string, string>();
 
   async permission(request: boolean): Promise<MediaPermission> {
-    const cur = toPermission(await MediaLibrary.getPermissionsAsync(false));
+    const cur = toPermission(await MediaLibrary.getPermissionsAsync(false, PHOTO_VIDEO_PERMISSIONS));
     if (cur !== 'undetermined' || !request) return cur;
-    return toPermission(await MediaLibrary.requestPermissionsAsync(false));
+    return toPermission(await MediaLibrary.requestPermissionsAsync(false, PHOTO_VIDEO_PERMISSIONS));
   }
 
   async albums() {
