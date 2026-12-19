@@ -2,7 +2,7 @@
 # OneMind OS update service in the image (deploy/systemd/onemind-update.service adapted to a
 # read-only root: /usr/bin, home and restic cache on /data). Inert until the image carries a TUF
 # root for a channel (/usr/lib/onemind/tuf/<channel>/root.json, os/update/CHANNEL.md) and
-# onemind-firstboot has configured the box. Not enabled in the image.
+# onemind-firstboot has configured the box. onemind-update.path starts it.
 [Unit]
 Description=OneMind OS update service (TUF check, restic snapshot, RAUC install)
 # time-sync.target (rv7 OS-11): start with a synchronised clock, waiting at most 60 s (chrony-wait.service, Debian).
@@ -15,6 +15,7 @@ RequiresMountsFor=/data
 
 [Service]
 Type=simple
+EnvironmentFile=-/data/onemind/etc/onemindd.env
 ExecStart=/usr/bin/onemindd update
 Restart=on-failure
 RestartSec=30s

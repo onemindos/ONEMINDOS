@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// "What works today", shown on the home page and on the tour (/os/). Every status must match the
+import { PRODUCT_NAME } from '../brand.mjs';
+// "What works today", shown on the tour (/os/). Every status must match the
 // docs page src/content/docs/docs/index.md; a pull request that changes what works updates both.
 import type { App } from '../lib/apps';
 
@@ -18,7 +19,7 @@ export function statusRows(apps: App[]): Row[] {
     { what: 'Scan gate, AI agents over MCP', state: 'works', note: 'No install without a fresh passing scan; agents can request, never approve.' },
     { what: 'App intake at scale', state: 'works', note: 'Scaffolder + CI gate: licence, digest pins, Trivy, ClamAV, smoke test; daily rescan.' },
     { what: 'OS updates with rollback', state: 'building', note: 'Update client (signed TUF channel, policy, pre-update snapshot, RAUC A/B) is on main, and the security channel publishes signed alpha bundles. An update is kept only after k3s and core services prove healthy.' },
-    { what: 'OneMind image (Debian 13)', state: 'building', note: 'Read-only image built and boot-tested in CI. Signed alpha builds are published as GitHub pre-releases for testing; no stable release yet.' },
+    { what: `${PRODUCT_NAME} image (Debian 13)`, state: 'building', note: 'Read-only image built and boot-tested in CI. Signed alpha builds are published as GitHub pre-releases for testing; no stable release yet.' },
     { what: 'Backups', state: 'building', note: 'restic ships in the image, with whole-box restore. First boot prepares the backup agent on a hub; nothing is backed up until the owner adds a destination and approves it.' },
     { what: 'Multi-site fabric', state: 'building', note: 'NATS leaf nodes with store-and-forward over a self-hosted Headscale mesh. On the image the hub starts its mesh at first boot and other boxes join with a join code.' },
     { what: 'Notifications', state: 'building', note: 'Alerts, inbox, email, webhook, ntfy and SMS channels, encrypted push that carries no message text, quiet hours on main. Matrix and Telegram channels still open.' },

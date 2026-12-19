@@ -1,0 +1,12 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Keep the example after the reading and outside the searchable content.
+import Default from '@astrojs/starlight/components/Footer.astro';
+import Footer from './Footer.astro';
+import Related from './Related.astro';
+const route = Astro.url.pathname.slice(import.meta.env.BASE_URL.length);
+---
+{route.startsWith('docs/') && <Related page="docs" />}
+{route.startsWith('blog/') && route !== 'blog/' && <Related page="blog" />}
+<Default />
+<Footer />

@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Reuse the stage lighting on the smaller sets. Left side stays in shadow for text. */
+body {
+  --key:var(--field-defense);
+  --gel:var(--light-defense);
+}
+[data-page=apps], [data-feature=market], [data-feature=desktop], #growth, [data-page=book-a-call], #founder {
+  --key:var(--field-entrepreneurship); --gel:var(--light-entrepreneurship);
+}
+[data-page=contact], [data-feature=approvals], [data-feature=ai], #approval, #why {
+  --key:var(--field-personal-performance); --gel:var(--light-personal-performance);
+}
+[data-page=about], [data-feature=backups], [data-feature=activity], #impact, #install {
+  --key:var(--field-homesteading); --gel:var(--light-homesteading);
+}
+[data-page=community], [data-feature=updates], [data-feature=notifications], #fields, #apps {
+  --key:var(--field-agriculture); --gel:var(--light-agriculture);
+}
+[data-page=learn], [data-page=downloads], [data-feature=gateway], [data-feature=fabric], #work, #works {
+  --key:var(--field-home-education); --gel:var(--light-home-education);
+}
+.hero, .sec { --lamp:var(--field,var(--key)); }
+:root[data-theme=dark] main .hero {
+  background:radial-gradient(ellipse at 82% 60%,color-mix(in srgb,var(--gel) 62%,var(--night)),transparent 65%),var(--night);
+  overflow:clip;
+}
+:root[data-theme=dark] main .hero::before {
+  inset:-25%;
+  background:linear-gradient(138deg,var(--gel) 20%,var(--lamp) 75%,var(--gel));
+  mask:var(--mist) center / cover luminance;
+  opacity:.86;
+}
+:root[data-theme=dark] main .hero::after {
+  background:linear-gradient(100deg,#030716ed,#050614bc 40%,transparent 90%),
+    radial-gradient(1px 1px at 70% 55%,#ffffff8c,transparent) 0 0/89px 149px;
+}
+:root[data-theme=dark] main .hero.directory::after { background:#050818bd; }
+main .hero .embed {
+  border-top:2px solid var(--lamp);
+  background:linear-gradient(130deg,color-mix(in srgb,var(--lamp) 9%,var(--night)),var(--night));
+  box-shadow:0 22px 65px var(--shadow);
+}
+main .hero .embed svg, main .hero-copy a:not(.btn) { color:var(--lamp); }
+main #directory svg { color:var(--key); }
+:root[data-theme=dark] main .sec {
+  position:relative;
+  isolation:isolate;
+  background:linear-gradient(115deg,color-mix(in srgb,var(--gel) 14%,var(--night)),var(--night) 66%);
+}
+:root[data-theme=dark] main .sec:nth-of-type(even) { background:linear-gradient(56deg,var(--night) 25%,color-mix(in srgb,var(--gel) 16%,var(--night))); }
+:root[data-theme=dark] main .sec::before {
+  content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(120deg,transparent 22%,var(--lamp)); opacity:.14;
+  mask:var(--mist) 50% 35% / cover luminance;
+}
+:root[data-theme=dark] main .sec:nth-of-type(odd)::before { transform:scaleX(-1); }
+main .sec .eyebrow, main .sec h2+svg { color:var(--lamp); }
+:root[data-theme=dark] .site-footer {
+  background:radial-gradient(ellipse at 10% 140%,color-mix(in srgb,var(--gel) 32%,transparent),transparent 67%),var(--night);
+}
+main [data-cards] { display:block; }
+main [data-cards] .card {
+  border:none; border-top:1px solid var(--line); border-radius:0; padding:1.6rem 0;
+  background:none; align-items:center; gap:1rem;
+}
+main [data-cards] .card:hover { border-color:var(--key); }
+@media (min-width:880px) {
+  main [data-cards] .card { grid-template-columns:1fr 1.65fr .85fr; gap:2.5rem; }
+}
+@media(max-width:1040px) {
+  :root[data-theme=dark] main .hero::after { background:linear-gradient(#030716e8,#030716bb 43%,#03071640); }
+}
+@media(prefers-reduced-motion:no-preference) {
+  @supports (animation-timeline:view()) {
+    main :is(.sec .story-grid,.hero .embed,.sec .stack,.sec .card,.work-links a,.field-index nav a,#directory nav a,.directory nav a,.sec .scope) {
+      animation-name:slide-in;
+      animation-timing-function:linear;
+      animation-fill-mode:both;
+      animation-timeline:view();
+      animation-range:entry 0% cover 30%;
+    }
+    @keyframes slide-in {
+      from { translate:0 2rem; rotate:x 7deg; }
+      to { translate:0; rotate:x 0deg; }
+    }
+  }
+}

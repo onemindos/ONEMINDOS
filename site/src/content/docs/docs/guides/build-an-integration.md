@@ -1,14 +1,14 @@
 ---
 title: Build an integration
-description: For hardware makers, vendors and tinkerers. How a robot, drone, camera or sensor joins OneMind through the one door, and how to prove it with the conformance suite.
+description: For hardware makers, vendors and tinkerers. How a robot, drone, camera or sensor joins PRODUCT_NAME through the one door, and how to prove it with the conformance suite.
 status: in-review
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-An **integration** is a small program, the **adapter**, that connects a kind of device to OneMind: a drone that speaks MAVLink, an IP camera, a sensor on MQTT, a vendor robot. Every integration uses the same door: it is a OneMind app with its own key, the owner approves it once with scopes, its devices then show up on OneMap, in Spaces and in the command bar like anything OneMind ships itself, and revoking it cuts it off at once.
+An **integration** is a small program, the **adapter**, that connects a kind of device to PRODUCT_NAME: a drone that speaks MAVLink, an IP camera, a sensor on MQTT, a vendor robot. Every integration uses the same door: it is a PRODUCT_NAME app with its own key, the owner approves it once with scopes, its devices then show up on OneMap, in Spaces and in the command bar like anything OneMind ships itself, and revoking it cuts it off at once.
 
-The message shapes are the integration contract, `sdk/contracts/integrations.md` and `sdk/schema/onemind.integration.schema.json` in the OneMind repository. This page is the short version for builders.
+The message shapes are the integration contract, `sdk/contracts/integrations.md` and `sdk/schema/onemind.integration.schema.json` in the PRODUCT_NAME repository. This page is the short version for builders.
 
 ## The five rules
 
@@ -20,7 +20,7 @@ The message shapes are the integration contract, `sdk/contracts/integrations.md`
 
 ## Prove it: the conformance suite
 
-The suite plays the box for your adapter, starts it, and runs seven checks: join, scopes, telemetry, actuate, offline, stop and revoke. It needs Python 3.12 and a checkout of the OneMind repository.
+The suite plays the box for your adapter, starts it, and runs seven checks: join, scopes, telemetry, actuate, offline, stop and revoke. It needs Python 3.12 and a checkout of the PRODUCT_NAME repository.
 
 ```sh
 cd sdk/integrations/conformance
@@ -35,4 +35,4 @@ The record, `onemind.integration.conformance/v1`, says which checks passed. It i
 
 ## What stays yours
 
-Your adapter runs as a separate program with only the scopes the owner granted. A vendor cloud account is optional and must be marked as such; a closed vendor SDK stays inside your adapter and is never copied into OneMind. Work offline wherever your hardware allows.
+Your adapter runs as a separate program with only the scopes the owner granted. A vendor cloud account is optional and must be marked as such; a closed vendor SDK stays inside your adapter and is never copied into PRODUCT_NAME. Work offline wherever your hardware allows.

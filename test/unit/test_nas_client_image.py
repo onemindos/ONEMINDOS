@@ -9,6 +9,8 @@ import hashlib
 import importlib.util
 import os
 import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -28,6 +30,8 @@ _spec = importlib.util.spec_from_file_location("nasmount", os.path.join(QEMU, "n
 nasmount = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(nasmount)
 CONTAINERFILE = read("os", "rootfs", "Containerfile")
+# The loop that turns nfs-common's units off (its Containerfile line continuations included).
+NFS_LOOP = re.compile(r"for u in (rpcbind[\w.@ -]+); do \\\n.*?\n\s*done;", re.S)
 
 
 class ImageContents(unittest.TestCase):
@@ -49,13 +53,57 @@ class ImageContents(unittest.TestCase):
 
     def test_units_nfs_common_enables_are_disabled_after_install(self):
         install = CONTAINERFILE.index("apt-get install -y $(cat /tmp/onemind/pkgs)")
-        m = re.search(r"systemctl disable ([^;>]*)", CONTAINERFILE)
+        m = NFS_LOOP.search(CONTAINERFILE)
         self.assertIsNotNone(m)
         self.assertGreater(m.start(), install)
         for u in ("rpcbind.service", "rpcbind.socket", "nfs-client.target", "nfs-blkmap.service"):
             self.assertIn(u, m.group(1).split())
         for line in re.findall(r"systemctl enable [^;]*", CONTAINERFILE):
             self.assertNotRegex(line, r"rpcbind|nfs|rpc-")
+
+    def _run_nfs_loop(self, shipped, broken=()):
+        """Run the Containerfile's own loop under `sh -eu` with a stub systemctl and a fake unit folder."""
+        body = NFS_LOOP.search(CONTAINERFILE).group(0)
+        with tempfile.TemporaryDirectory() as d:
+            units, bindir, log = os.path.join(d, "units"), os.path.join(d, "bin"), os.path.join(d, "log")
+            os.makedirs(units)
+            os.makedirs(bindir)
+            for u in shipped:
+                open(os.path.join(units, u), "w").close()
+            # Like systemd 259 offline: a missing unit is an error (exit 1), as is a unit this test marks broken.
+            stub = os.path.join(bindir, "systemctl")
+            with open(stub, "w") as f:
+                f.write('#!/bin/sh\nu="$2"; echo "$u" >> "%s"\n'
+                        '[ -e "%s/$u" ] || { echo "Unit $u does not exist" >&2; exit 1; }\n'
+                        'case " %s " in *" $u "*) exit 1;; esac\nexit 0\n' % (log, units, " ".join(broken)))
+            os.chmod(stub, 0o755)
+            script = "set -eu; " + body.replace("/usr/lib/systemd/system", units) + " echo done"
+            r = subprocess.run(["sh", "-c", script], env={"PATH": bindir + os.pathsep + os.environ["PATH"]},
+                               capture_output=True, text=True)
+            called = []
+            if os.path.exists(log):
+                with open(log) as f:
+                    called = f.read().split()
+            return r, called
+
+    def test_nfs_loop_skips_a_unit_the_leg_does_not_ship(self):
+        # Ubuntu 26.04's nfs-common (1:2.8.5-1ubuntu1) has no nfs-blkmap.service; the old one-line disable failed there.
+        ubuntu = ("rpcbind.service", "rpcbind.socket", "nfs-client.target")
+        r, called = self._run_nfs_loop(ubuntu)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("done", r.stdout)
+        self.assertEqual(called, list(ubuntu))
+
+    def test_nfs_loop_disables_every_unit_debian_ships(self):
+        debian = ("rpcbind.service", "rpcbind.socket", "nfs-client.target", "nfs-blkmap.service")
+        r, called = self._run_nfs_loop(debian)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(called, list(debian))
+
+    def test_nfs_loop_still_fails_when_a_shipped_unit_cannot_be_disabled(self):
+        r, _ = self._run_nfs_loop(("rpcbind.service", "rpcbind.socket", "nfs-client.target"), broken=("rpcbind.socket",))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("done", r.stdout)
 
     def test_manifest_records_installed_size(self):
         m = re.search(r"dpkg-query -W -f='([^']*)'[^;]*> /usr/lib/onemind/packages.txt", CONTAINERFILE)

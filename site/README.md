@@ -1,14 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# OneMind website (`site/`)
+# Onemind OS website (`site/`)
 
 The public website: landing page, docs, blog, apps catalog and community page. Built with **Astro 7.4.11 + Starlight 0.42.10** (both MIT), pinned exactly in `package.json` and `package-lock.json`.
 
-**Serves:** W-1, W-3, W-8 and A-6 (`docs/REQUIREMENTS.md`); REC-W13-09/10 (`research-output/14-…`). Research behind the design: [RESEARCH.md](RESEARCH.md). Forum plan: [FORUM.md](FORUM.md).
+**Serves:** W-1, W-3, W-5, W-8 and A-6 (`docs/REQUIREMENTS.md`); REC-W13-09/10 (`research-output/14-…`). Research behind the design: [RESEARCH.md](RESEARCH.md). Forum plan: [FORUM.md](FORUM.md).
 
 ## Build
 ```sh
 cd site
 npm ci          # reproducible: exact versions from package-lock.json
+npm run check   # Astro and TypeScript diagnostics
 npm run build   # static output in site/dist/
 npm test        # checks on the built pages (run after the build)
 npm run dev     # local preview at http://localhost:4321
@@ -16,25 +17,22 @@ npm run dev     # local preview at http://localhost:4321
 Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` builds on every pull request that touches `site/` or `apps/`. It does **not** deploy.
 
 ## What is where
+
 | Path | What |
 |---|---|
-| `src/layouts/Site.astro`, `src/styles/site.css` | Shell and design system of the marketing pages. The default look is Atlas Night from `DESIGN.md` (Contour wallpaper, stone surfaces, teal links, red only for "act"). Every colour is a token, because the looks below override them. Fonts are self-hosted from the `@fontsource-variable` packages (Archivo, Inter, JetBrains Mono; OFL-1.1) |
-| `src/pages/index.astro` | Home: the approval demo, real screens, "What works today", apps, install |
-| `src/components/ApprovalDemo.astro` | The hero's interactive approval card. A demo: it walks the real action states and hash-chains its audit lines in the browser; nothing is sent or installed |
-| `src/data/status.ts` | The "What works today" rows, shown on the home page and on `/os/` |
-| `src/pages/os.astro` | Tour of the OS, each part marked with its status. Screens come from `docs/design/screens/` (demo data) and `docs/design/onboarding/built/` |
-| `src/pages/learn.astro` | Lessons, **generated at build time** from `../docs/learning/NN-*.md` (`src/lib/lessons.ts`), plus docs entry points and the newest posts |
-| `src/pages/about.astro` | About OneMind: the person, the business and the software kept apart |
-| `src/pages/apps/` | Apps catalog, **generated at build time** from `../apps/*/onemind.app.yaml` and `scan.json` (`src/lib/apps.ts`) |
-| `src/pages/downloads.astro`, `src/pages/community.astro` | Downloads (signed releases only) and community |
-| `src/lib/looks.ts`, `src/components/LookMenu.astro`, `Looks.astro` | The site wears the OS's own looks: the theme packs, accents and wallpapers are imported from `ui/src/customize/`, so a pack added to the OS appears here. The build fails if a look's text would not reach WCAG AA. The visitor's choice is saved in their browser (`localStorage`), nothing is sent anywhere |
-| `src/pages/wallpapers/[name].svg.ts` | The OS's wallpapers as static SVG files, straight from the generator in `ui/src/customize/wallpapers.ts` |
-| `src/components/Terrain.astro`, `src/scripts/terrain.ts` | The Contour wallpaper as a 3D landscape behind the home hero (three.js, MIT, about 130 kB compressed). Loaded after the page is idle; not loaded with reduced motion or data saving on; without WebGL the flat wallpaper stays |
-| `src/components/FabricMap.astro` | Illustration of machines joined to one hub. Its solid and dashed lines must match the rows in `src/data/status.ts` |
-| `src/content/docs/docs/` | Docs (Starlight): Start here, Concepts, Reference |
-| `src/content/docs/blog/` | Blog posts (frontmatter `date`, `author`); index at `src/pages/blog/index.astro` |
-| `src/components/PageTitle.astro`, `src/components/SiteTitle.astro` | Starlight overrides: the status badge and blog byline; the site links in the docs header |
-| `test/site.test.mjs` | Checks on the built pages (`npm run build && npm test`): pages exist, counts match the repository, no download without a signed release |
+| `src/brand.mjs` | Product spelling, tagline and home description. Keep the shared generated brand, code samples and paths intact. In Markdown prose, titles and descriptions, use `PRODUCT_NAME`. |
+| `src/pages/index.astro`, `src/pages/os.astro` | The homepage links to the OS overview, approval exercise and status board. The local control section compares selected severity rankings from the 2026 Global Risks Report. |
+| `src/components/Navigation.astro`, `Footer.astro`, `Social.astro` | Shared navigation, footer, metadata and social card. The same components serve Starlight pages. |
+| `src/components/Screen.astro`, `Illustration.astro` | Approved cropped captures under `public/screens` and labeled demos under `src/assets/screens`. The illustrations under `src/assets/photography` generate responsive WebP variants. The original film, scenes, storyboard and retired presentation code are kept outside the build in `review/original`. |
+| `src/pages/hardware.astro` | Proposed independent build. Marker coordinates are percentages on the uncropped [Framework Desktop teardown](https://github.com/FrameworkComputer/Framework-Desktop), © 2025 Framework Computer Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The page credits the source and identifies the WebP conversion, resizing and numbered overlays. |
+| `src/data/experience.mjs` | Personal field label, redirect source, cross-site links and optional embeds. Keep closed forms empty. A field video can replace a hero by slug with an approved HTTPS `src` and optional `captions`. |
+| `src/data/fields.ts`, `features.ts`, `status.ts` | Examples, links and status labels. Redirects are excluded from the sitemap. |
+| `src/pages/apps/`, `src/pages/learn.astro` | Catalog and lessons generated from repository manifests, scan results and numbered learning notes. |
+| `src/content/docs/`, `src/pages/rss.xml.ts` | Starlight docs and blog, with a dated blog feed and Pagefind search. |
+| `src/pages/downloads.astro` | Signed stable releases only. Build updates and developer instructions remain available while the stable download is pending. |
+| `test/site.test.mjs` | Offline tests of built pages, metadata, media, links, catalog and public status. |
+
+For a paired local review, run `PRIVATE_ZEUS_ORIGIN=http://127.0.0.1:4659 npm run build` and `npm run preview -- --host 127.0.0.1 --port 4658` in this directory. The previous loopback pair on 4651 and 4650 is also supported. Leave the variable unset for public links. Canonicals, social tags and the feed use the site's public URL in either case. Keep review builds local.
 
 ## Rules for content
 - **Honest status.** Every docs page sets `status: works-today | in-review | planned | mixed`. "Works today" means on `main`. When a pull request changes what works, it updates `src/content/docs/docs/index.md` **and** the rows in `src/data/status.ts` in the same PR.
@@ -42,13 +40,6 @@ Node 22.23.4 or newer (Astro 7.4 requires it). CI: `.github/workflows/site.yml` 
 - **Public repo.** No secrets, private addresses, host paths, emails or tailnet names (the hygiene gate checks).
 - **Patterns, not code,** from competitors. Copied code only from MIT/BSD/Apache-2.0 sources, with a NOTICE entry. umbrelOS is PolyForm Noncommercial: never copy from it.
 
-## Hosting (founder decision, not set up)
-The build is plain static files, so any static host works. Set `SITE_URL` at build time for canonical links and the sitemap; set `BASE_PATH` if the site is served from a sub-path.
+## Static output
 
-| Option | How | For | Against |
-|---|---|---|---|
-| **GitHub Pages** | Add a deploy job (`actions/upload-pages-artifact` + `actions/deploy-pages`, pinned in `os/versions.lock.yaml`) | Free; same place as the code; no new account | Project URL is `onemindos.github.io/ONEMINDOS/` (needs `BASE_PATH=/ONEMINDOS/`) unless a custom domain is set |
-| **Cloudflare Pages** | Connect the repo, build command `cd site && npm ci && npm run build`, output `site/dist` | Free tier; preview URL per PR; fast global CDN; easy custom domain | A new third-party account with repo access |
-| **Self-hosted on OneMind** (later) | A static-site app on a OneMind box | Dogfooding, like the forum (FORUM.md) | Needs public HTTPS exposure first |
-
-Domain and analytics (research suggests self-hosted Umami, MIT) are founder decisions too.
+The default site origin is `https://onemindos.com`. The build uses `SITE_URL` for a configured canonical origin and `BASE_PATH` for subdirectory hosting. Keep both independent of the local preview server.

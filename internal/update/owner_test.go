@@ -190,3 +190,71 @@ func TestWriteOwnerTightensTheDirectoryAndLeavesNoTemp(t *testing.T) {
 		t.Fatalf("entries %v", ents)
 	}
 }
+
+func TestWorkerFollowsExactAuthorizedTarget(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=notify\nwindow=02:00-05:00\n")
+	f.add("vm", "0.1.1", true)
+	f.add("vm", "0.1.2", true)
+	f.publish(0)
+	until := f.eng.Now().Add(time.Minute)
+	ctx := context.Background()
+	if _, err := f.eng.Run(ctx, ModeCheck, false); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, f.calls)
+	if _, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelStable, until); err == nil {
+		t.Fatal("accepted another channel's offer")
+	}
+	if _, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, f.eng.Now()); err == nil {
+		t.Fatal("accepted an expired offer")
+	}
+	if err := WriteOwner(f.cfg, OwnerSettings{Policy: PolicyOff, Window: Window{Any: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, until); err != nil || res.Decision != DecideOff {
+		t.Fatalf("worker did not honor local opt-out: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls)
+	if err := os.Remove(OwnerPath(f.cfg)); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, until); err != nil || res.Decision != DecideInstall {
+		t.Fatalf("worker did not follow the authorized release: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+}
+
+func TestAutomaticOfferDoesNotOverrideDisabledImage(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=off\nwindow=any\n")
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	res, err := f.eng.FollowTarget(context.Background(), "0.1.1", ChannelSecurity, f.eng.Now().Add(time.Minute))
+	if err != nil || res.Decision != DecideOff {
+		t.Fatalf("worker ignored off mode: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls)
+}
+
+func TestWorkerWaitsForRenewedOfferAfterSlowInstall(t *testing.T) {
+	f := newFixture(t, ChannelSecurity, "policy=notify\nwindow=02:00-05:00\n")
+	f.add("vm", "0.1.1", true)
+	f.publish(0)
+	now := f.eng.Now()
+	f.eng.Now = func() time.Time {
+		if len(f.calls.log) >= 2 {
+			return now.Add(2 * time.Minute)
+		}
+		return now
+	}
+	ctx := context.Background()
+	res, err := f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, now.Add(time.Minute))
+	if err != nil || res.Decision != DecideInstall || res.Rebooted {
+		t.Fatalf("wanted a staged install without reboot after expiry: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb")
+	res, err = f.eng.FollowTarget(ctx, "0.1.1", ChannelSecurity, now.Add(3*time.Minute))
+	if err != nil || !res.Rebooted {
+		t.Fatalf("fresh authorization did not reboot the staged update: %+v, %v", res, err)
+	}
+	wantCalls(t, f.calls, "snapshot 0.1.0->0.1.1", "install onemind-vm-0.1.1.raucb", "reboot")
+}

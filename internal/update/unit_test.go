@@ -104,6 +104,30 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
+func TestSameSnapshotReleaseIsOfferedToBothShippedVersions(t *testing.T) {
+	const (
+		board      = "x86_64-efi"
+		compatible = "onemind-x86_64-efi"
+		successor  = "0.1.20261213022944"
+	)
+	cfg := Defaults(ChannelSecurity)
+	target := Target{
+		Path: board + "/" + successor + "/onemind-" + board + "-" + successor + ".raucb",
+		Meta: TargetMeta{Board: board, Version: successor, Compatible: compatible, Security: true},
+	}
+	box := Box{Board: board, Compatible: compatible}
+	for _, shipped := range []string{"0.1.20261212155306", "0.1.20261213022943"} {
+		box.Version = shipped
+		if why := applicable(&cfg, &target, box, BadReleases{}); why != "" {
+			t.Errorf("box on %s did not see the same-snapshot successor: %s", shipped, why)
+		}
+	}
+	box.Version = successor
+	if why := applicable(&cfg, &target, box, BadReleases{}); why != "not newer than "+successor {
+		t.Errorf("already installed version should not be offered again: %q", why)
+	}
+}
+
 func TestCompareVersions(t *testing.T) {
 	ordered := []string{"0.1.0-dev", "0.1.0-dev-next", "0.1.0-rc.1", "0.1.0-rc.2", "0.1.0-rc.10", "0.1.0", "0.1.1",
 		"0.1.20261112025704", "0.1.20261113000000", "0.2.0", "0.2.0.1", "1.0.0"}

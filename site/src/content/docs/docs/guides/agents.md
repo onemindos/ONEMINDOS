@@ -1,12 +1,12 @@
 ---
 title: AI agents
-description: What an AI agent can and cannot do on OneMind, how an app gets its own agent identity, and how to connect your own AI client over MCP.
+description: What an AI agent can and cannot do on PRODUCT_NAME, how an app gets its own agent identity, and how to connect your own AI client over MCP.
 status: works-today
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-An **agent** is a program that acts on its own, usually driven by an AI model: an assistant you chat with, an automation, a script. On OneMind an agent has its own identity, separate from yours, and **it can ask but never decide**. Every change it wants becomes a request that waits for you on the Approvals screen.
+An **agent** is a program that acts on its own, usually driven by an AI model: an assistant you chat with, an automation, a script. On PRODUCT_NAME an agent has its own identity, separate from yours, and **it can ask but never decide**. Every change it wants becomes a request that waits for you on the Approvals screen.
 
 This rule is built into the hub (the **gateway**), not into the AI's instructions. A confused or tricked model cannot talk its way past it, because the hub simply has no way for an agent to approve anything. [Approvals and agents](../../concepts/approvals-and-agents/) explains the reasoning.
 
@@ -35,7 +35,7 @@ An app can ask for an agent identity in its manifest. When you approve its insta
 2. puts the hub's address and that token into a Kubernetes Secret inside the app's namespace, so the app can find them;
 3. deletes the identity, and the token stops working, when you remove the app (or when the install fails).
 
-**Hermes Agent** is the first such app. Its trust card shows whether it can be installed right now: on 12 November 2026 its scan was failing, so it was blocked. Hermes also needs a key for an AI model provider. The hub install prints the commands for creating that key's Secret yourself, so the key never passes through the OneMind repository or the dashboard.
+**Hermes Agent** is the first such app. Its trust card shows whether it can be installed right now: on 12 November 2026 its scan was failing, so it was blocked. Hermes also needs a key for an AI model provider. The hub install prints the commands for creating that key's Secret yourself, so the key never passes through the PRODUCT_NAME repository or the dashboard.
 
 ## Way 2: connect your own AI client over MCP
 
@@ -50,7 +50,7 @@ An app can ask for an agent identity in its manifest. When you approve its insta
 
 There is no approve or deny tool. A person's token is refused on `/mcp` with `403`; only agent tokens work there.
 
-Your AI client must support MCP over Streamable HTTP and let you add an `Authorization` header. Check its documentation; OneMind does not ship a client of its own.
+Your AI client must support MCP over Streamable HTTP and let you add an `Authorization` header. Check its documentation; PRODUCT_NAME does not ship a client of its own.
 
 ### Create an agent token (developer install)
 

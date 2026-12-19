@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Starlight PageTitle override: adds an honest status badge (frontmatter `status`) and a blog byline.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
-import brand from '../brand.generated.json';
+import brand from '../brand.mjs';
 
 const data = Astro.locals.starlightRoute.entry.data as {
   status?: 'works-today' | 'in-review' | 'planned' | 'mixed';

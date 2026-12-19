@@ -8,7 +8,7 @@ A local-first personal finance app
 | | |
 |---|---|
 | Version | 26.11.0 (upstream release `v26.11.0`, published 2026-11-02) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-02) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-13) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | finance |
@@ -66,10 +66,10 @@ From the upstream docs (https://actualbudget.org/docs/install/docker, https://ac
 
 ## Latest security scan
 
-Scanned 2026-12-02T13:29:04Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test skipped.
+Scanned 2026-12-13T19:16:35Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/actualbudget/actual-server:26.11.0@sha256:06cf186569cf58d93e12659ff1a517b65b5b0ebee7050a3991d4bd8a1d398da6` | amd64, arm64 | 2 (1) | 65 | 0 infected (daily-28199) | 0 | unsigned |
+| `docker.io/actualbudget/actual-server:26.11.0@sha256:06cf186569cf58d93e12659ff1a517b65b5b0ebee7050a3991d4bd8a1d398da6` | amd64, arm64 | 2 (1) | 58 | 0 infected (daily-28210) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

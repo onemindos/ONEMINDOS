@@ -110,3 +110,73 @@ T1, T2, T3, T4, T5, T8, T10, T10r, T11, T4v and T5v keep their text; "grubenv sh
 - **What no longer runs, and so has no verdict:** every line above that names `vm-do` (section 3 item 6, TC1, the per-board verdicts of sections 3 and 5, the T4d rule of section 7 for `vm-do`), all of `CRITERIA-CLOUD.md` (C0–C6), and the `arm64-efi` verdict as a condition of a release. They are kept as written and apply again, unchanged, on the day such a board is tested again.
 - **Coverage this removes, said plainly:** the nightly T0–T10 and the security nightly's T0–T5 on a GRUB-route Debian image (`vm-do` was the only GRUB-route board with a battery), TC1 (cloud-init first boot), the cloud tests C0–C6, and T0–T1 on `arm64-efi` before a release. The GRUB route itself stays under test through the boot menu lock on GRUB-route fixtures in every image run and the nightly Ubuntu leg (T0–T5, GRUB-route fixtures on `x86_64-efi`).
 - **Follow-up, not part of this note:** a nightly Debian battery on GRUB-route `x86_64-efi` fixtures (`route: grub`), to put T6–T10 back on the GRUB route without a tier 2 board.
+
+## 9. Amendment 2026-12-13: a bounded start for K3s on a trial boot (T12)
+
+**Pre-registered before the gate or T12 changes.** Serves the A/B commit gate (brief 30 B5)
+and issue #2374. A real K3s offline import can take longer than the original 300 s
+before the kubelet will answer. The K3s trial now has an absolute 900 s deadline. Its
+300 s fresh-health budget starts when the API and kubelet first pass G1 and G2 and
+ends by the absolute deadline. Leaf trials keep the existing deadline. The committed
+slot's report-only watch and every T1–T11 verdict and freshness check stay as written.
+
+On an isolated x86_64-efi VM, use the normal version 1 disk and correctly signed
+version 2 bundle. On the trial boot only, a QEMU-provided systemd drop-in defers K3s
+startup for 310 seconds. After install, give the guest no commands until the gate
+decides. **T12 passes** when the health gate observes K3s startup after the old 300 s
+deadline, then records three consecutive full passes and marks B/version 2 good
+before the 900 s ceiling. The pre-install data marker must match and another boot
+must report B/version 2 as committed. An earlier decision, a late commit, a reboot
+to A, or a health gate that passes without all three checks fails T12. Existing T4
+and T5 still require rollback with `image-bad` when the API or kubelet never starts.
+
+## 10. Amendment 2026-12-13: T10r on the signed-UKI route goes through the owner's rollback (T10g, T10m)
+
+**Pre-registered before the harness change runs.** Serves the A/B commit gate (brief 30 B5) and the light
+anti-downgrade check of Lane S part S-E (`CRITERIA-SECUREBOOT.md` section 7, SE3 and SE4). Since that check
+landed (b14d47020, 2026-12-02), the nightly's T10r on `x86_64-efi` failed every night: T10 commits the naive
+bundle (version 7), and the gate then rightly refuses `good` (version 2) with `fail G9: version 2 is older than
+the committed floor 7 and no rollback was requested` (nightly runs 48632430108, 48874427096, 49018084480). The
+refusal is the behaviour SE3 asks for; T10r's text predates it. On the signed-UKI route T10r therefore runs in
+three steps. On the GRUB route (no anti-downgrade check) T10r runs as written in section 2, unchanged.
+
+| ID | Check | PASS if | FAIL if |
+|---|---|---|---|
+| T10g | Downgrade refused at boot (the boot proof SB10 of `CRITERIA-SECUREBOOT.md`) | Installing `good` (version 2) from the naive-committed slot with no `/data/onemind/rollback-requested` ends the trial with `mark-bad` on the other slot, version 2, the gate's line names `fail G9: version 2 is older than the committed floor <naive version>`, the next boot is `committed-boot` on the naive slot and version, and `/data/onemind/uki-floor` reads the naive version before and after | It commits version 2, fails for another reason, does not return to the naive slot, or the floor changes |
+| T10r | Recovery | The owner's approved rollback is written first, as `internal/host/rollback.go` writes it (`/data/onemind/rollback-requested`, one line `<RFC3339 UTC> version=2`, written to a `.tmp` file, synced and renamed). Then section 2's text applies unchanged: installing `good` commits `mark-good` on the other slot, version 2 | Does not commit |
+| T10m | The rollback is used once | After T10r's commit, `/data/onemind/rollback-requested` is gone and `/data/onemind/uki-floor` reads `2` | The marker stays, or the floor is not 2 |
+
+No other test changes. T10g adds one `image-bad` line for version 2 to `bad-releases`; TD1–TD3 compare that file
+before and after their own boots, so their verdicts do not change. Cost: one more install and two more boots in the
+nightly (about 4 minutes).
+
+## 11. Amendment 2026-12-13: build once, check before use (CI provenance of the rootfs, fixtures and Secure Boot image)
+
+**Pre-registered before the first CI run that uses it. No criterion changes.** Every test ID, every PASS/FAIL text,
+every harness, timeout and gate in this file and in `CRITERIA-FIRSTBOOT.md`, `-ROLLBACK.md`, `-BOOTLOCK.md`,
+`-FIREWALL.md`, `-SECUREBOOT.md`, `-UKIFLOWS.md` and `-RESCUE.md` stay as written. What changes is only where the disks
+the tests boot are built, in `image.yml` (pull requests, pushes and the nightly image run):
+
+- **Before:** each leg built its own rootfs tar (11 times a run), the same signed-UKI-route fixtures (`make fixtures
+  BOARD=x86_64-efi UPTO=T5`, 5 times), the GRUB-route fixtures and the Secure Boot test image (`make
+  secureboot-image`, 3 times). On the R530 runner pool these parallel builds took 50 to 75 minutes each.
+- **Now:** the x86 Debian rootfs, the UKI/T5 and GRUB/T1 fixture sets, and the Secure Boot test image each have a
+  single producer. A full dispatch also shares its arm64 Debian rootfs between the image and battery. Each upload
+  publishes its immutable artifact ID and the producer publishes the payload SHA-256. The downloader selects that
+  single ID in the current workflow run, uses a fresh directory, and verifies the expected filename and digest.
+  A fixture archive also has an exact file layout, a recipe, run and commit record, and the build's disk and
+  certificate checksums. The consumer installs it only after verification. Missing inputs fail CI instead of
+  invoking Make's standalone rebuild path.
+- **T0** is checked once, in `build-fixtures` (or `build-fixtures-grub`). Its `t0.json` travels inside the checked
+  set, and `run-tests.py` reads it exactly as before. The battery `tests` leg still uploads it.
+- **Throwaway keys: one set per run instead of one per leg.** `mkfixtures.sh` and `secureboot-image.sh` make fresh
+  throwaway keys on every build, so today's legs were never byte-identical to each other either. No check can pass
+  with a shared set that would fail with per-leg keys. Every leg boots its own copy of the disk in its own VM, with
+  its own firmware variables, and no test compares keys across legs. Each check compares the box only with the keys
+  of the build it booted: signed versus wrong key (T2, T3), the db certificate in its own firmware (SB1 to SB9) and the
+  dev CA on its own disk. Those relations are the same in one build whether one leg or five use it.
+- **Standalone runs:** nightly, security-nightly and direct battery dispatch keep their own builds. The encrypted
+  data test uses the shared x86 rootfs and makes its own LUKS fixtures. The USB installer uses the shared rootfs and
+  assembles its own disk and matching throwaway CA and bundles. Pi 5 builds its own rootfs for its single image job.
+- **Completeness:** the smoke and Secure Boot gates still check the same suite commands and verdicts. The unit tests
+  check producer wiring, sparse archives, missing and changed inputs, and the workflow-run and recipe checks.

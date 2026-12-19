@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Only the React island needs utilities. Avoid a reset on the marketing and docs shells. */
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@source '../components/ui/direction-aware-tabs.tsx';
+
+.story-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: center; gap: clamp(2rem,6vw,6rem); }
+.story-grid .stack { max-width: 32rem; }
+.village { width: 100%; color: var(--accent); overflow: hidden; }
+.land { transform: scale(2.05) translateY(12px); transition: transform .7s ease; }
+[data-scale="1"] .land { transform: scale(1.32) translate(58px,-20px); }
+[data-scale="2"] .land { transform: translateY(15px); }
+.plot { transition: opacity .45s, transform .6s; }
+.plot.dormant { opacity: 0; transform: translateY(-25px); }
+.property { margin: 0; text-align: center; }
+.property figcaption { max-width: 32rem; margin: .8rem auto; color: var(--sea); font-size: .94rem; }
+.local-flow, .plot:not(.dormant) > path { animation: signal 1.6s linear 2; }
+@keyframes signal { to { stroke-dashoffset: -60; } }
+.scale-switch { max-width: 31rem; min-height: 21rem; }
+.scale-switch button { min-height: 44px; background: none; border: 0; color: var(--soft); font: 500 clamp(.8rem,1.35vw,1rem) var(--body); }
+.scale-switch [aria-pressed=true] { color: var(--night); }
+.scale-switch .stack { margin-top: 2rem; gap: .9rem; }
+.story-grid h3 { font: 700 clamp(1.4rem,2vw,1.8rem)/1.1 var(--display); letter-spacing: -.035em; }
+.reach { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(90deg,color-mix(in srgb,var(--night) 85%,transparent),var(--night) 60%),var(--wall) center/cover; }
+.globe { position: absolute; width: min(56vw,50rem); left: -4%; top: 18%; overflow: visible; z-index: -1; color: var(--sea); opacity: .25; mask-image: linear-gradient(200deg, black, transparent 78%); }
+.reach ol { list-style: none; padding: 0; margin: 0; counter-reset: scope; }
+.reach li { position: relative; padding: 1.6rem 0 1.6rem 3.6rem; border-top: 1px solid var(--line); color: var(--soft); }
+.reach li::before { position: absolute; left: 0; counter-increment: scope; content: counter(scope,decimal-leading-zero); color: var(--accent); font: 500 1rem var(--body); }
+.reach h3 { color: var(--text); margin-bottom: .55rem; }
+#founder blockquote { text-wrap: balance; margin: 0; font: 500 clamp(1.45rem,2vw,2rem)/1.35 var(--display); color: var(--text); letter-spacing: -.02em; }
+.media-slots { display: grid; gap: 1rem; grid-template-columns: 1.15fr 1fr; }
+.media-slots > div { display: grid; align-content: center; justify-items: center; gap: .6rem; min-height: 26rem; border: 1px dashed var(--muted); border-radius: var(--radius); background: linear-gradient(135deg, var(--stone), color-mix(in srgb,var(--sea) 10%,var(--stone))); }
+.media-slots :is(img, video) { max-width: 100%; border-radius: var(--radius); align-self: end; }
+.media-slots > div:nth-child(2) { min-height: 13rem; align-self: end; }
+.media-slots svg { color: var(--accent); }
+.work-links small { margin-left: auto; }
+.work-links :is(a, div) { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding-block: 1rem; font-weight: 500; font-size: 1.1rem; text-decoration: none; }
+.work-links p { margin-top: .75rem; }
+.tour summary { padding-block: 2rem; color: var(--accent); font: 500 1.1rem var(--display); cursor: pointer; }
+@media (max-width: 960px) {
+  .story-grid { grid-template-columns: minmax(0,1fr); }
+  .village, .scale-switch, .media-slots { width: 100%; max-width: 34rem; margin-inline: auto; }
+  .globe { left: auto; right: -4%; top: 0; width: 75vw; }
+  .media-slots { order: 1; }
+  .media-slots > div { min-height: 16rem; }
+  .media-slots small { font-size: .8rem; }
+}
+@media (max-width: 760px) {
+
+  .media-slots { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .media-slots > div:nth-child(2) { min-height: 10rem; }
+  .scale-switch { min-height: 23rem; }
+}
+
+@media (min-width:961px) {
+  #onemap .story-grid { grid-template-columns: minmax(0,1.18fr) minmax(0,.82fr); gap: 4vw; }
+  #approval, #founder, #work { padding-block: clamp(5rem,9vw,9rem); }
+}

@@ -6,7 +6,7 @@ status: mixed
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-An **app** is a program OneMind runs for you, such as a notification server or a password manager. Each app runs in its own walled-off area on the hub (a Kubernetes **namespace** called `app-<id>`). This guide uses the dashboard; the [phone app](../phone-app/) and the [API](../../reference/contract-api/) follow the same steps.
+An **app** is a program PRODUCT_NAME runs for you, such as a notification server or a password manager. Each app runs in its own walled-off area on the hub (a Kubernetes **namespace** called `app-<id>`). This guide uses the dashboard; the [phone app](../phone-app/) and the [API](../../reference/contract-api/) follow the same steps.
 
 ## Who can do what
 
@@ -32,7 +32,7 @@ Click an app's name to open its own page (`/market/<app-id>`). It adds the requi
 
 ## Reading the trust card
 
-Every fact on the card comes from a file in the OneMind repository, written by an automatic check, never typed by hand.
+Every fact on the card comes from a file in the PRODUCT_NAME repository, written by an automatic check, never typed by hand.
 
 | Fact | What it tells you |
 |---|---|
@@ -45,7 +45,7 @@ Behind "last scan" is a full report. The scan checks that every container image 
 ## Install an app <span class="om-tag om-tag--ok">works today</span>
 
 1. In **Market**, press **Install** on the app you want (for example ntfy, if its button is active).
-2. Nothing is installed yet. OneMind writes a **request** (an *action*) with the exact app, and takes you to **Approvals**, where the new request is highlighted.
+2. Nothing is installed yet. PRODUCT_NAME writes a **request** (an *action*) with the exact app, and takes you to **Approvals**, where the new request is highlighted.
 3. Read the request card:
    - **Requested by**: a person or an agent, and when;
    - **Action type**: `app.install` or `app.remove`;
@@ -58,7 +58,7 @@ Every step, including a refused attempt, is written to the [audit log](../../get
 **If it does not work:**
 
 - **`failed`** means the hub tried and the install returned an error. The card shows "What the hub reported". The Market then shows "Last change failed", and you can request the install again.
-- **`outcome unknown`** means the hub could not confirm what happened (for example, a timeout). OneMind never retries by itself, because it cannot know what was already applied. Request again, or remove the app.
+- **`outcome unknown`** means the hub could not confirm what happened (for example, a timeout). PRODUCT_NAME never retries by itself, because it cannot know what was already applied. Request again, or remove the app.
 - **"This request has expired and can no longer be approved."** Make a new request from the Market.
 
 On the [Mac practice hub](../../getting-started/mac/), Approve marks the request `succeeded` without installing anything: it runs a pretend installer so you can learn the flow.
@@ -82,7 +82,7 @@ For example, the scans of 12 November 2026 blocked Home Assistant, Node-RED, Upt
 
 ## Open an installed app
 
-The tiles under **Your apps** on Home link to the app's web port on the hub. On `main` today, apps are reachable only inside the hub's cluster, so that link does not open the app yet. A built-in way to open apps, with your OneMind sign-in in front of them, is <span class="om-tag om-tag--unknown">coming soon</span>.
+The tiles under **Your apps** on Home link to the app's web port on the hub. On `main` today, apps are reachable only inside the hub's cluster, so that link does not open the app yet. A built-in way to open apps, with your PRODUCT_NAME sign-in in front of them, is <span class="om-tag om-tag--unknown">coming soon</span>.
 
 Until then, forward the app's port from the hub (this example uses ntfy; the app's page in the Market shows its web port):
 
@@ -103,10 +103,10 @@ and browse to `http://127.0.0.1:8081` on the laptop.
 
 ## Remove an app
 
-Press **Remove *app*** in the Market or on the app's page, then approve the request. OneMind deletes the app's workloads and keeps its data volumes; deleting the data is a separate action.
+Press **Remove *app*** in the Market or on the app's page, then approve the request. PRODUCT_NAME deletes the app's workloads and keeps its data volumes; deleting the data is a separate action.
 
 :::note[Removing an app keeps its data]
-A plain removal keeps the app's volumes (contract §12.5); only the separate delete-data action removes them. Uninstalling OneMind deletes everything. Set up [Backups](../backups/) to keep a copy off the box.
+A plain removal keeps the app's volumes (contract §12.5); only the separate delete-data action removes them. Uninstalling PRODUCT_NAME deletes everything. Set up [Backups](../backups/) to keep a copy off the box.
 :::
 
 ## Updating an installed app <span class="om-tag om-tag--unknown">coming soon</span>
@@ -117,7 +117,7 @@ There is no "update app" action yet. When the catalog gets a newer version of an
 
 - **Grants**: apps that need a device, the host network or a GPU will say so, and you will see each permission before you approve.
 - **App sandboxing**: restricted containers and default-deny network rules for every app. The rules are on `main`; the host firewall part is still open.
-- **"Open in OneMind"** buttons on this website that hand an app to your own hub, which asks you to confirm.
+- **"Open in PRODUCT_NAME"** buttons on this website that hand an app to your own hub, which asks you to confirm.
 - **Alerts** when an app you have installed becomes blocked.
 
 ## Suggest an app

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Content collections: Starlight docs, plus blog fields (date, author) on the same collection.
+import { productCopy } from './brand.mjs';
 import { defineCollection } from 'astro:content';
 import { z } from 'astro/zod';
 import { docsLoader } from '@astrojs/starlight/loaders';
@@ -10,6 +11,8 @@ export const collections = {
     loader: docsLoader(),
     schema: docsSchema({
       extend: z.object({
+        title: z.string().transform(productCopy),
+        description: z.string().transform(productCopy).optional(),
         // Blog posts only (src/content/docs/blog/): publication date and byline.
         date: z.coerce.date().optional(),
         author: z.string().optional(),

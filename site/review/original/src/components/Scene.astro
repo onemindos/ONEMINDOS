@@ -1,0 +1,36 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+interface Props { name: string; alt?: string; lazy?: boolean; interactive?: boolean }
+const { name, alt = '', lazy = false, interactive = false } = Astro.props;
+---
+<div class="miniature">
+  <img class="scene-picture" width="1100" height="850" loading={lazy ? 'lazy' : 'eager'}
+    src={import.meta.env.BASE_URL + 'scenes/' + name + '.webp'} alt={alt}/>
+  {interactive && <canvas aria-hidden="true" data-scene={name}/>}
+</div>
+<script>
+  // One hero at most. Lists and menus use only the small static scene files.
+  const canvas = document.querySelector<HTMLCanvasElement>('.miniature canvas');
+  const enabled = matchMedia('(min-width: 900px) and (prefers-reduced-motion: no-preference)');
+  const saver = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData;
+  if (canvas && enabled.matches && !saver) {
+    const start = async () => {
+      if (!enabled.matches || !canvas.getContext('webgl2', {alpha:true,antialias:true})) return;
+      try {
+        const { mountMiniature } = await import('../scripts/miniature');
+        mountMiniature(canvas, enabled);
+      } catch { /* The rendered poster is already visible. */ }
+    };
+    if ('requestIdleCallback' in window) requestIdleCallback(start);
+    else setTimeout(start, 500);
+  }
+</script>
+<style>
+  .miniature { position: relative; width: 100%; justify-self: center; filter: drop-shadow(0 1.3rem 1.3rem var(--shadow)); }
+  img { display: block; width: 100%; height: auto; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  @media (min-width:900px) and (prefers-reduced-motion:no-preference) {
+    .miniature:has(canvas[data-ready]) img { opacity: 0; }
+    canvas[data-ready] { opacity: 1; }
+  }
+</style>
