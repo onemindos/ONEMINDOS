@@ -4,9 +4,10 @@
 import { useState } from 'react';
 import { OP } from '../../api/client';
 import { useSignedIn } from '../../session';
-import { Button, H1, Screen, s } from '../../ui/bits';
+import { H1, Screen, s } from '../../ui/bits';
 import { View } from 'react-native';
 import { AppPasswordsSection, FilesGrants, FilesShares } from './FilesAccess';
+import { FilesChoice } from './FilesChoice';
 import { FilesRequests } from './FilesRequests';
 import { FilesHeld, FilesTrash } from './FilesStorage';
 
@@ -29,7 +30,7 @@ export function FilesManageScreen({ initial }: { initial?: Part } = {}) {
     <Screen testID="files-manage-screen">
       <H1>Manage files</H1>
       <View style={s.wrap}>
-        {shown.map((p) => <Button key={p.id} testID={`manage-${p.id}`} variant="secondary" selected={current === p.id} label={p.label} onPress={() => setPart(p.id)} />)}
+        {shown.map((p) => <FilesChoice key={p.id} testID={`manage-${p.id}`} selected={current === p.id} label={p.label} onPress={() => setPart(p.id)} />)}
       </View>
       {current === 'requests' ? <FilesRequests /> : null}
       {current === 'shares' ? <FilesShares /> : null}
