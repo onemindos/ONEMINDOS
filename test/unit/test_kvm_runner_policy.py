@@ -187,7 +187,7 @@ class KvmRunnerPolicy(unittest.TestCase):
         core = [s for s in kvm["steps"] if "k3d-gate" not in s.get("run", "")]
         self.assertEqual(core, steps)
         self.assertEqual(kvm["strategy"]["max-parallel"], 48)
-        self.assertEqual(hosted["strategy"]["max-parallel"], 4)
+        self.assertEqual(hosted["strategy"]["max-parallel"], 8)
         self.assertEqual(hosted["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps) }}"})
         self.assertEqual(kvm["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps_r530) }}"})
         self.assertEqual(kvm["needs"], hosted["needs"])

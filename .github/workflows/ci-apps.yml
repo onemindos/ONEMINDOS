@@ -260,7 +260,9 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # 8 of the 20 standard hosted jobs a free public repository may run at once: the nightly sweep of every app
+      # finishes in a few hours and leaves room for other CI.
+      max-parallel: 8
       matrix:
         app: ${{ fromJSON(needs.plan.outputs.apps) }}
     env:
