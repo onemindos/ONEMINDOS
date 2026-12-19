@@ -10,6 +10,13 @@ import { creationOptionsFrom, PasskeyError, passkeyMessage, rpIdFor } from '../l
 import { useSignedIn } from '../session';
 import { Button, Card, H2, Notice, P, Row, s } from '../ui/bits';
 
+const SESSION_METHOD_LABELS = new Map([
+  ['password', 'Password'],
+  ['password+totp', 'Password and authenticator'],
+  ['passkey', 'Passkey'],
+  ['enrolment', 'Enrolment code'],
+]);
+
 export function IdentitySection({ phone }: { phone: ThisPhone | undefined }) {
   const { api, me, principal, features, connection, canDecide, refreshIdentity } = useSignedIn();
   const [busy, setBusy] = useState(false);
@@ -44,7 +51,10 @@ export function IdentitySection({ phone }: { phone: ThisPhone | undefined }) {
   }
 
   const who = me?.principal.display_name ?? principal?.id;
-  const signIn = connection.auth === 'passkey' ? 'passkey (renews itself)' : 'access token (v0)';
+  const session = me?.session;
+  const method = SESSION_METHOD_LABELS.get(session?.auth_method ?? '');
+  // The stored auth flag tracks renewal. Only the hub's session says which credential was used.
+  const signIn = method ?? (session || connection.auth === 'passkey' ? 'OneMind session' : 'Access token');
   return (
     <>
       <H2>You</H2>
