@@ -23,6 +23,15 @@ APP_SELECTOR = (
     f"(vars.R530_APP_POOL == 'on' && fromJSON('[\"self-hosted\",\"onemind-r530\",\"{APP_LABEL}\"]')"
     f" || {R530_SELECTOR})"
 )
+# R530 CAP (image.yml, run 50261988188): the jobs that move a file over 4 GB (the fixture sets, the Secure Boot
+# image) and dataenc ask for the runners on the R530's tank pool (01-05); every other R530 job keeps the plain label.
+TANK_LABEL = "onemind-r530-tank"
+TANK = ["self-hosted", TANK_LABEL]
+TANK_SELECTOR = """fromJSON('["self-hosted","onemind-r530-tank"]')"""
+TANK_ROUTES = {("image.yml", job) for job in ("build-fixtures", "build-fixtures-grub", "build-secureboot-image",
+                                              "smoke", "dataenc")}
+# battery.yml: a leg handed a build-once input by image.yml goes to the tank pool, nightly and manual legs do not.
+BATTERY_SELECTOR = f"(inputs.built_once != '' && {TANK_SELECTOR} || {R530_SELECTOR})"
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
@@ -55,6 +64,8 @@ EXCEPTIONS = {
                                  "(inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04'"),
 }
 MOVED |= {("image.yml", job) for job in ("smoke", "installer")}
+# BUILD ONCE (test/qemu/CRITERIA.md section 11): the jobs that build what the legs boot, same selection as the legs.
+MOVED |= {("image.yml", job) for job in ("build-rootfs", "build-fixtures", "build-fixtures-grub", "build-secureboot-image")}
 
 # Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
 # docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
@@ -91,6 +102,10 @@ class KvmRunnerPolicy(unittest.TestCase):
             selector = f"({condition} && {GUARD[1:]}" if condition else GUARD
             if key in APP_POOL_ROUTES:
                 selector = selector.replace(R530_SELECTOR, APP_SELECTOR)
+            if key in TANK_ROUTES:
+                selector = selector.replace(R530_SELECTOR, TANK_SELECTOR)
+            if key == ("battery.yml", "battery"):
+                selector = selector.replace(R530_SELECTOR, BATTERY_SELECTOR)
             want[key] = f"${{{{ {selector} || {fallback} }}}}"
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
         self.assertEqual(got, want)
@@ -122,6 +137,36 @@ class KvmRunnerPolicy(unittest.TestCase):
                 self.assertEqual(evaluate(route, "merge_group", variables=variables, sha="b" * 40,
                                           ref=queue_ref), HOSTED)
                 self.assertEqual(evaluate(route, "schedule", variables=pool), HOSTED)
+
+    def test_only_the_big_file_jobs_ask_for_the_tank_pool(self):
+        routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
+        self.assertEqual({key for key, route in routes.items() if TANK_LABEL in str(route)},
+                         TANK_ROUTES | {("battery.yml", "battery")})
+        for key in TANK_ROUTES:
+            with self.subTest(job=key):
+                route = routes[key]
+                for event in ("push", "schedule", "workflow_dispatch"):
+                    self.assertEqual(evaluate(route, event, variables=EVERY_VAR_ON), TANK)
+                # The hosted fallback is unchanged: switch off, fork, or a SHA not on the train list.
+                self.assertEqual(evaluate(route, "workflow_dispatch", variables={}), HOSTED)
+                self.assertEqual(evaluate(route, "workflow_dispatch", variables={**EVERY_VAR_ON, "R530_RUNNER": "off"}),
+                                 HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
+        # The light image.yml jobs keep the plain label.
+        for name in ("scope", "build-rootfs", "installer"):
+            self.assertEqual(evaluate(routes["image.yml", name], "workflow_dispatch", variables=EVERY_VAR_ON), R530)
+        self.assertEqual(evaluate(routes["image.yml", "image"], "workflow_dispatch", variables=EVERY_VAR_ON,
+                                  matrix={"runner": HOSTED}), R530)
+        battery = routes["battery.yml", "battery"]
+        x86 = {"runner": HOSTED}
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables=EVERY_VAR_ON, workflow="image",
+                                  inputs={**x86, "built_once": "a" * 64}), TANK)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON, workflow="nightly", inputs=x86), R530)
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables={}, workflow="image",
+                                  inputs={**x86, "built_once": "a" * 64}), HOSTED)
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables=EVERY_VAR_ON, workflow="image",
+                                  inputs={"runner": "ubuntu-24.04-arm", "built_once": "a" * 64}), "ubuntu-24.04-arm")
 
     def test_gate_kvm_is_the_hosted_gate_without_its_secret(self):
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]

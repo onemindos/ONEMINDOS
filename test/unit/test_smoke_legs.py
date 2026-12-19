@@ -130,9 +130,14 @@ class TheWorkflow(unittest.TestCase):
         legs = self.doc["jobs"]["smoke"]
         # Plus the dispatch input `only` (2026-12-04): the job runs on `all` (every push and pull request) or when
         # `only` names one of its legs.
-        self.assertEqual(legs["if"], "${{ !github.event.pull_request.draft && contains(fromJSON("
+        # !cancelled() (BUILD ONCE): a failed build job makes the legs that need it fail at their checksum step
+        # instead of being skipped; the rest of the condition is the same as before.
+        self.assertEqual(legs["if"], "${{ !cancelled() && !github.event.pull_request.draft && contains(fromJSON("
                                      "'[\"all\",\"firstboot\",\"rollback\",\"powercut\",\"bootlock\"]'), inputs.only || 'all') }}")
-        self.assertIn('"self-hosted","onemind-r530"', legs["runs-on"])
+        # R530 CAP (image.yml): the legs also wait for the image job (lane 4) and run two at a time on the tank pool.
+        self.assertEqual(legs["needs"], ["build-rootfs", "build-fixtures", "build-fixtures-grub", "image"])
+        self.assertEqual(legs["strategy"]["max-parallel"], 2)
+        self.assertIn('"self-hosted","onemind-r530-tank"', legs["runs-on"])
 
     def test_the_gate_fails_on_a_failed_leg(self):
         run = self.doc["jobs"]["smoke-gate"]["steps"][-1]
@@ -163,13 +168,77 @@ class TheWorkflow(unittest.TestCase):
     def test_a_changed_command_fails(self):
         # The exact line, not a prefix: an extra argument (a debugging flag that stops after F26) is a coverage change.
         for name, change in (("Power cut in the first minute, k3s repair (F26-F28, F33)", lambda r: r + " POWERCUT_ARGS=--only-f26"),
-                             ("First boot into OneMind (F0-F4)", lambda r: r.replace("FUPTO=F4", "FUPTO=F2")),
-                             ("Fixtures", lambda r: r.replace("UPTO=T5", "UPTO=T1"))):
+                             ("First boot into OneMind (F0-F4)", lambda r: r.replace("FUPTO=F4", "FUPTO=F2"))):
             doc = copy.deepcopy(self.doc)
             st = self.step(doc, name)
             st["run"] = change(st["run"])
             errs = self.check(doc)
             self.assertTrue(any(name in e for e in errs), (name, errs))
+
+    # ---- BUILD ONCE (test/qemu/CRITERIA.md section 11): a fetched prerequisite is accepted only when it is checked. ----
+    def build_step(self, doc, job, name):
+        return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
+
+    def test_a_changed_build_command_fails(self):
+        for job, name, old, new in (("build-fixtures", "Fixtures", "UPTO=T5", "UPTO=T1"),
+                                    ("build-fixtures-grub", "GRUB-route fixtures for the boot menu lock", "SECUREBOOT=0", "SECUREBOOT=1")):
+            doc = copy.deepcopy(self.doc)
+            st = self.build_step(doc, job, name)
+            st["run"] = st["run"].replace(old, new)
+            errs = self.check(doc)
+            self.assertTrue(any(job in e and "exactly once" in e for e in errs), (job, errs))
+
+    def test_a_leg_that_skips_the_checksum_fails(self):
+        doc = copy.deepcopy(self.doc)
+        st = self.step(doc, "Fixtures")
+        st["with"]["sha256"] = "${{ needs.build-fixtures-grub.outputs.sha256 }}"
+        self.assertTrue(any("SHA-256 build-fixtures published" in e for e in self.check(doc)))
+
+    def test_a_wrong_fixture_recipe_or_artifact_id_fails(self):
+        for key, value in (("kind", "fixtures-grub"), ("artifact-id", "${{ needs.build-fixtures-grub.outputs.artifact_id }}")):
+            doc = copy.deepcopy(self.doc)
+            self.step(doc, "Fixtures")["with"][key] = value
+            self.assertTrue(any("SHA-256 build-fixtures published" in e for e in self.check(doc)))
+
+    def test_a_leg_without_the_download_fails(self):
+        doc = copy.deepcopy(self.doc)
+        steps = doc["jobs"]["smoke"]["steps"]
+        doc["jobs"]["smoke"]["steps"] = [s for s in steps if (s.get("with") or {}).get("kind") != "fixtures-grub"]
+        self.assertTrue(any("bootlock needs grub-fixtures" in e for e in self.check(doc)))
+
+    def test_a_leg_that_does_not_need_its_build_job_fails(self):
+        doc = copy.deepcopy(self.doc)
+        doc["jobs"]["smoke"]["needs"] = ["build-rootfs", "build-fixtures"]
+        self.assertTrue(any("must need build-fixtures-grub" in e for e in self.check(doc)))
+
+    def test_a_build_job_that_skips_the_rootfs_check_fails(self):
+        doc = copy.deepcopy(self.doc)
+        job = doc["jobs"]["build-fixtures"]
+        job["steps"] = [s for s in job["steps"] if s.get("name") != "Rootfs as built once (checksum)"]
+        self.assertTrue(any("build-fixtures: must check the rootfs" in e for e in self.check(doc)))
+
+    def test_a_build_job_that_keeps_its_artifact_longer_or_uploads_another_fails(self):
+        for key, value, want in (("retention-days", 3, "one day"), ("name", "built-once-other", "exactly one artifact")):
+            doc = copy.deepcopy(self.doc)
+            up = next(s for s in doc["jobs"]["build-fixtures"]["steps"] if "upload-artifact" in str(s.get("uses", "")))
+            up["with"][key] = value
+            errs = self.check(doc)
+            self.assertTrue(any(want in e for e in errs), (key, errs))
+
+    def test_a_build_job_whose_output_is_not_the_published_checksum_fails(self):
+        doc = copy.deepcopy(self.doc)
+        doc["jobs"]["build-rootfs"]["outputs"]["sha256"] = "0" * 64
+        self.assertTrue(any("build-rootfs: output sha256" in e for e in self.check(doc)))
+
+    def test_fixtures_built_in_the_leg_still_need_the_rootfs_first(self):
+        # The old in-leg form stays accepted only with the rootfs built before it.
+        doc = copy.deepcopy(self.doc)
+        st = self.step(doc, "Fixtures")
+        st.pop("uses")
+        st.pop("with")
+        st["run"] = "make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci"
+        errs = self.check(doc)
+        self.assertTrue(any("leg firstboot: firstboot runs before rootfs" in e for e in errs), errs)
 
     def test_a_dropped_leg_fails(self):
         doc = copy.deepcopy(self.doc)
