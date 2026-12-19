@@ -11287,6 +11287,17 @@
             },
             "title": "Parts",
             "type": "array"
+          },
+          "unlocked_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unlocked Until"
           }
         },
         "required": [

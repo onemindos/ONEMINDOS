@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Lab unlock (scripts/lab-dev.sh unlock, docs/learning/lab-live-loop.md; founder, 2026-12-12). sudo also reads the
+# rules in /run/onemind-lab-unlock. That folder is memory (gone at every reboot) and empty unless the person at the
+# keyboard ran `lab-dev.sh unlock` on a box carrying the lab-ring marker: it then holds one rule with NOTAFTER = 8 hours
+# later, which sudo itself stops honouring then; `lab-dev.sh lock` deletes it. sudo ignores a missing folder and any
+# file in it that is not owned by root or is writable by others, and file names with a dot (the .new being written).
+@includedir /run/onemind-lab-unlock

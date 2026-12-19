@@ -40,6 +40,8 @@ class DevLayer(BaseModel):
 
     active: bool
     parts: list[str]
+    # Set while `lab-dev.sh unlock` lets the box's admin use sudo without a password (UTC, RFC 3339); else null.
+    unlocked_until: str | None = None
 
 
 class PrincipalRef(BaseModel):
