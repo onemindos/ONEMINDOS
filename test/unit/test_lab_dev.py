@@ -41,6 +41,8 @@ if "# lab-dev:preflight" in script:
     print("unit=onemind-gateway active=active code=image")
     print("unit=onemindd active=active code=image")
     print("devdir=none")
+    if os.environ.get("FAKE_UNLOCK_UNTIL"):
+        print("unlock_until=" + os.environ["FAKE_UNLOCK_UNTIL"])
 else:
     print("fake box ran: " + script.splitlines()[-1] if script else "fake box: no script")
 sys.exit(int(os.environ.get("FAKE_SSH_RC", "0")))
@@ -223,11 +225,11 @@ class LabDev(unittest.TestCase):
             self.assertTrue(data.startswith(b"\n"), f"call {i}: the first stdin line must be the (empty) password")
         self.assertGreater(len((self.log / "call-1.stdin").read_bytes()), 1000)  # the tarball still follows
 
-    def run_on_terminal(self, *args, password="Corr3ct horse!$x"):
+    def run_on_terminal(self, *args, password="Corr3ct horse!$x", marker="yes"):
         """Run the script with a real pseudo-terminal as stdin and controlling terminal; type PASSWORD at the prompt."""
         env = {
             "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
-            "HOME": str(self.tmp), "FAKE_LOG": str(self.log), "FAKE_MARKER": "yes",
+            "HOME": str(self.tmp), "FAKE_LOG": str(self.log), "FAKE_MARKER": marker,
             "ONEMIND_LAB_HOSTS_FILE": str(self.hosts), "TERM": "dumb",
         }
         pid, fd = pty.fork()
@@ -339,6 +341,77 @@ class LabDev(unittest.TestCase):
         (dev / "core").rmdir()
         self.assertEqual(compose(), ["[Service]", f"BindReadOnlyPaths={dev}/dashboard:/usr/lib/onemind/dashboard"])
 
+    # ---- unlock (8 hours) and lock ----------------------------------------------------------------------------------
+    def test_unlock_without_a_terminal_is_refused_after_the_read_only_check(self):
+        r = self.run_script("unlock", "192.0.2.10", "--yes")
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("typed at a terminal", r.stderr)
+        self.assertEqual(len(self.calls()), 1, "an agent can never unlock: only the preflight ran")
+
+    def test_unlock_typed_at_a_terminal_writes_an_expiring_sudo_rule_under_run_only(self):
+        pw = "Lab pw 8h!"
+        rc, out, typed = self.run_on_terminal("unlock", "192.0.2.10", "--yes", password=pw)
+        self.assertTrue(typed, out)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(pw, out)
+        self.assertIn("lab-dev.sh lock 192.0.2.10", out)
+        script = self.calls()[1].read_text()
+        body = script.split("# lab-dev:unlock", 1)[1].splitlines()
+        self.assertEqual(body[1], "need_marker", "unlock only on a marked lab box, checked on the box first")
+        self.assertIn("lab_log", body[2])
+        for needle in ("NOTAFTER=", "NOPASSWD: ALL", "visudo -cqf", "chmod 0440", "/run/onemind-lab-unlock/lab-dev",
+                       "/run/onemind/lab-unlock.json", "28800"):
+            self.assertIn(needle, script)
+        self.assertNotIn(pw, script)
+        for line in script.splitlines():  # every write of the rule or its state is under /run (memory), never /etc or /data
+            if "> " in line and ("lab-unlock" in line):
+                self.assertRegex(line, r"> \S*(/run/|\$tmp|\\\"\$tmp)")
+        self.assertNotIn("/etc/sudoers", script)
+
+    def test_unlock_on_an_unmarked_box_is_refused(self):
+        rc, out, typed = self.run_on_terminal("unlock", "192.0.2.10", "--yes", marker="no")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("no lab-ring marker", out)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_lock_works_even_without_the_marker_and_removes_the_rule_and_state(self):
+        r = self.run_script("lock", "192.0.2.10", "--yes", marker="no")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        script = self.calls()[1].read_text()
+        self.assertIn("# lab-dev:lock", script)
+        self.assertIn("rm -f /run/onemind-lab-unlock/lab-dev", script)
+        self.assertIn("/run/onemind/lab-unlock.json", script)
+        self.assertIn("lab_log", script.split("# lab-dev:lock", 1)[1])
+
+    def test_status_shows_the_unlock(self):
+        r = self.run_script("status", "192.0.2.10", extra={"FAKE_UNLOCK_UNTIL": "2026-12-13T05:00:00Z"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("unlocked (sudo without a password) until 2026-12-13T05:00:00Z", r.stdout)
+        r = self.run_script("status", "192.0.2.10")
+        self.assertIn("locked (sudo needs the password)", r.stdout)
+
+    def test_every_change_on_the_box_is_logged_first(self):
+        dist = self.built_dist()
+        for args in (("sync", "192.0.2.10", "--core", "--yes"), ("undo", "192.0.2.10", "--yes"),
+                     ("sync", "192.0.2.10", "--dashboard", "--yes")):
+            for p in self.log.iterdir():
+                p.unlink()
+            r = self.run_script(*args, extra={"ONEMIND_LAB_DASHBOARD_DIST": str(dist)})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            script = self.calls()[1].read_text()
+            tag = next(l for l in script.splitlines() if l.startswith("# lab-dev:"))
+            body = script.split(tag, 1)[1].splitlines()
+            self.assertEqual(body[1], "need_marker", tag)
+            self.assertTrue(body[2].startswith("lab_log "), f"{tag}: the change is logged before it is made")
+        self.assertIn(">> /data/onemind/lab-dev.log", script)
+
+    def test_the_image_includes_only_the_run_folder_unlock_writes(self):
+        inc = ROOT / "os/rootfs/layers/onemind/etc/sudoers.d/zz-onemind-lab-unlock"
+        rules = [l for l in inc.read_text().splitlines() if l.strip() and not l.startswith("#")]
+        self.assertEqual(rules, ["@includedir /run/onemind-lab-unlock"], "the image itself grants nothing")
+        self.assertIn("UNLOCK_DIR=/run/onemind-lab-unlock\n", SCRIPT.read_text())
+        self.assertIn("chmod 0440 /etc/sudoers.d/zz-onemind-lab-unlock;", (ROOT / "os/rootfs/Containerfile").read_text())
+
 
 FAKE_SUDO = r'''#!/usr/bin/env python3
 # A stand-in for sudo on the box: reads a password the way sudo -S does (one byte at a time from fd 0, up to the
@@ -405,6 +478,7 @@ class RemoteSudo(unittest.TestCase):
         self.assertEqual((self.log / "root-script").read_text().strip(), self.script.strip())
         self.assertNotIn("right-pw", (self.log / "sudo-argv").read_text())
         self.assertIn("-k -S", (self.log / "sudo-argv").read_text())  # never a cached ticket
+        self.assertTrue((self.log / "sudo-argv").read_text().strip().endswith("lab-dev password"))
 
     def test_wrong_password_stops_before_the_root_script(self):
         r = self.box(b"wrong\n" + b"x" * 5000)
@@ -423,6 +497,7 @@ class RemoteSudo(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.log / "root-stdin").read_bytes(), b"tarball-bytes")
         self.assertNotIn("-S", (self.log / "sudo-argv").read_text())
+        self.assertTrue((self.log / "sudo-argv").read_text().strip().endswith("lab-dev nopasswd"))
 
 
 @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck not installed (CI's make lint runs it)")
