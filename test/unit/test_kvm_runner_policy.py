@@ -16,7 +16,9 @@ KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
 LABEL = "onemind-r530"
 APP_LABEL = "onemind-r530-apps"
-APP_POOL_JOBS = {"validate", "plan", "gate-kvm"}
+# 2026-12-19 (founder): ci-apps validate, plan and gate run GitHub-hosted; only gate-kvm (the apps measured not to fit a
+# hosted runner) keeps the R530 app pool.
+APP_POOL_JOBS = {"gate-kvm"}
 APP_POOL_ROUTES = {("ci-apps.yml", name) for name in APP_POOL_JOBS}
 R530_SELECTOR = """fromJSON('["self-hosted","onemind-r530"]')"""
 APP_SELECTOR = (
@@ -35,7 +37,7 @@ BATTERY_SELECTOR = f"(inputs.built_once != '' && {TANK_SELECTOR} || {R530_SELECT
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
-         ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
+         ("image.yml", "scope"), ("image.yml", "dataenc"),
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
          ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill"),
          # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
@@ -52,7 +54,7 @@ MOVED |= {
     ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("hygiene.yml", "hygiene"),
     ("e2e.yml", "e2e-unit"), ("e2e.yml", "golden-path"), ("xr-emulator.yml", "spatial"),
     ("ci-mobile.yml", "test"), ("ci-dashboard.yml", "dashboard"), ("ci-ui.yml", "ui"),
-    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"), ("ci-apps.yml", "validate"),
+    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"),
 }
 # Platform-specific fallbacks remain exactly as before.
 EXCEPTIONS = {
@@ -110,13 +112,17 @@ class KvmRunnerPolicy(unittest.TestCase):
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
         self.assertEqual(got, want)
 
-        # The hosted and KVM app gates have the same eligibility and complementary dispatch conditions.
+        # The hosted gate takes the plan's hosted list; gate-kvm takes only the R530 list, under the same guard the plan
+        # used to split it (test_ci_apps_plan.R530Split runs the split itself).
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
         guard = GUARD.rsplit(" && fromJSON", 1)[0]
-        eligible = "!github.event.pull_request.draft && (needs.plan.outputs.apps != '[]')"
-        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {eligible} && {guard} }}}}")
-        self.assertEqual(apps["gate"]["if"], f"${{{{ {eligible} && !{guard} }}}}")
-        self.assertEqual(apps["gate"]["runs-on"], HOSTED)
+        draft = "!github.event.pull_request.draft"
+        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps_r530 != '[]') && {guard} }}}}")
+        self.assertEqual(apps["gate"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps != '[]') }}}}")
+        split = next(st for st in apps["plan"]["steps"] if st.get("id") == "changed")
+        self.assertEqual(split["env"]["R530_OK"], f"${{{{ {guard} }}}}")
+        for name in ("validate", "plan", "gate"):
+            self.assertEqual(apps[name]["runs-on"], HOSTED, name)
 
     def test_only_r530_app_jobs_opt_into_the_shared_pool(self):
         routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
@@ -182,7 +188,8 @@ class KvmRunnerPolicy(unittest.TestCase):
         self.assertEqual(core, steps)
         self.assertEqual(kvm["strategy"]["max-parallel"], 48)
         self.assertEqual(hosted["strategy"]["max-parallel"], 4)
-        self.assertEqual(kvm["strategy"]["matrix"], hosted["strategy"]["matrix"])
+        self.assertEqual(hosted["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps) }}"})
+        self.assertEqual(kvm["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps_r530) }}"})
         self.assertEqual(kvm["needs"], hosted["needs"])
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
