@@ -53,7 +53,7 @@ it('shows the place card on the home network with the first three panels of that
   expect(screen.queryByText('content:files')).toBeNull(); // only three
   expect(screen.getByText('Nothing is waiting for you here.')).toBeTruthy();
   await fireEvent.press(screen.getByRole('button', { name: 'Open Barn Space' }));
-  expect(mockNavigate).toHaveBeenCalledWith('Tabs', { screen: 'Home', params: { space: 'barn-space' } }, { pop: true });
+  expect(mockNavigate).toHaveBeenCalledWith('Tabs', { screen: 'Spaces', params: { space: 'barn-space' } }, { pop: true });
 });
 
 it('draws nothing for a box with no places, and no card away from the network', async () => {
