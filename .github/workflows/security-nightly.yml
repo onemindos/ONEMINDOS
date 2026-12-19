@@ -21,7 +21,9 @@
 # Staged rollout (founder 2026-12-06, CHANNEL.md §5.1): each new bundle target carries a signed
 #   {"percent", "start", "paused"}; every box takes it on its own only while its own bucket (a hash of its machine id
 #   and the version, never sent anywhere) is below percent. New builds use the dispatch input rollout_percent, else
-#   the repository variable ONEMIND_ROLLOUT_PERCENT, else 100 (every box at once, as before). A dispatch with
+#   the repository variable ONEMIND_ROLLOUT_PERCENT, else 100 (every box at once, as before). A scheduled build is
+#   always published PAUSED (Legacy AI, 2026-12-13: a release reaches boxes only after the R530 proof); only a dispatch
+#   with rollout_paused unticked, or a rollout_version dispatch that resumes it, lets boxes take it. A dispatch with
 #   rollout_version builds nothing: the timestamp job re-signs that published release's rollout (widen, pause,
 #   resume) over the same files with tuf-repo.py rollout. The owner of a box can always install it anyway.
 # Without the secrets everything runs with throwaway keys and publishes nothing (dry run).
@@ -255,7 +257,7 @@ jobs:
       - name: Staged rollout of this build (checked now, before hours of building)
         env:
           ROLLOUT_PERCENT: ${{ inputs.rollout_percent || vars.ONEMIND_ROLLOUT_PERCENT || '100' }}
-          ROLLOUT_PAUSED: ${{ inputs.rollout_paused && 'true' || 'false' }}
+          ROLLOUT_PAUSED: ${{ (github.event_name != 'workflow_dispatch' || inputs.rollout_paused) && 'true' || 'false' }}
         run: |
           case "$ROLLOUT_PERCENT" in ''|*[!0-9]*) echo "::error::rollout percent '$ROLLOUT_PERCENT' is not a whole number 0-100"; exit 1 ;; esac
           [ "$ROLLOUT_PERCENT" -le 100 ] || { echo "::error::rollout percent $ROLLOUT_PERCENT is above 100"; exit 1; }
@@ -761,9 +763,10 @@ jobs:
           TK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_TARGETS_KEY || '' }}
           SK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_SNAPSHOT_KEY || '' }}
           XK: ${{ needs.decide.outputs.publish == 'true' && secrets.ONEMIND_TUF_TIMESTAMP_KEY || '' }}
-          # staged rollout of the new bundles (signed into targets.json; default 100% = every box at once)
+          # staged rollout of the new bundles (signed into targets.json; default 100% = every box at once);
+          # a scheduled build (no inputs) is always paused: only a dispatch or a rollout_version change unpauses
           ROLLOUT_PERCENT: ${{ inputs.rollout_percent || vars.ONEMIND_ROLLOUT_PERCENT || '100' }}
-          ROLLOUT_PAUSED: ${{ inputs.rollout_paused && 'true' || 'false' }}
+          ROLLOUT_PAUSED: ${{ (github.event_name != 'workflow_dispatch' || inputs.rollout_paused) && 'true' || 'false' }}
         run: |
           python3 -m venv "$RUNNER_TEMP/tuf"
           "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt

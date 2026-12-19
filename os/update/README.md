@@ -89,6 +89,8 @@ A release can go to a small share of boxes first ([CHANNEL.md §5.1](CHANNEL.md)
 
 **Default:** 100%. Every new build goes to every box at once, as before, until you choose otherwise.
 
+**Scheduled builds publish paused** (since 2026-12-13): the nightly run has no inputs, so its new release reaches no box until it has passed the R530 proof and someone resumes it (a dispatch with `rollout_version` and `rollout_paused` unticked). A build you dispatch yourself keeps the `rollout_paused` you choose.
+
 **A rollout, step by step** (Actions → security-nightly → Run workflow, on `main`, `dry_run` unticked):
 
 1. **Start at 10%.** Either set the repository variable `ONEMIND_ROLLOUT_PERCENT = 10` (every scheduled nightly then starts at 10%), or run the workflow once with `force_rebuild` ticked and `rollout_percent = 10`. Note the version in the run summary (for example `0.1.20261207022301`).

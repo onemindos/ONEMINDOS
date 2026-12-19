@@ -5,6 +5,8 @@ New builds get a signed rollout percent (dispatch input, else the repository var
 100: every box at once, so nothing changes until the founder picks percentages). A dispatch with rollout_version
 builds nothing; the timestamp job (already the only 6-hourly TUF signer) re-signs that release's rollout over the same
 files, verifies it as a client would, and uploads only on a non-dry run, targets first and timestamp last.
+A scheduled build (no inputs) is always published paused (Legacy AI, 2026-12-13: a release reaches boxes only after
+the R530 proof); only a dispatch with rollout_paused unticked, or a rollout_version dispatch that resumes, unpauses.
 
 Run: python3 -I -m unittest discover -s test/unit -p 'test_staged_rollout_workflow.py' (needs PyYAML).
 """
@@ -29,6 +31,69 @@ def load():
 
 def step(job, name_part):
     return next(s for s in job["steps"] if name_part in s.get("name", ""))
+
+
+def gh_expr(expr, ctx):
+    """Evaluate the small GitHub Actions expression subset these env values use: ${{ }}, dotted context lookups,
+    'strings', true/false/null, ( ), !, ==, !=, && and || with GitHub's value-returning && / || (falsy: false, 0,
+    '', null). A missing context value is null, as on a scheduled run that has no inputs."""
+    body = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip(), re.S).group(1)
+    toks = re.findall(r"'[^']*'|&&|\|\||==|!=|!|\(|\)|[A-Za-z_][\w.\-]*", body)
+    pos = [0]
+
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+
+    def take():
+        pos[0] += 1
+        return toks[pos[0] - 1]
+
+    def truthy(v):
+        return v not in (False, 0, "", None)
+
+    def atom():
+        t = take()
+        if t == "(":
+            v = orexp()
+            assert take() == ")"
+            return v
+        if t == "!":
+            return not truthy(atom())
+        if t.startswith("'"):
+            return t[1:-1]
+        if t in ("true", "false", "null"):
+            return {"true": True, "false": False, "null": None}[t]
+        v = ctx
+        for part in t.split("."):
+            v = v.get(part) if isinstance(v, dict) else None
+        return v
+
+    def cmp():
+        v = atom()
+        while peek() in ("==", "!="):
+            op, r = take(), atom()
+            v = (v == r) if op == "==" else (v != r)
+        return v
+
+    def andexp():
+        v = cmp()
+        while peek() == "&&":
+            take()
+            r = cmp()
+            v = r if truthy(v) else v
+        return v
+
+    def orexp():
+        v = andexp()
+        while peek() == "||":
+            take()
+            r = andexp()
+            v = v if truthy(v) else r
+        return v
+
+    v = orexp()
+    assert pos[0] == len(toks), toks
+    return v
 
 
 class StagedRolloutWorkflow(unittest.TestCase):
@@ -88,6 +153,31 @@ class StagedRolloutWorkflow(unittest.TestCase):
         self.assertEqual(change["env"]["DRY"], "${{ inputs.dry_run && 'true' || 'false' }}")
         self.assertIn('[ "$SW" != true ]', run)                         # the publish switch still governs it
         self.assertIn('root="os/rootfs/layers/base/usr/lib/onemind/tuf/$ROLLOUT_CHANNEL/root.json"', run)
+
+    def test_a_scheduled_build_publishes_paused(self):
+        # run 49131963219 (2026-12-13) published 0.1.20261213123020 at 100% unpaused: a schedule has no inputs
+        schedule = {"github": {"event_name": "schedule", "event": {"schedule": "23 2 * * *"}}, "inputs": {}}
+        for job, name in (("decide", "Staged rollout"), ("tuf", "TUF metadata")):
+            with self.subTest(job=job):
+                env = step(self.jobs[job], name)["env"]
+                self.assertEqual(gh_expr(env["ROLLOUT_PAUSED"], schedule), "true")
+        tuf = step(self.jobs["tuf"], "TUF metadata")
+        line = next(ln for ln in tuf["run"].splitlines() if ln.strip().startswith('ro="--rollout-percent'))
+        r = subprocess.run(["bash", "-c", line + '\necho "$ro"'], capture_output=True, text=True, check=True,
+                           env=dict(os.environ, ROLLOUT_PERCENT="100",
+                                    ROLLOUT_PAUSED=gh_expr(tuf["env"]["ROLLOUT_PAUSED"], schedule)))
+        self.assertEqual(r.stdout.strip(), "--rollout-percent 100 --rollout-paused")
+
+    def test_a_dispatch_keeps_its_explicit_pause_choice(self):
+        for paused, want in ((False, "false"), (True, "true")):
+            ctx = {"github": {"event_name": "workflow_dispatch"}, "inputs": {"rollout_paused": paused}}
+            for job, name in (("decide", "Staged rollout"), ("tuf", "TUF metadata")):
+                with self.subTest(job=job, paused=paused):
+                    env = step(self.jobs[job], name)["env"]
+                    self.assertEqual(gh_expr(env["ROLLOUT_PAUSED"], ctx), want)
+            # the rollout_version change (pause / resume a published release) still follows the input as given
+            change = step(self.jobs["timestamp"], "Change the staged rollout")
+            self.assertEqual(gh_expr(change["env"]["ROLLOUT_PAUSED"], ctx), want)
 
     def test_the_percent_check_runs_before_any_build(self):
         script = textwrap.dedent(step(self.jobs["decide"], "Staged rollout")["run"])
