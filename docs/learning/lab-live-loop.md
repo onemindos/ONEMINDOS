@@ -106,6 +106,22 @@ Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without
 - a changed systemd unit, AppArmor profile, sandbox setting, or file under `os/`;
 - anything about boot, updates or first boot.
 
+## 2b. Unlock a lab box for 8 hours (so an AI can run the loop)
+
+```sh
+scripts/lab-dev.sh unlock <lab-box-address>   # you, at a terminal: type the admin password once
+scripts/lab-dev.sh status <lab-box-address>   # shows "unlocked ... until <time>"
+scripts/lab-dev.sh lock   <lab-box-address>   # ends it at once
+```
+After `unlock`, every `lab-dev.sh` run for the next 8 hours, including an AI agent's run with no terminal, pushes without the password.
+- **How:** Debian's own sudo. The image's `/etc/sudoers.d/zz-onemind-lab-unlock` only includes `/run/onemind-lab-unlock`, which is empty and missing until you unlock. `unlock` writes one rule there: `admin ALL=(root) NOTAFTER=<now + 8 h> NOPASSWD: ALL`. It is root-owned and 0440, and `visudo` checks it before it goes live.
+- **How it ends:** sudo itself stops honouring the rule after 8 hours. `/run` is memory, so any reboot (including the one after a RAUC update) ends it. `lock` deletes it at once, even on a box whose marker was removed since.
+- **Where it works:** only on a box with the lab-ring marker, checked on the box. Only the person at a terminal can start it: without a terminal `unlock` refuses.
+- **The password** is used once for that sudo call and never stored, logged, echoed or put on a command line (see "sudo on the box" above).
+- **What you see:** the DEV strip on every dashboard says **LAB UNLOCKED until <time>**, read from `/run/onemind/lab-unlock.json` (the gateway shows only the end time, never the user).
+- **The log:** every change any run makes on the box (sync of each part, undo, unlock, lock) is appended to `/data/onemind/lab-dev.log` (root only), with the time, the account and how sudo was granted (`password`, `unlock` or `nopasswd`).
+- **The risk, plainly:** for those 8 hours, anything running as `admin` on the box can become root without a password. That is the point (an agent pushes for you), and it is why it works only on a marked lab box, lasts at most 8 hours, ends at reboot, shows on every screen and is logged.
+
 ## 3. The phone app in dev mode on the S24, against the lab box
 
 ```sh

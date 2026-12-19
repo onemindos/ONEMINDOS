@@ -476,6 +476,7 @@ RUN set -eu; \
         echo "ERROR: systemd-networkd is enabled on a NetworkManager board" >&2; exit 1; fi; \
     else systemctl enable systemd-networkd.service systemd-resolved.service onemind-relay-link.service >/dev/null; fi; \
     rm -f /etc/ssh/ssh_host_*; systemctl mask ssh.socket >/dev/null 2>&1 || true; \
+    chmod 0440 /etc/sudoers.d/zz-onemind-lab-unlock; \
     if getent passwd admin >/dev/null; then \
       rm -f /usr/lib/systemd/system/ssh.service.d/20-onemind-owner-key.conf; \
     else \
