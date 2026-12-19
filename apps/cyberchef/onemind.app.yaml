@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# NMD-04 (#129). Release/licence: GitHub at 8cd426dd4f40f1423912d5fad91b578a86a65112; image/platforms: registry, 2026-11-19.
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: cyberchef
+  name: CyberChef
+  version: "11.5.0"
+  description: Browser tools for encoding, decoding, hashing and analysing data
+  category: developer
+  icon: icon.svg
+  license: Apache-2.0
+  source: https://github.com/gchq/CyberChef
+  links:
+    docs: https://github.com/gchq/CyberChef/blob/8cd426dd4f40f1423912d5fad91b578a86a65112/README.md
+    github: https://github.com/gchq/CyberChef
+    website: https://gchq.github.io/CyberChef
+    support: https://github.com/gchq/CyberChef/issues
+  upstream: {release: "v11.5.0", released_at: "2026-09-18T11:54:19Z", archived: false}
+  tier: blocked  # Full app-gate and restricted-runtime smoke evidence not available yet.
+spec:
+  archs: [amd64, arm64]
+  requires: {gpu: false, minMemoryMb: 128}
+  web: {port: 8080}
+  manifests: manifests/
+  updates: {channel: stable, automerge: none}

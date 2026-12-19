@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: onemind.app/v1alpha1
+kind: App
+metadata:
+  id: archivebox
+  name: ArchiveBox
+  version: 0.9.77
+  description: Save web pages and their supporting files to your own archive; blocked
+    pending restrictive browser and app gate tests
+  category: news
+  icon: icon.svg
+  license: MIT
+  source: https://github.com/ArchiveBox/ArchiveBox
+  links:
+    docs: https://docs.archivebox.io/
+    github: https://github.com/ArchiveBox/ArchiveBox
+    website: https://docs.archivebox.io/
+    support: https://github.com/ArchiveBox/ArchiveBox/issues
+  upstream:
+    release: v0.9.77
+    released_at: '2026-10-27T22:10:48Z'
+    archived: false
+  tier: blocked
+spec:
+  archs:
+  - amd64
+  - arm64
+  requires:
+    gpu: false
+    minMemoryMb: 2048
+  web:
+    port: 5797
+  manifests: manifests/
+  updates:
+    channel: stable
+    automerge: none
+  backup:
+    mode: cold
+    exclude:
+    - '*.log'
+    - cache/
+    - tmp/

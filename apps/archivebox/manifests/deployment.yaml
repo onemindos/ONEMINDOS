@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: archivebox
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: &id001
+      app.kubernetes.io/name: archivebox
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 911
+        runAsGroup: 911
+        fsGroup: 911
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: archivebox
+        image: docker.io/archivebox/archivebox:0.9.77@sha256:f63170551ec48d7aa087c71e2d093156dbf4b4ed8680e2f97f22483e3bc71e55
+        ports:
+        - name: http
+          containerPort: 5797
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 250m
+            memory: 512Mi
+          limits:
+            cpu: '2'
+            memory: 2Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false
+          capabilities:
+            drop:
+            - ALL
+        startupProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /admin/login/
+            port: http
+          periodSeconds: 15
+          timeoutSeconds: 5
+        livenessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 30
+          timeoutSeconds: 5
+        env:
+        - name: ARCHIVEDOTORG_ENABLED
+          value: 'False'
+        - name: PUBLIC_ADD_VIEW
+          value: 'False'
+        - name: CHROME_SANDBOX
+          value: 'True'
+        - name: PUID
+          value: '911'
+        - name: PGID
+          value: '911'
+        - name: DISPLAY
+          value: ''
+        - name: XDG_CACHE_HOME
+          value: /tmp/archivebox-cache
+        - name: UV_CACHE_DIR
+          value: /tmp/archivebox-uv
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: data
+          mountPath: /data
+        - name: home
+          mountPath: /home/archivebox
+        - name: shm
+          mountPath: /dev/shm
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: archivebox-data
+      - name: tmp
+        emptyDir:
+          sizeLimit: 1Gi
+      - name: home
+        emptyDir:
+          sizeLimit: 256Mi
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 512Mi
