@@ -191,15 +191,14 @@ export async function pairPhone(text: string, o: { trust?: BoxTrust; now?: numbe
 }
 
 /**
- * What the Connect screen tells the person after pairing. Only `pinned` mode (the Android module) pins the box
- * CA in the app's own TLS; in `system` mode (iPhone, or a build without the module) nothing is pinned and the
- * phone's own trust store decides every later connection, so the text must not claim a pin.
+ * Password sign-in checks the paired box CA separately. In `system` mode the phone's own trust
+ * store checks the app's other connections.
  */
 export function trustNotice(pin: Pick<BoxPin, 'hubUrl' | 'mode'>): string {
   const at = host(pin.hubUrl);
   return pin.mode === 'pinned'
     ? `This phone now trusts the box at ${at}: its certificate matched the code and is pinned here.`
-    : `The box at ${at} served the certificate the code shows. This phone does not pin it: only the phone's own trust store checks later connections.`;
+    : `The box at ${at} served the certificate the code shows. Password sign-in checks against the box's verified certificate authority. The phone's own trust store checks other app connections.`;
 }
 
 /**
