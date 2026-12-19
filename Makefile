@@ -127,12 +127,15 @@ fixtures: tools
 	  -e SECUREBOOT=$(SECUREBOOT) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
+# DATAFAIL (test/qemu/CRITERIA-DATAFAIL.md section 5): after (default, the full order), skip or only; only image.yml's
+# pull_request and merge_group runs split.
+DATAFAIL ?= after
 battery:
 	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD) UPTO=$(UPTO))
 	mkdir -p $(OUT)/battery-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/run-tests.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
-	  --results /out/battery-$(BOARD)/results.json
+	  --datafail $(DATAFAIL) --results /out/battery-$(BOARD)/results.json
 
 .PHONY: gate-startup-test
 gate-startup-test:

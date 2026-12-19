@@ -134,9 +134,10 @@ class TheWorkflow(unittest.TestCase):
         # instead of being skipped; the rest of the condition is the same as before.
         self.assertEqual(legs["if"], "${{ !cancelled() && !github.event.pull_request.draft && contains(fromJSON("
                                      "'[\"all\",\"firstboot\",\"rollback\",\"powercut\",\"bootlock\"]'), inputs.only || 'all') }}")
-        # R530 CAP (image.yml): the legs also wait for the image job (lane 4) and run two at a time on the tank pool.
-        self.assertEqual(legs["needs"], ["build-rootfs", "build-fixtures", "build-fixtures-grub", "image"])
-        self.assertEqual(legs["strategy"]["max-parallel"], 2)
+        # R530 CAP (image.yml): the legs also wait for the image job (lane 4) and run two at a time on the tank pool;
+        # hosted (HOSTED, image.yml) all four at once, as scope reports the route.
+        self.assertEqual(legs["needs"], ["scope", "build-rootfs", "build-fixtures", "build-fixtures-grub", "image"])
+        self.assertEqual(legs["strategy"]["max-parallel"], "${{ needs.scope.outputs.r530 == 'true' && 2 || 4 }}")
         self.assertIn('"self-hosted","onemind-r530-tank"', legs["runs-on"])
 
     def test_the_gate_fails_on_a_failed_leg(self):

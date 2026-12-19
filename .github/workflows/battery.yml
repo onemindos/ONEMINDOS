@@ -10,6 +10,10 @@
 #   secureboot the Secure Boot test image's steps, if `secureboot`: SB1-SB9, the UKI-route flows (U1-U5) and the
 #              rescue system (RS1-RS5); they build from the rootfs tar, no fixtures
 #   tests      fixtures and `make battery` up to `upto` (the T tests)
+#   datafail   fixtures and `make battery DATAFAIL=only`: T0, T1, then TD1-TD3 (test/qemu/CRITERIA-DATAFAIL.md section 5)
+# `datafail` (CRITERIA-DATAFAIL.md section 5): `after` (default, section 1) runs TD1-TD3 after the T tests on the same
+# disk and VM; `skip` (part tests only) leaves them to the separate datafail leg. Only image.yml's pull_request and
+# merge_group runs split (test/qemu/battery_legs.py); nightly, security-nightly, pushes and dispatches keep `after`.
 # `cases` (founder, 2026-12-04: the Secure Boot part was the slowest job of every image run, 133 min) splits the
 # `secureboot` part further: image.yml runs it as legs side by side, each naming its cases (test/qemu/battery_legs.py
 # holds the one list and the assignment). SB cases boot their own fresh disk each, the UKI-route flows run as whole
@@ -36,6 +40,7 @@ on:
       part: {type: string, default: all}
       cases: {type: string, default: ''}
       shard: {type: string, default: ''}
+      datafail: {type: string, default: after}
       # image.yml only (BUILD ONCE, test/qemu/CRITERIA.md section 11): the SHA-256 of the fixture set (parts boot and
       # tests), Secure Boot image (part secureboot) or arm64 rootfs (part all). Empty for standalone callers.
       built_once: {type: string, default: ''}
@@ -68,7 +73,7 @@ jobs:
     # A reusable workflow caller can supply inputs. Keep the fallback limited to hosted labels.
     # A leg that boots a build-once input from image.yml (built_once set: the 12 GB fixtures or the 8 GB Secure Boot
     # image) runs on the R530's tank-pool runners (label onemind-r530-tank); nightly and manual legs keep onemind-r530.
-    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (inputs.built_once != '' && fromJSON('["self-hosted","onemind-r530-tank"]') || fromJSON('["self-hosted","onemind-r530"]')) || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
+    runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (inputs.built_once != '' && fromJSON('["self-hosted","onemind-r530-tank"]') || fromJSON('["self-hosted","onemind-r530"]')) || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
@@ -84,6 +89,7 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
           ARTIFACT_ID: ${{ inputs.built_once_id }}
           SECUREBOOT: ${{ inputs.secureboot }}
+          DATAFAIL: ${{ inputs.datafail }}
         shell: bash
         run: |
           case "$BATTERY_RUNNER" in
@@ -91,8 +97,13 @@ jobs:
             *) echo "::error::battery runner must be ubuntu-24.04 or ubuntu-24.04-arm"; exit 1 ;;
           esac
           case "$PART" in
-            all|boot|secureboot|tests) echo "battery part: $PART" ;;
-            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot or tests)"; exit 1 ;;
+            all|boot|secureboot|tests|datafail) echo "battery part: $PART" ;;
+            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot, tests or datafail)"; exit 1 ;;
+          esac
+          # CRITERIA-DATAFAIL.md section 5: only a tests leg may leave TD1-TD3 to the separate datafail leg.
+          case "$DATAFAIL/$PART" in
+            after/*|skip/tests) echo "data-failure tests: $DATAFAIL" ;;
+            *) echo "::error::datafail '$DATAFAIL' with part '$PART' (after, or skip with part tests)"; exit 1 ;;
           esac
           if [[ -n "$BUILT_ONCE$ARTIFACT_ID" ]]; then
             [[ "$BUILT_ONCE" =~ ^[0-9a-f]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
@@ -100,11 +111,14 @@ jobs:
               exit 1
             }
             case "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT/$PART/$SECUREBOOT/$BATTERY_RUNNER" in
-              x86_64-efi/debian/T5///boot/false/ubuntu-24.04|x86_64-efi/debian/T5///tests/false/ubuntu-24.04|x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04|arm64-efi/debian/T1///all/false/ubuntu-24.04-arm) ;;
+              x86_64-efi/debian/T5///boot/false/ubuntu-24.04|x86_64-efi/debian/T5///tests/false/ubuntu-24.04|x86_64-efi/debian/T5///datafail/false/ubuntu-24.04|x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04|arm64-efi/debian/T1///all/false/ubuntu-24.04-arm) ;;
               *) echo "::error::incompatible shared battery build inputs"; exit 1 ;;
             esac
           fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       # Which Secure Boot steps this leg runs, and the --only each harness gets. Unknown ids or a split UKI-route
       # chain fail the job here, before any build. Empty `cases`: all three steps, no --only (exactly as before).
       - name: Pick the Secure Boot cases of this leg
@@ -173,15 +187,17 @@ jobs:
         if: inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firewall BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
       - name: Battery up to ${{ inputs.upto }}
-        if: inputs.part == 'all' || inputs.part == 'tests'
+        if: inputs.part == 'all' || inputs.part == 'tests' || inputs.part == 'datafail'
         env:
           SECUREBOOT: ${{ inputs.secureboot }}
+          # CRITERIA-DATAFAIL.md: `after` (section 1) unless image.yml split this run (section 5)
+          DATAFAIL: ${{ inputs.part == 'datafail' && 'only' || inputs.datafail }}
         run: |
           # The Secure Boot step below needs the rootfs tar. Move it aside (no copy, no extra disk) before the
           # clean-up; without Secure Boot it is deleted as before.
           if [ "$SECUREBOOT" = true ]; then mkdir -p out/sb-keep && mv out/rootfs-*.tar out/sb-keep/ 2>/dev/null || true; fi
           rm -f out/rootfs-*.tar
-          make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} TOOLS=onemind-tools:ci
+          make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} DATAFAIL="$DATAFAIL" TOOLS=onemind-tools:ci
       # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
       # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
       # path must not ship green, rv9 T1). It runs after the required firewall and battery steps and has its own
@@ -285,3 +301,6 @@ jobs:
             out/fx-${{ inputs.board }}/t0.json
             out/fx-${{ inputs.board }}/SHA256SUMS
           retention-days: 30
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
