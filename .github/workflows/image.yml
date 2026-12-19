@@ -876,9 +876,8 @@ jobs:
       - name: Installer test (I1-I5, I7)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer Secure Boot test (I6 enrolment in setup mode, I8 signed stick)
-        # New in Lane S part S-F: not blocking until I6 and I8 have passed on CI (then drop this line, as PR #1607
-        # does for the SB step). The verdicts are in the step summary either way.
-        continue-on-error: true
+        # Blocking since I6 and I8 passed on CI (PR #2450, image run 50455598019): an enrolment failure fails the job.
+        # The verdicts are in the step summary either way.
         run: make installer-sb-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Keep the update bundles and the dev CA of this stick's image (same throwaway CA as the stick; see os/boards/installer-x86_64/UPDATES.md)
         if: success()
