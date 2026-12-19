@@ -148,6 +148,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("check-can-fail:", w)
         self.assertIn('if sh os/rootfs/check-tailscale-hosts.sh "rel-$arch/$b"; then', w)
         guard = re.search(r"(?m)^    runs-on: (.+)$", rd(".github/workflows/image.yml")).group(1)
+        # image.yml's guard has one more switch since 2026-12-19 (R530_IMAGE: image jobs run GitHub-hosted unless it is
+        # on); the Tailscale builds are not image jobs and keep the plain R530 guard, otherwise identical.
+        self.assertIn("vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on'", guard)
+        guard = guard.replace("vars.R530_IMAGE == 'on' && ", "", 1)
         # Exactly these jobs run, each on the reviewed runner guard: the two client builds (build, check-can-fail)
         # and the desktop app's built-in mesh client from the same pin (meshd, cmd/onemind-meshd/build-meshd.sh).
         jobs = re.findall(r"(?m)^  ([a-z][a-z0-9-]*):\n((?:    .*\n|\n)*)", w[w.index("\njobs:\n"):])
