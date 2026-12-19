@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/onemindos/onemindos/internal/netset"
 	"github.com/onemindos/onemindos/internal/netview"
 	"github.com/onemindos/onemindos/internal/ownerssh"
+	"github.com/onemindos/onemindos/internal/relay"
 	"github.com/onemindos/onemindos/internal/smb"
 	"github.com/onemindos/onemindos/internal/storage"
 	"github.com/onemindos/onemindos/internal/storage/ops"
@@ -128,7 +130,18 @@ func runHost(args []string) int {
 	if err := allow.Open(ctx); err != nil {
 		log.Error("firewall owner rules not loaded; new ones are refused until the firewall has its owner lists", "err", err)
 	}
+	// Remote access: the relay link and the router-port opening. A saved opening is loaded again at start (a reboot
+	// empties the chain), like the confirmed owner rules above.
+	remotePort := &host.RemotePort{Path: filepath.Join(*fwDir, "remote.nft"), Reload: reloadRemoteFirewall}
+	if remotePort.Open() {
+		if err := reloadRemoteFirewall(ctx); err != nil {
+			log.Error("remote access ports not opened again after start", "err", err)
+		}
+	}
+	relayLink := &relay.HostLink{LinkPath: relay.DefaultLinkPath, KeyPath: relay.DefaultKeyPath, StatePath: relay.DefaultCheckState,
+		Restart: restartUnit}
 	err = (&host.Server{S: svc, AllowUID: uid, AllowGID: -1, Ctx: ctx, Network: networkView, Mtr: connectionCheck, Firewall: firewallView(allow), FirewallAllow: allow,
+		RelayLink: relayLink, RemotePort: remotePort,
 		Services: serviceCards, ServiceLogs: units.Logs, SystemJournal: units.SystemJournal,
 		Time:     func(ctx context.Context) (any, error) { return (&host.Timezone{}).Status(ctx), nil },
 		Keys:     func(ctx context.Context) (any, error) { return (&host.Keys{}).Status(ctx), nil },
@@ -298,6 +311,22 @@ func envDuration(key string, def time.Duration) time.Duration {
 		return d
 	}
 	return def
+}
+
+// reloadRemoteFirewall has systemd load /data/onemind/firewall/remote.nft (Remote access, router port): the same
+// split as the owner rules, the unit holds CAP_NET_ADMIN and reads only that file.
+func reloadRemoteFirewall(ctx context.Context) error {
+	return restartUnit(ctx, "onemind-firewall-remote.service")
+}
+
+// restartUnit has systemd (re)start a unit and waits for it to finish (oneshot units).
+func restartUnit(ctx context.Context, unit string) error {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "systemctl", "restart", unit).CombinedOutput(); err != nil {
+		return fmt.Errorf("systemctl restart %s: %w: %s", unit, err, out)
+	}
+	return nil
 }
 
 // reloadOwnerFirewall has systemd load /data/onemind/firewall/live.nft. The unit holds CAP_NET_ADMIN, the host
