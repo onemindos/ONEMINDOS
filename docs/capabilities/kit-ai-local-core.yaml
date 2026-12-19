@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-ai-local-core
+summary: "Talk to a local model, search by meaning, small machine learning; also the gateway's Python AI layer."
+lives: kits/ai-local-core.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/ai-local-core.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include BSD-3-Clause, Apache-2.0, MIT, PostgreSQL"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/ai-local-core.yaml

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-gpu-compute
+summary: "Vulkan and OpenCL for AMD and Intel GPUs, GPU health tools; no closed code."
+lives: kits/gpu-compute.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/gpu-compute.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include MIT, Apache-2.0, GPL-2.0, GPL-3.0"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/gpu-compute.yaml

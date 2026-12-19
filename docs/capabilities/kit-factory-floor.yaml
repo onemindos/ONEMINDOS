@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-factory-floor
+summary: "OPC UA, Siemens S7, IEC 60870 tools, real-time test tools. RT kernel stays the x86_64-efi-rt board image; LinuxCNC offline pack only."
+lives: kits/factory-floor.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/factory-floor.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include MPL-2.0, LGPL-3.0-or-later, GPL-3.0, GPL-2.0"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/factory-floor.yaml

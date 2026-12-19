@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: hardware-diagnostics
+version: "1.0.0"
+name: "Hardware Diagnostics and Modems"
+description: "USB hub and LTE modem diagnostics, HDMI-CEC utilities, stress and memory tests, performance counters."
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  # ModemManager needs polkit for D-Bus authorization. An approved delivery path is pending.
+  - {name: uhubctl, section: main, description_contains: "USB hub per-port power control"}
+  - {name: usb-modeswitch, section: main, description_contains: "mode switching tool for controlling \"flip flop\" USB devices"}
+  - {name: libqmi-utils, section: main, description_contains: "Utilities to use the QMI protocol from the command line"}
+  - {name: libmbim-utils, section: main, description_contains: "Utilities to use the MBIM protocol from the command line"}
+  - {name: cec-utils, section: main, description_contains: "USB CEC Adaptor communication Library (utility programs)"}
+  - {name: stress-ng, section: main, description_contains: "tool to load and stress a computer"}
+  - {name: memtester, section: main, description_contains: "Utility for testing the memory subsystem"}
+  - {name: linux-perf, section: main, description_contains: "Performance analysis tools for Linux"}
+  - {name: sysstat, section: main, description_contains: "system performance tools for Linux"}
+licences: ["GPL-2.0", "GPL-2.0-or-later", "LGPL-2.1-or-later"]
+hardware:
+  arch: [amd64, arm64]
+tier: tool-pack
+tests:
+  - run: "command -v uhubctl"
+  - run: "command -v memtester"
+removes: clean
