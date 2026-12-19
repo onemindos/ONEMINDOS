@@ -68,7 +68,7 @@ of timings are measured.
 ### Phase B: buy what the data says (around Jan 2, 2027)
 What happens:
 1. The founder decides, from the measured timings and that day's prices, on the lab hands (PiKVM, a Raspberry Pi 5,
-   a UPS, a 10 GbE switch), a NAS (N5 Pro) and the daily hub (Halo).
+   a UPS, a 10 GbE switch), a NAS (N5 Pro) and the daily hub (Framework Desktop, Ryzen AI Max+ 395, 128 GB).
 2. Size a local build box from the measured build-step times: a 16-core Ryzen 9950X box or a 32-core Threadripper
    9970X, bought when memory prices ease. Or no box, if the numbers say GitHub is enough.
 3. Plan new homes for the jobs the R530 still does locally: lab control, the fast-lane preview hub, the update server,
@@ -107,8 +107,8 @@ R530 is retired.
 | 12 | Release signing | offline laptop and YubiKeys | same, after a home rebuild check |
 | 13 | Release hosting | parked (Cloudflare R2 plan, #2079) | later the hub |
 | 14 | Backups and artifacts | R530 storage | NAS |
-| 15 | Daily-use hub | Latitude (Release 1) | Halo |
-| 16 | Local AI | Mac Studio | plus Halo |
+| 15 | Daily-use hub | Latitude (Release 1) | Framework Desktop (Ryzen AI Max+ 395, 128 GB) |
+| 16 | Local AI | Mac Studio | plus the Framework Desktop (Ryzen AI Max+ 395, 128 GB) |
 | 17 | Power and remote control | none | UPS, PiKVM, 10 GbE switch |
 | 18 | R530 | local jobs only | retired |
 
