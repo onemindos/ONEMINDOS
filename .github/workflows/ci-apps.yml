@@ -94,33 +94,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Merge queue only (epic #2454): the PR number of this queue group (scripts/mq-key.sh), for the job-level
-  # concurrency below, and a run whose queue branch is already gone (group dropped or rebuilt) cancels itself.
-  # Every other event skips it, and the jobs that need it run exactly as before.
-  queue-key:
-    if: ${{ github.event_name == 'merge_group' && !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: write   # cancel this run when its queue group is gone
-    outputs:
-      pr: ${{ steps.key.outputs.pr }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          sparse-checkout: scripts/mq-key.sh
-          sparse-checkout-cone-mode: false
-      - id: key
-        name: Queue group key, and stop if the group is gone
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REF: ${{ github.ref }}
-          RUN_ID: ${{ github.run_id }}
-        run: sh scripts/mq-key.sh
   validate:
-    # Not keyed on the queue group: it checks every manifest, has no needs (test_ci_apps_plan) and takes 15 min.
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -216,15 +190,11 @@ jobs:
 
   # Scan artifacts must be available even when validation detects stale committed scans.
   plan:
-    needs: queue-key
-    if: ${{ !cancelled() && !github.event.pull_request.draft }}
-    concurrency:
-      group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-plan-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-apps-plan-{0}-{1}', github.run_id, strategy.job-index) }}
-      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      mq_pr: ${{ needs.queue-key.outputs.pr }}
+      mq_pr: ${{ steps.key.outputs.pr }}   # merge queue only: this group's PR number (scripts/mq-key.sh)
       apps: ${{ steps.changed.outputs.apps }}
       apps_r530: ${{ steps.changed.outputs.apps_r530 }}
     steps:
@@ -234,6 +204,20 @@ jobs:
           # Every event checks out main (a scheduled run starts there); release/next is retired since 2026-12-04.
           fetch-depth: 0
           persist-credentials: false
+
+      # Merge queue only (epic #2454): the PR number of this queue group for the gates' concurrency below. A group whose
+      # gh-readonly-queue branch is already gone (dropped or rebuilt) fails here, so no app gate starts for it. It
+      # fails instead of cancelling (MQ_CANCEL=0), so plan keeps the workflow's read-only token and needs no job.
+      - name: Queue group key, and stop if the group is gone
+        id: key
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+          MQ_CANCEL: "0"
+        run: sh scripts/mq-key.sh
 
       # The plan itself: sdk/tools/app-select plan (logic and the shared input list in applib/selection.py,
       # scenarios in test/unit/test_ci_apps_plan.py). It prints the gate matrix as a JSON list; an empty
@@ -285,14 +269,14 @@ jobs:
 
   gate:
     needs: plan
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (plan's queue key,
+    # scripts/mq-key.sh); every other event gets a group of its own run, so nothing changes there.
     concurrency:
       group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-gate-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-apps-gate-{0}-{1}', github.run_id, strategy.job-index) }}
       cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # The hosted gate: every planned app except the ones the plan hands to gate-kvm. This copy keeps the optional
     # Docker Hub login (D18) and its secret, so it only ever runs on GitHub-hosted runners.
-    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue,
-    # and the implicit success() would then skip this job too.
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && (needs.plan.outputs.apps != '[]') }}
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -404,6 +388,8 @@ jobs:
 
   gate-kvm:
     needs: plan
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (plan's queue key,
+    # scripts/mq-key.sh); every other event gets a group of its own run, so nothing changes there.
     concurrency:
       group: ${{ github.event_name == 'merge_group' && format('mq-ci-apps-gate-kvm-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-apps-gate-kvm-{0}-{1}', github.run_id, strategy.job-index) }}
       cancel-in-progress: ${{ github.event_name == 'merge_group' }}
@@ -411,9 +397,7 @@ jobs:
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
     # Only the apps measured not to fit a hosted runner (plan: R530_ONLY_APPS), and only under the R530 routing guard.
-    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue,
-    # and the implicit success() would then skip this job too.
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && (needs.plan.outputs.apps_r530 != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps_r530 != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
     # Keep the same routing guard as validate and plan. The job-level if still chooses which gate runs.
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 120
