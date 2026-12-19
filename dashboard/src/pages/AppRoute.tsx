@@ -15,6 +15,7 @@ import { useBuiltinApps } from '../apps/registry';
 import { builtInScreenPath } from '../lib/appLinks';
 import { SCREENS } from '../screens/registry';
 import { AppPage } from './AppPage';
+import { OfferFounderDesk } from './spaces/FounderDesk';
 
 const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
 
@@ -53,6 +54,9 @@ function RegisteredApp({ appId, route, fallback }: { appId: string; route: strin
   }
   if (app.id === 'nearby' && app.state === 'existing') return <NearbyScreen />;
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
-  return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
-    presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;
+  return <>
+    {app.id === 'notes' && app.state === 'records' && !recordId && <OfferFounderDesk />}
+    <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
+      presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />
+  </>;
 }
