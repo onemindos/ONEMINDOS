@@ -220,7 +220,10 @@ func (r *SlotRollback) Prepare(ctx context.Context, version string, restoreData 
 	if err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Join(c.GateDir, DataRestoreRequested)) // never a stale request from an earlier go-back
+	// The next boot must never pick up a data restore request from an earlier go-back.
+	if err := os.Remove(filepath.Join(c.GateDir, DataRestoreRequested)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("could not clear the previous data restore request: %w", err)
+	}
 	if restoreData {
 		st, err := update.LoadStatus(c)
 		if err != nil {
