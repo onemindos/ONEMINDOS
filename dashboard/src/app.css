@@ -168,3 +168,22 @@ a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); co
 
 /* Links screen (pages/Graph.tsx): the picture is decoration over the list. */
 .graph-canvas { width: 100%; height: min(60vh, 28rem); border-radius: var(--om-radius-md); background: var(--om-color-surface); }
+
+/* Report a problem (report/ReportProblem.tsx): a small fixed button on every signed-in page, owner only. */
+.dash-report-btn {
+  position: fixed; left: 10px; bottom: 10px; z-index: calc(var(--om-z-nav) + 2);
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; cursor: pointer;
+  border-radius: var(--om-radius-pill); border: 1px solid var(--om-color-control-border); background: var(--om-color-surface);
+  color: var(--om-color-text); font-size: var(--om-font-size-xs); opacity: 0.75;
+}
+.dash-report-btn:hover, .dash-report-btn:focus-visible { opacity: 1; }
+.dash-report-btn:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.dash-report-btn > span[aria-hidden] { font-weight: var(--om-font-weight-semibold); }
+@media (max-width: 640px) { .dash-report-label { display: none; } }
+.dash-report form { display: grid; gap: 6px; }
+.dash-report input { min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--om-color-control-border); background: var(--om-color-surface); color: var(--om-color-text); }
+.dash-report-error { color: var(--om-color-danger-text); }
+.dash-report-list { padding-left: 1.2em; max-height: 30vh; overflow: auto; }
+.dash-report-meta { color: var(--om-color-text-muted); font-size: var(--om-font-size-xs); }
+.dash-report-full img { max-width: 100%; border: 1px solid var(--om-color-control-border); border-radius: 8px; }
+.dash-report-full code { white-space: pre-wrap; font-size: var(--om-font-size-xs); }
