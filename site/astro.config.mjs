@@ -1,27 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
 // @ts-check
+import { readFileSync, writeFileSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import sitemap from '@astrojs/sitemap';
 import { satteri } from '@astrojs/markdown-satteri';
 import react from '@astrojs/react';
 import tailwindcss from '@tailwindcss/vite';
 // Share the website's product spelling with Starlight.
 import brand, { productCopy } from './src/brand.mjs';
+import { fieldRedirects } from './src/data/experience.mjs';
 
 const REPO = 'https://github.com/onemindos/ONEMINDOS';
 // Site root with one leading and one trailing slash, whether BASE_PATH is unset, '/x' or '/x/'.
 const ROOT = `/${(process.env.BASE_PATH || '').replace(/^\/+|\/+$/g, '')}/`.replace(/\/\/+/g, '/');
 
-// The production domain is a founder decision (site/README.md, "Hosting"). Until then the
-// build is domain-agnostic; set SITE_URL (and BASE_PATH for a GitHub Pages project site).
+const oldFieldPaths = new Set(Object.keys(fieldRedirects).map(slug => `${ROOT}fields/${slug}/`));
+
+// Tab backgrounds can differ from the browser color scheme. Use the header
+// mark on the ICO's dark surface without editing the shared brand-sync files.
+const tabIcon = readFileSync(new URL('./src/assets/brand/onemind-mark-on-dark.svg', import.meta.url), 'utf8')
+  .replace('<path', `<rect width="100%" height="100%" fill="${brand.themeColor}"/><path`);
+
 export default defineConfig({
-  site: process.env.SITE_URL || undefined,
+  site: process.env.SITE_URL || 'https://onemindos.com',
   base: process.env.BASE_PATH || undefined,
   // The content cache includes rendered Markdown. A naming change must
   // invalidate it even when none of the Markdown sources changed.
   cacheDir: './node_modules/.astro/' + encodeURIComponent(brand.name),
   trailingSlash: 'always',
-  // Pages show screenshots that live with the code they picture (docs/design, mobile/docs).
+  // The wallpaper endpoint reads shared UI patterns from ../ui.
   vite: { plugins: [tailwindcss()], server: { fs: { allow: ['..'] } } },
   // Resolve the public name in prose only, leaving code and paths untouched.
   markdown: {
@@ -33,24 +41,37 @@ export default defineConfig({
     }] }),
   },
   integrations: [
+    {
+      name: 'onemind-tab-icon',
+      hooks: {
+        'astro:build:done': ({ dir }) => writeFileSync(new URL('favicon.svg', dir), tabIcon),
+        'astro:server:setup': ({ server }) => {
+          server.middlewares.use((request, response, next) => {
+            if (request.url?.split('?')[0] !== ROOT + 'favicon.svg') return next();
+            response.setHeader('Content-Type', 'image/svg+xml');
+            response.end(tabIcon);
+          });
+        },
+      },
+    },
     react(),
+    sitemap({ filter: page => !oldFieldPaths.has(new URL(page).pathname) }),
     starlight({
       title: brand.name,
       description: brand.description,
       logo: { light: './src/assets/brand/onemind-mark-color.svg', dark: './src/assets/brand/onemind-mark-on-dark.svg', alt: brand.logoAlt },
-      head: brand.faviconPngSizes.map((s) => ({
-        tag: 'link',
-        attrs: { rel: 'icon', href: `${ROOT}favicon-${s}.png`, sizes: `${s}x${s}`, type: 'image/png' },
-      })),
       social: [{ icon: 'github', label: 'GitHub', href: REPO }],
       editLink: { baseUrl: `${REPO}/edit/main/site/` },
       lastUpdated: false,
-      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', './src/styles/brand.generated.css', './src/styles/theme.css'],
+      customCss: ['@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono', './src/styles/theme.css'],
       components: {
         Footer: './src/components/DocsFooter.astro',
         Header: './src/components/DocsHeader.astro',
         PageTitle: './src/components/PageTitle.astro',
-        SiteTitle: './src/components/SiteTitle.astro',
+        Head: './src/components/DocsHead.astro',
+        MobileMenuFooter: './src/components/DocsLinks.astro',
+        MobileMenuToggle: './src/components/DocsToggle.astro',
+        ThemeProvider: './src/components/DarkTheme.astro',
       },
       sidebar: [
         {

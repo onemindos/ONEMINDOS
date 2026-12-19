@@ -4,9 +4,10 @@ import { PRODUCT_NAME } from '../brand.mjs';
 // Learn: the numbered lessons in docs/learning/ (listed at build time by src/lib/lessons.ts),
 // the docs entry points and the newest blog posts.
 import { getCollection } from 'astro:content';
-import Scene from '../components/Scene.astro';
+import Illustration from '../components/Illustration.astro';
 import Site from '../layouts/Site.astro';
 import { loadLessons } from '../lib/lessons';
+import { classesUrl } from '../data/experience.mjs';
 
 const base = import.meta.env.BASE_URL;
 const lessons = loadLessons();
@@ -27,8 +28,9 @@ const paths: [string, string, string][] = [
         <p class="eyebrow"><span>Learn</span><span>{lessons.length} lessons</span></p>
         <h1 class="display">Learn how an operating system <span class="act">is built.</span></h1>
         <p class="lede">These lessons were written for the founder while he learned OS engineering by building {PRODUCT_NAME}. Each one defines its terms, links to the code it describes and ends with questions to check yourself.</p>
+        <a class="btn btn-line" href={classesUrl}>Classes with Zeus ↗</a>
       </div>
-      <Scene name="learn" interactive/>
+      <Illustration scene="carry" eager />
     </div>
   </section>
 
@@ -37,7 +39,7 @@ const paths: [string, string, string][] = [
       <div class="stack">
         <p class="eyebrow"><span>The track</span></p>
         <h2 class="display">Read them in order.</h2>
-        <p class="sub">Start with how a Linux base is chosen, then go on to updates, security, backups and testing. Free to read; there is no paid course or enrollment here.</p>
+        <p class="sub">Start with how a Linux base is chosen, then go on to updates, security, backups and testing. The lessons are free to read.</p>
       </div>
       <ol class="rows">
         {lessons.map((l) => (

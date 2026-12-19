@@ -1,5 +1,5 @@
 ---
-title: Why OneMind
+title: Why PRODUCT_NAME
 description: Your machines, one private cloud, and AI that has to ask first.
 date: 2026-11-12
 author: The OneMind team

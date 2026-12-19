@@ -27,17 +27,17 @@ const boards = [
 ];
 ---
 
-<Site title="Downloads" description={releases.length ? `Signed ${PRODUCT_NAME} downloads and verification instructions.` : `${PRODUCT_NAME} downloads are coming soon. Get notified when the stable release is ready.`} current="downloads">
+<Site title="Downloads" description={releases.length ? `Signed ${PRODUCT_NAME} downloads and verification instructions.` : `${PRODUCT_NAME} downloads are coming soon. Follow the build on the blog.`} current="downloads">
   {releases.length === 0 ? (
     <section class="hero release" id="releases">
       <div class="wrap">
         <div class="hero-copy">
           <p class="eyebrow"><span>{PRODUCT_NAME}</span><span>Downloads</span></p>
           <h1 class="display">Coming <span class="act">soon.</span></h1>
-          <p class="lede">We’re building the first stable release of {PRODUCT_NAME}. Join the list to hear when it’s ready for your box.</p>
+          <p class="lede">We’re building the first stable release of {PRODUCT_NAME}. Follow progress on the blog or read the developer guide.</p>
           <div class="actions">
-            <a class="btn btn-act" href={`${base}subscribe/`}>Get notified <span aria-hidden="true">→</span></a>
-            <a class="btn btn-line" href={`${base}docs/`}>What works today</a>
+            <a class="btn btn-act" href={`${base}blog/`}>Build updates <span aria-hidden="true">→</span></a>
+            <a class="btn btn-line" href={`${base}docs/getting-started/install/`}>Developer guide</a>
           </div>
         </div>
         <svg class="drop" viewBox="0 0 440 400" aria-hidden="true" fill="none" stroke="currentColor">

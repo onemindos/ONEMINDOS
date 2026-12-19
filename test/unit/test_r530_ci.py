@@ -51,9 +51,15 @@ class R530Runner(unittest.TestCase):
     def test_x86_routes_to_the_r530_pool_and_arm_stays_hosted(self):
         image = yaml.safe_load((WORKFLOWS / "image.yml").read_text())["jobs"]
         battery = yaml.safe_load((WORKFLOWS / "battery.yml").read_text())["jobs"]["battery"]
-        for job in [image[name] for name in ("scope", "image", "smoke", "dataenc", "installer")] + [battery]:
+        # R530 CAP (image.yml): smoke and dataenc ask for the tank-pool runners; battery.yml for the legs image.yml
+        # hands a build-once input; the rest keep the plain R530 label.
+        tank = {"smoke", "dataenc"}
+        for name, job in [(name, image[name]) for name in ("scope", "image", "smoke", "dataenc", "installer")] + [
+                ("battery", battery)]:
             on = job["runs-on"]
-            self.assertIn('"self-hosted","onemind-r530"', on)   # the dedicated R530 pool
+            self.assertIn('"self-hosted","onemind-r530' + ('-tank"' if name in tank else '"'), on)   # the R530 pool
+            if name == "battery":
+                self.assertIn('"self-hosted","onemind-r530-tank"', on)
             self.assertNotIn("r530-kvm", on)
             self.assertIn("vars.R530_RUNNER == 'on'", on)
             self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", on)  # no fork PRs

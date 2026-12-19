@@ -12,8 +12,10 @@ Words used here:
   suite  one harness invocation (one `make` target, one results.json). Its cases share one VM and the state each case
          leaves behind (F27 runs on the box F26 left, F28 after F33, F3/F4 after F1/F2), so a suite is never split:
          it is assigned whole to one leg and its own order inside the harness is untouched.
-  leg    one runner. It builds the rootfs and tools image itself (the battery legs do the same), makes the fixtures
-         its suites need, then runs its suites in the order the serial job ran them.
+  leg    one runner. It builds the tools image, gets the fixtures its suites need, then runs its suites in the order
+         the serial job ran them. Since 2026-12-13 (BUILD ONCE, test/qemu/CRITERIA.md section 11) the rootfs and each
+         fixture set are built once per run by a build job in image.yml (BUILD_ONCE below) with exactly the command
+         the leg ran before; the leg downloads it and checks the SHA-256 the build job published before it boots it.
 
 Pass criteria are unchanged: each suite is the same command with the same arguments as in the serial job (COMMAND
 below is compared with image.yml character for character), and the criteria files keep their meaning.
@@ -56,7 +58,7 @@ SUITES = {
         "cases": ["F0", "F1", "F2", "FB1", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F37", "F41", "F43", "F40", "F45", "F60", "F61", "F42", "F47", "F48", "F49", "F66", "F72", "F73", "F58", "NW1", "NW2",
                   "NW3", "F34", "F15", "RC1", "F16", "F14", "F17", "F18", "F21", "F23", "F24", "F25", "FP1", "F29", "NS3",
                   "NS1", "F20", "F24b", "F25b", "F19", "F3", "F30", "FP2", "F22", "NW4", "F34r", "F16r", "NS2",
-                  "F24c", "F25c", "F4", "F31", "FP3", "F16u", "F32"],
+                  "F24c", "F25c", "F74", "F4", "F31", "FP3", "F16u", "F32"],
     },
     # Go back to the previous version (test/qemu/rollback.py, CRITERIA-ROLLBACK.md): RB0 leaves the update RB1-RB4 use.
     "rollback": {
@@ -100,6 +102,75 @@ PREREQ = {
     "grub-fixtures": ("GRUB-route fixtures for the boot menu lock",
                       "make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci"),
 }
+
+# Build once (CRITERIA.md section 11): step name, recipe, producer, artifact name, and publish command.
+FETCH = "./test/qemu/fetch-build"
+PUBLISH = "sh test/qemu/built-once.sh"
+BUILD_ONCE = {
+    "rootfs": ("Rootfs as built once (x86_64-efi)", "rootfs-x86_64-efi", "build-rootfs",
+               "built-once-rootfs-x86_64-efi", f"{PUBLISH} sum out/rootfs-debian-x86_64-efi.tar"),
+    "fixtures": ("Fixtures", "fixtures-uki", "build-fixtures",
+                 "built-once-fixtures-uki", f"{PUBLISH} pack fixtures-uki built-once/fixtures-uki.tar"),
+    "grub-fixtures": ("GRUB-route fixtures for the boot menu lock", "fixtures-grub", "build-fixtures-grub",
+                      "built-once-fixtures-grub", f"{PUBLISH} pack fixtures-grub built-once/fixtures-grub.tar"),
+}
+
+
+def build_inputs(kind, job):
+    return {"kind": kind, "artifact-id": f"${{{{ needs.{job}.outputs.artifact_id }}}}",
+            "sha256": f"${{{{ needs.{job}.outputs.sha256 }}}}"}
+
+
+UPLOAD = "actions/upload-artifact@"
+
+
+def _lines(run: str) -> list[str]:
+    return [line.strip() for line in _flat(run).splitlines()]
+
+
+def check_build_job(jobs: dict, key: str) -> list[str]:
+    """The build job behind a fetched prerequisite runs PREREQ's exact command once, checks the rootfs it builds on,
+    publishes its SHA-256 as `sha256` and uploads exactly the artifact the leg downloads (one day)."""
+    _, _, job_id, artifact, publish = BUILD_ONCE[key]
+    job = jobs.get(job_id)
+    if not job:
+        return [f"image.yml has no {job_id} job (the build behind {key})"]
+    errors = []
+    steps = job.get("steps") or []
+    runs = [_lines(st.get("run", "")) for st in steps]
+    cmd = PREREQ[key][1]
+    built = [i for i, r in enumerate(runs) if (cmd in r if key != "rootfs" else any(cmd in line for line in r))]
+    if len(built) != 1:
+        errors.append(f"{job_id}: must run {cmd!r} exactly once, found {len(built)}")
+    if key != "rootfs":
+        needs = job.get("needs") or []
+        needs = [needs] if isinstance(needs, str) else needs
+        if "build-rootfs" not in needs:
+            errors.append(f"{job_id}: must need build-rootfs (it builds on the rootfs made once)")
+        chk = [i for i, st in enumerate(steps) if st.get("uses") == FETCH
+               and st.get("with") == build_inputs("rootfs-x86_64-efi", "build-rootfs")]
+        if not chk or (built and chk[0] > built[0]):
+            errors.append(f"{job_id}: must check the rootfs SHA-256 from build-rootfs before {cmd!r}")
+    pub = [i for i, st in enumerate(steps) if any(line.startswith(publish) for line in _lines(st.get("run", "")))]
+    if len(pub) != 1 or (built and pub[0] < built[0]):
+        errors.append(f"{job_id}: must publish with {publish!r} once, after the build")
+    else:
+        sid = steps[pub[0]].get("id")
+        if not sid or (job.get("outputs") or {}).get("sha256") != f"${{{{ steps.{sid}.outputs.sha256 }}}}":
+            errors.append(f"{job_id}: output sha256 must come from its publish step")
+    ups = [st for st in steps if str(st.get("uses", "")).startswith(UPLOAD)]
+    if len(ups) != 1 or (ups[0].get("with") or {}).get("name") != artifact + "-${{ github.run_attempt }}":
+        errors.append(f"{job_id}: must upload exactly one artifact, {artifact}")
+    elif (ups[0].get("with") or {}).get("retention-days") != 1:
+        errors.append(f"{job_id}: its artifact keeps one day (retention-days: 1)")
+    else:
+        upload = ups[0]
+        if (job.get("outputs") or {}).get("artifact_id") != f"${{{{ steps.{upload.get('id')}.outputs.artifact-id }}}}":
+            errors.append(f"{job_id}: artifact_id must come from its upload step")
+        if upload["with"].get("path") != publish.split()[-1] or upload["with"].get("if-no-files-found") != "error":
+            errors.append(f"{job_id}: upload must require the published payload")
+    return errors
+
 
 # ---- The leg assignment, balanced by measured minutes (run 47159585455 attempt 2, one onemind-kvm droplet). ----
 # Every leg pays about 8.5 min for checkout, buildx, rootfs (7.8) and tools (0.4); the UKI-route fixtures take
@@ -220,6 +291,10 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
         by_name.setdefault(s.get("name", ""), []).append(s)
     suite_by_step = {SUITES[s]["step"]: s for s in SUITES}
     prereq_by_step = {v[0]: k for k, v in PREREQ.items()}
+    prereq_by_step.update({v[0]: k for k, v in BUILD_ONCE.items()})
+    leg_needs = job.get("needs") or []
+    leg_needs = [leg_needs] if isinstance(leg_needs, str) else leg_needs
+    checked_builds = set()
     for name, found in by_name.items():
         if name and len(found) > 1 and (name in suite_by_step or name in prereq_by_step):
             errors.append(f"{LEG_JOB}: step {name!r} appears {len(found)} times")
@@ -242,6 +317,20 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
             elif name in prereq_by_step:
                 key = prereq_by_step[name]
                 exact = key in ("fixtures", "grub-fixtures")
+                fetch = BUILD_ONCE.get(key)
+                if fetch and s.get("uses") == FETCH:
+                    _, kind, job_id, _, _ = fetch
+                    if s.get("with") != build_inputs(kind, job_id):
+                        errors.append(f"leg {leg}: step {name!r} must use the recipe, artifact ID and SHA-256 "
+                                      f"{job_id} published")
+                    if job_id not in leg_needs:
+                        errors.append(f"{LEG_JOB}: must need {job_id} (leg {leg} uses what it built)")
+                    if key not in checked_builds:
+                        checked_builds.add(key)
+                        errors += check_build_job(jobs, key)
+                    ran.append(("prereq", key))
+                    ran.append(("fetched", key))
+                    continue
                 if (PREREQ[key][1] not in [line.strip() for line in run.splitlines()]) if exact else (PREREQ[key][1] not in run):
                     errors.append(f"leg {leg}: step {name!r} no longer runs {PREREQ[key][1]!r}")
                 ran.append(("prereq", key))
@@ -257,7 +346,11 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
                 continue
             need = SUITES[k]["needs"]
             before = [kk for tt, kk in ran[:i] if tt == "prereq"]
-            for base in ("rootfs", "tools") if need != "rootfs" else ("rootfs",):
+            fetched = {kk for tt, kk in ran[:i] if tt == "fetched"}
+            # Fixtures built in the leg need the rootfs first; fixtures made once were checked against the rootfs by
+            # their build job (check_build_job), so the leg needs only the tools image to run the harness.
+            bases = ("rootfs",) if need == "rootfs" else (("tools",) if need in fetched else ("rootfs", "tools"))
+            for base in bases:
                 if base not in before:
                     errors.append(f"leg {leg}: {k} runs before {base}")
             if need in ("fixtures", "grub-fixtures"):

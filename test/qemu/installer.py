@@ -31,7 +31,11 @@ NO_VERIFY.check_hostname = False
 NO_VERIFY.verify_mode = ssl.CERT_NONE
 READY = r"ONEMIND-INSTALLER: ready disks=(\d+)"
 PROMPT = r"Install OneMind on disk number: "
-AFTER = r"(ONEMIND-FIRSTBOOT: configured role=\w+ source=\w+[^\n]*|ONEMIND-INSTALLER: ready)"
+# The first-boot line counts only once it is whole: the serial reader hands over whatever the pipe holds, so an
+# unanchored match fired on "...source=es" and I5 then failed its "source=esp" check (run 50307334148). The
+# lookahead waits for the line end without taking it into group(0). The installer's "ready" needs no end: only its
+# prefix is read, to take the restart path.
+AFTER = r"(ONEMIND-FIRSTBOOT: configured role=\w+ source=\w+[^\r\n]*(?=\r?\n)|ONEMIND-INSTALLER: ready)"
 TOKEN = re.compile(r"ONEMIND OWNER TOKEN: ([0-9a-f]{64})")
 TARGET_GIB = 40
 WRITE_BUDGET = 3600   # CRITERIA-INSTALLER.md §1: write + verify from the confirmation
