@@ -185,6 +185,22 @@ class DataCheck(Scratch):
         self.assertIn("-o remount,ro " + data, calls)
         self.assertIn("-t tmpfs", calls, "recovery mode still gets its RAM state over the read-only binds")
 
+    def test_a_mounted_btrfs_disk_is_refused_without_a_marker(self):
+        r, data, status = self.check(reads=1, fstype="btrfs")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("REASON=data-too-new", status)
+        self.assertFalse(os.path.exists(os.path.join(data, "onemind", ".boot-probe")))
+        self.assertFalse(os.path.exists(os.path.join(data, "onemind", "data-format")))
+        self.assertIn("-o remount,ro " + data, read(self.log))
+
+    def test_a_mounted_encrypted_disk_is_refused_with_an_old_marker(self):
+        r, data, status = self.check(reads=1, marker=1, fstype="ext4", source="/dev/mapper/onemind-data")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("REASON=data-too-new", status)
+        self.assertFalse(os.path.exists(os.path.join(data, "onemind", ".boot-probe")))
+        self.assertEqual(self.marker(data), "format=1\n")
+        self.assertIn("-o remount,ro " + data, read(self.log))
+
     def test_an_older_version_names_a_disk_it_cannot_open(self):
         # A version that reads only ext4, booted against a LUKS2 disk it cannot mount (the #1117 case, for every
         # version from this change on).
