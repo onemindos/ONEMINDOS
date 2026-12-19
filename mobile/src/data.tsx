@@ -10,12 +10,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { OP, type BuiltinApp } from './api/client';
 import { ApiError, type Action, type AlertRecord, type CatalogApp, type InboxItem, type Instance, type NodeRecord, type StatusView } from './api/types';
+import { useLastSeenBox, type LastSeenBox } from './boxes/lastSeen';
 import { diffAlerts, inboxAlerts, snapshot, type Alert, type Snapshot } from './lib/alerts';
 import { EventStream, staleBy, type StreamState } from './lib/events';
 import { useSession, useSignedIn } from './session';
 
 export interface HubData {
   instance?: Instance;
+  lastSeenBox?: LastSeenBox;
   nodes?: NodeRecord[];
   apps?: CatalogApp[];
   builtinApps?: BuiltinApp[];
@@ -76,6 +78,7 @@ export function HubDataProvider({
 }) {
   const { api, features, principal, connection, refreshIdentity } = useSignedIn();
   const { disconnect, expire } = useSession();
+  const { lastSeenBox, rememberSeen } = useLastSeenBox(api, connection);
   const [state, setState] = useState<State>({ loading: true });
   const [refreshing, setRefreshing] = useState(false);
   const [live, setLive] = useState<StreamState | 'off'>('off');
@@ -98,7 +101,10 @@ export function HubDataProvider({
     lastLoad.current = Date.now();
     try {
       const [instance, nodes, apps, actions] = await Promise.all([
-        api.instance(),
+        api.instance().then((answer) => {
+          if (mine === seq.current && answer.name?.trim()) rememberSeen(answer.name);
+          return answer;
+        }),
         unlessForbidden(api.nodes()),
         unlessForbidden(api.apps()),
         unlessForbidden(api.actions()),
@@ -161,7 +167,7 @@ export function HubDataProvider({
       }
       setState((s) => ({ ...s, error: err, loading: false }));
     }
-  }, [api, hasInbox, hasAlerts, hasStatus, hasBuiltinApps, features.source, connection.mode, disconnect, expire, refreshIdentity]);
+  }, [api, hasInbox, hasAlerts, hasStatus, hasBuiltinApps, features.source, connection.mode, rememberSeen, disconnect, expire, refreshIdentity]);
 
   const reload = useCallback(async () => {
     setRefreshing(true);
@@ -246,13 +252,14 @@ export function HubDataProvider({
   const value = useMemo<HubData>(
     () => ({
       ...state,
+      lastSeenBox,
       refreshing,
       reload,
       live,
       pendingCount: (state.actions ?? []).filter((a) => a.state === 'awaiting_approval').length,
       unreadCount: (state.inbox ?? []).filter((n) => !n.read_at).length,
     }),
-    [state, refreshing, reload, live],
+    [state, lastSeenBox, refreshing, reload, live],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
