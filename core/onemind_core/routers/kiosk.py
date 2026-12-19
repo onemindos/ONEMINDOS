@@ -3,7 +3,7 @@
 
 GET /v1/instance/kiosk          owner: {enabled, apply}
 PUT /v1/instance/kiosk          owner: {enabled} creates or removes the flag file the screen units test
-GET /v1/instance/kiosk/screen   the box's own screen only: the code it must show while setup or pairing is open
+GET /v1/instance/kiosk/screen   the box's own screen only: setup or password recovery code, or phone pairing QR
 
 The flag file (ConditionPathExists in onemind-kiosk.service and onemind-screen.service) is the whole
 switch, so this is the way an owner reaches it on a box with a locked root account and no SSH. First boot
@@ -19,9 +19,8 @@ box could not read the code. GET /v1/instance/kiosk/screen gives the code to the
 else: the request must come over loopback straight to the gateway (no proxy headers) from a process of the screen's
 account (onemind-kiosk, looked up in the kernel's socket table, screenpeer.py); every other caller gets 404, so the
 LAN, apps and other local accounts learn nothing, not even that the route exists. It shows
-- the box code only while setup is open (no account on the box yet), and
-- the phone pairing QR only while an owner has opened pairing on the box's screen (`onemind fabric phone`),
-and nothing once an owner exists unless that owner opens pairing.
+- the setup code on an unclaimed box or a password recovery code on a claimed box, and
+- the phone pairing QR only while an owner has opened pairing on the box's screen (`onemind fabric phone`).
 """
 
 from __future__ import annotations
@@ -131,15 +130,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get("/v1/instance/kiosk/screen", tags=["instance"], operation_id="instance.kiosk.screen",
              response_model=KioskScreen, responses=error_responses(404))
     def kiosk_screen(request: Request):
-        """What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an
-        owner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone
-        else (the LAN, apps, other local accounts), so it is no oracle."""
+        """The current setup or password recovery code, or the phone pairing QR opened on the box's own screen.
+        Answers only the box screen's own account over loopback; 404 to the LAN, apps and other local accounts."""
         if not screenpeer.from_box_screen(request):
             raise ApiError(404, "not_found", "not found")
         ident = getattr(app.state, "identity", None)
         out = KioskScreen()
-        if ident is not None and not ident.repo.count(UserRow):
-            shown = ident.presence.showing()
+        if ident is not None:
+            # Unclaimed boxes can still display setup codes written by an older gateway.
+            purpose = "reset-password" if ident.repo.count(UserRow) else None
+            shown = ident.presence.showing(purpose=purpose)
             if shown:
                 out.box_code = ScreenBoxCode(**shown)
         out.phone_pair = read_phone_pair(pair_file)
