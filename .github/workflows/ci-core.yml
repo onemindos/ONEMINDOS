@@ -92,7 +92,9 @@ jobs:
   test:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
-    if: needs.plan.outputs.run_sqlite == 'true'
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue, and
+    # the implicit success() would then skip this job too (PR #2460's first ready run, 2026-12-19).
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && needs.plan.outputs.run_sqlite == 'true' }}
     # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
     # every other event gets a group of its own run, so nothing changes there.
     concurrency:
@@ -164,7 +166,9 @@ jobs:
   test-postgresql:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
-    if: needs.plan.outputs.run_postgresql == 'true'
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue, and
+    # the implicit success() would then skip this job too (PR #2460's first ready run, 2026-12-19).
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && needs.plan.outputs.run_postgresql == 'true' }}
     # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
     # every other event gets a group of its own run, so nothing changes there.
     concurrency:

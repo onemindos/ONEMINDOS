@@ -107,6 +107,34 @@ class Workflows(unittest.TestCase):
                         self.assertEqual(needs, ["plan"])   # ci-core tests: through plan, which needs queue-key
         self.assertEqual(jobs("ci-core.yml")["plan"]["outputs"]["mq_pr"], "${{ needs.queue-key.outputs.pr }}")
 
+    def test_no_job_below_queue_key_relies_on_the_implicit_success(self):
+        # A job's default if is success(), which needs every ancestor to have succeeded. queue-key is skipped outside the
+        # merge queue, so a job anywhere below it without its own status check is skipped too: on PR #2460's first ready
+        # run (2026-12-19) ci-core's test shards were skipped although plan said run=true.
+        for wf in ("ci.yml", "ci-core.yml", "ci-apps.yml", "gate.yml"):
+            js = jobs(wf)
+
+            def needs(j):
+                n = js[j].get("needs", [])
+                return [n] if isinstance(n, str) else n
+
+            def ancestors(j):
+                out = set()
+                for n in needs(j):
+                    out |= {n} | ancestors(n)
+                return out
+
+            for name in js:
+                if "queue-key" not in ancestors(name):
+                    continue
+                cond = str(js[name].get("if", ""))
+                with self.subTest(job=f"{wf}:{name}"):
+                    self.assertTrue("!cancelled()" in cond or "always()" in cond, cond)
+                    for n in needs(name):
+                        if n != "queue-key" and n != "docs-classify":
+                            # Without success() the job must still wait for a direct need that actually passed.
+                            self.assertIn(f"needs.{n}.result == 'success'", cond)
+
     def test_merge_gate_stops_at_once_for_a_gone_group(self):
         gate = jobs("gate.yml")["merge-gate"]
         self.assertNotIn("needs", gate)
