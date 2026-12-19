@@ -22,6 +22,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Health', description: 'Health, activity, updates and approvals', layout: 'main-two', wallpaper: 'lattice', panels: [['health'], ['activity'], ['updates', 'approvals']] },
   { name: 'NATS Fabric', description: 'Live event stream', wallpaper: 'signal', panels: [['fabric']] },
   { name: 'Desk work', description: 'Notes, files and browser', layout: 'two', panels: [['notes'], ['files', 'browser']] },
+  { name: 'Ventures', description: 'Venture stages and Work projects', layout: 'two', panels: [['ventures'], ['work']] },
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },
 ];
