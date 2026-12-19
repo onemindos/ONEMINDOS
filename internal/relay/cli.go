@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -25,13 +26,17 @@ import (
 )
 
 const cliUsage = `usage:
-  onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--config FILE]
+  onemindd relay init --addr PUBLIC_IP --route NAME=HOST:PORT [--route ...] [--listen :443] [--control-listen :8444] [--config FILE]
   onemindd relay serve [--config FILE]
   onemindd relay status [--config FILE]
+  onemindd relay pair --host PUBLIC_IP_OR_NAME [--port 51821] [--url https://NAME]
+                          on the relay: print the pairing text for the hub's Remote access setting
   onemindd relay link key                      print this side's WireGuard public key (made once)
   onemindd relay link set --address CIDR --peer-key KEY --allowed CIDR [--allowed ...]
                           (--endpoint HOST:PORT | --listen-port N) [--keepalive S]
   onemindd relay link apply                    render the saved link for systemd-networkd (every boot)
+  onemindd relay link apply-nm                 hand the saved link to NetworkManager (every boot, NetworkManager boards)
+  onemindd relay link check                    bring a stale dialing link up again, with backoff (timer)
   onemindd relay link remove                   take the link down and forget it, key included
 `
 
@@ -64,6 +69,8 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		err = cliStatus(args[1:], stdout)
 	case "link":
 		err = cliLink(args[1:], stdout)
+	case "pair":
+		err = cliPair(args[1:], stdout)
 	default:
 		fmt.Fprint(stderr, cliUsage)
 		return 2
@@ -82,6 +89,7 @@ func cliInit(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("relay init", flag.ContinueOnError)
 	addr := fs.String("addr", "", "this machine's public IP address")
 	listen := fs.String("listen", ":443", "address to listen on")
+	control := fs.String("control-listen", ":8444", "second address for the same routes: the mesh coordinator's port (empty: none)")
 	path := fs.String("config", DefaultConfigPath, "config file to write")
 	var routes routeFlags
 	fs.Var(&routes, "route", "NAME=HOST:PORT: pass TLS for NAME to HOST:PORT without decrypting (repeatable)")
@@ -99,7 +107,7 @@ func cliInit(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	cfg := &Config{Listen: *listen, Routes: routes, CodeHash: HashCode(code), SetupFP: fp}
+	cfg := &Config{Listen: *listen, ControlListen: *control, Routes: routes, CodeHash: HashCode(code), SetupFP: fp}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -141,15 +149,52 @@ func cliServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
+	lns, err := listenAll(cfg)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log := slog.Default()
-	log.Info("relay: serving", "listen", cfg.Listen, "routes", len(cfg.Routes))
-	return NewRouter(cfg, log).Serve(ctx, ln)
+	log.Info("relay: serving", "listen", cfg.Listen, "control_listen", cfg.ControlListen, "routes", len(cfg.Routes))
+	return serveAll(ctx, NewRouter(cfg, log), lns)
+}
+
+// listenAll opens Listen and, when set, ControlListen; it closes what it opened if one fails.
+func listenAll(cfg *Config) ([]net.Listener, error) {
+	var lns []net.Listener
+	for _, a := range []string{cfg.Listen, cfg.ControlListen} {
+		if a == "" {
+			continue
+		}
+		ln, err := net.Listen("tcp", a)
+		if err != nil {
+			for _, l := range lns {
+				l.Close()
+			}
+			return nil, err
+		}
+		lns = append(lns, ln)
+	}
+	return lns, nil
+}
+
+// serveAll serves the same routes (default deny) on every listener; the first failure stops them all.
+func serveAll(ctx context.Context, r *Router, lns []net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(lns))
+	for _, ln := range lns {
+		go func(ln net.Listener) { errs <- r.Serve(ctx, ln) }(ln)
+	}
+	var first error
+	for range lns {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+			cancel()
+		}
+	}
+	return first
 }
 
 func cliStatus(args []string, out io.Writer) error {
@@ -166,6 +211,9 @@ func cliStatus(args []string, out io.Writer) error {
 		return err
 	default:
 		fmt.Fprintf(out, "relay: listening on %s, paired: %t\n", cfg.Listen, cfg.Paired)
+		if cfg.ControlListen != "" {
+			fmt.Fprintf(out, "relay: also listening on %s (the mesh coordinator's port)\n", cfg.ControlListen)
+		}
 		for _, r := range cfg.Routes {
 			fmt.Fprintf(out, "  %s -> %s (passed through encrypted)\n", r.Name, r.Upstream)
 		}
@@ -213,12 +261,14 @@ func (c *cidrFlags) Set(v string) error { *c = append(*c, v); return nil }
 
 func cliLink(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("link needs key, set, apply or remove")
+		return errors.New("link needs key, set, apply, apply-nm, check or remove")
 	}
 	fs := flag.NewFlagSet("relay link "+args[0], flag.ContinueOnError)
 	key := fs.String("key", DefaultKeyPath, "this side's private key file (made once, 0640 root:systemd-network)")
 	path := fs.String("link", DefaultLinkPath, "where the link is saved")
 	dir := fs.String("dir", DefaultNetworkDir, "systemd-networkd folder to render into")
+	nmDir := fs.String("nm-dir", DefaultNMDir, "NetworkManager keyfile folder to render into (NetworkManager boards)")
+	state := fs.String("state", DefaultCheckState, "where `check` keeps its backoff")
 	l := Link{}
 	var allowed cidrFlags
 	fs.StringVar(&l.Address, "address", "", "this side's address on the link, CIDR")
@@ -256,18 +306,35 @@ func cliLink(args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "Link saved. This side's public key (give it to the other side): %s\n", pub)
+		if isNetworkManager() {
+			return applyLinkNM(*path, *nmDir, out)
+		}
 		return applyLink(*path, *dir, out)
 	case "apply":
 		return applyLink(*path, *dir, out)
+	case "apply-nm":
+		if !isNetworkManager() {
+			return errors.New("this board uses systemd-networkd; use `onemindd relay link apply`")
+		}
+		return applyLinkNM(*path, *nmDir, out)
+	case "check":
+		return checkLink(time.Now(), *path, *state, isNetworkManager(), out)
 	case "remove":
-		_, _ = runCmd("networkctl", "delete", LinkInterface)
-		RemoveRendered(*dir)
+		if isNetworkManager() {
+			removeLinkNM(*nmDir)
+		} else {
+			_, _ = runCmd("networkctl", "delete", LinkInterface)
+			RemoveRendered(*dir)
+		}
+		_ = os.Remove(*state)
 		for _, p := range []string{*path, *key} {
 			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 		}
-		_, _ = runCmd("networkctl", "reload")
+		if !isNetworkManager() {
+			_, _ = runCmd("networkctl", "reload")
+		}
 		fmt.Fprintln(out, "Link removed and its key deleted.")
 		return nil
 	}
@@ -275,8 +342,8 @@ func cliLink(args []string, out io.Writer) error {
 }
 
 func applyLink(path, dir string, out io.Writer) error {
-	if b, err := os.ReadFile(networkStackFile); err == nil && strings.TrimSpace(string(b)) == "networkmanager" {
-		return errors.New("this board uses NetworkManager; the relay link is a systemd-networkd link (boards with networkd only)")
+	if isNetworkManager() {
+		return errors.New("this board uses NetworkManager: `onemindd relay link apply` renders for systemd-networkd only; use `onemindd relay link apply-nm`")
 	}
 	l, err := LoadLink(path)
 	if os.IsNotExist(err) {
@@ -286,8 +353,8 @@ func applyLink(path, dir string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(l.KeyFile); err != nil {
-		return fmt.Errorf("the link's key file is missing (%v): run `onemindd relay link key`, then give the new public key to the other side", err)
+	if _, err := EnsureKey(l.KeyFile); err != nil { // the first apply after the gateway saved a link makes the key
+		return err
 	}
 	changed, err := l.Render(dir)
 	if err != nil {
@@ -301,5 +368,36 @@ func applyLink(path, dir string, out io.Writer) error {
 		_, _ = runCmd("networkctl", "reconfigure", LinkInterface)
 	}
 	fmt.Fprintf(out, "Link %s rendered into %s and applied.\n", LinkInterface, dir)
+	return nil
+}
+
+// cliPair runs on the relay: it makes the relay's link key once and prints the pairing text the owner pastes into
+// the hub's Remote access setting. Nothing in it is secret.
+func cliPair(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("relay pair", flag.ContinueOnError)
+	host := fs.String("host", "", "this relay's public IP address or public DNS name")
+	port := fs.Int("port", DefaultLinkPort, "UDP port the hub dials for the link")
+	u := fs.String("url", "", "where the apps reach this relay (default https://HOST)")
+	key := fs.String("key", DefaultKeyPath, "this side's private key file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *u == "" {
+		*u = "https://" + *host
+		if a, err := netip.ParseAddr(*host); err == nil && a.Is6() {
+			*u = "https://[" + *host + "]"
+		}
+	}
+	p := PairingV2{Host: strings.ToLower(*host), Port: *port, URL: *u}
+	pub, err := EnsureKey(*key)
+	if err != nil {
+		return err
+	}
+	p.Key = pub
+	if _, err := ParsePairingV2(p.String()); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "On your hub, open Settings, Remote access, choose Your own relay and paste this text:")
+	fmt.Fprintln(out, p.String())
 	return nil
 }

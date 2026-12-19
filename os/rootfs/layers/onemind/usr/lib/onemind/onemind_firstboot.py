@@ -145,6 +145,7 @@ class Paths:
         self.accounts = j("data", "onemind", "gateway", "nats", "accounts.conf")
         self.nats_keys = j("data", "onemind", "nats", "keys")
         self.hs_conf = j("data", "onemind", "etc", "headscale", "config.yaml")
+        self.relay_link = j("data", "onemind", "relay", "link.json")  # the hub's link to the owner's relay (onemindd relay link)
         self.hs_records = j(HS_RECORDS_PATH.lstrip("/"))
         self.hs_key = j("data", "onemind", "etc", "headscale.key")
         self.turn_secret = j("data", "onemind", "etc", "turn.secret")     # the Calls relay's shared secret (coturn)
@@ -1216,12 +1217,17 @@ def mesh_extra_records(hub_ip: str | None, apps: tuple[str, ...] | list[str] = (
     return json.dumps(recs, indent=2, sort_keys=True) + "\n"
 
 
-def reach_mode(st: dict) -> tuple[str, str | None]:
+def reach_mode(st: dict, relay_link: bool = False) -> tuple[str, str | None]:
     """The reach mode first boot set up, and the owner's public address for direct mode. A box set up before reach
-    modes existed has neither key, and was set up for its own LAN."""
+    modes existed has neither key, and was set up for its own LAN. While Remote access uses the owner's own relay (the
+    hub has a relay link saved: onemindd relay link), a LAN box is in relay mode: the DERP map then names the control
+    host instead of the hub's LAN address, which a device away from home could not reach (an overlapping home network
+    would even send it to a stranger's machine). Turning the relay off takes the link away and the LAN address back."""
     mode = st.get("reach") or "lan"
     if mode not in REACH_MODES:
         raise MeshError(f"reach mode {mode!r} has no coordinator on the box (one of {', '.join(REACH_MODES)})")
+    if mode == "lan" and relay_link:
+        mode = "relay"
     return mode, st.get("public_addr") or None
 
 
@@ -1996,7 +2002,7 @@ def _mesh(p: Paths, st: dict, sleep) -> str:
     os.chmod(hs_dir, 0o750)
     if hs_ids:
         os.chown(hs_dir, *hs_ids)
-    mode, public = reach_mode(st)
+    mode, public = reach_mode(st, os.path.exists(p.relay_link))
     try:
         conf = headscale_config(lan, mode, public)
     except ValueError as exc:
