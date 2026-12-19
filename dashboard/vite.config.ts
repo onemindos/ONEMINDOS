@@ -4,6 +4,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { boardFonts } from './build/board-fonts';
 import { devProxy } from './build/dev-hub';
+import { readableAssets } from './build/readable-assets';
 
 // @onemind/ui is consumed from source (../ui/src), so the dashboard needs no ui build step and
 // ui/ needs no npm install of its own. Shared dependencies resolve from dashboard/node_modules.
@@ -15,7 +16,7 @@ const openapiDir = decodeURIComponent(new URL('../sdk/openapi', import.meta.url)
 // In dev, /v1 and /healthz are proxied to a local gateway on :8080 (contract §1), or with ONEMIND_DEV_HUB=https://<box>
 // to a real box whose CA is pinned on this computer (build/dev-hub.ts, docs/learning/lab-live-loop.md).
 export default defineConfig({
-  plugins: [react(), boardFonts()],
+  plugins: [react(), boardFonts(), readableAssets()],
   resolve: {
     alias: [{ find: /^@onemind\/ui$/, replacement: `${uiSrc}/index.ts` }, { find: /^@onemind\/sdk$/, replacement: `${sdkSrc}/index.ts` }],
     dedupe: ['react', 'react-dom', 'uqr', 'lucide-react', '@phosphor-icons/react'],
