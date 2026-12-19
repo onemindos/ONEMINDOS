@@ -9,6 +9,7 @@ import { usePoll } from '../../lib/hooks';
 import { uuidv4 } from '../../lib/uuid';
 import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
+import { OfferLegalSpace } from '../../pages/spaces/LegalRenewals';
 
 type Credential = components['schemas']['VaultCredential'];
 type Change = components['schemas']['CredentialChange'];
@@ -18,7 +19,7 @@ export function Vault() {
   const { token, principal, mock, person } = useSignedIn();
   const client = useGateway(token);
   return <div className="dash-stack">
-    <PageHeader title="Vault" />
+    <PageHeader title="Vault" actions={!mock && principal?.kind === 'person' && principal.role === 'owner' && <OfferLegalSpace />} />
     {mock ? <p>Connect to a hub to open Vault.</p> : principal?.role !== 'owner'
       ? <p role="status">Only an owner can open Vault.</p>
       : <Credentials key={person} client={client} />}
