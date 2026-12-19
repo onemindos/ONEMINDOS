@@ -30,6 +30,7 @@ from . import __version__
 from .apimodels import Action
 from .auditread import iter_records
 from .executors import ExecResult
+from .hostlink import UNREACHABLE
 from .ledger import TERMINAL, iso
 
 BUNDLE_SCHEMA = "onemind.diagnostics/v1"
@@ -121,6 +122,14 @@ class HostLinkExecutor:
         return ExecResult("failed", "a host control runs through dispatch, after approval", steps=[{"step": "host", "result": "bad_request"}])
 
     def dispatch(self, a, finish) -> None:
+        problem = self.link.problem(a.type)
+        if problem is not None:
+            reason, message = problem
+            if reason == UNREACHABLE:
+                message = ("The gateway cannot reach the host service on this box, so the action did not run. "
+                           "Your approval is recorded. Use the rescue console or the box itself.")
+            finish(ExecResult("failed", message, steps=[{"step": "host", "result": "unavailable"}]))
+            return
         self.link.run(a, finish)
 
     def reset_plan_hash(self) -> str | None:
@@ -237,11 +246,12 @@ class SystemService:
 
     def run(self, a, finish) -> None:
         """After approval: the host executor's result, or `failed` with the reason it cannot run."""
+        if isinstance(self.executor, HostLinkExecutor):
+            self.executor.dispatch(a, finish)
+            return
         why = self.executor.unavailable(a.type)
         if why:
             finish(ExecResult("failed", why, steps=[{"step": "host", "result": "unavailable"}]))
-        elif isinstance(self.executor, HostLinkExecutor):
-            self.executor.dispatch(a, finish)  # closes now on a refusal, else when the host's journal says so
         else:
             finish(self.executor.run(a.type))
 
