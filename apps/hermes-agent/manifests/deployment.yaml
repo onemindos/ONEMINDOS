@@ -40,7 +40,7 @@ spec:
         # mcp_servers.onemind entry and a generated dashboard login (seed/seed.py).
         # It also creates the /run directory for s6-overlay (below).
         - name: seed-config
-          image: ghcr.io/onemindos/apps/hermes-agent:1.0.7-om1@sha256:2fbcd17880f9566a94c30b81f952155c3457e688c2f166142c4df79e77039894
+          image: ghcr.io/onemindos/apps/hermes-agent:1.0.8-om1@sha256:e78d501c44ae533873a6c00f9c876bc72e4c4fe49d920c1701320dbb18a5a8d6
           command: ["/opt/hermes/.venv/bin/python", "-I", "/etc/onemind-seed/seed.py"]
           env:
             - name: HERMES_HOME
@@ -68,7 +68,7 @@ spec:
               mountPath: /onemind-run
       containers:
         - name: hermes-agent
-          image: ghcr.io/onemindos/apps/hermes-agent:1.0.7-om1@sha256:2fbcd17880f9566a94c30b81f952155c3457e688c2f166142c4df79e77039894
+          image: ghcr.io/onemindos/apps/hermes-agent:1.0.8-om1@sha256:e78d501c44ae533873a6c00f9c876bc72e4c4fe49d920c1701320dbb18a5a8d6
           args: ["gateway", "run"]
           # Later sources win: the owner's model-provider keys (optional, so the pod starts
           # without them), then the gateway-created agent token (§11.2), then env below.
