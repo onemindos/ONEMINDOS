@@ -4,9 +4,38 @@
 **For:** Zeus · **Date:** 2026-11-26 · **Founder-requested learning entry** ("save this, it is our first time building on Android").
 **Serves:** M-LIVE (OneMind running live on the phone, #234), D-021 (1.0 ships with Android), [`mobile/docs/install-android.md`](../../mobile/docs/install-android.md).
 
-## What happened
+## Before the first live phone connection
 
-1. The nightly APK `onemind-android-0.1.0-dev.954-dev-unsigned.apk` (release `dev-20261122-96333e9`) installed on a Samsung Galaxy S24 Ultra (Android 17) and **crashed the moment it opened**. The phone's crash log showed the same crash a day earlier, so every nightly APK was broken.
+These are Android 14 emulator results. Neither run established a connection to a live hub. For an installation today, use the [current Android instructions](../../mobile/docs/install-android.md).
+
+| Build date | Source baseline | What the emulator showed |
+| --- | --- | --- |
+| November 22, 2026 | [ca6faa66](https://github.com/onemindos/ONEMINDOS/commit/ca6faa66b24cb2c72d74caef39c8897b9fddb62a) | [Connect with manual hub entry](android-first-build/onemind-android-dev-ca6faa66.png) offered a passkey, an access token or demo roles. The demo used sample data. |
+| November 23, 2026 | [533f20cd](https://github.com/onemindos/ONEMINDOS/commit/533f20cdf102ad00299f3df5f950edd31fd576fa) | [Connect with a pairing code](android-first-build/onemind-android-dev-533f20cd.png) added scanning and pasting a code. The emulator could not reach the development hub, so this captures the new controls only. |
+
+Both local build notes report an extra Room keep rule in the generated Android project. That explains how these builds could reach Connect while the nightly APK below still crashed. A clean checkout of either baseline alone does not capture the local change. [PR #1238](https://github.com/onemindos/ONEMINDOS/pull/1238) later put the rules in the [app configuration](../../mobile/app.json).
+
+**What to test next time.** Launch the exact release APK on a clean emulator, then pair a physical phone and check that Home shows live hub data. Record these two results separately. A successful launch proves only the first step.
+
+<details>
+<summary>Identify the two original builds by SHA-256</summary>
+
+Both APKs use the package `com.onemindos.mobile` and version name `0.1.0`. The version code advanced from `1` on November 22 to `2` on November 23. Both carry the same Android debug signature. Use the file hashes to distinguish the builds. The original guides were both called `INSTALL.md`. Their archive names include the build date. The installers and old instructions are retained for historical comparison and should stay unpublished.
+
+```text
+24f78b8dc892abc2f57fb56554d0d18605fdfd30ed49a53a70c5def920f69f69  onemind-android-dev-ca6faa66.apk
+2065eb37d5e5e7312690a4df2fe3757c1ba6808891833acd72c488edaf3f44e2  onemind-android-dev-ca6faa66.png
+8cba26ca5022e1818a268e1f31846ef6dc89c44dbd92cc191fb50458f5acf88b  INSTALL-2026-11-22.md
+af370e5f58b9184f7f3f9cd12cf29f3cd059579381bc5d7ee2b7a048eed5541e  onemind-android-dev-533f20cd.apk
+ab232d1cfe134506c11c2dd326ceb7a277f3b783665a01c1560208824c7bfeb5  onemind-android-dev-533f20cd.png
+4e1214c655915ef880bb124025d10791d0884de7b5584952bd3fe84c44b1c9f0  INSTALL-2026-11-23.md
+```
+
+</details>
+
+## November 26, 2026 · Live phone test
+
+1. The nightly APK `onemind-android-0.1.0-dev.954-dev-unsigned.apk` (release `dev-20261122-96333e9`) installed on a Samsung Galaxy S24 Ultra (Android 17) and **crashed the moment it opened**. The phone's crash log showed the same failure a day earlier.
 2. The cause, from the log: `NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`.
 3. With the fix (below), a local build opened, connected to a OneMind box and showed live data.
 
