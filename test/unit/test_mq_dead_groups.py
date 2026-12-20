@@ -5,7 +5,7 @@ merge_group, so nothing cancelled a superseded group. Now a cheap queue-key job 
 number, the heavy jobs key their job-level concurrency on it for merge_group only (a newer group for the same PR cancels
 the older one), and a run whose queue branch is already gone cancels itself. merge-gate keeps its shape (no needs, no if, actions:
 read) and only gets a first step that fails at once for a gone group instead of polling for up to 320 minutes. pull_request, push and schedule keep their
-groups and never cancel more than before. ci-apps.yml has the same pattern and is left to its owner (#2452)."""
+groups and never cancel more than before. ci-apps.yml got the same fix once #2452 (its owner) landed."""
 import os
 import subprocess
 import tempfile
@@ -20,7 +20,11 @@ ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 SCRIPT = ROOT / "scripts" / "mq-key.sh"
 KEYED = {"ci.yml": ("lint", "unit", "mqtt-bridge", "changes", "rauc-build"),
-         "ci-core.yml": ("plan", "test", "test-postgresql")}
+         "ci-core.yml": ("plan", "test", "test-postgresql"),
+         "ci-apps.yml": ("gate", "gate-kvm")}
+# ci-apps keeps validate and plan without needs (sdk/tools/tests/test_ci_apps_paths, test_ci_apps_plan): its key comes from a
+# step in plan itself, not from a queue-key job.
+QUEUE_KEY_JOB = ("ci.yml", "ci-core.yml")
 QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-2440-a2872905a890e6ac566d14c2c35bc52816ff16ad"
 
 
@@ -43,7 +47,7 @@ def group(expr, event, pr="2440", job_index="0", run_id="777", plan_pr=None):
 
 class Workflows(unittest.TestCase):
     def test_queue_key_runs_only_in_the_merge_queue_and_needs_no_secret(self):
-        for wf in KEYED:
+        for wf in QUEUE_KEY_JOB:
             qk = jobs(wf)["queue-key"]
             with self.subTest(wf=wf):
                 # ci-core's jobs also carry the draft condition (test_ci_draft_policy); a queue run is never a draft.
@@ -86,6 +90,8 @@ class Workflows(unittest.TestCase):
                        "${{ github.event_name == 'pull_request' }}"),
             "ci-core.yml": ("ci-core-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}",
                             "${{ github.event_name == 'pull_request' }}"),
+            "ci-apps.yml": ("ci-apps-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+                            "${{ github.event_name == 'pull_request' }}"),
             "gate.yml": ("merge-gate-${{ github.event.pull_request.number || github.sha }}",
                          "${{ github.event_name == 'pull_request' }}"),
         }
@@ -104,7 +110,7 @@ class Workflows(unittest.TestCase):
                     if "queue-key" in needs:
                         self.assertIn("!cancelled()", str(j.get("if", "")))
                     else:
-                        self.assertEqual(needs, ["plan"])   # ci-core tests: through plan, which needs queue-key
+                        self.assertEqual(needs, ["plan"])   # through plan, which carries the key
         self.assertEqual(jobs("ci-core.yml")["plan"]["outputs"]["mq_pr"], "${{ needs.queue-key.outputs.pr }}")
 
     def test_no_job_below_queue_key_relies_on_the_implicit_success(self):
@@ -147,8 +153,21 @@ class Workflows(unittest.TestCase):
         self.assertIn("scripts/mq-key.sh", gate["steps"][0]["with"]["sparse-checkout"])
         self.assertIn("ci-gate.py", gate["steps"][2]["run"])
 
-    def test_ci_apps_is_left_to_its_owner(self):
-        self.assertNotIn("queue-key", jobs("ci-apps.yml"))
+    def test_ci_apps_plan_carries_the_key_and_stops_a_gone_group(self):
+        apps = jobs("ci-apps.yml")
+        self.assertNotIn("queue-key", apps)
+        self.assertNotIn("needs", apps["plan"])
+        self.assertNotIn("permissions", apps["plan"])   # read-only: it fails a gone group, it never cancels
+        self.assertEqual(apps["plan"]["outputs"]["mq_pr"], "${{ steps.key.outputs.pr }}")
+        steps = apps["plan"]["steps"]
+        key = next(i for i, s in enumerate(steps) if s.get("id") == "key")
+        self.assertEqual(steps[key]["if"], "github.event_name == 'merge_group'")
+        self.assertEqual(steps[key]["run"], "sh scripts/mq-key.sh")
+        self.assertEqual(steps[key]["env"]["MQ_CANCEL"], "0")
+        self.assertLess(key, next(i for i, s in enumerate(steps) if s.get("id") == "changed"))   # before the plan
+        self.assertIn("checkout", steps[0]["uses"])
+        for name in ("gate", "gate-kvm"):
+            self.assertEqual(apps[name]["needs"], "plan", name)
 
 
 class Script(unittest.TestCase):
