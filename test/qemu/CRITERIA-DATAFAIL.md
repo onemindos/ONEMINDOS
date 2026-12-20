@@ -43,3 +43,33 @@
 **Recorded, not judged:** on the UKI route, an update whose trial boot hit a dead data disk is not committed when the disk comes back; the gate falls back and says "re-offered". On GRUB it is committed on the restored boot (TD2). This goes to the founder (recovery mode could arm `BootNext` again; Lane S part S-IJ owns recovery).
 
 **Verdicts per board:** `x86_64-efi` (UKI route) must PASS TD1–TD3; `vm-do` (GRUB) keeps §2.
+
+## 5. Amendment 2026-12-19: a separate data-failure leg on pull requests and in the merge queue only
+
+**Founder decision 2026-12-19 (Zeus, through Legacy AI; epic #2454).** Written before the harness, the workflow or any run
+used it. §1–§4 are unchanged, and they still decide every run this section does not name.
+
+**Why:** the x86_64-efi battery's tests leg (`T0`–`T5`, then TD1–TD3 on the same disk and VM) is the longest job of every
+image run: 79 minutes on a GitHub-hosted runner (run 50455598019), of which TD1–TD3 take about 21. It decides how long a
+pull request waits for its answer.
+
+**Which runs split (the only change):** image.yml runs started by `pull_request` or `merge_group` run TD1–TD3 in a leg of
+their own, called **datafail**:
+- The **tests** leg runs everything it ran before, in the same order and with the same rules, except TD1–TD3.
+- The **datafail** leg boots its own copy of the same fixtures: the built-once set its run made, checked by SHA-256 like
+  every leg. It records `T0` and runs `T1` (first boot to the committed slot) exactly as `CRITERIA.md` judges them. Then
+  it runs TD1–TD3 from that committed state, with nothing in between.
+- The tables of §2 (GRUB) and §4 (signed-UKI route) judge TD1–TD3 unchanged. §1's rule already covers the new starting
+  state: "they read the booted slot and version; they do not assume one". In the datafail leg that state is slot `A`,
+  version 1, with no update history, where the full order leaves the state `T5` ended in.
+- A split run passes only if both legs pass and the datafail leg recorded TD1, TD2 and TD3, each once. A datafail leg
+  that ends without all three fails, even when every verdict it did record is PASS.
+
+**Which runs keep the full order (§1 as written):** the nightly (`schedule`), every push to `main` or `release/next`,
+every manual dispatch, the release path (`release.yml`, `security-nightly.yml`) and any other caller of the battery. There
+TD1–TD3 run after `T5`, on the battery's own disk and VM, from whatever committed state the earlier tests left.
+**A release needs a green full-order run.** A green split run is not evidence for the full order.
+
+**What the split run does not cover (reported, never claimed):** TD1–TD3 on a box that already went through the update
+history of `T2`–`T5` (a committed `B`, `image-bad` lines already in `bad-releases`, a used try counter). The full order
+covers that every night, on every push to `main`, and in every release run.
