@@ -16,6 +16,14 @@ export function devLayerText(parts: string[]): string {
   return parts.length ? `DEV CODE: ${parts.join(', ')}` : 'DEV CODE';
 }
 
+/** "LAB UNLOCKED until 3:12 AM": while `lab-dev.sh unlock` lets the box's admin use sudo without a password. */
+export function unlockedText(until: string | null | undefined, locale?: string): string {
+  if (!until) return '';
+  const d = new Date(until);
+  if (Number.isNaN(d.getTime())) return '';
+  return `LAB UNLOCKED until ${d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}`;
+}
+
 export function DevLayerBanner() {
   const { anon } = useSession();
   const [layer, setLayer] = useState<DevLayer | null>(null);
@@ -36,11 +44,14 @@ export function DevLayerBanner() {
     void tick();
     return () => { stop = true; if (timer) clearTimeout(timer); };
   }, [anon]);
-  if (!layer?.active) return null;
+  const unlocked = unlockedText(layer?.unlocked_until);
+  if (!layer?.active && !unlocked) return null;
   return (
-    <div className="dev-layer" role="status" aria-live="polite" aria-label="Dev code running">
-      <b>{devLayerText(layer.parts)}</b>
-      <span> · lab box, not the release · a reboot or lab-dev.sh undo returns to the image</span>
+    <div className="dev-layer" role="status" aria-live="polite" aria-label={layer?.active ? 'Dev code running' : 'Lab box unlocked'}>
+      {layer?.active && <b>{devLayerText(layer.parts)}</b>}
+      {layer?.active && unlocked && ' · '}
+      {unlocked && <b className="dev-layer-unlocked">{unlocked}</b>}
+      <span>{layer?.active ? ' · lab box, not the release · a reboot or lab-dev.sh undo returns to the image' : ' · sudo needs no password · lab-dev.sh lock ends it'}</span>
     </div>
   );
 }

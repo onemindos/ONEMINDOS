@@ -4,12 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@onemind/sdk';
 import { MockApi } from '../api/mock';
 import { SessionProvider, type SessionDeps } from '../session';
-import { DevLayerBanner, DEV_LAYER_POLL_MS, devLayerText } from './DevLayerBanner';
+import { DevLayerBanner, DEV_LAYER_POLL_MS, devLayerText, unlockedText } from './DevLayerBanner';
 import { seriousViolations } from '../test/helpers';
 
 type DevLayer = components['schemas']['DevLayer'];
-const OFF: DevLayer = { active: false, parts: [] };
-const ON: DevLayer = { active: true, parts: ['gateway', 'dashboard'] };
+const OFF: DevLayer = { active: false, parts: [], unlocked_until: null };
+const ON: DevLayer = { active: true, parts: ['gateway', 'dashboard'], unlocked_until: null };
+const UNLOCKED: DevLayer = { active: false, parts: [], unlocked_until: '2099-01-01T06:00:00Z' };
 
 function mount(answers: Array<DevLayer | Error>) {
   const devLayer = vi.fn(async (): Promise<DevLayer> => {
@@ -61,6 +62,24 @@ describe('the DEV banner', () => {
   it('says DEV CODE even when no known part is named', () => {
     expect(devLayerText([])).toBe('DEV CODE');
     expect(devLayerText(['daemon'])).toBe('DEV CODE: daemon');
+  });
+
+  it('shows the lab unlock and until when, with or without dev code, and goes when it ends', async () => {
+    mount([UNLOCKED, { ...ON, unlocked_until: UNLOCKED.unlocked_until }, OFF]);
+    await later(0);
+    const until = unlockedText(UNLOCKED.unlocked_until);
+    expect(until).toMatch(/^LAB UNLOCKED until /);
+    expect(screen.getByRole('status', { name: 'Lab box unlocked' })).toHaveTextContent(until);
+    expect(screen.getByRole('status', { name: 'Lab box unlocked' })).toHaveTextContent('lab-dev.sh lock ends it');
+    await later();
+    expect(screen.getByRole('status', { name: 'Dev code running' })).toHaveTextContent(`DEV CODE: gateway, dashboard · ${until}`);
+    await later();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('says nothing about an unlock it cannot read', () => {
+    expect(unlockedText(null)).toBe('');
+    expect(unlockedText('not a time')).toBe('');
   });
 
   it('has no serious accessibility violations', async () => {

@@ -3,7 +3,7 @@
 #   validate: unit tests, validate-apps over EVERY app (schema, pins, limits, kubeconform, Renovate list),
 #             generated READMEs up to date, gitleaks over the PR's commits. Runs on every run.
 #   plan:     which apps the gate runs for (sdk/tools/app-select plan; logic in applib/selection.py).
-#   gate:     sdk/tools/app-gate for each planned app (licence, pinning + archs, Trivy CVE + secrets,
+#   gate:     sdk/tools/app-gate for each planned app on a standard GitHub-hosted runner (licence, pinning + archs, Trivy CVE + secrets,
 #             ClamAV, cosign, Scorecard, non-root) plus the k3d smoke test (check 9)
 #             The job fails when the PR claims more than the gate computes (metadata.tier above the
 #             computed tier, or a committed scan.json "pass" the gate does not reproduce), or when a
@@ -18,6 +18,13 @@
 #     are skipped and the run still passes (merge-gate counts skipped as passed);
 #   - the nightly schedule and a manual run (test-all): every app. The nightly checks out main (release/next is
 #     retired since 2026-12-04, AGENTS.md).
+# Where the jobs run (founder, 2026-12-19: the R530 serves OS image, boot and Secure Boot work until it is replaced):
+#   validate, plan and gate run on standard GitHub-hosted ubuntu-24.04 runners (free for this public repository;
+#   never a paid larger runner). gate-kvm runs only the apps in R530_ONLY_APPS (plan job), which were measured not to
+#   fit a hosted runner (disk or time, evidence in that list's comment), and only when the R530 routing guard holds;
+#   otherwise those apps also run in the hosted gate. Every planned app runs in exactly one of the two jobs.
+#   No push trigger: the merge queue already gates the apps a change touches on the exact tree that lands on main,
+#   and the nightly schedule gates every app on main.
 # The `validate` job is the fast static contract check that every OS pull request keeps: unit tests,
 # validate-apps over every manifest, the gateway refusals, generated READMEs, gitleaks.
 # The scan.json each gate run writes is uploaded as an artifact; nightly scan results travel in the
@@ -26,6 +33,11 @@ name: ci-apps
 
 on:
   workflow_dispatch:   # docs/testing/README.md §2 (test-all)
+    inputs:
+      apps:
+        type: string
+        default: ''
+        description: 'Space-separated app ids to gate (empty: every app)'
   schedule:
     - cron: "47 6 * * *"   # nightly, every app on main (after catalogue-publish at 04:17 and nightly)
   merge_group:   # the merge queue into main: only the apps the queued change touches (plan reads its diff)
@@ -82,11 +94,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Opt-in: give onemind-r530-apps to at most six of the eight R530 runners before enabling R530_APP_POOL.
-  # Every app job eligible for the R530 uses that subset, even when multiple runs overlap.
   validate:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out
@@ -181,10 +191,11 @@ jobs:
   # Scan artifacts must be available even when validation detects stale committed scans.
   plan:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       apps: ${{ steps.changed.outputs.apps }}
+      apps_r530: ${{ steps.changed.outputs.apps_r530 }}
     steps:
       - name: Check out
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -197,9 +208,17 @@ jobs:
       # scenarios in test/unit/test_ci_apps_plan.py). It prints the gate matrix as a JSON list; an empty
       # list skips the gate job and the run still passes (scripts/ci-gate.py counts skipped as passed).
       # A plan error fails this job, so the run fails: nothing is reported as passed without a plan.
+      # The plan is then split: `apps` goes to the hosted gate, `apps_r530` to gate-kvm. Only apps in R530_ONLY_APPS
+      # go to gate-kvm, and only when the R530 routing guard holds (R530_OK); every planned app lands in exactly one
+      # of the two lists. A manual run can name app ids (inputs.apps); an unknown id fails the plan.
       - name: Apps to gate
         id: changed
         env:
+          # Apps that do not fit a standard hosted runner (14 GB free disk, 4 cores, the 120-minute job limit),
+          # measured on hosted runs; see the PR that set this list. Empty means every app runs hosted.
+          R530_ONLY_APPS: ""
+          R530_OK: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+          REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.apps || '' }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
@@ -214,19 +233,36 @@ jobs:
           apps=$("${selector[@]}" plan --event "$GITHUB_EVENT_NAME" --base-ref "$BASE_REF" \
             --base-sha "$BASE_SHA" --head-sha "$HEAD_SHA")
           jq -e 'type == "array"' <<<"$apps" >/dev/null
-          echo "apps=$apps" >> "$GITHUB_OUTPUT"
-          echo "apps to gate: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$apps")"
+          if [ -n "${REQUESTED// /}" ]; then
+            wanted=$(jq -cn --arg ids "$REQUESTED" '$ids | split(" ") | map(select(length > 0)) | unique')
+            unknown=$(jq -cn --argjson w "$wanted" --argjson a "$apps" '$w - $a')
+            [ "$unknown" = "[]" ] || { echo "::error::unknown app id(s): $unknown"; exit 1; }
+            apps=$wanted
+          fi
+          heavy=$(jq -cn --arg ids "$R530_ONLY_APPS" '$ids | split(" ") | map(select(length > 0))')
+          if [ "$R530_OK" = "true" ]; then
+            r530=$(jq -cn --argjson a "$apps" --argjson h "$heavy" '[$a[] | select(. as $x | $h | index($x))]')
+          else
+            r530='[]'
+          fi
+          hosted=$(jq -cn --argjson a "$apps" --argjson r "$r530" '$a - $r')
+          echo "apps=$hosted" >> "$GITHUB_OUTPUT"
+          echo "apps_r530=$r530" >> "$GITHUB_OUTPUT"
+          echo "apps to gate on GitHub-hosted: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$hosted")"
+          echo "apps to gate on the R530: $(jq -r 'if length == 0 then "none" else join(" ") end' <<<"$r530")"
 
   gate:
     needs: plan
-    # Not run when gate-kvm takes the trusted events below: this copy keeps the optional Docker Hub login (D18) and its
-    # secret, so it only ever runs on GitHub-hosted runners.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && !(vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+    # The hosted gate: every planned app except the ones the plan hands to gate-kvm. This copy keeps the optional
+    # Docker Hub login (D18) and its secret, so it only ever runs on GitHub-hosted runners.
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # 8 of the 20 standard hosted jobs a free public repository may run at once: the nightly sweep of every app
+      # finishes in a few hours and leaves room for other CI.
+      max-parallel: 8
       matrix:
         app: ${{ fromJSON(needs.plan.outputs.apps) }}
     env:
@@ -311,6 +347,13 @@ jobs:
           python3 -I sdk/tools/app-gate --apps-dir "${APP_PATH%/*}" "${APP_PATH##*/}" --smoke --tier check --fail-on claim --clamav-db /var/lib/clamav \
             --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom" "${base[@]}"
 
+      # Evidence for the placement (hosted vs R530): free disk and Docker's own use once the gate has run.
+      - name: Disk use after the gate
+        if: always()
+        run: |
+          df -h / "$RUNNER_TEMP" || true
+          docker system df || true
+
       - name: Upload scan results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -327,7 +370,8 @@ jobs:
     # Same steps as `gate` minus the Docker Hub login and every secret: a job that mentions secrets.* gets them
     # delivered to its runner even when the step is skipped, and our hosts keep passwordless sudo, so this job
     # mentions none. A test keeps the two step lists in step.
-    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
+    # Only the apps measured not to fit a hosted runner (plan: R530_ONLY_APPS), and only under the R530 routing guard.
+    if: ${{ !github.event.pull_request.draft && (needs.plan.outputs.apps_r530 != '[]') && (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) }}
     # Keep the same routing guard as validate and plan. The job-level if still chooses which gate runs.
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (vars.R530_APP_POOL == 'on' && fromJSON('["self-hosted","onemind-r530","onemind-r530-apps"]') || fromJSON('["self-hosted","onemind-r530"]')) || 'ubuntu-24.04' }}
     timeout-minutes: 120
@@ -335,7 +379,7 @@ jobs:
       fail-fast: false
       max-parallel: 48
       matrix:
-        app: ${{ fromJSON(needs.plan.outputs.apps) }}
+        app: ${{ fromJSON(needs.plan.outputs.apps_r530) }}
     steps:
       # The host is reused between jobs (only the VM is fresh in the KVM pool; a hand-run droplet is not), so
       # remove any leftover gate cluster first.
@@ -411,6 +455,13 @@ jobs:
           fi
           python3 -I sdk/tools/app-gate --apps-dir "${APP_PATH%/*}" "${APP_PATH##*/}" --smoke --tier check --fail-on claim --clamav-db /var/lib/clamav \
             --workdir "$RUNNER_TEMP" --report "$RUNNER_TEMP/out/report.json" --sbom-dir "$RUNNER_TEMP/out/sbom" "${base[@]}"
+
+      # Evidence for the placement (hosted vs R530): free disk and Docker's own use once the gate has run.
+      - name: Disk use after the gate
+        if: always()
+        run: |
+          df -h / "$RUNNER_TEMP" || true
+          docker system df || true
 
       - name: Upload scan results
         if: always()

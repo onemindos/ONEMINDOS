@@ -462,6 +462,18 @@ class SelfSignedPk(unittest.TestCase):
         self.assertIn(" PK.auth ", b[b.index("SBNAMES="):b.index("\n", b.index("SBNAMES="))])
 
 
+class Workflow(unittest.TestCase):
+    def test_the_installer_secure_boot_step_is_blocking(self):
+        # I6 and I8 passed on CI with PR #2450: from then on a failed enrolment or a refused signed stick fails CI.
+        import yaml
+        wf = yaml.safe_load(open(os.path.join(ROOT, ".github", "workflows", "image.yml")))
+        steps = [s for j in wf["jobs"].values() for s in j.get("steps", [])
+                 if "make installer-sb-test" in s.get("run", "")]
+        self.assertEqual(len(steps), 1)
+        self.assertNotIn("continue-on-error", steps[0])
+        self.assertNotIn("if", steps[0])
+
+
 class Harness(unittest.TestCase):
     """test/qemu/installersb.py's pure parts: the vendor-key JSON for virt-fw-vars and the I6 store verdict."""
 

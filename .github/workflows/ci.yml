@@ -14,6 +14,31 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Merge queue only (epic #2454, scripts/mq-key.sh): the PR number of this queue group for the jobs' concurrency
+  # groups below, and an early stop when the group's gh-readonly-queue branch is already gone (dropped or rebuilt).
+  # Every other event skips it, and the jobs that need it run exactly as before.
+  queue-key:
+    if: ${{ github.event_name == 'merge_group' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write   # cancel this run when its queue group is gone
+    outputs:
+      pr: ${{ steps.key.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts/mq-key.sh
+          sparse-checkout-cone-mode: false
+      - id: key
+        name: Queue group key, and stop if the group is gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: sh scripts/mq-key.sh
   docs-classify:
     # Docs fast lane (founder go 2026-12-05; scripts/docs_only.py decides, changes/alpha-docs-fastlane.md): is this pull
     # request documentation only? Always GitHub-hosted (a docs PR must never wait for an R530 slot), a few seconds, no secrets.
@@ -42,8 +67,13 @@ jobs:
   lint:
     # Docs fast lane: when docs-classify says docs only, this job runs on GitHub-hosted, prints the notice and skips its
     # steps, so the required check reports success in seconds; `!cancelled()` makes a failed or skipped classifier mean a full run.
-    needs: docs-classify
+    needs: [docs-classify, queue-key]
     if: ${{ !cancelled() }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-lint-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-lint-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.docs-classify.outputs.docs_only == 'true' && 15 || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && 30 || 15 }}
     steps:
@@ -62,8 +92,13 @@ jobs:
   unit:
     # Docs fast lane: when docs-classify says docs only, this job runs on GitHub-hosted, prints the notice and skips its
     # steps, so the required check reports success in seconds; `!cancelled()` makes a failed or skipped classifier mean a full run.
-    needs: docs-classify
+    needs: [docs-classify, queue-key]
     if: ${{ !cancelled() }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-unit-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-unit-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: ${{ needs.docs-classify.outputs.docs_only == 'true' && 15 || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && 30 || 15 }}
     steps:
@@ -134,8 +169,13 @@ jobs:
     # NATS and back, with the pinned Mosquitto and NATS images (apps/mosquitto/README.md "Bridge to NATS").
     # MOSQUITTO_BRIDGE_E2E=required turns a skip into a failure.
     # Docs fast lane: a docs-only PR cannot change what this builds or tests, so it skips (scripts/docs_only.py).
-    needs: docs-classify
+    needs: [docs-classify, queue-key]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.docs-classify.outputs.docs_only != 'true' }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-mqtt-bridge-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-mqtt-bridge-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -149,8 +189,13 @@ jobs:
         run: python3 -I -m unittest discover -s apps/mosquitto/tests -v
   changes:
     # Docs fast lane: GitHub-hosted when docs-classify says docs only (it still runs in full).
-    needs: docs-classify
+    needs: [docs-classify, queue-key]
     if: ${{ !cancelled() }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-changes-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-changes-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ needs.docs-classify.outputs.docs_only == 'true' && 'ubuntu-24.04' || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
@@ -184,13 +229,18 @@ jobs:
           exit $bad
   rauc-build:
     # Docs fast lane: a docs-only PR cannot change what this builds or tests, so it skips (scripts/docs_only.py).
-    needs: docs-classify
+    needs: [docs-classify, queue-key]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.docs-classify.outputs.docs_only != 'true' }}
     # B4.1: RAUC v1.15.2 from tag + pinned commit 4fb7c798…, on both native architectures.
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-rauc-build-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-rauc-build-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # Only x86 runs on the R530.
     runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || matrix.runner }}
     timeout-minutes: 30

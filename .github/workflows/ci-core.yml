@@ -20,11 +20,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Merge queue only (epic #2454, scripts/mq-key.sh): the PR number of this queue group for the jobs' concurrency
+  # groups below, and an early stop when the group's gh-readonly-queue branch is already gone (dropped or rebuilt).
+  # Every other event skips it, and the jobs that need it run exactly as before.
+  queue-key:
+    if: ${{ github.event_name == 'merge_group' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write   # cancel this run when its queue group is gone
+    outputs:
+      pr: ${{ steps.key.outputs.pr }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: scripts/mq-key.sh
+          sparse-checkout-cone-mode: false
+      - id: key
+        name: Queue group key, and stop if the group is gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: sh scripts/mq-key.sh
   # Which shards run (scripts/ci-core-matrix.py): a PR push runs the 6 SQLite shards; the merge
   # queue runs the 20 PostgreSQL shards once per merge (founder, 2026-11-15: the org's 20 shared
   # runners were the bottleneck; 20 since 2026-12-03, was 4 on main and 6 on the core train); pushes to main and manual runs run all 26.
   plan:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: queue-key
+    if: ${{ !cancelled() && !github.event.pull_request.draft }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-core-plan-{0}-pr-{1}', strategy.job-index, needs.queue-key.outputs.pr || github.run_id) || format('ci-core-plan-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     outputs:
@@ -32,6 +63,7 @@ jobs:
       run: ${{ steps.pick.outputs.run }}
       sqlite: ${{ steps.pick.outputs.sqlite }}
       run_sqlite: ${{ steps.pick.outputs.run_sqlite }}
+      mq_pr: ${{ needs.queue-key.outputs.pr }}   # the merge-queue key for test and test-postgresql (scripts/mq-key.sh)
       postgresql: ${{ steps.pick.outputs.postgresql }}
       run_postgresql: ${{ steps.pick.outputs.run_postgresql }}
     steps:
@@ -60,7 +92,14 @@ jobs:
   test:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
-    if: needs.plan.outputs.run_sqlite == 'true'
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue, and
+    # the implicit success() would then skip this job too (PR #2460's first ready run, 2026-12-19).
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && needs.plan.outputs.run_sqlite == 'true' }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-core-test-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-core-test-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 30   # a safety net for a hang: a shard takes 10 to 16 min on 4 cores (CI-03 target: under 20).
                           # It was raised to 60 (founder 2026-11-23) while the shards ran on one core by mistake.
@@ -127,7 +166,14 @@ jobs:
   test-postgresql:
     name: test (${{ matrix.backend }} ${{ matrix.shard }})
     needs: plan
-    if: needs.plan.outputs.run_postgresql == 'true'
+    # !cancelled() and plan's own result: queue-key (an ancestor through plan) is skipped outside the merge queue, and
+    # the implicit success() would then skip this job too (PR #2460's first ready run, 2026-12-19).
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.plan.result == 'success' && needs.plan.outputs.run_postgresql == 'true' }}
+    # Merge queue: a newer queue group for the same PR cancels this job in an older one (scripts/mq-key.sh);
+    # every other event gets a group of its own run, so nothing changes there.
+    concurrency:
+      group: ${{ github.event_name == 'merge_group' && format('mq-ci-core-test-postgresql-{0}-pr-{1}', strategy.job-index, needs.plan.outputs.mq_pr || github.run_id) || format('ci-core-test-postgresql-{0}-{1}', github.run_id, strategy.job-index) }}
+      cancel-in-progress: ${{ github.event_name == 'merge_group' }}
     # PostgreSQL shards require Docker for their service containers.
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60   # a safety net (raised from 40, founder 2026-11-23); a shard takes about 20 min on the droplets (20 shards, scripts/ci-core-matrix.py)

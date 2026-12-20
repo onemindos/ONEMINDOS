@@ -16,7 +16,9 @@ KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
 LABEL = "onemind-r530"
 APP_LABEL = "onemind-r530-apps"
-APP_POOL_JOBS = {"validate", "plan", "gate-kvm"}
+# 2026-12-19 (founder): ci-apps validate, plan and gate run GitHub-hosted; only gate-kvm (the apps measured not to fit a
+# hosted runner) keeps the R530 app pool.
+APP_POOL_JOBS = {"gate-kvm"}
 APP_POOL_ROUTES = {("ci-apps.yml", name) for name in APP_POOL_JOBS}
 R530_SELECTOR = """fromJSON('["self-hosted","onemind-r530"]')"""
 APP_SELECTOR = (
@@ -35,7 +37,7 @@ BATTERY_SELECTOR = f"(inputs.built_once != '' && {TANK_SELECTOR} || {R530_SELECT
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
-         ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
+         ("image.yml", "scope"), ("image.yml", "dataenc"),
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
          ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill"),
          # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
@@ -52,8 +54,14 @@ MOVED |= {
     ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("hygiene.yml", "hygiene"),
     ("e2e.yml", "e2e-unit"), ("e2e.yml", "golden-path"), ("xr-emulator.yml", "spatial"),
     ("ci-mobile.yml", "test"), ("ci-dashboard.yml", "dashboard"), ("ci-ui.yml", "ui"),
-    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"), ("ci-apps.yml", "validate"),
+    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"),
 }
+# HOSTED (image.yml, 2026-12-19): the image jobs and the battery need a second switch, R530_IMAGE, before they pick the
+# R530; without it they run GitHub-hosted (pushes to main, the nightly and train SHAs included). The rest of the guard
+# is unchanged, so turning the switch on gives back exactly the R530 routing (the local build path).
+IMAGE_WORKFLOWS = {"image.yml", "battery.yml"}
+R530_SWITCH = "vars.R530_RUNNER == 'on'"
+IMAGE_SWITCH = "vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on'"
 # Platform-specific fallbacks remain exactly as before.
 EXCEPTIONS = {
     ("image.yml", "image"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
@@ -106,17 +114,23 @@ class KvmRunnerPolicy(unittest.TestCase):
                 selector = selector.replace(R530_SELECTOR, TANK_SELECTOR)
             if key == ("battery.yml", "battery"):
                 selector = selector.replace(R530_SELECTOR, BATTERY_SELECTOR)
+            if key[0] in IMAGE_WORKFLOWS:
+                selector = selector.replace(R530_SWITCH, IMAGE_SWITCH, 1)
             want[key] = f"${{{{ {selector} || {fallback} }}}}"
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
         self.assertEqual(got, want)
 
-        # The hosted and KVM app gates have the same eligibility and complementary dispatch conditions.
+        # The hosted gate takes the plan's hosted list; gate-kvm takes only the R530 list, under the same guard the plan
+        # used to split it (test_ci_apps_plan.R530Split runs the split itself).
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
         guard = GUARD.rsplit(" && fromJSON", 1)[0]
-        eligible = "!github.event.pull_request.draft && (needs.plan.outputs.apps != '[]')"
-        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {eligible} && {guard} }}}}")
-        self.assertEqual(apps["gate"]["if"], f"${{{{ {eligible} && !{guard} }}}}")
-        self.assertEqual(apps["gate"]["runs-on"], HOSTED)
+        draft = "!github.event.pull_request.draft"
+        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps_r530 != '[]') && {guard} }}}}")
+        self.assertEqual(apps["gate"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps != '[]') }}}}")
+        split = next(st for st in apps["plan"]["steps"] if st.get("id") == "changed")
+        self.assertEqual(split["env"]["R530_OK"], f"${{{{ {guard} }}}}")
+        for name in ("validate", "plan", "gate"):
+            self.assertEqual(apps[name]["runs-on"], HOSTED, name)
 
     def test_only_r530_app_jobs_opt_into_the_shared_pool(self):
         routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
@@ -181,8 +195,9 @@ class KvmRunnerPolicy(unittest.TestCase):
         core = [s for s in kvm["steps"] if "k3d-gate" not in s.get("run", "")]
         self.assertEqual(core, steps)
         self.assertEqual(kvm["strategy"]["max-parallel"], 48)
-        self.assertEqual(hosted["strategy"]["max-parallel"], 4)
-        self.assertEqual(kvm["strategy"]["matrix"], hosted["strategy"]["matrix"])
+        self.assertEqual(hosted["strategy"]["max-parallel"], 8)
+        self.assertEqual(hosted["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps) }}"})
+        self.assertEqual(kvm["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps_r530) }}"})
         self.assertEqual(kvm["needs"], hosted["needs"])
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
@@ -228,6 +243,42 @@ class KvmRunnerPolicy(unittest.TestCase):
         self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON,
                                   workflow="nightly", inputs={"runner": HOSTED}), R530)
         self.assertEqual(yaml.safe_load((WF / "security-nightly.yml").read_text())["name"], "security-nightly")
+
+
+class ImageHosted(unittest.TestCase):
+    """Without R530_IMAGE every image and battery job runs GitHub-hosted, whatever the other switches say."""
+
+    def test_image_and_battery_stay_hosted_without_the_image_switch(self):
+        off = {k: v for k, v in EVERY_VAR_ON.items() if k != "R530_IMAGE"}
+        cases = [("push", {}), ("schedule", {}), ("workflow_dispatch", {}),
+                 ("workflow_dispatch", {"ref": "refs/heads/train/ci"}), ("pull_request", {})]
+        image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        battery = yaml.safe_load((WF / "battery.yml").read_text())["jobs"]["battery"]["runs-on"]
+        routed = [name for name, job in image.items() if LABEL in str(job.get("runs-on", ""))]
+        self.assertEqual(len(routed), 9)
+        for event, ctx in cases:
+            for name in routed:
+                with self.subTest(job=name, event=event, ctx=ctx):
+                    self.assertEqual(evaluate(image[name]["runs-on"], event, variables=off, matrix={"runner": HOSTED},
+                                              **ctx), HOSTED)
+                    self.assertEqual(evaluate(image[name]["runs-on"], event, variables={**off, "R530_IMAGE": "off"},
+                                              matrix={"runner": HOSTED}, **ctx), HOSTED)
+            for workflow in ("image", "nightly"):
+                self.assertEqual(evaluate(battery, event, variables=off, workflow=workflow,
+                                          inputs={"runner": HOSTED, "built_once": "a" * 64}, **ctx), HOSTED)
+
+    def test_the_cap_follows_the_route(self):
+        # The R530 CAP's max-parallel limits hold on the R530 route only; scope (same runs-on as the heavy jobs)
+        # reports its own runner, and hosted runs start every leg at once.
+        image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        self.assertEqual(image["scope"]["outputs"]["r530"],
+                         "${{ runner.environment == 'self-hosted' && 'true' || 'false' }}")
+        self.assertEqual(image["scope"]["runs-on"], image["build-rootfs"]["runs-on"])
+        for name, r530, hosted in (("smoke", 2, 4), ("battery", 1, 3), ("battery-secureboot", 1, 3)):
+            with self.subTest(job=name):
+                self.assertIn("scope", image[name]["needs"])
+                self.assertEqual(image[name]["strategy"]["max-parallel"],
+                                 f"${{{{ needs.scope.outputs.r530 == 'true' && {r530} || {hosted} }}}}")
 
 
 class Kit(unittest.TestCase):
