@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: trilium
   name: "Trilium Notes"
-  version: "0.107.0"
+  version: "0.108.1"
   description: "Build your personal knowledge base with Trilium Notes"
   # Market category slug from docs/design/TAXONOMY.md §1; sub-tags (notes, wiki) are listed in README.md
   # until the schema has metadata.tags.
@@ -23,7 +23,7 @@ metadata:
     github: "https://github.com/TriliumNext/Trilium"
     website: "https://triliumnotes.org"
     support: "https://github.com/TriliumNext/Trilium/issues"
-  upstream: {release: "v0.107.0", released_at: "2026-11-08T22:06:59Z", archived: false}
+  upstream: {release: "v0.108.1", released_at: "2026-12-11T18:55:01Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
