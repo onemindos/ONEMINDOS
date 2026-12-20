@@ -5,6 +5,21 @@ The public website: landing page, docs, blog, apps catalog and community page. B
 
 **Serves:** W-1, W-3, W-5, W-8 and A-6 (`docs/REQUIREMENTS.md`); REC-W13-09/10 (`research-output/14-…`). Research behind the design: [RESEARCH.md](RESEARCH.md). Forum plan: [FORUM.md](FORUM.md).
 
+## December 2026 review and recovery
+
+The [December design captures](review/handoff-2026-12-09/README.md) show the original theme, hardware and catalog explorations. The [redesign](https://github.com/onemindos/ONEMINDOS/pull/1729) shipped before the [December 15 navigation and search changes](https://github.com/onemindos/ONEMINDOS/pull/2432). Use the current pages and content rules below for new work.
+
+**Preview the December 15 kit.** Obtain the retained `onemindos.com-2026-12-15.zip` and its outer checksum list from the archive owner. Check the ZIP before extracting it into a clean private directory. From the extracted root, run the following commands. Serve only the static output.
+
+```sh
+shasum -a 256 -c SHA256SUMS.txt
+python3 -m http.server 8000 --bind 127.0.0.1 --directory Production
+```
+
+Open <http://127.0.0.1:8000/>. Check the home page, product tour, app catalog, lessons, search and the link to the founder site. Stop the server with Ctrl-C. The 403 published files can be viewed offline. External links, analytics, production redirects, caching and custom error handling require separate checks.
+
+**Rebuild from source.** Start from a separate complete checkout of [the December 15 revision](https://github.com/onemindos/ONEMINDOS/commit/37c0febce1723f6f15d5e874969efe20744ae7b5). Follow the build commands below from that checkout. The kit includes 112 active files under `site/` and lists 115 excluded review files in `Omissions.txt`. The build also needs the matching `apps/`, `docs/learning/` and `ui/src/` trees. Preserve the original kit, asset credits and demo labels. Compare the result with the saved site before considering a release. Building and previewing do not deploy.
+
 ## Build
 ```sh
 cd site
