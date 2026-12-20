@@ -455,3 +455,23 @@ This builds on D-045 and changes D-028's levels in practice, for a password-only
 - **One setting turns it off for the whole box:** `password_bootstrap` in the identity settings (`ONEMIND_IDENTITY_PASSWORD_BOOTSTRAP=false`). With it off, D-045 applies (password alone for L1 tiers only). Settings > Permissions says in plain words when it is in force: "Approvals use your password. Add an authenticator or passkey to protect high-risk actions."
 - **Unchanged safety:** only the person's own signed-in session (never a static or API token, never an agent; agents can never approve), on the home network only, as password sign-in is under D-034 (not over the onion address, the mesh or the internet). The same failure count and lockout as sign-in. One single-use challenge per action and plan (or per exact owner change). Each use is audited with `factor: "password"`, `policy: "password_bootstrap"` and the level the action normally needs. AI never actuates without human approval; a physical action still needs a person's approval each time.
 - **Not changed here:** shortening a recovery wait still needs a fresh passkey (`require_fresh_passkey`), and changing your own sign-in (password, authenticator) keeps its own checks.
+
+## D-049 · OneMind language architecture
+**Date:** 2026-12-20 · **Decided by:** Zeus
+
+This standing order assigns languages by responsibility:
+
+- **Rust** for the shared core, security-sensitive shared code and the gateway.
+- **Go** for the box daemon, boot and machine services, including storage, updates and mesh.
+- **Python** for AI, training and automation.
+- **TypeScript** for screens and app UI.
+- **C++** only for specialized inference, GPU, robotics or device SDK integrations. Prefer existing local service APIs or narrow interfaces. Custom C++ requires a demonstrated capability or measured benefit, review, a named owner, a license check, safety tests, a plan for maintenance and an upgrade path.
+- **Platform glue** is allowed where needed, including shell scripts, systemd units and build files.
+
+Existing code stays in place until separately approved work demonstrates equivalent behavior, verifies it with tests and proves that recovery works.
+
+The proposed order is to map the existing contracts first, run a small pilot, move the shared core, migrate the gateway incrementally, then migrate the remaining system. Contract mapping identifies the interfaces and behavior that later work must preserve. Each step requires its own approval.
+
+[D-007](#d-007--base-os-debian-13-is-the-shipping-base-z-38--b) keeps Debian 13 as the baseline. Any Debian 14 compatibility check requires a separate, isolated assessment.
+
+This approval covers the standing order only. Migration, a feature freeze, new dependencies, a full build, and runtime or CI changes are outside its scope.

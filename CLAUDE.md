@@ -21,6 +21,8 @@
   - Industrial is RHEL-family bootc, in year 2.
 - **The stack:** own read-only image, RAUC A/B with health-gated rollback, k3s, NATS, restic, plugin sockets E1–E10, and the capability gateway. **AI never actuates without human approval.**
 
+- **Language architecture:** Follow [D-049](docs/DECISIONS.md#d-049--onemind-language-architecture) when choosing a language or proposing a migration.
+
 ## Continuing work (read first in a new session)
 - **[docs/leap/ROADMAP.md](docs/leap/ROADMAP.md)** is the order of work (alpha, standing tasks, later) and **[docs/leap/PIPELINE.md](docs/leap/PIPELINE.md)** how it is tested and released.
 - **[docs/leap/STATUS.md](docs/leap/STATUS.md)** is the board: what is done, in review and left.
