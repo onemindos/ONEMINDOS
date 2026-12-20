@@ -108,7 +108,9 @@ def diagnose(vm, why):
 def boot_again(vm, tag):
     """Start QEMU on the same disk after the power cut; returns once the box has the shell and the gate has decided."""
     vm.restart(tag)
-    al = vm.expect(fb.ALREADY, 900).group(0)
+    # expect_line, not expect: the serial reader hands over whatever the pipe holds, so a plain match can end inside
+    # the line and F26 read node_id=1 for 1d52bb4f1879 (run 50470445761, 2026-12-19). Same fix as #324.
+    al = vm.expect_line(fb.ALREADY, 900).group(0)
     vm.pos = 0                       # first boot's line and the gate's can come in either order
     g = vm.wait_gate()
     vm.shell_ready()

@@ -3,7 +3,7 @@
 
 No VM: a fake `vm.run` returns what the booted image prints, so these tests pin how F26 reads "k3s healthy" and
 "no empty k3s file", and that the criteria text and the harness agree on the file list and the 25 s cut."""
-import importlib.util, os, re, unittest
+import importlib.util, os, re, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -156,6 +156,57 @@ class Helpers(unittest.TestCase):
         f28 = src[src.index('vm.mark("F28 owner app'):src.index('record("F28"')]
         self.assertIn("app = owner_app_present(vm)", f28)
         self.assertIn('"app_present": app,', f28)
+
+
+class BootAgain(unittest.TestCase):
+    """F26 failed in run 50470445761 (2026-12-19) with node_id=1d52bb4f1879/1: the box printed the full id, but
+    boot_again matched "already configured" while its line was still arriving and kept the cut-off part."""
+    CHUNKS = ["boot noise\nONEMIND-FIRSTBOOT: already configured role=hub node_id=1",
+              "d52bb4f1879\n", "HEALTH-GATE: x RESULT committed-boot slot=A version=1\nroot@onemind:~# "]
+
+    def make_vm(self):
+        spec = importlib.util.spec_from_file_location("run_tests_pc", os.path.join(ROOT, "test", "qemu", "run-tests.py"))
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+
+        class Proc:
+            returncode = None
+            def poll(self):
+                return None
+
+        vm = rt.VM.__new__(rt.VM)
+        vm.buf, vm.pos, vm.lock, vm.proc = "", 0, threading.Lock(), Proc()
+        vm.failfast, vm._watch = False, None
+        vm.restart = lambda tag: None
+        vm.wait_gate = lambda *a, **k: ("committed-boot", "A", "1")
+        vm.shell_ready = lambda: None
+        return vm
+
+    def feed(self, vm, chunks, gap=0.15):
+        def run():
+            for c in chunks:
+                time.sleep(gap)
+                with vm.lock:
+                    vm.buf += c
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        return t
+
+    def test_the_already_line_is_read_whole(self):
+        pc = load()
+        vm = self.make_vm()
+        t = self.feed(vm, self.CHUNKS)
+        al, g = pc.boot_again(vm, "after-cut")
+        t.join()
+        self.assertEqual(pc.NODE_ID.findall(al), ["1d52bb4f1879"])
+        self.assertEqual(g, ("committed-boot", "A", "1"))
+
+    def test_a_plain_match_on_the_partial_line_reads_the_cut_off_id(self):
+        # The bug itself, without timing: only the first chunk has arrived.
+        pc = load()
+        vm = self.make_vm()
+        vm.buf = self.CHUNKS[0]
+        self.assertEqual(pc.NODE_ID.findall(vm.expect(pc.fb.ALREADY, 5).group(0)), ["1"])
 
 
 class PreRegistered(unittest.TestCase):
