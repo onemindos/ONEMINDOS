@@ -79,8 +79,51 @@ class BatteryWorkflow(unittest.TestCase):
         check = next(s for s in steps if s.get("name") == "Check the part input")["run"]
         self.assertIn("after/*|skip/tests)", check)
         battery = next(s for s in steps if str(s.get("name", "")).startswith("Battery up to"))
-        self.assertEqual(battery["env"]["DATAFAIL"], "${{ inputs.part == 'datafail' && 'only' || inputs.datafail }}")
+        self.assertEqual(battery["env"]["DATAFAIL"],
+                         "${{ inputs.part == 'datafail' && 'only' || inputs.datafail || 'after' }}")
         self.assertIn('DATAFAIL="$DATAFAIL"', battery["run"])
+
+    def test_a_dispatch_without_the_input_runs_the_full_order_and_bad_values_fail_closed(self):
+        """A direct workflow_dispatch of battery.yml has no datafail input, and GitHub gives an absent input as ''. That
+        must mean the full order (section 1) in both the check step and the make call; any other value still fails."""
+        import subprocess
+        from test_ci_hosted_to_droplets import evaluate
+        steps = wf("battery.yml")["jobs"]["battery"]["steps"]
+        check = next(s for s in steps if s.get("name") == "Check the part input")
+        battery = next(s for s in steps if str(s.get("name", "")).startswith("Battery up to"))
+        block = check["run"][check["run"].index('case "$DATAFAIL/$PART"'):]
+        block = block[:block.index("esac") + 4]
+        modes = load_module("rt_modes", ROOT / "test" / "qemu" / "run-tests.py").DATAFAIL_MODES
+
+        def resolved(event, inputs):
+            return (evaluate(check["env"]["DATAFAIL"], event, inputs=inputs),
+                    evaluate(battery["env"]["DATAFAIL"], event, inputs=inputs))
+
+        def accepted(value, part):
+            r = subprocess.run(["bash", "-c", block], env={"DATAFAIL": value, "PART": part},
+                               capture_output=True, text=True, timeout=10)
+            return r.returncode == 0
+
+        # Omitted (a direct dispatch: there is no datafail input at all), for every part a dispatch may name.
+        for part in ("all", "tests", "boot", "secureboot", "datafail"):
+            with self.subTest(dispatch_part=part):
+                checked, made = resolved("workflow_dispatch", {"part": part})
+                self.assertEqual(checked, "after")
+                self.assertTrue(accepted(checked, part))
+                self.assertEqual(made, "only" if part == "datafail" else "after")
+                self.assertIn(made, modes)   # never an empty --datafail for make and run-tests.py
+        # workflow_call from image.yml: the split values pass, and the caller's value is what reaches make.
+        for value, part, made in (("after", "tests", "after"), ("skip", "tests", "skip"), ("after", "datafail", "only")):
+            with self.subTest(call=(value, part)):
+                checked, got = resolved("pull_request", {"part": part, "datafail": value})
+                self.assertEqual(checked, value)
+                self.assertTrue(accepted(checked, part))
+                self.assertEqual(got, made)
+        # Fail closed: a misspelt value, or skip on any leg but tests.
+        for value, part in (("bogus", "tests"), ("only", "tests"), ("skip", "all"), ("skip", "boot"), ("skip", "datafail")):
+            with self.subTest(bad=(value, part)):
+                checked, _ = resolved("pull_request", {"part": part, "datafail": value})
+                self.assertFalse(accepted(checked, part))
 
     def test_nightly_and_release_callers_never_split(self):
         for name in ("nightly.yml", "security-nightly.yml"):

@@ -89,7 +89,8 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
           ARTIFACT_ID: ${{ inputs.built_once_id }}
           SECUREBOOT: ${{ inputs.secureboot }}
-          DATAFAIL: ${{ inputs.datafail }}
+          # A direct dispatch of battery.yml has no datafail input, and an absent input reads as '': it means the full order.
+          DATAFAIL: ${{ inputs.datafail || 'after' }}
         shell: bash
         run: |
           case "$BATTERY_RUNNER" in
@@ -191,7 +192,7 @@ jobs:
         env:
           SECUREBOOT: ${{ inputs.secureboot }}
           # CRITERIA-DATAFAIL.md: `after` (section 1) unless image.yml split this run (section 5)
-          DATAFAIL: ${{ inputs.part == 'datafail' && 'only' || inputs.datafail }}
+          DATAFAIL: ${{ inputs.part == 'datafail' && 'only' || inputs.datafail || 'after' }}
         run: |
           # The Secure Boot step below needs the rootfs tar. Move it aside (no copy, no extra disk) before the
           # clean-up; without Secure Boot it is deleted as before.
