@@ -290,6 +290,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         k3s=K3sBootstrapTokens(settings.kubectl, fab_cfg.k3s_ca_hash) if fab_cfg.k3s else None,
         hub_node_id=settings.node_id, job_pubkey=job_pubkey,
     ))
+    app.state.fabric = fabric
     gw.actions.register_handler("node.join", fabric)
     if fab_cfg.nats_auth_callout and fab_cfg.nats_accounts_file is not None:  # MH-5, default off
         lobby = getattr(app.state, "agent_lobby", None)  # MH-6 (routers/agents.py)

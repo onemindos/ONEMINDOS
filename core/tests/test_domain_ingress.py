@@ -28,7 +28,7 @@ from conftest import ADULT, OWNER, make_client
 from onemind_core.domain_tls import DomainCertificates
 from onemind_core.domains import DomainSettings
 from onemind_core.netconf import NetSettings
-from onemind_core.serve import configure_public_domains, https_cert, pinned_path_app
+from onemind_core.serve import configure_live_box_tls, configure_public_domains, https_cert, pinned_path_app
 from test_domains import FakeDns, verified
 from test_proxy import upstream_port  # noqa: F401 (pytest fixture)
 
@@ -97,6 +97,7 @@ def test_approved_ingress_selects_tls_and_keeps_proxy_boundaries(settings, clock
         certfile, keyfile = https_cert(settings, net)
         config = uvicorn.Config(c.app, lifespan="off", ssl_certfile=certfile, ssl_keyfile=keyfile, proxy_headers=False)
         configure_public_domains(config, svc)
+        configure_live_box_tls(config, c.app.state.fabric)
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         server = uvicorn.Server(config)
