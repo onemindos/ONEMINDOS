@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ToastProvider } from '@onemind/ui';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import { OpenAppProvider } from '../../lib/appOpener';
 import { DefaultApps, OpenWith } from './DefaultApps';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -20,10 +22,10 @@ vi.mock('../../data/hub', () => ({ useHub: () => ({ apps: { data: state.apps } }
 
 function Browser() { return <h1>{useParams().id} browser window</h1>; }
 function mount(settings: boolean) {
-  return render(<MemoryRouter><Routes>
+  return render(<MemoryRouter><ToastProvider><OpenAppProvider><Routes>
     <Route path="/" element={settings ? <DefaultApps /> : <OpenWith />} />
     <Route path="/browser/:id" element={<Browser />} />
-  </Routes></MemoryRouter>);
+  </Routes></OpenAppProvider></ToastProvider></MemoryRouter>);
 }
 
 it('saves a personal default, opens it from Installed apps, and prompts another person to choose', async () => {

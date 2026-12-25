@@ -114,6 +114,56 @@ export function openUrl(a: Pick<CatalogApp, 'id' | 'web_port' | 'installed'>, lo
   return `${loc.protocol}//${a.id}.${host}/`;
 }
 
+/** Statuses of an app that is on this box but not ready: `installed` is true only while the app runs. */
+const NOT_READY: ReadonlySet<string> = new Set(['stopped', 'failed', 'unknown', 'starting', 'stopping', 'restarting', 'updating', 'rolling_back', 'configuring', 'removing']);
+
+/** On this box, running or not: what every list of installed apps shows (WO-115). */
+export const onBox = (a: Pick<CatalogApp, 'installed'> & { status?: string }): boolean => a.installed || NOT_READY.has(a.status ?? '');
+
+/** The box's own name on the home network, from `GET /v1/instance/address`. */
+export interface BoxAddress { name: string; url: string }
+
+/** The hub's answer when it is one `<name>.local` web address and nothing else: it becomes a link people follow. */
+export function boxAddress(raw: Partial<BoxAddress> | undefined): BoxAddress | undefined {
+  const m = /^https?:\/\/([a-z0-9-]+\.local)(?::\d{1,5})?$/.exec(typeof raw?.url === 'string' ? raw.url : '');
+  return m && m[1] === raw?.name ? { name: m[1]!, url: m[0] } : undefined;
+}
+
+/** Shown when this page's address cannot name an app and the hub has not said the box's name.
+ *  #1719: the box's own <name>.local, never onemind.local, which may be another box on the network. */
+export const NO_APP_NAME_NOTE = "Apps open by your box's own name (<name>.local). Open OneMind at that name to open this app.";
+
+/**
+ * The one answer to "what happens when I open this app from here" (WO-115). Every list and every Open button asks
+ * this, so they always agree. `label` is the short form for a card, `reason` the whole sentence.
+ */
+export type AppOpening =
+  | { kind: 'here'; url: string }
+  | { kind: 'window'; path: string }
+  | { kind: 'elsewhere'; label: string; reason: string; host?: string; url?: string }
+  | { kind: 'own-screen' | 'not-running' | 'no-page'; label: string; reason: string };
+
+export type OpenableApp = Pick<CatalogApp, 'id' | 'web_port' | 'installed'> & Partial<Pick<CatalogApp, 'name' | 'status' | 'browser'>>;
+
+export function appOpening(a: OpenableApp, box?: BoxAddress, loc: Pick<Location, 'protocol' | 'hostname'> = window.location): AppOpening {
+  const name = a.name || a.id;
+  if (!a.web_port && !a.browser) return { kind: 'no-page', label: 'No page of its own', reason: `${name} has no page of its own. It works in the background.` };
+  if (!a.installed) {
+    if (a.status === 'stopped') return { kind: 'not-running', label: 'Stopped', reason: `${name} is stopped. Start it, and it opens.` };
+    return { kind: 'not-running', label: 'Not ready', reason: `${name} is not running right now (${(a.status ?? 'unknown').replace(/_/g, ' ')}).` };
+  }
+  if (a.browser) return { kind: 'window', path: `/browser/${encodeURIComponent(a.id)}` };  // #692
+  const url = openUrl(a, loc);
+  if (url) return { kind: 'here', url };
+  // WO-116 gives apps an address on the box's own screen; until then this is the honest answer.
+  if (loc.hostname.toLowerCase() === 'localhost') return { kind: 'own-screen', label: 'Not on this screen yet', reason: "This app cannot be opened on the box's own screen yet." };
+  if (!box) return { kind: 'elsewhere', label: "Opens by your box's name", reason: NO_APP_NAME_NOTE };
+  return {
+    kind: 'elsewhere', label: `Opens at ${box.name}`, host: box.name, url: `${box.url}/installed/${encodeURIComponent(a.id)}`,
+    reason: `Apps open by your box's name. Open OneMind at ${box.name}, and ${name} opens there.`,
+  };
+}
+
 /** Gateway app `status` → run state. `installed` means applied, not "healthy": v0 reports no health. */
 export function runState(status: string): AppRunState & InstalledRunState {
   switch (status) {
@@ -145,27 +195,25 @@ export function toHomeApp(a: CatalogApp, loc?: Pick<Location, 'protocol' | 'host
     description: a.description ?? '',
     category: categorySlug(a.category) ?? a.category ?? '',
     deploy_class: deployClass(a.tier),
-    installed: a.installed,
+    installed: onBox(a),
     status: runState(a.status),
     open_url: openUrl(a, loc),
     icon: iconOf(a.icon),
   };
 }
 
-/** Shown when an app is installed but this page's address cannot name it (an IP address, say). */
-/** #1719: the box's own <name>.local, never onemind.local, which may be another box on the network. */
-export const NO_APP_NAME_NOTE = "open the dashboard at this box's own name (<name>.local) to open apps behind the OneMind sign-in";
-
 /** An installed app for the manager. The hub reports no node or health per app in v0. */
-export function toInstalled(a: CatalogApp, checkedAt: string, loc?: Pick<Location, 'protocol' | 'hostname'>): InstalledApp {
-  const url = openUrl(a, loc);
+export function toInstalled(a: CatalogApp, checkedAt: string, loc?: Pick<Location, 'protocol' | 'hostname'>, box?: BoxAddress): InstalledApp {
+  const opening = appOpening(a, box, loc);
   return {
     app: toStoreApp(a),
     node: 'this OneMind (the hub places it)',
     state: runState(a.status),
     checked_at: checkedAt,
-    url,
-    url_note: !url && a.installed && a.web_port ? NO_APP_NAME_NOTE : undefined,
+    url: opening.kind === 'here' ? opening.url : undefined,
+    can_open: opening.kind !== 'no-page' && opening.kind !== 'not-running',
+    url_label: 'label' in opening ? opening.label : undefined,
+    url_note: 'reason' in opening ? opening.reason : undefined,
   };
 }
 

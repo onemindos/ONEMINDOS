@@ -463,6 +463,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/assets/{id}/position": SITE_MAP,  # a surveyed position; agents read assets through the asset feed
     "GET /v1/map/twin": SITE_MAP,
     "GET /v1/instance/mode": PERSON,
+    "GET /v1/instance/address": PERSON,  # where a person's browser finds the apps; an agent reaches apps through its tools
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
     "GET /v1/events": BYTES,
