@@ -97,6 +97,8 @@ These two keys are refused from the wizard's form: only the person who wrote `on
 | `/data/onemind/identity/ca.pem` | hub: copy of the box CA certificate; node: link to `etc/identity` | 0644, no key |
 | `/data/onemind/nats/keys/` | hub: service nkeys (`gateway.nk` owned by `onemind`, `onemindd.nk` by root) | dir 0755 root, seeds 0600 |
 | `/data/onemind/gateway/` | `tokens.yaml` (hashes only), `onemind.db`, `audit.jsonl`, `kubeconfig`, `tls/` (the box CA and its certificates), `nats/accounts.conf` | owned by `onemind` (uid/gid 961, fixed so updates keep ownership) |
+| `/data/storage/apps/` | hub: what the built-in apps (Notes, Calendar, ...) save, one folder per app | 0700, owned by `onemind` |
+| `/data/storage/` | the folder above it. On btrfs it is the mounted `@storage` subvolume. On an ext4 data disk (ARM64, Raspberry Pi 5, most cloud images) first boot makes it a plain folder and marks it with `.onemind-plain-storage` | btrfs: as mounted, first boot leaves it alone. ext4: `root:onemind` 0710, set again on every boot. First boot runs with `UMask=0077`, so a folder it makes is closed to everyone but root until it is opened on purpose; the gateway only has to pass through this one to reach `apps/`, so its group may enter and not list, and nobody else gets in |
 
 An A/B update replaces only the slot; F4 proves `/data` and the owner token survive it.
 

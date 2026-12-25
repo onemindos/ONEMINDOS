@@ -111,6 +111,55 @@ class Parsing(unittest.TestCase):
                 self.assertEqual(os.path.exists(os.path.join(p.storage, ".onemind-plain-storage")), not btrfs)
                 self.assertIn(p.storage, fb.backup_system_paths(p))
 
+    def test_the_gateway_can_reach_builtin_storage_on_a_new_and_an_old_ext4_box(self):
+        # ARM64 test box, 2026-12-24: firstboot runs with UMask=0077, so on ext4 /data/storage was root 0700, the gateway
+        # (its own user) could not get to /data/storage/apps, and every built-in app answered 503 storage_unavailable.
+        # The test cannot give files to another user, so it records the owners firstboot sets (root until then) and
+        # applies the kernel's rule: the owner's bits if you own it, else the group's, else everyone's.
+        gateway, stranger = (961, 961), (1000, 1000)
+        owners = {}
+
+        def chown(path, uid, gid, **_kw):
+            was = owners.get(path, (0, 0))
+            owners[path] = (was[0] if uid == -1 else uid, was[1] if gid == -1 else gid)
+
+        def allowed(path, who):
+            uid, gid = owners.get(path, (0, 0))
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            return (mode >> 6 if who[0] == uid else mode >> 3 if who[1] == gid else mode) & 0o7
+
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root, mock.patch.object(fb.os, "chown", chown):
+                p = fb.Paths(root)
+                apps = os.path.join(p.storage, "apps")
+
+                def check():
+                    fb.ensure_builtin_app_storage(p, gateway)
+                    self.assertEqual(allowed(p.storage, gateway), 0o1)   # pass through, not list or write
+                    self.assertEqual(allowed(apps, gateway), 0o7)
+                    self.assertEqual(owners[p.storage][0], 0)            # root still owns the folder above
+                    for folder in (p.storage, apps):
+                        self.assertEqual(allowed(folder, stranger), 0)
+
+                check()                                              # a new box
+                check()                                              # its next boot
+                os.chmod(p.storage, 0o700)                           # what the test box had: root 0700
+                del owners[p.storage]
+                self.assertEqual(allowed(p.storage, gateway), 0)
+                check()
+
+            owners.clear()
+            with tempfile.TemporaryDirectory() as root, mock.patch.object(fb.os, "chown", chown):
+                p = fb.Paths(root)                                   # btrfs: the mounted @storage keeps what it has
+                os.makedirs(os.path.join(p.storage, ".snapshots"))
+                os.chmod(p.storage, 0o755)
+                fb.ensure_builtin_app_storage(p, gateway)
+                self.assertEqual(stat.S_IMODE(os.stat(p.storage).st_mode), 0o755)
+                self.assertEqual(owners, {os.path.join(p.storage, "apps"): gateway})
+        finally:
+            os.umask(old)
+
     def test_builtin_storage_does_not_write_below_a_missing_subvolume_mount(self):
         with tempfile.TemporaryDirectory() as root:
             p = fb.Paths(root)
