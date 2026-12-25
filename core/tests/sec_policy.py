@@ -83,6 +83,8 @@ POLICY: dict[tuple[str, str], Row] = {
     ("HEAD", "/openapi.json"): Row(OPEN, w.p_static("/openapi.json"), "§3 OpenAPI is published"),
     ("GET", "/{full_path:path}"): Row(OPEN, w.p_static("/"), "§3 static dashboard with SPA fallback"),
     # ---- reads (§3) ---------------------------------------------------------------------------------
+    ("GET", "/v1/instance/address"): Row(ANY_PRINCIPAL, w.p_static("/v1/instance/address"),
+                                         "the box's own .local name and nothing else, for every role: instance:read, like /v1/instance"),
     ("GET", "/v1/instance"): Row(ANY_PRINCIPAL, w.p_static("/v1/instance"), "§3; §12.6 instance:read for all"),
     ("GET", "/v1/nodes"): Row(CHILD_CANNOT, w.p_static("/v1/nodes"), "§3; §12.6 child has no nodes:read"),
     ("GET", "/v1/nodes/{node_id}"): Row(CHILD_CANNOT, w.p_node, "§3; §12.6 child has no nodes:read"),

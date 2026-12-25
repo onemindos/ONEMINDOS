@@ -16850,6 +16850,25 @@
         "title": "Instance",
         "type": "object"
       },
+      "InstanceAddress": {
+        "description": "GET /v1/instance/address: the box's own name on the home network. Installed apps open below it, at <app>.<name>.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "InstanceAddress",
+        "type": "object"
+      },
       "InstanceName": {
         "description": "GET /v1/instance/name: the box name alone, readable before sign-in.",
         "properties": {
@@ -66883,6 +66902,54 @@
           }
         },
         "summary": "Instance",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/address": {
+      "get": {
+        "operationId": "instance.address",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceAddress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Instance Address",
         "tags": [
           "instance"
         ]

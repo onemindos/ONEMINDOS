@@ -2,16 +2,15 @@
 import { useContext, useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, Dialog, LegacyMark, PageHeader } from '@onemind/ui';
-import { openUrl } from '../../data/adapters';
+import { onBox } from '../../data/adapters';
 import { useHub } from '../../data/hub';
-import { openAppOrSay } from '../../lib/openApp';
+import { useOpenApp } from '../../lib/appOpener';
 import { useGateway, viaSdk } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { VoiceMic } from '../voice/VoiceMic';
 import { useTalkKey } from '../keys/useTalkKey';
 import { usePushToTalk } from '../voice/usePushToTalk';
-import { href } from '../routes';
 import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
 import { getJson } from '../../pages/records';
@@ -29,6 +28,7 @@ function askIntent(value: string) {
 
 function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | null>; onOpened?: () => void }) {
   const { api, mock, token } = useSignedIn();
+  const { opening, open: openInstalled } = useOpenApp();
   const { apps } = useHub();
   const { nav, requestApp } = useShell();
   const fieldId = useId();
@@ -61,7 +61,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
   const panels = scope === 'space' ? [] : findPanels(store?.doc, name).slice(0, 8);
-  const installed = mock ? [] : (apps.data ?? []).filter(app => app.installed);
+  const installed = mock ? [] : (apps.data ?? []).filter(onBox);
   const matchingScreens = name && scope !== 'space' ? nav.filter(item => (
     [item.label, item.id, item.id === 'map' ? 'OneMap' : ''].some(text => normalize(text).includes(name))
   )).slice(0, 5) : [];
@@ -75,14 +75,14 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   }
 
   function openApp(app: (typeof installed)[number]) {
-    if (app.browser) open(href.browser(app.id));
-    else {
-      const url = openUrl(app);
-      if (url) {
-        openAppOrSay(api, app.name ?? app.id, url);
-        onOpened?.();
-      } else open(href.manage(app.id));
-    }
+    onOpened?.();
+    openInstalled(app);
+  }
+
+  /** "Installed app", and the reason when it does not simply open from here. */
+  function appHint(app: (typeof installed)[number]) {
+    const how = opening(app);
+    return 'reason' in how ? `Installed app · ${how.reason}` : 'Installed app';
   }
 
   function openPlace(id: string) {
@@ -267,7 +267,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       open('/');
     }}>Show</Button> <Button type="button" variant="ghost" size="sm" onClick={() => setPending(undefined)}>Cancel</Button></p>}
     {!!(matchingScreens.length + matchingSpaces.length + matchingApps.length + panels.length + results.length) && <ul className="ask-results" aria-label="Ask results">
-      {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>Installed app</span></button></li>)}
+      {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>{appHint(app)}</span></button></li>)}
       {matchingScreens.map(item => <li key={`screen:${item.id}`}><button type="button" onClick={() => open(item.href)}>{item.label}<span>App</span></button></li>)}
       {matchingSpaces.map(space => <li key={`space:${space.id}`}><button type="button" onClick={() => open(`/spaces?show=${encodeURIComponent(space.id)}`)}>{space.name}<span>Space</span></button></li>)}
       {panels.map(panel => <li key={`panel:${panel.space.id}:${panel.index}:${panel.tab}`}><button type="button" onClick={() => {
