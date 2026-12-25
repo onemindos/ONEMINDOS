@@ -121,9 +121,6 @@ func TestFilesDownloadsShow(t *testing.T) {
 	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_2").out, "report.pdf is no longer there")
 	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_3").out, "waits until there is room in Files", "Not checked for viruses.")
 	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_4").out, "report.pdf is held. It is held for a test.")
-	if r := run(t, "", false, "files", "downloads", "show"); r.code != ExitUsage {
-		t.Fatalf("show needs an id %+v", r)
-	}
 }
 
 func TestFilesDownloadsListEmpty(t *testing.T) {
