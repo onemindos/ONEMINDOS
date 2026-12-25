@@ -872,3 +872,14 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 **Changes:**
 - **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
 - **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
+
+## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
+
+**Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F18, adds to section 13's F18 | The zone's name follows the change | Every condition of section 13 holds, and: before the change `/etc/timezone` holds the one line `UTC`; after the operation has succeeded and `Mars/Olympus` has been refused it holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the file is missing, holds more than one line, or names another zone |
+| F19, adds to section 13's F19 | The start writes the name again from the link | F18 ends by deleting `/data/state/timezone`, as on a box set up before this change. Every condition of section 13 holds after the F3 reboot, and `/etc/timezone` holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the name is missing or another zone |
+
+The picture of the bar beside the output of `date` is evidence for the pull request, taken by hand on a virtual machine with a screen. It is not judged by the harness.

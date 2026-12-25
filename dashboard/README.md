@@ -152,6 +152,23 @@ Against a real gateway the UI cannot know your role in advance (see gaps). It le
 on, the gateway enforces owner-only, and after a `403 permission_denied` the buttons switch off.
 The gateway is the security boundary; the UI only avoids offering what will be refused.
 
+## How opening an app works
+
+An installed app opens at its own name below the box's name, `<app>.<box>.local`, behind the OneMind sign-in, never at a raw port.
+An IP address or a public name has no names below it, so from there the app cannot open. One function gives the answer,
+`appOpening` in `src/data/adapters.ts`, and one hook carries it out, `useOpenApp` in `src/lib/appOpener.tsx`:
+
+| Answer | What the person gets |
+|---|---|
+| `here` | the app in a new tab, after the app sign-in |
+| `window` | a browser app in its OneMind window |
+| `elsewhere` | the reason, a link to the same app on the box's own name (from `GET /v1/instance/address`), and the help page `/help/box-name` |
+| `own-screen` | the reason (the page runs on `localhost`) |
+| `not-running`, `no-page` | the app's page in OneMind, with the reason on its card |
+
+A new list of installed apps filters with `onBox` (stopped apps count as installed) and opens with `useOpenApp().open(app)`.
+Do not call `openUrl` in a screen: it returns nothing for half of the cases above.
+
 ## v0 shortcuts (from the contract, listed as required)
 
 - **Auth is a static bearer token** typed into a sign-in field (contract "Deliberate v0 shortcuts").
@@ -169,7 +186,7 @@ The gateway is the security boundary; the UI only avoids offering what will be r
 - **Install progress** is the action state only (approved → applying → done); the executor reports
   no steps or health in v0. "Installed" is shown, never "Running".
 - **No placement plan:** the install review skips the node step and says the hub picks the node.
-- **Open** uses `http(s)://<this host>:<web_port>/`; per-app addresses behind the gateway login are §12 / SEC-P2.
+- **Open** works on a page served by a `.local` name (see "How opening an app works"). On the box's own screen (`localhost`) apps do not open yet.
 - **Notifications** are derived from actions and offline nodes; read state is per person, in this browser only.
 - **Bundle size** is ~530 kB (168 kB gzip) in one chunk; route-level code splitting is a follow-up.
 - Colour contrast is not measurable in jsdom (axe's `color-contrast` is off in unit tests); the ui

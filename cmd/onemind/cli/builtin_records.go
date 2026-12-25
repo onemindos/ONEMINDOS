@@ -111,7 +111,8 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 			argsCheck = cobra.MinimumNArgs(count)
 		}
 		var limit int
-		var cursor, place, tag string
+		var cursor, place, tag, order, kind string
+		var shared bool
 		cmd := &cobra.Command{
 			Use:   use + spec.args,
 			Short: spec.short,
@@ -131,7 +132,12 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 				case "history":
 					path += "/" + pathID(args[0]) + "/history"
 				}
-				path += query("q", words, "limit", strconv.Itoa(limit), "cursor", cursor, "place_id", place, "tag", tag)
+				mine := ""
+				if shared {
+					mine = "true"
+				}
+				path += query("q", words, "limit", strconv.Itoa(limit), "cursor", cursor, "place_id", place, "tag", tag,
+					"order", order, "kind", kind, "shared_with_me", mine)
 				return a.getTable(path, "ID\tKIND\tTITLE\tVERSION\tUPDATED", func(r map[string]any) []string {
 					return []string{str(r["id"]), str(r["kind"]), str(r["title"]), jnum(r["version"]), str(r["updated_at"])}
 				})
@@ -144,13 +150,45 @@ func builtinRecordsCommand(a *App, appID string) *cobra.Command {
 		if spec.name == "list" || spec.name == "search" {
 			cmd.Flags().StringVar(&place, "place", "", "filter by exact place ID")
 			cmd.Flags().StringVar(&tag, "tag", "", "filter by exact tag, ignoring case")
+			cmd.Flags().StringVar(&order, "order", "", "changed (the last change first, the default), created or title")
+			cmd.Flags().StringVar(&kind, "kind", "", "only records of this kind")
+			cmd.Flags().BoolVar(&shared, "shared-with-me", false, "only records someone else wrote and shared with you")
 		}
 		group.AddCommand(cmd)
 	}
-	for _, name := range []string{"create", "update", "delete"} {
+	group.AddCommand(builtinRecordCounts(a, appID))
+	// Seeing deleted records and deleting one for good are not here: an agent can drive this command line with its
+	// owner's token, and both belong to a person in the app.
+	for _, name := range []string{"create", "update", "delete", "restore"} {
 		group.AddCommand(builtinRecordChangeCommand(a, appID, name))
 	}
 	return group
+}
+
+// builtinRecordCounts prints how many records there are in each place to look: all, shared, each kind, tag and place.
+func builtinRecordCounts(a *App, appID string) *cobra.Command {
+	use, count := "counts", 0
+	if appID == "" {
+		use, count = use+" APP_ID", 1
+	}
+	return &cobra.Command{
+		Use:   use,
+		Short: "Count the records you may read: all, shared with you, each kind, tag and place",
+		Args:  cobra.ExactArgs(count),
+		RunE: func(_ *cobra.Command, args []string) error {
+			id, _ := builtinAppArgs(appID, args)
+			return a.read(builtinRegistryPath+"/"+pathID(id)+"/record-counts", func(w io.Writer, value any) error {
+				counts := obj(value)
+				rows := [][]string{{"all", "", jnum(counts["all"])}, {"shared with me", "", jnum(counts["shared_with_me"])}}
+				for _, part := range [][2]string{{"kind", "kinds"}, {"tag", "tags"}, {"place", "places"}} {
+					for _, x := range list(counts[part[1]]) {
+						rows = append(rows, []string{part[0], sanitize(str(obj(x)["id"])), jnum(obj(x)["count"])})
+					}
+				}
+				return table(w, "WHAT\tNAME\tRECORDS", rows)
+			})
+		},
+	}
 }
 
 func builtinAppArgs(appID string, args []string) (string, []string) {
@@ -171,10 +209,14 @@ func builtinRecordChangeCommand(a *App, appID, change string) *cobra.Command {
 		count++
 	}
 	var file string
-	var version int
+	var version, fromVersion int
+	short := "Request an owner-approved record " + change
+	if change == "restore" {
+		short = "Request to bring a deleted record back, or to make an earlier version the newest one"
+	}
 	cmd := &cobra.Command{
 		Use:   use,
-		Short: "Request an owner-approved record " + change,
+		Short: short,
 		Args:  cobra.ExactArgs(count),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, args := builtinAppArgs(appID, args)
@@ -182,11 +224,14 @@ func builtinRecordChangeCommand(a *App, appID, change string) *cobra.Command {
 			if len(args) != 0 {
 				body["record_id"] = args[0]
 			}
-			if change == "delete" {
+			if change == "delete" || change == "restore" {
 				if version < 1 {
 					return usageErr(cmd, "give the current record version with --version")
 				}
 				body["version"] = version
+				if fromVersion != 0 {
+					body["from_version"] = fromVersion
+				}
 			} else {
 				if file == "-" && a.G.TokenStdin {
 					return usageErr(cmd, "--file - cannot share stdin with --token-stdin")
@@ -204,9 +249,13 @@ func builtinRecordChangeCommand(a *App, appID, change string) *cobra.Command {
 			return a.printRequested("record "+change, v)
 		},
 	}
-	if change == "delete" {
+	switch change {
+	case "delete":
 		cmd.Flags().IntVar(&version, "version", 0, "current record version (required)")
-	} else {
+	case "restore":
+		cmd.Flags().IntVar(&version, "version", 0, "newest record version (required); a record deleted at version 3 is at version 4")
+		cmd.Flags().IntVar(&fromVersion, "from-version", 0, "earlier version to make the newest; leave out to bring a deleted record back")
+	default:
 		cmd.Flags().StringVar(&file, "file", "", "record JSON file, or - for standard input (required)")
 	}
 	return cmd

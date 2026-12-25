@@ -5,6 +5,7 @@
 // the page that files the request, and every one of them still waits in Approvals (D-027).
 import { useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button, Icon, type IconName } from '@onemind/ui';
+import { onBox } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -40,7 +41,7 @@ export function MarketSidebar({ current }: { current: MarketPlace }) {
     button.current?.focus(); // the link that had the focus is folded away
   };
   const apps = hub.apps.data;
-  const installed = apps?.filter((a) => a.installed).length;
+  const installed = apps?.filter(onBox).length;
   const verified = apps?.filter((a) => a.tier === 'verified').length;
   const waiting = hub.actions.data !== undefined ? hub.actionList.filter((a) => isAppRequest(a) && a.state === 'awaiting_approval').length : undefined;
   // Adding a source is owner-only (§12.22), so this screen lists sources to owners only. The hub itself

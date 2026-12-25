@@ -10,15 +10,20 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 
 from .. import __version__
-from ..apimodels import DevLayer, Healthz, Instance, InstanceName
+from ..apimodels import DevLayer, Healthz, Instance, InstanceAddress, InstanceName
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
+from ..identity.scopes import register_route_scope
+from ..netconf import NetSettings
 from ..onboarding import OnboardingService
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 100
+
+# Every household role: a child who typed the box's IP address needs the name as much as an owner does.
+register_route_scope("GET,HEAD", r"/v1/instance/address", ("instance:read",))
 
 # Where scripts/lab-dev.sh puts dev code on a lab box (docs/learning/lab-live-loop.md). It exists only while dev code
 # runs: `lab-dev.sh undo` deletes it, and so does every boot (usr/lib/tmpfiles.d/onemind-lab-dev.conf), which is when
@@ -94,3 +99,19 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def instance(_: Principal = Depends(principal)):
         name = OnboardingService(gw.db).read()["box_name"] or settings.instance_name
         return {"name": name, "version": __version__, "hub_node_id": settings.node_id}
+
+    # An app opens only below one of the box's names (<app>.<box>.local, proxy.py), so a dashboard opened by IP address
+    # has to say which name. The box's own name, never onemind.local: that may be another box on the network (#1719).
+    @app.get(
+        "/v1/instance/address", tags=["instance"], operation_id="instance.address",
+        openapi_extra={"security": [{"bearer": ["instance:read"]}]},
+        responses={200: {"model": InstanceAddress}, **error_responses(401, 403)},
+    )
+    def instance_address(_: Principal = Depends(principal)):
+        net = settings.section(NetSettings)
+        name = f"{net.box()}.local"  # one of net.box_domains(), which the app proxy answers to
+        if net.tls:
+            port, usual, scheme = (443 if "443" in net.https_ports else int(net.https_ports[0])), 443, "https"
+        else:
+            port, usual, scheme = settings.port, 80, "http"
+        return {"name": name, "url": f"{scheme}://{name}" + ("" if port == usual else f":{port}")}

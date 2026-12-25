@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The merge gate of a pull request (WO-85; the rules: scripts/gate-judge.py; how it fits: docs/learning/ci-capacity.md).
-# Each time a check of a pull request starts, runs or ends, a short job looks at all of them once and writes the commit
-# status. No machine waits. The merge queue keeps its own waiting job in gate.yml; nothing is written on its commits.
+# When a pull request opens, changes or leaves draft, and when one of its checks ends or is started again, a short job
+# looks at all of them once and writes the commit status. No machine waits. The merge queue keeps its own waiting job in
+# gate.yml; nothing is written on its commits.
 #
 # Two steps. Now: the status is called `merge-gate-trial`, which nothing requires, and the waiting job in gate.yml still
 # decides on pull requests too. When the gate has compared the two, the repository variable MERGE_GATE_STATUS is set to
@@ -12,11 +13,22 @@
 #   request is checked out, downloaded or run here; its branch name is only ever an environment value.
 # - This is the only workflow that may write a status, and no job outside gate.yml may be called merge-gate
 #   (test/unit/test_gate_judge.py).
+# Which events get a look (the `if` of `judge`; the table: test/unit/test_gate_judge.py). A look can only matter when it
+# could take a green back or give one:
+# - every event of gate-signal: the pull request opened, got a push, was reopened, left draft or went back to draft;
+# - a run that ended, unless it was skipped;
+# - a run that was started again and now runs: it may take back a green. GitHub sends no `requested` for a re-run;
+# - every event of ui-quality's label re-check: a label starts that run and gate-signal does not hear labels.
+# The first start of any other run needs none: it began with an event of gate-signal, which already wrote `pending`.
+# A skipped run that ends last gets none either, so the status can stay `pending`; it is never green too early.
 # A lost event: Actions, gate-judge, Run workflow, with the pull request's number. It takes the same path.
+#
+# The jobs run on ubuntu-24.04-arm as a trial: on December 25, 2026 jobs with that label waited 0.1 to 3.4 minutes for a
+# machine and these looks 13 (the middle). None of those was started by workflow_run, so that it helps here is not proven.
 name: gate-judge
 on:
   workflow_run:
-    # GitHub sends no `requested` for a re-run, so `in_progress` is what takes back a green that is no longer true.
+    # All three are needed, but most events of them get no look: see above.
     types: [requested, in_progress, completed]
     # Every workflow that can start on a pull request, except the gate. A test compares this with the folder.
     workflows:
@@ -57,7 +69,7 @@ permissions: {}
 jobs:
   find:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     permissions:
       contents: read          # checkout
@@ -85,13 +97,27 @@ jobs:
   judge:
     needs: find
     # `find` is skipped on a workflow_run. Runs of main, the merge queue and the nightly are not a pull request's.
-    if: ${{ !cancelled() && (github.event.workflow_run.event == 'pull_request' || needs.find.result == 'success') }}
+    if: >-
+      ${{ !cancelled() && (needs.find.result == 'success' || (github.event.workflow_run.event == 'pull_request' && (
+      startsWith(github.event.workflow_run.path, '.github/workflows/gate-signal.yml')
+      || (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'skipped')
+      || (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1)
+      || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check')))) }}
     # One look at a commit at a time, so an older answer never lands on a newer one. Of the looks that wait only the
-    # newest stays, and it reads everything afresh.
+    # newest stays, and it reads everything afresh. So an event without a look must stay out of the group, or it would
+    # replace a look that waits. GitHub's pages say `if` is evaluated before the matrix, and `concurrency` may use the
+    # matrix; they do not say outright that `if` comes first. Here the order does not matter: the same condition as
+    # above gives such an event a group of its own (its run id). A test keeps the two the same.
     concurrency:
-      group: gate-judge-${{ github.event.workflow_run.event || 'pull_request' }}-${{ needs.find.outputs.sha || github.event.workflow_run.head_sha }}
+      group: >-
+        gate-judge-pull_request-${{ (needs.find.result == 'success' || (github.event.workflow_run.event == 'pull_request' && (
+        startsWith(github.event.workflow_run.path, '.github/workflows/gate-signal.yml')
+        || (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'skipped')
+        || (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1)
+        || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check'))))
+        && (needs.find.outputs.sha || github.event.workflow_run.head_sha) || github.run_id }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read          # checkout

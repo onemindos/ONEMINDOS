@@ -8,6 +8,7 @@ POST /v1/auth/login  # answers with fresh tokens, which a replay store must not 
 POST /v1/auth/refresh  # answers with fresh tokens; refresh-token rotation already rejects a replay
 DELETE /v1/auth/app-session  # clearing the caller's own cookie twice is the same as once
 POST /v1/auth/logout  # ending the caller's own session twice is the same as once
+POST /v1/auth/session/lock  # locking the caller's own session twice is the same as once
 POST /v1/auth/setup/options  # each attempt displays a scoped, short-lived screen code
 POST /v1/auth/setup/kit  # each pending kit returns a secret that a replay store must never keep
 POST /v1/auth/setup/finish  # completing an already-finished setup returns 409 and changes nothing
@@ -108,6 +109,9 @@ POST /v1/legacy/claims/{claim_id}/confirm  # the first confirmation is recorded;
 POST /v1/fabric/phone-pairings/claim  # an atomic claim consumes one pairing code and replay returns 409
 PUT /v1/builtin-apps/{app_id}/records/{record_id}  # compare-and-swap against the expected record version
 DELETE /v1/builtin-apps/{app_id}/records/{record_id}  # compare-and-swap against the expected record version
+POST /v1/builtin-apps/{app_id}/records/{record_id}/restore  # compare-and-swap against the expected record version: a retry is 409, never a second version
+POST /v1/builtin-apps/{app_id}/record-changes  # each change names the version it was made for: a retry answers stale_precondition for it and changes nothing
+DELETE /v1/builtin-apps/{app_id}/deleted-records/{record_id}  # deleting for good twice is the same as once: the second is 404
 PUT /v1/instance/mode  # sets the desired mode; repeating End Omni is a no-op and a repeated activation never extends an active timer
 POST /v1/deploy/compose/plan  # the converted bytes identify a local revision; identical plans refresh the scan and reuse that revision; nothing is installed
 POST /v1/deploy/helm/plan  # the rendered bytes identify a local revision; identical plans refresh the scan and reuse that revision; nothing is installed
