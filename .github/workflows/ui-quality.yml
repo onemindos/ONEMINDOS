@@ -119,7 +119,7 @@ jobs:
       fail-fast: false
       matrix:
         which: [mine, main]
-        workers: [4, 1]
+        workers: [4]
     defaults:
       run:
         working-directory: ui/test
@@ -143,8 +143,7 @@ jobs:
           if [ "$WHICH" = main ]; then export UI_DIST="$GITHUB_WORKSPACE/_base/ui/dist-demo" DASH_DIST="$GITHUB_WORKSPACE/_base/dashboard/dist"; fi
           (while sleep 3; do date +%T.%N; top -H -b -n 1 -w 200 | sed -n '3p;8,14p'; done) > top.txt &
           sampler=$!
-          if [ "$WORKERS" = 4 ]; then PW_GITHUB=0 npx playwright test pages-fit --project=webkit --workers=4 --trace=off || true; fi
-          PW_GITHUB=0 npx playwright test measure --project=webkit --workers="$WORKERS" --trace=off || true
+          for i in 1 2 3; do echo "ROUND $i"; PW_GITHUB=0 npx playwright test pages-fit.spec --project=webkit --workers=4 --trace=off || true; done
           kill "$sampler" || true
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ always() }}

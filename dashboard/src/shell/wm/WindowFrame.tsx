@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { Icon } from '@onemind/ui';
+import { AppIcon, Icon } from '@onemind/ui';
 import { COMPACT_WINDOWS, parentPath } from '../DesktopShell';
-import { ScreenRoutes, routeFor } from './ScreenRoutes';
+import { ScreenRoutes } from './ScreenRoutes';
+import { useWindowNames } from '../windowIdentity';
 import { useKeymap } from '../keys/useKeymap';
 import { SnapFlyout } from './SnapFlyout';
 import { WORKSPACES, type DesktopWindow, type Rect } from './store';
@@ -49,7 +50,9 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
   const frame = useRef<HTMLElement>(null);
   const drag = useRef<{ handle: Handle; rect: Rect; x: number; y: number; width: number; height: number } | null>(null);
   const { id, path, rect, maximised, ws } = item;
-  const { title, icon } = routeFor(path)!.screen;
+  const { title, icon, app } = useWindowNames().identify(path);
+  // Buttons still say what they do while the title is empty.
+  const called = title || 'window';
   // Snap layouts (Atlas 01b): only for a free window on a wide screen (tiling and phones place windows themselves).
   const canSnap = !narrow && !tile;
   const snapId = useId();
@@ -122,26 +125,26 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
     <div className="dsk-window-bar wm-titlebar">
       {up && <button className="dsk-wbtn" aria-label="Back" onClick={() => navigate(up)}><Icon name="chevron" className="dsk-flip" size={18} /></button>}
       {/* The title bar names the window for the eye; assistive tech hears the name once, from the region's label. */}
-      <span className="wm-title" aria-hidden="true"><Icon name={icon} size={16} /><span className="wm-title-text">{title}</span></span>
-      {!narrow && <button className="wm-move" aria-label={`Move ${title}`} title="Drag or use arrow keys to move. Double-click to maximise." {...interaction('move')} onDoubleClick={onMax} />}
-      <button className="dsk-wbtn" aria-label={`Minimise ${title}`} onClick={onMinimise}>−</button>
-      {!narrow && <button className="dsk-wbtn wm-send" aria-label={`Workspace ${ws + 1}: Send ${title} to workspace ${(ws + 1) % WORKSPACES + 1}`} title={`On workspace ${ws + 1}. Send to the next one (Alt Shift 1 to 4 picks directly)`} onClick={() => onSend((ws + 1) % WORKSPACES)}>{ws + 1}</button>}
+      <span className="wm-title" aria-hidden="true">{app ? <AppIcon app={app} size={18} /> : <Icon name={icon} size={16} />}<span className="wm-title-text">{title}</span></span>
+      {!narrow && <button className="wm-move" aria-label={`Move ${called}`} title="Drag or use arrow keys to move. Double-click to maximise." {...interaction('move')} onDoubleClick={onMax} />}
+      <button className="dsk-wbtn" aria-label={`Minimise ${called}`} onClick={onMinimise}>−</button>
+      {!narrow && <button className="dsk-wbtn wm-send" aria-label={`Workspace ${ws + 1}: Send ${called} to workspace ${(ws + 1) % WORKSPACES + 1}`} title={`On workspace ${ws + 1}. Send to the next one (Alt Shift 1 to 4 picks directly)`} onClick={() => onSend((ws + 1) % WORKSPACES)}>{ws + 1}</button>}
       {!narrow && (
         <span className="wm-maxwrap" onPointerEnter={() => canSnap && later(() => setSnap((s) => s ?? { keyboard: false }), HOVER_OPEN_MS)} onPointerLeave={() => later(() => setSnap((s) => (s?.keyboard ? s : null)), HOVER_CLOSE_MS)}
           onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSnap(null); }}>
-          <button ref={maxButton} className="dsk-wbtn" aria-label={`${maximised ? 'Restore' : 'Maximise'} ${title}`} onClick={onMax}
+          <button ref={maxButton} className="dsk-wbtn" aria-label={`${maximised ? 'Restore' : 'Maximise'} ${called}`} onClick={onMax}
             title={canSnap ? 'Maximise. Hover or press the down arrow for snap layouts.' : undefined}
             aria-expanded={canSnap ? !!snap : undefined} aria-controls={canSnap && snap ? snapId : undefined}
             onKeyDown={(e) => { if (OPENS_SNAP.has(e.key) && canSnap) { e.preventDefault(); setSnap({ keyboard: true }); } }}>□</button>
-          {canSnap && snap && <SnapFlyout id={snapId} title={title} focusFirst={snap.keyboard} onSnap={snapTo} />}
+          {canSnap && snap && <SnapFlyout id={snapId} title={called} focusFirst={snap.keyboard} onSnap={snapTo} />}
         </span>
       )}
       {onMakePanel && <button type="button" className="om-btn om-btn-sm om-btn-secondary" onClick={onMakePanel}>Make panel</button>}
-      <button className="dsk-wbtn dsk-close" aria-label={`Close ${title}`} onClick={onClose}><Icon name="x" size={18} /></button>
+      <button className="dsk-wbtn dsk-close" aria-label={`Close ${called}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">
       <ScreenRoutes location={path} />
     </div>
-    {!full && edges.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${title} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
+    {!full && edges.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${called} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
   </section>;
 }

@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WALLPAPER_IDS } from '../../src/customize/wallpapers';
 import { KNOWN_CUT } from './known-cut';
-import { expectLive, liveHub, LONG_PERSON, LONG_WORD } from './sample-hub';
+import { expectLive, liveHub, LONG_PERSON, LONG_WORD, signIn } from './sample-hub';
 import { DASH_TOKEN, DASH_URL, FIXED_TIME, settle, watchErrors } from './screens';
 
 const SCREEN = { width: 1920, height: 1080 };
@@ -144,10 +144,12 @@ async function openPage(page: Page, name: string): Promise<Locator> {
   const spaces = line.on === 'desktop' ? name === 'overview' : /\bspacesOnly: true/.test(source(name));
   await page.setViewportSize(SCREEN);
   await page.clock.setFixedTime(FIXED_TIME);
-  await page.addInitScript(([token, on]) => {
-    window.sessionStorage.setItem('onemind.token', token as string);
-    if (on) window.localStorage.setItem('onemind.person.owner:desktop.spaces-preview', 'on');
-  }, [DASH_TOKEN, spaces] as const);
+  // Every card blurs the wallpaper behind it. The WebKit of this test paints that blur without a graphics card: up to
+  // 40 s for one move of the mouse on a page with many cards. So WebKit opens the pages with the dashboard's own
+  // setting "Transparency: Off" (Settings, Appearance): solid cards of the same size, and every check stays the same.
+  const solid = page.context().browser()!.browserType().name() === 'webkit';
+  await signIn(page, solid ? { transparency: 'off' } : {});
+  if (spaces) await page.addInitScript(() => window.localStorage.setItem('onemind.person.owner:desktop.spaces-preview', 'on'));
   const hub = line.live ? await liveHub(page, { spaces }) : undefined;
   const errors = watchErrors(page);
   await page.goto(new URL(pathOf(name), DASH_URL).href);
@@ -158,6 +160,7 @@ async function openPage(page: Page, name: string): Promise<Locator> {
     await expect(place.getByText(line.live!).first()).toBeAttached();
   }
   await expect(place.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking) / })).toHaveCount(0);
+  if (solid && line.on !== 'display') await expect(page.locator('html')).toHaveAttribute('data-om-glass', 'off');
   await settle(page);
   return place;
 }
@@ -294,10 +297,7 @@ for (const wallpaper of WALLPAPER_IDS) {
     await page.setViewportSize(SCREEN);
     await page.clock.setFixedTime(FIXED_TIME);
     await liveHub(page, { spaces: true, wallpaper });
-    await page.addInitScript(([token, id]) => {
-      window.sessionStorage.setItem('onemind.token', token as string);
-      window.localStorage.setItem('onemind.person.owner:onemind.appearance.v1', JSON.stringify({ appearance: { wallpaper: id } }));
-    }, [DASH_TOKEN, wallpaper] as const);
+    await signIn(page, { wallpaper });
     const low: string[] = [];
     const measure = async (where: string, head: string) => {
       for (const [mode, scheme, theme] of [['light', 'light', null], ['dark because the system is', 'dark', null], ['dark by choice', 'light', 'dark']] as const) {
@@ -317,6 +317,7 @@ for (const wallpaper of WALLPAPER_IDS) {
     await liveHub(page);
     await page.goto(DASH_URL);
     await page.locator('.dsk-desktop h1').waitFor();
+    await expect(page.locator('.om-cz-wallpaper')).toHaveAttribute('data-wallpaper', wallpaper);
     await settle(page);
     await measure('Home', 'Good ');
     expect(low).toEqual([]);
