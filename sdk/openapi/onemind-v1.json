@@ -30742,6 +30742,42 @@
         "title": "ScreenLockResult",
         "type": "object"
       },
+      "ScreenPeople": {
+        "properties": {
+          "people": {
+            "description": "who could open the box's screen now, the person who used it last first",
+            "items": {
+              "$ref": "#/components/schemas/ScreenPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "ScreenPeople",
+        "type": "object"
+      },
+      "ScreenPerson": {
+        "properties": {
+          "id": {
+            "description": "what POST /v1/auth/screen/unlock takes as person_id",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ScreenPerson",
+        "type": "object"
+      },
       "ScreenPhonePair": {
         "properties": {
           "expires_at": {
@@ -30769,6 +30805,34 @@
             "minLength": 1,
             "title": "Password",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an id from GET /v1/auth/screen/people: only this person's password is checked",
+            "title": "Person Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a typed sign-in name: only this person's password is checked",
+            "title": "Username"
           }
         },
         "required": [
@@ -50278,9 +50342,41 @@
         ]
       }
     },
+    "/v1/auth/screen/people": {
+      "get": {
+        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly OneMind's own program on that screen, over loopback; 404 to everyone else (the home network, apps, other\nlocal accounts, and web pages in the box's own browser), so it is no oracle.",
+        "operationId": "auth.screen.people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenPeople"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Screen People",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/screen/unlock": {
       "post": {
-        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "description": "At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with\nthe password, and only that person's password is checked; the fallback lock's PAM helper sends the password\nalone. An owner's password unlocks every screen session; anyone else's their own. 403 owner_only: the password\nis right, but this person may not open the screen now. One limit for the whole screen; audited.",
         "operationId": "auth.screen.unlock",
         "requestBody": {
           "content": {
