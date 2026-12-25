@@ -1870,6 +1870,19 @@ POLICY |= {
                                           "records: an owner or adult updates their own (the probed record is missing: 404); a guest never writes (403)"),
     ("DELETE", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(f"{_REC}/{_NO_RECORD}?version=1"),
                                              "records: an owner or adult deletes their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("POST", f"{_BA}/{{app_id}}/records/{{record_id}}/restore"): Row(grid(404, 404, 403, 404, 404), w.p_missing(
+        f"{_REC}/{_NO_RECORD}/restore", json={"version": 1}),
+        "records: an owner or adult brings back their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/record-counts"): Row(RECORD_READ, w.p_static(f"{_BA}/notes/record-counts"),
+        "record numbers: whoever may list the records, over what they may read; a child or an unscoped agent sees no such app (404)"),
+    ("POST", f"{_BA}/{{app_id}}/record-changes"): Row(grid(200, 200, 403, 404, 404), w.p_missing(
+        f"{_BA}/notes/record-changes", json={"changes": [{"change": "delete", "record_id": _NO_RECORD, "version": 1}]}),
+        "several at once: an owner or adult, on their own items (200, and the missing one is refused in its own answer); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/deleted-records"): Row(RECORD_READ, w.p_static(f"{_BA}/notes/deleted-records"),
+        "deleted items: a person sees only their own; an agent never does (404 without the scope, 403 with it)"),
+    ("DELETE", f"{_BA}/{{app_id}}/deleted-records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(
+        f"{_BA}/notes/deleted-records/{_NO_RECORD}?version=1"),
+        "deleting for good: an owner or adult, their own deleted item (the probed one is missing: 404); a guest never writes (403)"),
     ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}/history"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/history"),
                                                   "records: the history of one of the caller's own records; missing is 404"),
     ("GET", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments"),
