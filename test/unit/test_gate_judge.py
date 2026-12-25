@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """The merge gate of a pull request (WO-85): scripts/gate-judge.py, gate-judge.yml and gate-signal.yml."""
 import importlib.util
+import itertools
 import json
 import os
+import re
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -320,6 +322,17 @@ class Workflows(unittest.TestCase):
                 self.assertLessEqual({"opened", "synchronize", "reopened", "ready_for_review"},
                                      set(on["pull_request"]["types"]), p.name)
 
+    def test_an_event_that_the_signal_does_not_hear_still_gets_a_look(self):
+        # A run that starts on such an event could turn red under a green. Only ui-quality has any, for labels; its
+        # run-name tells the judge. A new one needs its own line in the `if` of gate-judge.yml.
+        heard = set(load("gate-signal.yml")[1]["pull_request"]["types"])
+        extra = {p.name: set(on["pull_request"]["types"]) - heard for p in WF.glob("*.y*ml")
+                 for on in [load(p.name)[1]] if "pull_request" in triggers(on)}
+        self.assertEqual({name: types for name, types in extra.items() if types}, {"ui-quality.yml": {"labeled", "unlabeled"}})
+        self.assertTrue(load("ui-quality.yml")[0]["run-name"].startswith(
+            "${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && format('" + LABEL_RUN + " ("))
+        self.assertIn(f"startsWith(github.event.workflow_run.display_title, '{LABEL_RUN}')", self.jobs["judge"]["if"])
+
     def test_no_job_but_the_waiting_gate_is_called_merge_gate(self):
         for p in WF.glob("*.y*ml"):
             if p.name == "gate.yml":
@@ -349,19 +362,17 @@ class Workflows(unittest.TestCase):
     def test_only_mains_code_runs_and_nothing_of_the_pull_request_reaches_a_shell(self):
         for name, job in self.jobs.items():
             with self.subTest(name):
-                self.assertEqual(job["runs-on"], "ubuntu-24.04")
+                self.assertEqual(job["runs-on"], "ubuntu-24.04-arm")     # GitHub's machine, never one of ours
                 checkout, script = job["steps"]
                 self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
                 self.assertEqual((checkout["with"]["ref"], checkout["with"]["persist-credentials"]), ("main", False))
                 self.assertEqual(script["run"], f"python3 -I scripts/gate-judge.py {name}")      # no ${{ }} in a shell
 
-    def test_only_pull_request_runs_are_judged_one_at_a_time_per_commit(self):
-        self.assertEqual(self.jobs["judge"]["if"], "${{ !cancelled() && (github.event.workflow_run.event == "
-                                                   "'pull_request' || needs.find.result == 'success') }}")
-        self.assertEqual(self.jobs["judge"]["concurrency"], {
-            "group": "gate-judge-${{ github.event.workflow_run.event || 'pull_request' }}-"
-                     "${{ needs.find.outputs.sha || github.event.workflow_run.head_sha }}",
-            "cancel-in-progress": False})
+    def test_one_look_at_a_time_and_find_only_by_hand_on_main(self):
+        # which events get a look, and the group of each: the class Events
+        self.assertEqual(set(self.jobs["judge"]["concurrency"]), {"group", "cancel-in-progress"})
+        self.assertIs(self.jobs["judge"]["concurrency"]["cancel-in-progress"], False)
+        self.assertNotIn("concurrency", self.judge)     # there an event without a look would replace one that waits
         self.assertEqual(self.jobs["find"]["if"],
                          "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'")
 
@@ -382,6 +393,163 @@ class Workflows(unittest.TestCase):
         self.assertEqual(list(d["jobs"]), ["signal"])
         self.assertNotIn("uses", json.dumps(d["jobs"]))
         self.assertNotIn("permissions", d["jobs"]["signal"])
+
+
+LABEL_RUN = "ui-quality: label re-check"
+RUN_ID = 4242       # of the gate-judge run itself
+
+
+def label_run(rid, **kw):
+    title = LABEL_RUN + " (unlabeled visual:accepted)"
+    return {**run(rid, "ui-quality", **kw), "name": title, "display_title": title}
+
+
+def github_value(text, ctx):
+    """What GitHub makes of a value with ${{ }} in it; only the few things gate-judge.yml uses."""
+    def lookup(name):
+        value = ctx
+        for part in name.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return value
+    words = {"&&": " and ", "||": " or ", "!": " not ", "true": "True", "false": "False",
+             "cancelled": "cancelled", "startsWith": "startsWith"}
+
+    def one(match):
+        body, out, at = match[1], [], 0
+        for tok in re.finditer(r"\s+|'[^']*'|&&|\|\||==|!=|!|>|[(),]|[0-9]+|[A-Za-z_][\w.-]*", body):
+            if tok.start() != at:
+                break
+            at, s = tok.end(), tok[0]
+            out.append(words.get(s) or (f"lookup({s!r})" if s[0].isalpha() else s))
+        if at != len(body):
+            raise ValueError(f"cannot read {body[at:]!r}")
+        value = eval("".join(out).strip(), {"__builtins__": {}}, {     # noqa: S307 (only the tokens above)
+            "lookup": lookup, "cancelled": lambda: False,
+            "startsWith": lambda a, b: str(a or "").lower().startswith(b.lower())})
+        return "" if value is None else str(value).lower() if isinstance(value, bool) else str(value)
+    return re.sub(r"\$\{\{(.*?)\}\}", one, text, flags=re.S)
+
+
+class Events(unittest.TestCase):
+    """Which events get a look, and what the status says after each one."""
+
+    def setUp(self):
+        self.job = load("gate-judge.yml")[0]["jobs"]["judge"]
+
+    def looks(self, action, r, event="pull_request", attempt=1):
+        """Does this event get a look? Checked with it: only a look is in the group of its commit."""
+        ctx = {"github": {"run_id": RUN_ID, "event": {"action": action, "workflow_run": {
+            **r, "event": event, "run_attempt": attempt, "head_sha": SHA}}}, "needs": {"find": {"result": "skipped"}}}
+        look = github_value(self.job["if"], ctx)
+        self.assertIn(look, ("true", "false"))
+        self.assertEqual(github_value(self.job["concurrency"]["group"], ctx),
+                         f"gate-judge-pull_request-{SHA if look == 'true' else RUN_ID}")
+        return look == "true"
+
+    def test_table(self):
+        queued, runs = {"status": "queued"}, {"status": "in_progress"}
+        draft, back = "gate-signal: draft", J.BACK_TO_DRAFT
+        for name, action, r, attempt, want in (
+            ("a check is created", "requested", run(1, "ci", **queued), 1, False),
+            ("a check starts for the first time", "in_progress", run(1, "ci", **runs), 1, False),
+            ("a check ends well", "completed", run(1, "ci"), 1, True),
+            ("a check fails", "completed", run(1, "ci", conclusion="failure"), 1, True),
+            ("a check is cancelled", "completed", run(1, "ci", conclusion="cancelled"), 1, True),
+            ("a check runs out of time", "completed", run(1, "ci", conclusion="timed_out"), 1, True),
+            ("a check waits for an approval", "completed", run(1, "ci", conclusion="action_required"), 1, True),
+            ("a check is skipped", "completed", run(1, "ci", conclusion="skipped"), 1, False),
+            ("a check was started again and runs", "in_progress", run(1, "ci", **runs), 2, True),
+            ("the same, the tenth time", "in_progress", run(1, "ci", **runs), 10, True),
+            ("a check that was started again ends", "completed", run(1, "ci"), 2, True),
+            ("the signal, ready", "requested", signal(**queued), 1, True),
+            ("the signal runs", "in_progress", signal(**runs), 1, True),
+            ("the signal ends", "completed", signal(), 1, True),
+            ("the signal, a draft", "requested", signal(title=draft, **queued), 1, True),
+            ("the signal of a draft is skipped", "completed", signal(title=draft, conclusion="skipped"), 1, True),
+            ("the signal, back to draft", "requested", signal(title=back, **queued), 1, True),
+            ("a label starts its check", "requested", label_run(5, **queued), 1, True),
+            ("the label's check runs", "in_progress", label_run(5, **runs), 1, True),
+            ("the label's check ends", "completed", label_run(5, conclusion="failure"), 1, True),
+            ("the label's check is skipped", "completed", label_run(5, conclusion="skipped"), 1, True),
+            ("the full ui-quality run", "requested", run(6, "ui-quality", **queued), 1, False),
+        ):
+            with self.subTest(name):
+                self.assertIs(self.looks(action, r, attempt=attempt), want)
+                for event in ("push", "merge_group", "schedule", "workflow_dispatch"):       # not a pull request's
+                    self.assertIs(self.looks(action, r, event, attempt), False)
+
+    def test_by_hand(self):
+        ctx = {"github": {"run_id": RUN_ID, "event": {"inputs": {"pr": "7"}}}}
+        for result, look, group in (("success", "true", SHA), ("failure", "false", RUN_ID), ("skipped", "false", RUN_ID)):
+            with self.subTest(result):
+                ctx["needs"] = {"find": {"result": result, "outputs": {"sha": SHA} if result == "success" else {}}}
+                self.assertEqual(github_value(self.job["if"], ctx), look)
+                self.assertEqual(github_value(self.job["concurrency"]["group"], ctx), f"gate-judge-pull_request-{group}")
+
+    def story(self, runs, *steps, pulls=READY_PR, status=None):
+        """steps: (action, the run as it is now, attempt, the status after it). Only an event with a look changes it."""
+        runs = {r["id"]: r for r in runs}
+        for n, (action, r, attempt, want) in enumerate(steps):
+            runs[r["id"]] = r
+            if self.looks(action, r, attempt=attempt):
+                with mock.patch("builtins.print"):
+                    status = J.look(pulls, list(runs.values()), T0 + 9000)[0]
+            self.assertEqual(status, want, f"step {n}: {action} {r['name']}")
+        return status
+
+    def test_a_label_takes_a_green_back_at_once(self):
+        # visual:accepted is removed: the old gate stayed green here even after the re-check had failed.
+        self.story([signal(), *GREEN, run(4, "ui-quality")],
+                   ("requested", label_run(5, status="queued", at=5000), 1, "pending"),
+                   ("in_progress", label_run(5, status="in_progress", at=5000), 1, "pending"),
+                   ("completed", label_run(5, conclusion="failure", at=5000), 1, "failure"), status="success")
+
+    def test_a_label_can_turn_a_red_green(self):
+        self.story([signal(), *GREEN, run(4, "ui-quality", conclusion="failure")],
+                   ("requested", label_run(5, status="queued", at=5000), 1, "pending"),
+                   ("completed", label_run(5, at=5000), 1, "success"), status="failure")
+
+    def test_started_again_after_a_green(self):
+        for end, want in (("success", "success"), ("failure", "failure"), ("cancelled", "failure")):
+            with self.subTest(end):
+                self.story([signal(), *GREEN],
+                           ("in_progress", run(3, "image", status="in_progress", again=5000), 2, "pending"),
+                           ("completed", run(3, "image", conclusion=end, again=5000), 2, want), status="success")
+
+    def test_a_cancelled_run_is_red_until_its_new_run_ends(self):
+        waiting = [signal(), *GREEN[:2], run(3, "image", status="in_progress")]
+        self.story(waiting, ("completed", run(3, "image", conclusion="cancelled"), 1, "failure"),
+                   ("in_progress", run(3, "image", status="in_progress", again=5000), 2, "pending"),
+                   ("completed", run(3, "image", again=5000), 2, "success"), status="pending")
+
+    def test_a_skipped_run_that_ends_last_leaves_pending_never_green(self):
+        waiting = [signal(), run(1, "ci", status="in_progress"), run(3, "image", status="queued")]
+        self.story(waiting, ("completed", run(1, "ci"), 1, "pending"),
+                   ("completed", run(3, "image", conclusion="skipped"), 1, "pending"), status="pending")
+        # a look by hand, or any later one, finds it green
+        done = [signal(), run(1, "ci"), run(3, "image", conclusion="skipped")]
+        with mock.patch("builtins.print"):
+            self.assertEqual(J.look(READY_PR, done, T0 + 9000)[0], "success")
+
+    def test_back_to_draft_takes_a_green_back(self):
+        self.story([signal(), *GREEN], ("requested", signal(200, at=5000, title=J.BACK_TO_DRAFT, status="queued"), 1, "pending"),
+                   ("completed", signal(200, at=5000, title=J.BACK_TO_DRAFT, conclusion="skipped"), 1, "pending"),
+                   pulls=[{"number": 7, "draft": True}], status="success")
+
+    def test_a_check_that_github_creates_late_is_seen_at_its_end(self):
+        # Not seen in 155 events: runs of one event came up to 3 s apart. The old gate never looked again at all.
+        self.story([signal(), *GREEN], ("requested", run(5, "e2e", status="queued", at=5000), 1, "success"),
+                   ("completed", run(5, "e2e", conclusion="failure", at=5000), 1, "failure"), status="success")
+
+    def test_in_every_order_of_ending_green_comes_last_or_not_at_all(self):
+        ends = {1: ("ci", "success"), 2: ("hygiene", "success"), 3: ("image", "skipped"), 4: ("e2e", "neutral")}
+        for order in itertools.permutations(ends):
+            with self.subTest(order=order):
+                steps = [("requested", signal(status="queued"), 1, "pending"), ("completed", signal(), 1, "pending")]
+                for n, i in enumerate(order, 1):
+                    green = n == len(order) and ends[i][1] != "skipped"
+                    steps.append(("completed", run(i, ends[i][0], conclusion=ends[i][1]), 1, "success" if green else "pending"))
+                self.story([run(i, name, status="in_progress") for i, (name, _) in ends.items()], *steps)
 
 
 if __name__ == "__main__":
