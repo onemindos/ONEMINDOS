@@ -4,7 +4,7 @@
 The gateway writes swayidle.conf, kanshi.conf and brightness in /data/onemind/display. This program runs as the kiosk user
 next to the compositor (cage on the kiosk, labwc on the desktop): it finds the Wayland socket, publishes the monitors
 (`wlr-randr --json`) for the gateway to read, starts swayidle (blank and wake through wlopm) and kanshi (monitor profiles),
-sets the backlight through brightnessctl, and restarts them within seconds when the owner saves new settings. It reads
+sets the backlight (WO-70 below), and restarts them within seconds when the owner saves new settings. It reads
 files and runs fixed programs with fixed arguments: no owner text ever reaches a shell. `shot PATH` takes a grim
 screenshot of the screen, for the first-boot check.
 
@@ -24,6 +24,18 @@ gateway, and the session's launchers stay shut until it is up (ONEMIND_SCREEN_RE
 swaylock cannot lock, the session ends to the safe screen. `boot-open` then asks the gateway in the background and
 lifts the lock only on its word that no account has a password yet (the first owner is made on this screen, and
 nobody could unlock it then). A gateway that does not answer keeps the lock; the password opens it once it is up.
+
+WO-101, a lock that is always there and never in the way. swaylock is two processes: the window, and a helper that
+checks passwords. The compositor keeps the screen black and shut when the window ends without unlocking, and it does
+that when the helper is killed (swaylock 1.8.2, "Password checking subprocess crashed; exiting."). So:
+- a small program, `lock-keeper`, starts swaylock as its own child, says "locked" once swaylock's --ready-fd did, and
+  stays until the screen is open. It writes the window's process number and start time in the session's runtime folder;
+- `boot-open` and `lock-catch-up` signal that window only, after checking that it is still the same process, and only
+  when the gateway answered while that very window was up: a window that came later is asked about again. Both ask the
+  gateway in one loop (`hub_says`) until it answers, however long its first start takes;
+- a window that ends without unlocking is replaced by a new one, which takes over the shut screen. After RELOCKS in a
+  row the session ends, and greetd shows the safe screen.
+Nothing here opens the lock but swaylock's own unlock: the password, or the gateway's word that nobody has one yet.
 
 Issue #1952, a laptop with its lid closed: the compositor keeps the closed panel on (wlroots does not read the lid), so
 the desktop spans a panel nobody can see and new windows, the dashboard and its setup code first, open on it (labwc
@@ -48,10 +60,35 @@ own runtime directory (/run/onemind-kiosk). The desktop runs the same loop itsel
 when that compositor goes. The sandbox is not loosened. Until the owner saves screen settings, swayidle uses the
 image's default (DEFAULT_IDLE: lock after 10 minutes, the gateway's DEFAULT_LOCK_MINUTES, and before sleep).
 
+WO-70, how a saved brightness reaches the panel. The gateway writes the percent; one program per kind of screen sets it,
+when the screen session starts and within one poll of each save:
+- the desktop (labwc): its own loop (`onemind-display session`) asks logind to set the backlight of its seat
+  (org.freedesktop.login1(5), Session.SetBrightness, through busctl). logind, which runs as root, writes the file, and
+  only for the user of the session in the foreground. So the session needs no group and no write access: its user is not
+  in video, and greetd's sandbox (ProtectKernelTunables=yes) keeps /sys read-only in there. onemind-display.service is
+  in video but cannot see the desktop's session (issue #2384 above), so it could not know when to set it.
+- the kiosk (cage in /run/onemind-kiosk): onemind-display.service runs brightnessctl, as before; it is in video.
+A level that cannot be set is one line in the system log with the command's exit code, and is not tried again until the
+next save or the next session start. A box with no built-in panel has nothing to set.
+
+WO-71, the brightness keys (the desktop only; cage has no key bindings). labwc's rc.xml binds the two keys, also at the
+lock screen, to `onemind-display brightness-up` and `brightness-down`. Each press moves the panel to the next multiple of
+KEY_STEP percent through logind, as above, never under 5 percent and never over 100; a held key repeats.
+A press asks the gateway first (POST /v1/system/screen-keys, loopback, no sign-in): which of the two keys, and the percent
+it leads to. The gateway answers only this program on the box's own screen, checks both and logs one line for one hold.
+Yes: the panel is set. Any other answer, also one that cannot be read, is a no: nothing happens. Only when there is no
+gateway to ask does the key work without it, so that a person can read the screen that says what is wrong: nobody answers
+within KEY_WAIT, the gateway says that it is unavailable (503), or the box is not set up yet (the setup page has the
+gateway's port then, so it is not asked). Each such press is one line in the system log. A press that would change nothing
+asks nothing. The keys do not change the number in Settings. So when the screen session starts, and whenever the owner
+saves screen settings, the saved number is set again; with none saved, the panel keeps the level the hardware has. No
+panel: nothing happens.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.request
+import glob, http.client, json, os, re, select, signal, socket, subprocess, sys, syslog, threading, time
+import urllib.error, urllib.request
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -62,20 +99,27 @@ BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr"
        "busctl": "/usr/bin/busctl"}
 GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
-# Daemonize once locked, show failed attempts, OneMind dark. Live bug 2026-12-13 (Latitude 5540): the start-up lock
-# showed only the plain dark colour (swaylock draws its ring only after a key), so a locked box looked dead or broken.
+# Return once locked (-f; the lock-keeper sees to that, see WINDOW), show failed attempts, OneMind dark. Live bug
+# 2026-12-13 (Latitude 5540): the start-up lock showed only the plain dark colour (swaylock draws its ring only after a
+# key), so a locked box looked dead or broken.
 # --indicator-idle-visible (swaylock 1.8.2, swaylock(1)) keeps the ring on screen at rest: a lock screen at a glance.
 # The ring is OneMind teal; its inside and line are the background colour, so the screen stays the locked colour
 # outside one thin ring (test/qemu/firstboot.py LOCKED_SHARE: 98 % of the pixels, which the ring does not reach).
 SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14", "--indicator-idle-visible", "--indicator-radius", "60",
             "--indicator-thickness", "8", "--ring-color", "4cad98ff", "--inside-color", "0b0f14ff",
             "--line-color", "0b0f14ff", "--separator-color", "00000000", "--text-color", "eaf5f3ff"]
+# WO-101: the lock-keeper runs the same command as its own child: without -f, which would hide the window's process number.
+WINDOW = [word for word in SWAYLOCK if word != "-f"]
+KEEPER = [sys.executable, "-I", os.path.abspath(__file__), "lock-keeper"]
+LOCK_NOTE = "onemind-lock.json"   # in the session's XDG_RUNTIME_DIR, 0600: the window and its keeper, [pid, start time]
+WINDOW_WAIT = 50.0                # how long swaylock may take to lock the screen (its caller waits 60 s)
+RELOCKS, RELOCK_PAUSE, STEADY = 3, 2.0, 60.0   # new windows in a row; before each; a window this old starts a new row
+LIFT_LOOKS, LIFT_PAUSE = 20, 0.5  # after "unlock and exit": how often to look whether a new window came up instead
 MAX_PASSWORD = 1024
 # Issue #2330: written by onemind-firstboot once the box has a role (0644 in a 0711 folder); until then the setup
 # wizard, not the gateway, answers on loopback.
 CONFIGURED = "/data/onemind/firstboot/state.json"
-BOOT_TRIES, BOOT_PAUSE = 90, 2.0  # wait up to 3 minutes for the gateway at boot, then lock anyway
-CATCH_UP_FIRST, CATCH_UP_MAX = 1.0, 30.0  # lock-catch-up: the first pause, doubling up to this, until the gateway answers
+CATCH_UP_FIRST, CATCH_UP_MAX = 1.0, 30.0  # hub_says: the first pause, doubling up to this, until the gateway answers
 # Issue #2384: the image's idle timer, used until the owner saves screen settings (the gateway then writes its own
 # swayidle.conf in CONF, with the same lock command): lock after 10 minutes without input and before the box sleeps.
 DEFAULT_IDLE = "/usr/share/onemind/display/swayidle.conf"
@@ -112,6 +156,147 @@ def brightness(path, read=_read):
     return v if 5 <= v <= 100 else None
 
 
+BACKLIGHT = "/sys/class/backlight"
+# The kernel's order when a panel has several controls (Documentation/ABI/stable/sysfs-class-backlight).
+BACKLIGHT_KINDS = ("firmware", "platform", "raw")
+# "auto": the caller's own session, or else its user's display session. busctl waits for logind's answer, so its exit
+# code says whether the level was written.
+SET_BRIGHTNESS = [BIN["busctl"], "--quiet", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                  "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight"]
+
+
+def brightnessctl_level(pct):
+    """The command that sets the panel to pct percent from a service in the video group (the kiosk)."""
+    return [[BIN["brightnessctl"], "--quiet", "set", f"{pct}%"]]
+
+
+def panels(read=_read):
+    """(name, highest level) of the built-in panel's backlight, as the kernel lists it; [] when the box has none. Of
+    several controls the kernel's preferred kind counts; two of that kind (two graphics chips) are both returned."""
+    found = {}
+    for path in sorted(glob.glob(f"{BACKLIGHT}/*")):
+        try:
+            top, kind = int(read(f"{path}/max_brightness")), read(f"{path}/type").strip()
+        except (OSError, ValueError):
+            continue
+        if top > 0 and kind in BACKLIGHT_KINDS:
+            found.setdefault(kind, []).append((os.path.basename(path), top))
+    return next((found[kind] for kind in BACKLIGHT_KINDS if kind in found), [])
+
+
+def level_for(pct, top):
+    return max(1, (top * pct + 50) // 100)
+
+
+def logind_level(pct):
+    """The commands that set the panel to pct percent from inside a screen session, through logind (WO-70)."""
+    return [[*SET_BRIGHTNESS, name, str(level_for(pct, top))] for name, top in panels()]
+
+
+KEY_STEP, KEY_FLOOR = 5, 5   # percent; the floor is the one Settings has (core/onemind_core/display.py)
+
+
+def next_level(raw, top, up):
+    """The level one key press leads to from raw (of top): the next multiple of KEY_STEP percent, and at least one level
+    on a panel with few of them. A level already under the floor is not lowered further; up brings it to the floor."""
+    floor = -(-top * KEY_FLOOR // 100)          # rounded up, so never under 5 percent
+    pct = (200 * raw + top) // (2 * top)        # to the nearest percent
+    if up:
+        return min(top, max(floor, raw + 1, level_for((pct // KEY_STEP + 1) * KEY_STEP, top)))
+    return max(floor, min(raw - 1, level_for((-(-pct // KEY_STEP) - 1) * KEY_STEP, top))) if raw > floor else raw
+
+
+KEY_ASK, KEY_WAIT = "/v1/system/screen-keys", 1.0   # seconds; the longest a press waits for the gateway
+
+
+def ask_about_key(body, wait, opener=urllib.request.urlopen):
+    """The gateway's answer to one press: (status, parsed body, or None when it is not JSON). (0, None) only when nobody
+    answered. Not post(): that calls an answer it cannot read "no answer", and here only a missing one may count so."""
+    req = urllib.request.Request(GATEWAY + KEY_ASK, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        r = opener(req, timeout=wait)
+    except urllib.error.HTTPError as e:
+        r = e
+    except OSError:                       # refused, reset, closed without a word, or too late
+        return 0, None
+    except http.client.HTTPException:     # something answered, but not in HTTP
+        return -1, None
+    with r:
+        if r.status not in (200, 503):
+            return r.status, None         # a refusal, whatever its text
+        try:
+            return r.status, json.loads(r.read())
+        except TimeoutError:
+            return 0, None
+        except (OSError, ValueError, http.client.HTTPException):
+            return r.status, None
+
+
+def key_allowed(up, pct, ask=ask_about_key, is_configured=None, wait=KEY_WAIT):
+    """May this press set the panel to pct percent? The gateway's answer; True, with a log line, when there is none."""
+    if not (is_configured or configured)():
+        log("brightness key: the box is not set up yet; set without asking the gateway")
+        return True
+    answers = []                    # in a thread: urllib's timeout is per read, so a slow answer could take longer
+    body = {"key": "brighter" if up else "dimmer", "level": pct}
+    asking = threading.Thread(target=lambda: answers.append(ask(body, wait)), daemon=True)
+    asking.start()
+    asking.join(wait)
+    if answers:
+        status, said = answers[0]
+    else:
+        status, said = 0 if asking.is_alive() else -1, None   # still waiting: too late. Ended without an answer: a no
+    said = said if isinstance(said, dict) else {}
+    if status == 0:
+        log("brightness key: no answer from the gateway; set without it")
+        return True
+    if status == 503 and said.get("error") == "unavailable":
+        log("brightness key: the gateway is not ready (503); set without it")
+        return True
+    return status == 200 and said.get("allowed") is True
+
+
+def brightness_key(up, env, run=None, read=_read, allowed=key_allowed):
+    """`onemind-display brightness-up|brightness-down` (WO-71): one press of a brightness key. Always 0."""
+    moves = []
+    for name, top in panels():
+        try:
+            raw = int(read(f"{BACKLIGHT}/{name}/brightness"))
+        except (OSError, ValueError) as exc:
+            log(f"brightness key: the level of {name} cannot be read: {exc}")
+            continue
+        level = next_level(raw, top, up)
+        if level != raw:
+            moves.append((name, level, top))
+    if moves and allowed(up, min(100, max(KEY_FLOOR, (200 * moves[0][1] + moves[0][2]) // (2 * moves[0][2])))):
+        for name, level, _ in moves:
+            set_level([*SET_BRIGHTNESS, name, str(level)], env, run or captured)
+    return 0
+
+
+def log(line):
+    """One line in the system log. Not a print: greetd connects the desktop session's stderr to its terminal."""
+    syslog.syslog(syslog.LOG_WARNING, f"display: {line}")
+
+
+def captured(argv, **kw):
+    """subprocess.run, keeping what the command prints for the log line."""
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def set_level(argv, env, run=captured):
+    """Run one brightness command. A failure is one log line and never stops the screen."""
+    try:
+        r = run(argv, env=env, check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"brightness not set: {' '.join(argv)}: did not run: {exc}")
+        return
+    if r is not None and r.returncode != 0:
+        why = (r.stderr or "").strip().partition("\n")[0]
+        log(f"brightness not set: {' '.join(argv)}: exit code {r.returncode}: {why}")
+
+
 def owner_idle(conf=CONF, read=_read):
     """True once the owner saved screen settings: the gateway's swayidle.conf exists (even one that says never)."""
     try:
@@ -122,10 +307,10 @@ def owner_idle(conf=CONF, read=_read):
 
 
 def commands(conf=CONF, have=lambda p: has_rule(p, "timeout"), kanshi_have=lambda p: has_rule(p, "profile"), level=brightness,
-             idle_default=None, saved=owner_idle):
+             idle_default=None, saved=owner_idle, set_with=brightnessctl_level):
     """Every command the session runs for the settings in conf, as argument lists: (long-running, one-shot).
     idle_default (issue #2384): the image's swayidle file, used while the owner has saved no screen settings; a saved
-    file wins, also one in which the owner chose never to lock."""
+    file wins, also one in which the owner chose never to lock. set_with: percent to the commands that set it."""
     running = []
     if have(f"{conf}/swayidle.conf"):
         running.append([BIN["swayidle"], "-w", "-C", f"{conf}/swayidle.conf"])
@@ -136,7 +321,7 @@ def commands(conf=CONF, have=lambda p: has_rule(p, "timeout"), kanshi_have=lambd
     once = []
     pct = level(f"{conf}/brightness")
     if pct is not None:
-        once.append([BIN["brightnessctl"], "--quiet", "set", f"{pct}%"])
+        once.extend(set_with(pct))
     return running, once
 
 
@@ -166,7 +351,17 @@ def publish(env, out=f"{STATE}/outputs.json", run=subprocess.run):
     return True
 
 
-def post(path, body, opener=urllib.request.urlopen, timeout=10):
+class StayHere(urllib.request.HTTPRedirectHandler):
+    """An answer that points somewhere else is a refusal (its 3xx status), not a question to the next address."""
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+# WO-101: the gateway on loopback itself answers, never a proxy named in the environment and never another address.
+ask_loopback = urllib.request.build_opener(urllib.request.ProxyHandler({}), StayHere).open
+
+
+def post(path, body, opener=ask_loopback, timeout=10):
     """POST JSON to the gateway on loopback: (status, parsed body or {}). (0, {}) when it does not answer."""
     req = urllib.request.Request(GATEWAY + path, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
@@ -179,10 +374,280 @@ def post(path, body, opener=urllib.request.urlopen, timeout=10):
         return 0, {}
 
 
+def process(pid, proc="/proc"):
+    """(name, start time, owner) of a running process, or None. Name and start time are proc_pid_stat(5) fields 2 and
+    22; a process number is used again after its process ended, its start time is not."""
+    try:
+        with open(os.path.join(proc, str(pid), "stat")) as f:
+            head, _, tail = f.read().rpartition(")")
+        owner = os.stat(os.path.join(proc, str(pid))).st_uid
+        fields = tail.split()
+        return None if fields[0] in "ZX" else (head.split("(", 1)[1], int(fields[19]), owner)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def catches(pid, sig, proc="/proc"):
+    """True once the process has its own handler for `sig` (proc_pid_status(5), SigCgt)."""
+    try:
+        with open(os.path.join(proc, str(pid), "status")) as f:
+            caught = next(line for line in f if line.startswith("SigCgt:")).split()[1]
+        return bool(int(caught, 16) >> (sig - 1) & 1)
+    except (OSError, ValueError, IndexError, StopIteration):
+        return False
+
+
+def note_lock(pid, env, proc="/proc"):
+    """Write down the window that locks this session's screen, and this keeper."""
+    window, keeper = process(pid, proc), process(os.getpid(), proc)
+    if window is None or keeper is None:
+        return
+    try:
+        path = os.path.join(env["XDG_RUNTIME_DIR"], LOCK_NOTE)
+        fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"window": [pid, window[1]], "keeper": [os.getpid(), keeper[1]]}, f)
+        os.replace(path + ".new", path)
+    except (OSError, KeyError) as exc:
+        log(f"the lock's window was not written down ({exc}); only a password opens it")
+
+
+def read_note(env):
+    with open(os.path.join(env["XDG_RUNTIME_DIR"], LOCK_NOTE)) as f:
+        return json.load(f)
+
+
+def still_runs(entry, proc="/proc", name=None):
+    """True while the process written down as [pid, start time] runs: this account's, and not a later one that got the
+    same number."""
+    pid, started = entry
+    found = process(int(pid), proc)
+    return found is not None and found[1:] == (started, os.getuid()) and name in (None, found[0])
+
+
+NO_NOTE = (OSError, ValueError, KeyError, TypeError)   # no note, half a note, or something else in its place
+
+
+def lock_window(env=None, proc="/proc", sleep=time.sleep):
+    """[pid] of the lock's window, or [] when no lock of ours runs. Only the process the keeper wrote down counts: still
+    swaylock, still this account's, started at that time. While the keeper is putting up a new window, wait for it."""
+    env = os.environ if env is None else env
+    while True:
+        try:
+            note = read_note(env)
+            if still_runs(note["window"], proc, "swaylock"):
+                return [note["window"][0]]
+            if not still_runs(note["keeper"], proc):
+                return []
+        except NO_NOTE:
+            return []
+        sleep(0.2)
+
+
+def another_keeper(env, proc="/proc"):
+    """True when the lock on this screen is written down by another keeper that still runs."""
+    try:
+        keeper = read_note(env)["keeper"]
+        return keeper[0] != os.getpid() and still_runs(keeper, proc)
+    except NO_NOTE:
+        return False
+
+
+def signal_window(pid, sig, find=lock_window):
+    """Signal the lock's window. pidfd_open(2) holds on to the process first and the check comes after, so the signal
+    reaches the checked process or nobody. False when `pid` is not the window any more: nothing was sent."""
+    try:
+        held = os.pidfd_open(pid)
+    except OSError:
+        return False
+    try:
+        if find() != [pid]:
+            return False
+        signal.pidfd_send_signal(held, sig)
+    except OSError:
+        return False
+    finally:
+        os.close(held)
+    return True
+
+
+def compositor_there(env):
+    """True while the compositor this lock belongs to runs. labwc puts its process number in its session's environment;
+    a restarted one is another compositor, which starts with its own lock."""
+    if env.get("LABWC_PID"):
+        found = process(env["LABWC_PID"])
+        return found is not None and found[0] == "labwc"
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(5)
+        try:
+            s.connect(os.path.join(env.get("XDG_RUNTIME_DIR", ""), env.get("WAYLAND_DISPLAY", "")))
+        except TimeoutError:
+            return True    # there, and busy
+        except OSError:
+            return False
+    return True
+
+
+def said(fd, word, child, seconds):
+    """True once `child` wrote `word` to the pipe `fd`; False when it ended without it, or took too long."""
+    end, got = time.monotonic() + seconds, b""
+    while time.monotonic() < end:
+        if select.select([fd], [], [], 0.2)[0]:
+            piece = os.read(fd, 64)
+            got += piece
+            if word in got:
+                return True
+            if not piece:
+                return False
+        elif child.poll() is not None:
+            return False
+    return False
+
+
+def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT):
+    """Start swaylock and wait until it says that the screen is locked: (process, locked)."""
+    r, w = os.pipe()
+    try:
+        try:
+            child = spawn([*WINDOW, "--ready-fd", str(w)], env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL)
+        finally:
+            os.close(w)
+        locked = said(r, b"\n", child, seconds)
+    finally:
+        os.close(r)
+    if not locked and child.poll() is None:
+        child.kill()
+    end = time.monotonic() + 5
+    while locked and child.poll() is None and not catches(child.pid, signal.SIGUSR1) and time.monotonic() < end:
+        time.sleep(0.01)   # swaylock handles "unlock and exit" just after it said ready; a signal before that kills it
+    return child, locked
+
+
+def end_session(env, run=subprocess.run):
+    """As autostart does when the lock cannot be shown: labwc ends, and greetd shows the safe screen."""
+    if not env.get("LABWC_PID"):
+        return
+    try:
+        run(["/usr/bin/labwc", "--exit"], env=env, check=False, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"the session did not end: {exc}")
+
+
+def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_there, end=end_session,
+                other=another_keeper, sleep=time.sleep, now=time.monotonic):
+    """`onemind-display lock-keeper` (WO-101): keep this session's screen locked until swaylock itself opened it. say()
+    is called once, when the screen is locked. 0 when the screen is open, or when it is somebody else's to lock."""
+    locked_once, row = False, 0
+    while True:
+        began = now()
+        try:
+            child, locked = start(env)
+        except OSError as exc:
+            log(f"swaylock did not start: {exc}")
+            if not locked_once:
+                return 1
+            code, locked = None, False
+        else:
+            if locked:
+                note(child.pid, env)
+                if not locked_once:
+                    locked_once = True
+                    say()
+            code = child.wait()
+            if locked and code == 0:
+                return 0                        # swaylock unlocked the screen: a password, or boot-open's signal
+            if not locked and code == 2:        # swaylock: another program has locked the screen
+                if not locked_once:
+                    return 2
+                if other(env):
+                    return 0                    # it has a keeper of its own; without one, nobody would be left: go on
+            if not locked_once and code > 0:
+                return code                     # it could not lock: nothing is shut yet, and the caller is told
+        if not there(env):
+            return 0 if locked_once else 1      # the session is over
+        row = row + 1 if not locked or now() - began < STEADY else 1
+        if row > RELOCKS:
+            log(f"the lock's window ended {row} times in a row; the session ends")
+            end(env)
+            return 1
+        log(f"the lock's window ended ({code}) and the screen is shut: a new one comes up")
+        sleep(RELOCK_PAUSE)
+        if not there(env):
+            return 0 if locked_once else 1
+
+
+def say_locked(fd=1):
+    try:
+        os.write(fd, b"locked\n")
+    except OSError:
+        pass    # the command that started the lock is gone; the screen is locked all the same
+
+
+def start_lock(argv, env, check=False, timeout=60, spawn=subprocess.Popen):
+    """Run SWAYLOCK as `swaylock -f` would: come back once the screen is locked (exit code 0) or could not be. The
+    lock-keeper stays behind, in a session of its own, so the lock outlives this command. Should it take longer than
+    `timeout`, the keeper goes on trying: the caller has to treat the screen as not locked."""
+    keeper = spawn(KEEPER, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+    with keeper.stdout:
+        if said(keeper.stdout.fileno(), b"locked\n", keeper, timeout):
+            return subprocess.CompletedProcess(argv, 0)
+    return subprocess.CompletedProcess(argv, keeper.wait(timeout=1) or 1)
+
+
+def start_program(argv, env):
+    """serve's programs. The lock gets its keeper; the others are started as they are."""
+    if argv is SWAYLOCK:
+        return subprocess.Popen(KEEPER, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+    return subprocess.Popen(argv, env=env)
+
+
+def hub_word(status, body):
+    """The gateway's word whether somebody has a password: True, False, or None when this is not that word."""
+    word = body.get("lock_screen") if status == 200 and isinstance(body, dict) else None
+    return word if isinstance(word, bool) else None
+
+
+def hub_says(post, sleep, running, first=CATCH_UP_FIRST, cap=CATCH_UP_MAX, final=(200,), tries=None, windows=()):
+    """Ask the gateway to lock the screen's sessions until it answers with a status in `final`, doubling the pause up to
+    cap. It ends too once no lock of ours runs any more: it was unlocked, which took the gateway, and a late question
+    would lock the sessions again. (status, hub_word, the lock's windows that were known to be up when it was asked)."""
+    pause, asked = first, 0
+    while True:
+        status, body = post("/v1/auth/screen/lock", {})
+        asked += 1
+        if status in final or asked == tries:
+            return status, hub_word(status, body), windows
+        sleep(pause)
+        pause = min(pause * 2, cap)
+        windows = running()
+        if not windows:
+            return status, None, windows
+
+
+def lift_lock(find, post, windows, kill=signal_window, sleep=time.sleep):
+    """Open the lock without a password, after the gateway said that nobody has one while `windows` were up: SIGUSR1,
+    swaylock's documented "unlock and exit", to its window. For any other window (its keeper's new one, or a new lock)
+    that word is too old, somebody may have a password by now: the gateway is asked again before that one gets the
+    signal. True when a signal was sent."""
+    sent = set()
+    for _ in range(LIFT_LOOKS):
+        up = find()
+        if not up:
+            break
+        for pid in set(up) - sent:
+            if pid not in windows and hub_word(*post("/v1/auth/screen/lock", {})) is not False:
+                return bool(sent)
+            if kill(pid, signal.SIGUSR1) is not False:
+                sent.add(pid)
+        sleep(LIFT_PAUSE)
+    return bool(sent)
+
+
 NO_ROLE_ASK = 3.0  # lock with no role file: how long to ask the gateway whether an owner exists anyway
 
 
-def lock(env, run=subprocess.run, running=lambda: own_swaylocks(), is_configured=None, later=None, ask=None):
+def lock(env, run=start_lock, running=lambda: own_swaylocks(), is_configured=None, later=None, ask=None):
     """swayidle's lock command (issue #2384): fail closed. On a box with a role, show swaylock at once, before and
     whatever the gateway answers; a screen that is already locked (the start-up lock, an owner's lock) is not locked
     twice. Then hand the gateway's side to a detached `lock-catch-up`, so this returns as soon as the screen is locked
@@ -192,7 +657,7 @@ def lock(env, run=subprocess.run, running=lambda: own_swaylocks(), is_configured
     setup screen (this runs after idle time only)."""
     if not (is_configured or configured)():
         status, body = (ask or (lambda: post("/v1/auth/screen/lock", {}, timeout=NO_ROLE_ASK)))()
-        if not (status == 200 and body.get("lock_screen") is True):
+        if hub_word(status, body) is not True:
             print("display: the box has no role yet: its setup runs on this screen, so it does not lock", file=sys.stderr)
             return 0
         print("display: no role file, but the gateway says someone has a password: the screen locks", file=sys.stderr)
@@ -224,31 +689,17 @@ def catch_up_later(env, ours, spawn=subprocess.Popen):
         print(f"display: the gateway's lock was not sent: {exc}", file=sys.stderr)
 
 
-def catch_up(ours, post=post, sleep=time.sleep, running=lambda: own_swaylocks(), kill=os.kill,
+def catch_up(ours, post=post, sleep=time.sleep, running=lambda: lock_window(), kill=signal_window,
              first=CATCH_UP_FIRST, cap=CATCH_UP_MAX):
-    """`lock-catch-up`: the gateway's side of an idle lock that is already on the screen. Retry while the gateway does
-    not answer (no answer, or a 5xx), doubling the pause up to cap; stop once it answered, or once no swaylock runs any
-    more (it was unlocked, which took the gateway: a late lock would lock the screen again). On the gateway's word that
-    nobody has a password, lift the swaylock this lock showed (`ours`), as boot-open does. Returns the last status."""
-    pause, status = first, 0
-    while True:
-        status, body = post("/v1/auth/screen/lock", {})
-        if status == 200:
-            if body.get("lock_screen") is False and ours:
-                for pid in running():
-                    try:
-                        kill(pid, signal.SIGUSR1)
-                    except OSError:
-                        pass
-                print("display: nobody has a password yet: the idle lock is lifted", file=sys.stderr)
-            return status
-        if status and status < 500:
-            print(f"display: the gateway refused the screen's lock ({status}); the screen stays locked", file=sys.stderr)
-            return status
-        sleep(pause)
-        pause = min(pause * 2, cap)
-        if not running():
-            return status
+    """`lock-catch-up`: the gateway's side of an idle lock that is already on the screen. Ask until the gateway answers
+    (hub_says); a definite refusal is not asked again. On its word that nobody has a password, lift the lock this lock
+    showed (`ours`), as boot-open does. Returns the last status."""
+    status, word, windows = hub_says(post, sleep, running, first, cap, final=(200, 401, 403))
+    if status in (401, 403):
+        print(f"display: the gateway refused the screen's lock ({status}); the screen stays locked", file=sys.stderr)
+    if word is False and ours and lift_lock(running, post, windows, kill, sleep):
+        print("display: nobody has a password yet: the idle lock is lifted", file=sys.stderr)
+    return status
 
 
 def configured(path=CONFIGURED, stat=os.stat):
@@ -263,7 +714,7 @@ def configured(path=CONFIGURED, stat=os.stat):
     return True
 
 
-def boot_lock(env, run=subprocess.run, is_configured=configured):
+def boot_lock(env, run=start_lock, is_configured=configured):
     """Issue #2330: lock the box's screen the moment the desktop session starts, before the bar or any app. 0 when
     the session may go on (locked, or open because the box has no role yet); then ONEMIND_SCREEN_READY is written and
     the launchers open. Not 0 when swaylock could not lock: autostart then ends the session, and greetd shows the safe
@@ -288,8 +739,8 @@ def boot_lock(env, run=subprocess.run, is_configured=configured):
 
 
 def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
-    """The pids of this user's swaylock processes (swaylock -f forks, so its pid is not known otherwise), or of the
-    program `name`."""
+    """The pids of this user's swaylock processes, the window and its password helper, or of the program `name`: is the
+    screen locked already? Never the processes to signal; lock_window knows the window."""
     uid = os.getuid() if uid is None else uid
     pids = []
     try:
@@ -310,28 +761,16 @@ def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
     return pids
 
 
-def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=own_swaylocks, kill=os.kill,
-              tries=BOOT_TRIES, pause=BOOT_PAUSE):
+def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_window, kill=signal_window, tries=None):
     """Run in the background after boot-lock. The one case the start-up lock is lifted: the box has a role but no
-    account has a password yet (the first owner is made on this screen), on the gateway's own word. SIGUSR1 is
-    swaylock's documented "unlock and exit". Anything else (no answer, an error, someone has a password) keeps the
-    lock; the password opens it once the gateway answers. True when it lifted the lock."""
+    account has a password yet (the first owner is made on this screen), on the gateway's own word. It asks until the
+    gateway answers, however long its first start takes, or until no lock of ours runs any more. Anything else (no
+    answer, an error, half an answer, someone has a password) keeps the lock. True when it lifted the lock."""
     if not is_configured():
         return False  # boot-lock never locked
-    status, body = 0, {}
-    for n in range(tries):
-        status, body = post("/v1/auth/screen/lock", {})
-        if status == 200:
-            break
-        if n + 1 < tries:
-            sleep(pause)
-    if not (status == 200 and body.get("lock_screen") is False):
+    _, word, windows = hub_says(post, sleep, find, tries=tries, windows=find())
+    if word is not False or not lift_lock(find, post, windows, kill, sleep):
         return False
-    for pid in find():
-        try:
-            kill(pid, signal.SIGUSR1)
-        except OSError:
-            pass
     print("display: nobody has a password yet: the start-up lock is lifted for the first owner's setup", file=sys.stderr)
     return True
 
@@ -610,11 +1049,13 @@ def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=
     return 0
 
 
-def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None,
-          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks()):
+def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=wayland, rounds=None,
+          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None):
     """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
     follow_screens in them. until_gone (the desktop session's own loop, issue #2384): return once the compositor
-    it served is gone instead of waiting for the next one."""
+    it served is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
+    with brightnessctl."""
+    options = {k: v for k, v in (("idle_default", idle_default), ("set_with", set_with)) if v is not None}
     children, last, seen, n, main = [], object(), None, 0, object()
     screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env)))
     asked = lock_requested(conf)  # a request from before this service started is not a new one
@@ -631,17 +1072,15 @@ def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.ru
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
                 sig = signature(conf)
                 now_main = screens(env)   # issue #2347: every poll, so a plugged or unplugged screen follows the rule
-                if sock != seen or sig != last or any(c.poll() is not None for c in children):
+                fresh = sock != seen or sig != last
+                if fresh or any(c.poll() is not None for c in children):
                     stop(children)
                     children.clear()
                     seen, last, main = sock, sig, now_main
                     publish(env)
-                    longrun, once = commands(conf) if idle_default is None else commands(conf, idle_default=idle_default)
-                    for argv in once:
-                        try:
-                            run(argv, env=env, check=False, timeout=10)
-                        except (OSError, subprocess.SubprocessError):
-                            pass   # a missing tool or a backlight this user may not set: the screen still works
+                    longrun, once = commands(conf, **options)
+                    for argv in once if fresh else ():   # not again because a helper ended: one attempt per save or start
+                        set_level(argv, env, run)
                     children.extend(spawn(argv, env=env) for argv in longrun)
                 elif now_main != main:
                     main = now_main
@@ -670,7 +1109,7 @@ def session(env, serve=serve):
     if own_session(env) is None:
         print("display: no WAYLAND_DISPLAY in XDG_RUNTIME_DIR: not inside a screen session", file=sys.stderr)
         return 1
-    serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True)
+    serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level)
     return 0
 
 
@@ -699,13 +1138,17 @@ def main(argv):
     if argv == ["boot-open"]:
         boot_open()
         return 0
+    if argv == ["lock-keeper"]:
+        return lock_keeper(dict(os.environ), say_locked)
+    if argv in (["brightness-up"], ["brightness-down"]):
+        return brightness_key(argv == ["brightness-up"], dict(os.environ))
     if argv == ["session"]:
         for sig in (signal.SIGTERM, signal.SIGHUP):   # the session ends: serve()'s finally stops the children
             signal.signal(sig, lambda *_: sys.exit(0))
         return session(dict(os.environ))
     if argv:
-        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session]",
-              file=sys.stderr)
+        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | lock-keeper | unlock |"
+              " arrange | boot-lock | boot-open | session | brightness-up | brightness-down]", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children
     serve(idle_default=DEFAULT_IDLE)

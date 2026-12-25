@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F81-F84 and F86 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2835,7 +2835,10 @@ ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-ga
 """
 
 F82_IDLE = SCREEN_ENV + r"""
-pkill -USR1 -u $u -x swaylock
+# Section 71: to the lock's window only. Its password helper is its child and has the same name.
+for p in $(pgrep -u $u -x swaylock); do
+  [ "$(cat /proc/$(ps -o ppid= -p $p | tr -d ' ')/comm 2>/dev/null)" = swaylock ] || kill -USR1 $p
+done
 s=$SECONDS; while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - s)) -lt 10 ]; do sleep 1; done
 ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
 ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
@@ -3133,6 +3136,110 @@ def f84(vm, work, owner):
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
 
+
+# F86 (section 67, WO-71): at the lock the two brightness keys run their fixed command and no other shortcut works. QEMU
+# has no code for these keys, so the guest makes a keyboard with uinput; a press then goes through libinput and labwc.
+F86_KEYS = r"""
+import fcntl, os, struct, sys, time
+UID = int(sys.argv[1])
+PY, PROGRAM = "/usr/lib/onemind/gateway/venv/bin/python3", "/usr/lib/onemind/onemind_display.py"
+EV_SYN, EV_KEY = 0, 1
+UI_DEV_CREATE, UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_EVBIT, UI_SET_KEYBIT = 0x5501, 0x5502, 0x405C5503, 0x40045564, 0x40045565
+
+def commands():
+    # The argument lists of every process of the screen's user.
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.stat("/proc/" + pid).st_uid == UID:
+                with open("/proc/" + pid + "/cmdline", "rb") as f:
+                    out.append(f.read().decode("utf-8", "replace").split("\0")[:-1])
+        except OSError:
+            pass                                     # it ended meanwhile
+    return out
+
+def step(argv, word):
+    return argv == [PY, "-I", PROGRAM, word]
+
+def opened(argv):
+    return argv[-2:] == ["/usr/lib/onemind/onemind-desktop", "files"] or any(
+        os.path.basename(a).lower() == "thunar" for a in argv)
+
+def seen(match, seconds):
+    n, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        n += any(match(argv) for argv in commands())
+        time.sleep(0.01)
+    return n
+
+def key(code, down):
+    for kind, c, value in ((EV_KEY, code, down), (EV_SYN, 0, 0)):
+        os.write(board, struct.pack("llHHi", 0, 0, kind, c, value))
+
+def hold(code, word):
+    key(code, 1)
+    n = seen(lambda argv: step(argv, word), 4)
+    key(code, 0)
+    time.sleep(1)
+    return n
+
+board = os.open("/dev/uinput", os.O_WRONLY)
+fcntl.ioctl(board, UI_SET_EVBIT, EV_KEY)
+for code in [*range(1, 128), 224, 225]:
+    fcntl.ioctl(board, UI_SET_KEYBIT, code)
+fcntl.ioctl(board, UI_DEV_SETUP, struct.pack("HHHH80sI", 6, 1, 1, 1, b"OneMind F86 keyboard", 0))
+fcntl.ioctl(board, UI_DEV_CREATE)
+try:
+    time.sleep(5)                                    # udev, libinput and labwc take the new keyboard in
+    print("BEFORE=%d" % sum(step(a, w) for a in commands() for w in ("brightness-up", "brightness-down")), flush=True)
+    print("UP=%d" % hold(225, "brightness-up"), flush=True)
+    print("DOWN=%d" % hold(224, "brightness-down"), flush=True)
+    for code, down in ((125, 1), (18, 1), (18, 0), (125, 0)):
+        key(code, down)
+    print("OTHER=%d" % seen(opened, 8), flush=True)
+finally:
+    fcntl.ioctl(board, UI_DEV_DESTROY)
+"""
+F86_PROBE = SCREEN_ENV + r"""
+modprobe uinput
+locks() { pgrep -u $u -x swaylock | sort -n | tr '\n' ' '; }
+ok LOCKA "$(locks)"
+""" + PY + r""" -I /run/f86-keys.py $uid
+rm -f /run/f86-keys.py
+ok LOCKB "$(locks)"
+ok LOG "$(journalctl -b --no-pager -o cat 2>/dev/null | grep -c 'brightness not set')"
+ok PANELS "$(ls /sys/class/backlight 2>/dev/null | wc -l)"
+"""
+
+
+def f86_judge(owner, got, shot):
+    """F86's checks (a pure function: test/unit tests it)."""
+    def ran(key):
+        return got.get(key, "").isdigit() and int(got[key]) > 0
+    return owner and bool(got.get("LOCKA")), {
+        "a_quiet_before": got.get("BEFORE") == "0", "b_up_runs_its_command": ran("UP"),
+        "c_down_runs_its_command": ran("DOWN"), "d_files_shortcut_opens_nothing": got.get("OTHER") == "0",
+        "e_same_lock": bool(got.get("LOCKB")) and got.get("LOCKB") == got.get("LOCKA"),
+        "f_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE, "g_no_error_logged": got.get("LOG") == "0"}
+
+
+def f86(vm, work, owner):
+    try:
+        vm.mark("F86 at the lock the brightness keys work and no other shortcut does (WO-71)")
+        if not owner:
+            record("F86", False, "harness precondition not met: F81 made no owner with a password on this disk")
+            return
+        send_file(vm, "/run/f86-keys.py", F86_KEYS.strip() + "\n")
+        out = run_probe(vm, F86_PROBE, timeout=120)
+        got = probe_facts(out, ("LOCKA", "BEFORE", "UP", "DOWN", "OTHER", "LOCKB", "LOG", "PANELS"))
+        shot = f8x_shot(work, "f86-keys-locked")
+        ok_pre, checks = f86_judge(owner, got, shot)
+        ok = ok_pre and all(checks.values())
+        record("F86", ok, f"checks={checks} facts={got} shot={shot}" + ("" if ok else f" output={out[-1500:]}"))
+    except Exception as exc:  # noqa: BLE001
+        record("F86", False, str(exc))
+
+
 # Section 64, evidence only (never judged, never recorded as a test): does the screen's "OneMind is starting" page reach
 # the dashboard in the image's own Chromium, with the session's own managed policies? Run once after F36. The marker is
 # in the path (section 66): the gateway's log holds no query.
@@ -3242,6 +3349,88 @@ def f85(vm, work):
             os.replace(aside, seed)
 
 
+# F90 and F91 (section 71, WO-101): a box with a role and no owner never stays black or locked. After F68 and before
+# F81 makes the first owner. The hub's slow start is a runtime drop-in, gone again before F91.
+F90_SLOW, F90_LOOK = 240, 200
+F90_SLOW_HUB = SCREEN_ENV + r"""
+slow=$1 look=$2
+health() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/healthz; }
+drop=/run/systemd/system/onemind-gateway.service.d
+mkdir -p $drop
+printf '[Service]\nTimeoutStartSec=900\nExecStartPre=+/usr/bin/sleep %s\n' "$slow" > $drop/90-f90.conf
+systemctl daemon-reload
+systemctl restart --no-block onemind-gateway.service
+t=$SECONDS
+until [ "$(health)" != 200 ] || [ $((SECONDS - t)) -ge 30 ]; do sleep 1; done
+lw=$(pgrep -u $u -x labwc | head -n1)
+ready=$rt/f90-screen-ready
+in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/onemind-display boot-lock
+ok A "$?:$(cat "$ready" 2>/dev/null)"
+in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/onemind-display boot-open >/dev/null 2>&1 &
+left=$((look - (SECONDS - t))); [ "$left" -le 0 ] || sleep "$left"
+ok B "$(pgrep -u $u -x swaylock | wc -l):$(health):$((SECONDS - t))"
+until [ "$(health)" = 200 ] || [ $((SECONDS - t)) -ge 420 ]; do sleep 1; done
+ok C "$(health):$((SECONDS - t))"
+l=$SECONDS
+while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - l)) -lt 60 ]; do sleep 1; done
+ok D "$(pgrep -u $u -x swaylock | wc -l):$((SECONDS - l))"
+rm -f $drop/90-f90.conf "$ready"
+systemctl daemon-reload
+"""
+
+
+def f90_judge(got, shot):
+    """F90's checks (a pure function: test/unit tests it)."""
+    def numbers(key, count):
+        parts = got.get(key, "").split(":")
+        return [int(p) for p in parts] if len(parts) == count and all(p.isdigit() for p in parts) else [-1] * count
+    locks, health, looked = numbers("B", 3)
+    answered, after = numbers("C", 2)
+    left, _ = numbers("D", 2)
+    return {"a_locked_at_the_start": got.get("A") == "0:locked",
+            "b_still_locked_while_the_hub_starts": locks > 0 and health != 200 and F90_LOOK <= looked < F90_SLOW,
+            "c_the_hub_took_four_minutes": answered == 200 and F90_SLOW <= after <= 420,
+            "d_then_the_lock_opened": left == 0,
+            "e_the_desktop_shows": shot is not None and not shot[1] and shot[0] < 0.5}
+
+
+def f90(vm, work):
+    vm.mark("F90 the start-up lock waits for a hub that needs four minutes for its first answer (WO-101)")
+    try:
+        got = probe_facts(run_probe(vm, F90_SLOW_HUB, args=f"{F90_SLOW} {F90_LOOK}", timeout=660), ("A", "B", "C", "D"))
+        time.sleep(5)
+        shot = f8x_shot(work, "f90-after-a-slow-hub")
+        checks = f90_judge(got, shot)
+        record("F90", all(checks.values()), f"checks={checks} facts={got} shot={shot}")
+    except Exception as exc:  # noqa: BLE001
+        record("F90", False, str(exc))
+
+
+def f91_result(out):
+    """lock_rounds.py's last line, or {} (a pure function: test/unit tests it)."""
+    found = re.findall(r"^LOCK_ROUNDS=(\{.*\})\s*$", out, re.M)
+    try:
+        return json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+
+
+def f91(vm):
+    vm.mark("F91 100 lifts of the lock on a busy machine, with the image's labwc and swaylock (WO-101)")
+    try:
+        with open(os.path.join(HERE, "lock_rounds.py"), encoding="utf-8") as f:
+            send_file(vm, "/run/f91-lock-rounds.py", f.read())
+        out = run_probe(vm, SCREEN_ENV + "cd /; as_screen env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "
+                        "/run/f91-lock-rounds.py 2>/run/f91.err; tail -n 20 /run/f91.err; "
+                        "rm -f /run/f91-lock-rounds.py /run/f91.err", timeout=2400)
+        got = f91_result(out)
+        checks = got.get("checks") or {}
+        record("F91", len(checks) == 3 and all(v is True for v in checks.values()) and got.get("rounds") == 100,
+               f"{got or out[-600:]}")
+    except Exception as exc:  # noqa: BLE001
+        record("F91", False, str(exc))
+
+
 def desktop_firstboot(vm, args, env):
     f85(vm, args.work)   # section 57: first, on a boot without the seed; F36 then configures the box from it
     try:
@@ -3261,12 +3450,15 @@ def desktop_firstboot(vm, args, env):
         f68(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
+    f90(vm, args.work)   # section 71: nobody has a password yet; F81 makes the first owner
+    f91(vm)
     try:
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
         tokens = TOKEN.findall(vm.since(0))
         owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
         f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
+        f86(vm, args.work, owner)   # section 67: the brightness keys at that lock
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
@@ -3886,7 +4078,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F81-F84, F86)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

@@ -872,3 +872,51 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 **Changes:**
 - **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
 - **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
+
+## 67. Amendment (2026-12-25): F86, the two brightness keys work at the lock screen, and no other shortcut does (WO-71)
+
+**Status:** PRE-REGISTERED in its own commit, before the code and the harness change. Sections 1-65 are unchanged. Section 66 is used by an open pull request (#2521). The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Why a new case:** WO-71 lets two key bindings run while the box's screen is locked (`allowWhenLocked` in labwc's `rc.xml`). A key that works at the lock reaches a program before anyone has signed in, so the check shows that these two run their one fixed command, and that an ordinary shortcut and the lock itself are unchanged.
+
+**Where it runs:** the desktop first-boot run (`--desktop`), after F84 on the same boot, with the start-up lock on the screen. Terms as in section 55.
+
+**How the keys are pressed:** QEMU's own keyboards have no code for the brightness keys (`QKeyCode` in `qapi/ui.json` names none). The harness therefore makes a keyboard inside the guest, as root, with the kernel's `uinput`, and presses the kernel's key codes 225 (`KEY_BRIGHTNESSUP`), 224 (`KEY_BRIGHTNESSDOWN`), 125 (left Super) and 18 (E). From there a press takes the same way as a real keyboard's: udev, libinput, labwc and its `rc.xml`. The keyboard is removed again at the end.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F86 | At the locked screen the brightness keys run their fixed command, and nothing else opens | Precondition: F84's precondition was met on this disk, and at least one `swaylock` process of `onemind-kiosk` runs. Then: (a) before any key, no process of `onemind-kiosk` runs either brightness command; (b) while brightness-up is held for **4 s**, a process of `onemind-kiosk` runs with exactly the arguments `/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py brightness-up`; (c) the same for brightness-down with `brightness-down`; (d) in the **8 s** after Super+E (the Files shortcut) no process of `onemind-kiosk` runs `onemind-desktop files` or `thunar`; (e) the `swaylock` processes are the same ones as before the first key; (f) a screenshot taken then is the locked colour; (g) this boot's journal holds no line `brightness not set` | Any of (a)-(g) not met, the precondition not met, the keyboard cannot be made, or any value unreadable |
+
+**What F86 does not show:** that a panel gets brighter. The virtual machine has no backlight, so the command finds no panel and changes nothing; (g) checks that it also logs no error. Whether a real laptop's keyboard sends these two key codes, and whether its panel follows, is checked on the laptop.
+
+## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
+
+**Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F18, adds to section 13's F18 | The zone's name follows the change | Every condition of section 13 holds, and: before the change `/etc/timezone` holds the one line `UTC`; after the operation has succeeded and `Mars/Olympus` has been refused it holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the file is missing, holds more than one line, or names another zone |
+| F19, adds to section 13's F19 | The start writes the name again from the link | F18 ends by deleting `/data/state/timezone`, as on a box set up before this change. Every condition of section 13 holds after the F3 reboot, and `/etc/timezone` holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the name is missing or another zone |
+
+The picture of the bar beside the output of `date` is evidence for the pull request, taken by hand on a virtual machine with a screen. It is not judged by the harness.
+
+## 71. Amendment (2026-12-25): F90 and F91, a box with no owner yet never stays black or locked (WO-101)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness code and before any run. Sections 1-65 are unchanged as text, and F36 stays exactly as it is. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Numbering:** sections 66-70 and F86-F89 are taken by open work (WO-15, WO-71, WO-72, WO-86), so this is section 71 with F90 and F91; if a merge needs another number, only the number changes. **Serves:** #2330, #2453, #2384.
+
+**Why:** two faults on a box that has a role and no owner yet.
+- `boot-open` and `lock-catch-up` sent swaylock's "unlock and exit" signal to every process named swaylock. There are two, the window and its password helper. The signal kills the helper, and a window that notices that first quits without unlocking (swaylock 1.8.2). The compositor then rightly keeps the screen shut, and nothing is left that can open it. Measured with labwc 0.8.3-1 and swaylock 1.8.2-1: black in 4 of 80 lifts at rest and in 19 of 40 on a busy machine.
+- `boot-open` asked the hub for three minutes and then never again (#2453).
+
+**Where they run:** the desktop first-boot run (`--desktop`), after F68 and before F81 makes the first owner, on the same boot, F90 first. Terms as in section 55. Nobody has a password at that point.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F90 | The start-up lock waits for a hub that needs four minutes for its first answer, and then opens | The harness gives `onemind-gateway.service` a runtime drop-in with a start that sleeps **240 s** first, and restarts it. Then, in the session as the screen account, it runs the two commands labwc's autostart runs: `onemind-display boot-lock`, then `onemind-display boot-open` in the background. (a) `boot-lock` exits 0 and its ready file holds `locked`; (b) **200 s** after the restart (longer than the old three minutes) a `swaylock` process of `onemind-kiosk` runs, and `GET /healthz` on loopback does not answer 200; (c) `GET /healthz` answers 200 within **420 s** of the restart, and not before **240 s**; (d) within **60 s** of (c) no `swaylock` process of `onemind-kiosk` runs; (e) a screenshot taken 5 s later is not flat and is not the locked colour (under half of its pixels within 3 of `#0b0f14`) | Any of (a)-(e) not met, or any value unreadable |
+| F91 | With the image's own labwc and swaylock, no lift ends in a black screen on a busy machine | As the screen account the harness starts a second labwc without a screen (wlroots' headless output) with one full-screen window in one bright colour, and keeps twice as many busy processes as the machine has processors. **100 times** it locks with the image's `boot_lock`, looks at the compositor's own picture (`grim`), lifts with the image's `boot_open` on the word that nobody has a password, and looks again. (a) every round's first picture is the locked colour (98 % of its pixels); (b) every round's second picture, taken within **10 s** of the lift, shows the window (half of its pixels in the window's colour); one round that never shows it fails the case. Then, once each: (c) the harness kills the lock's window (`SIGKILL`), and (d) its password helper; within **30 s** the picture is the locked colour again with a new window, and a lift then shows the window | Any of (a)-(d) not met, fewer than 100 rounds, or any value unreadable |
+
+**F82, which process gets the harness's signal.** F82 lifts F81's lock with `SIGUSR1` to "the screen account's `swaylock`". The harness sent it to both processes, which is the fault above. It now sends it to the window only: the `swaylock` process whose parent is not itself a `swaylock`. Everything F82 asks is unchanged.
+
+**What this does not prove:** a whole first start on a real machine that is short of processor time (the order's twenty first starts in a row are run by hand on a machine with a screen), a browser window that opens late or stays empty on a first start (#2429, another fault), or the kiosk, whose compositor (cage) is not part of this case.
+
+**Amendment to F91, condition (a) (2026-12-25, before any run on an image).** The table above stays as registered; condition (a) now reads: **after `boot_lock` came back the harness takes one picture and throws it away without judging it. The next picture is the round's first picture, and in every round it is the locked colour (98 % of its pixels).** It is judged once: the harness does not wait for the screen to become locked, so a lock that comes up late still fails the round.
+- **Why:** the first picture `grim` takes after `boot_lock` came back can still be the last frame from before the lock. Seen with the real programs (labwc 0.8.3-1, swaylock 1.8.2-1, a compositor without a screen): in 21 of 21 rounds on a quiet machine and in 6 of 65 on a busy one, and in 3 of 40 rounds of `lock_rounds.py`. The next picture was locked every time. The program before this change does the same (1 of 24), so it is not a fault of this change, and (a) failed correct code.
+- **Unchanged:** conditions (b), (c) and (d), the 100 rounds, both colours and their shares, F90 and F82.
