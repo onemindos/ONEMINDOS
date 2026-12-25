@@ -5870,6 +5870,34 @@
         "title": "Briefing",
         "type": "object"
       },
+      "BringBack": {
+        "properties": {
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to bring a deleted item back as it was. Name an earlier version to make its content the newest version; who the item is shared with stays as it is now, and every version stays in the history.",
+            "title": "From Version"
+          },
+          "version": {
+            "description": "The item's newest version. Deleting made one too: an item deleted at version 3 is at version 4.",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "BringBack",
+        "type": "object"
+      },
       "BrowserSession": {
         "properties": {
           "app_id": {
@@ -7250,6 +7278,59 @@
           "source"
         ],
         "title": "CertRequest",
+        "type": "object"
+      },
+      "ChangeAnswer": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's newest version after the change",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "record_id",
+          "ok"
+        ],
+        "title": "ChangeAnswer",
         "type": "object"
       },
       "ChangeBody": {
@@ -16850,6 +16931,25 @@
         "title": "Instance",
         "type": "object"
       },
+      "InstanceAddress": {
+        "description": "GET /v1/instance/address: the box's own name on the home network. Installed apps open below it, at <app>.<name>.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "InstanceAddress",
+        "type": "object"
+      },
       "InstanceName": {
         "description": "GET /v1/instance/name: the box name alone, readable before sign-in.",
         "properties": {
@@ -19737,6 +19837,43 @@
         "title": "MailSync",
         "type": "object"
       },
+      "ManyChanges": {
+        "properties": {
+          "changes": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_tag": "#/components/schemas/TagRecordRequest",
+                  "delete": "#/components/schemas/DeleteRecordRequest",
+                  "remove_tag": "#/components/schemas/TagRecordRequest",
+                  "restore": "#/components/schemas/RestoreRecordRequest"
+                },
+                "propertyName": "change"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/DeleteRecordRequest"
+                },
+                {
+                  "$ref": "#/components/schemas/RestoreRecordRequest"
+                },
+                {
+                  "$ref": "#/components/schemas/TagRecordRequest"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "ManyChanges",
+        "type": "object"
+      },
       "MapTwin": {
         "properties": {
           "places": {
@@ -21932,6 +22069,24 @@
           "sources"
         ],
         "title": "MyDevices",
+        "type": "object"
+      },
+      "NamedCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "count"
+        ],
+        "title": "NamedCount",
         "type": "object"
       },
       "NamedPlace": {
@@ -27959,6 +28114,64 @@
         "title": "ReceiptPage",
         "type": "object"
       },
+      "RecordCounts": {
+        "description": "How many items the caller may read. Items they may not read are in no number.",
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own recently deleted items; null for an agent, which never sees them",
+            "title": "Deleted"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "shared_with_me": {
+            "description": "Written by someone else and shared with the caller",
+            "title": "Shared With Me",
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Upper and lower case count as one tag, as in the tag filter",
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "all",
+          "shared_with_me",
+          "kinds",
+          "tags",
+          "places",
+          "deleted"
+        ],
+        "title": "RecordCounts",
+        "type": "object"
+      },
       "RecordIn": {
         "additionalProperties": false,
         "properties": {
@@ -29490,6 +29703,46 @@
           "snapshot_ids"
         ],
         "title": "RestorePoint",
+        "type": "object"
+      },
+      "RestoreRecordRequest": {
+        "properties": {
+          "change": {
+            "const": "restore",
+            "title": "Change",
+            "type": "string"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to bring a deleted item back as it was. Name an earlier version to make its content the newest version; who the item is shared with stays as it is now, and every version stays in the history.",
+            "title": "From Version"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "version": {
+            "description": "The item's newest version. Deleting made one too: an item deleted at version 3 is at version 4.",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "change",
+          "record_id"
+        ],
+        "title": "RestoreRecordRequest",
         "type": "object"
       },
       "RestoreTrashOp": {
@@ -35804,6 +36057,123 @@
         "title": "SyncCommitted",
         "type": "object"
       },
+      "SyncDeleteDir": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "dir",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type"
+        ],
+        "title": "SyncDeleteDir",
+        "type": "object"
+      },
+      "SyncDeleteFile": {
+        "additionalProperties": false,
+        "properties": {
+          "base_hash": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Base Hash",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type",
+          "base_hash"
+        ],
+        "title": "SyncDeleteFile",
+        "type": "object"
+      },
+      "SyncDeleted": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "trash_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Id"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "id",
+          "revision",
+          "trash_id"
+        ],
+        "title": "SyncDeleted",
+        "type": "object"
+      },
       "SyncLock": {
         "properties": {
           "created_at": {
@@ -36498,6 +36868,42 @@
           "pending"
         ],
         "title": "SystemControls",
+        "type": "object"
+      },
+      "TagRecordRequest": {
+        "properties": {
+          "change": {
+            "enum": [
+              "add_tag",
+              "remove_tag"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "tag": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tag",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "record_id",
+          "version",
+          "tag"
+        ],
+        "title": "TagRecordRequest",
         "type": "object"
       },
       "TakBridgeView": {
@@ -44775,6 +45181,16 @@
             },
             "description": "No such resource (not_found)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -46908,7 +47324,7 @@
         ]
       },
       "post": {
-        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nBearer-only (a cookie cannot call it), so a cross-site page cannot plant a session. The proxy\nstrips this cookie before a request reaches an app (proxy.py).",
+        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nA bearer token or a browser session may call it. The browser session needs its OneMind-CSRF header, as for\nevery change, so a cross-site page cannot plant a session. The proxy strips this cookie before a request\nreaches an app (proxy.py).",
         "operationId": "auth.app_session_set",
         "responses": {
           "204": {
@@ -50355,6 +50771,58 @@
           }
         },
         "summary": "Screen Unlock",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/session/lock": {
+      "post": {
+        "description": "The signed-in page locks its own browser session (the session cookie and the OneMind-CSRF header). Every\nother route but signing out and the locks then answers 401 session_locked, until the person signs in again,\nwhich ends the locked session. A bearer sign-in has no page to lock: 409 not_a_browser_session.",
+        "operationId": "auth.session.lock",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Session Lock",
         "tags": [
           "auth"
         ]
@@ -55825,6 +56293,507 @@
         ]
       }
     },
+    "/v1/builtin-apps/{app_id}/deleted-records": {
+      "get": {
+        "description": "The caller's own deleted items, the last deleted first. They stay until the person deletes them for good.",
+        "operationId": "builtinapps.list_deleted_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "From the Link header of the page before; hand it back as it is",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "From the Link header of the page before; hand it back as it is",
+              "maxLength": 1000,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last change first, the newest made first, or by title from A to Z",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "changed",
+              "description": "The last change first, the newest made first, or by title from A to Z",
+              "enum": [
+                "changed",
+                "created",
+                "title"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BuiltinRecord"
+                  },
+                  "title": "Response Builtinapps.List Deleted Records",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "Next page (rel=\"next\")",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "List Deleted",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/deleted-records/{record_id}": {
+      "delete": {
+        "description": "Delete one of the caller's own deleted items for good, with its history and its files. The box cannot bring\nit back afterwards; a backup made before keeps its copy.",
+        "operationId": "builtinapps.purge_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Record Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Purge Record",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/record-changes": {
+      "post": {
+        "description": "Delete, bring back or tag up to 100 items. The answers come in the order of the changes, one for each;\na change that is refused stops none of the others.",
+        "operationId": "builtinapps.change_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManyChanges"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeAnswer"
+                  },
+                  "title": "Response Builtinapps.Change Records",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Change Records",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/record-counts": {
+      "get": {
+        "operationId": "builtinapps.record_counts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "Record Counts",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/v1/builtin-apps/{app_id}/record-requests": {
       "post": {
         "operationId": "builtinapps.request_record_change",
@@ -55858,6 +56827,7 @@
                   "mapping": {
                     "create": "#/components/schemas/CreateRecordRequest",
                     "delete": "#/components/schemas/DeleteRecordRequest",
+                    "restore": "#/components/schemas/RestoreRecordRequest",
                     "update": "#/components/schemas/UpdateRecordRequest"
                   },
                   "propertyName": "change"
@@ -55871,6 +56841,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteRecordRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RestoreRecordRequest"
                   }
                 ],
                 "title": "Body"
@@ -56021,6 +56994,7 @@
                     "mapping": {
                       "create": "#/components/schemas/CreateRecordRequest",
                       "delete": "#/components/schemas/DeleteRecordRequest",
+                      "restore": "#/components/schemas/RestoreRecordRequest",
                       "update": "#/components/schemas/UpdateRecordRequest"
                     },
                     "propertyName": "change"
@@ -56034,6 +57008,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/DeleteRecordRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RestoreRecordRequest"
                     }
                   ],
                   "title": "Response Builtinapps.Get Record Request"
@@ -56153,20 +57130,63 @@
             }
           },
           {
+            "description": "From the Link header of the page before; hand it back as it is",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "default": "",
+              "description": "From the Link header of the page before; hand it back as it is",
+              "maxLength": 1000,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last change first, the newest made first, or by title from A to Z",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "changed",
+              "description": "The last change first, the newest made first, or by title from A to Z",
+              "enum": [
+                "changed",
+                "created",
+                "title"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
               "anyOf": [
                 {
-                  "format": "uuid",
+                  "maxLength": 64,
+                  "minLength": 1,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Cursor"
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only items someone else wrote and shared with the caller",
+            "in": "query",
+            "name": "shared_with_me",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only items someone else wrote and shared with the caller",
+              "title": "Shared With Me",
+              "type": "boolean"
             }
           },
           {
@@ -56926,6 +57946,136 @@
           }
         ],
         "summary": "History",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/records/{record_id}/restore": {
+      "post": {
+        "description": "Bring a deleted item back, or make an earlier version of an item its newest one.",
+        "operationId": "builtinapps.restore_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BringBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Restore Record",
         "tags": [
           "apps"
         ]
@@ -66704,6 +67854,54 @@
           }
         },
         "summary": "Instance",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/address": {
+      "get": {
+        "operationId": "instance.address",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceAddress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Instance Address",
         "tags": [
           "instance"
         ]
@@ -87317,6 +88515,140 @@
           }
         ],
         "summary": "Make a file from chunks, if it is still at the base revision",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/v1/sync/delete": {
+      "post": {
+        "description": "Requires write access to the whole root. A file must match both base_revision and base_hash. A folder must match base_revision and be empty (409 not_empty). Returns the root revision and the Trash id, null for a folder.",
+        "operationId": "sync.delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "dir": "#/components/schemas/SyncDeleteDir",
+                    "file": "#/components/schemas/SyncDeleteFile"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteFile"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteDir"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed for this principal (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such file, folder, request or upload (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflict, stale_precondition or expired; `reason` says which case"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition (stale_base): the file is not at base_revision; details[0] carries current_revision and current_hash, ETag the revision"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Trash the file the client saw or remove an empty folder",
         "tags": [
           "sync"
         ]

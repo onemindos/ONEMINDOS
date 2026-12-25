@@ -5,7 +5,7 @@ apt runs with recommends off, so a package that only another package recommends 
 image shipped without an NTP client while deploy/verify/node-check.sh reads NTPSynchronized. The booted proof is F17
 in test/qemu/firstboot.py; this test keeps the files it reads from drifting.
 """
-import importlib.util, os, re, unittest
+import importlib.util, os, re, subprocess, tempfile, unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -95,6 +95,40 @@ class Clock(unittest.TestCase):
         go = rd("internal/host/timezone.go")
         self.assertIn('DefaultZoneLink = "/data/state/localtime"', go)
 
+    def test_the_zone_name_is_where_programs_look_for_it(self):
+        # WO-86: the C++ library, GLib and Flatpak read /etc/timezone when /etc/localtime is a link to a link.
+        cf = rd("os/rootfs/Containerfile")
+        self.assertIn("ln -sfn /data/state/timezone /etc/timezone", cf)
+        self.assertIn('test "$(readlink /etc/timezone)" = /data/state/timezone', cf)
+        self.assertIn('DefaultZoneNameFile = "/data/state/timezone"', rd("internal/host/timezone.go"))
+
+    def test_every_start_writes_the_name_from_the_link(self):
+        # The unit's own command, as systemd hands it to the shell ("$$" is "$"), on a throwaway folder.
+        layout = rd("os/rootfs/layers/base/usr/lib/systemd/system/onemind-data-layout.service")
+        (line,) = re.findall(r"^ExecStart=-/bin/sh -c '(.*)'$", layout, re.M)
+        self.assertNotIn("%", line)      # a systemd specifier
+        zi = "/usr/share/zoneinfo/"
+        for target, old, want in ((zi + "America/New_York", None, "America/New_York\n"),
+                                  (zi + "America/Argentina/Buenos_Aires", "UTC\n", "America/Argentina/Buenos_Aires\n"),
+                                  (zi + "UTC", "UTC\n", "UTC\n"),
+                                  ("/somewhere/else", "UTC\n", None), (zi, "UTC\n", None), (None, "UTC\n", None)):
+            with self.subTest(target=target, old=old), tempfile.TemporaryDirectory() as tmp:
+                name = os.path.join(tmp, "timezone")
+                if target:
+                    os.symlink(target, os.path.join(tmp, "localtime"))
+                if old:
+                    with open(name, "w") as f:
+                        f.write(old)
+                sh = line.replace("$$", "$").replace("/data/state/", tmp + "/")
+                subprocess.run(["sh", "-c", "umask 077; " + sh], check=True)
+                if want is None:
+                    self.assertFalse(os.path.lexists(name))
+                else:
+                    with open(name) as f:
+                        self.assertEqual(f.read(), want)
+                    self.assertEqual(os.stat(name).st_mode & 0o777, 0o644)
+                self.assertFalse(os.path.lexists(name + ".new"))
+
     def test_the_booted_zone_checks_exist(self):
         fb = rd("test/qemu/firstboot.py")
         self.assertIn("def f18(", fb)
@@ -109,21 +143,27 @@ class Clock(unittest.TestCase):
 
 
 class F18OnASlowGuest(unittest.TestCase):
-    """F18 runs the same request and the same seven checks, with limits a stalling guest cannot outrun (#2307)."""
-    UTC = "LINK=/usr/share/zoneinfo/Etc/UTC\nOFFSET=+0000\nTIME={\"zone\":\"UTC\"}\n"
-    NZ = "LINK=/usr/share/zoneinfo/Pacific/Auckland\nOFFSET=+1300\nTIME={\"zone\":\"Pacific/Auckland\"}\n"
+    """F18 runs the same request and section 13's seven checks plus section 69's two, with limits a stalling guest cannot
+    outrun (#2307)."""
+    UTC = "LINK=/usr/share/zoneinfo/Etc/UTC\nOFFSET=+0000\nNAME=UTC|\nTIME={\"zone\":\"UTC\"}\n"
+    NZ = "LINK=/usr/share/zoneinfo/Pacific/Auckland\nOFFSET=+1300\nNAME=Pacific/Auckland|\nTIME={\"zone\":\"Pacific/Auckland\"}\n"
 
     def setUp(self):
         spec = importlib.util.spec_from_file_location("firstboot_f18", os.path.join(ROOT, "test", "qemu", "firstboot.py"))
         self.q = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.q)
 
-    def run_f18(self, out):
-        calls, probes = [], iter([self.UTC, self.NZ])
+    def run_f18(self, out, before=None, after=None):
+        calls, probes = [], iter([before or self.UTC, after or self.NZ])
+
+        self.sent = []      # every command F18 sent, in order
 
         def run(cmd, timeout=180):
+            self.sent.append(cmd)
             if cmd.startswith("echo LINK="):
                 return 0, next(probes)
+            if cmd.startswith("rm -f /data/state/timezone"):
+                return 0, ""
             calls.append((cmd, timeout))
             return 0, out
         with mock.patch.object(self.q, "record") as rec:
@@ -145,12 +185,54 @@ class F18OnASlowGuest(unittest.TestCase):
     def test_passes_only_when_every_check_holds(self):
         self.assertTrue(self.run_f18(self.GOOD)[1])
 
+    def test_a_missing_wrong_or_second_name_fails(self):
+        for name in ("", "UTC|", "Pacific/Auckland|UTC|"):
+            with self.subTest(name=name):
+                _, ok, detail = self.run_f18(self.GOOD, after=self.NZ.replace("NAME=Pacific/Auckland|", "NAME=" + name))
+                self.assertFalse(ok)
+                self.assertIn("name_auckland=False", detail)
+        self.assertFalse(self.run_f18(self.GOOD, before=self.UTC.replace("NAME=UTC|", "NAME="))[1])
+
+    def test_the_last_step_deletes_the_name_so_f19_proves_the_start_wrote_it(self):
+        # Section 69: without this step the name would still be there from the change, and F19 would pass on a box whose
+        # start writes nothing.
+        self.run_f18(self.GOOD)
+        self.assertEqual(self.sent[-1], "rm -f /data/state/timezone")
+        self.assertEqual(sum(c.startswith("echo LINK=") for c in self.sent[:-1]), 2)     # both readings came before it
+
     def test_a_post_curl_gave_up_on_still_fails_and_says_so(self):
         _, ok, detail = self.run_f18(self.GOOD.replace("POST=202", "POST=000").replace("STATE=succeeded", "STATE=running"))
         self.assertFalse(ok)
         self.assertIn("accepted=False", detail)
         self.assertIn("post='000'", detail)
         self.assertIn("state='running'", detail)
+
+
+class F19AfterTheRestart(unittest.TestCase):
+    """F19 judges the zone's name after the start, next to section 13's three checks (section 69)."""
+    setUp = F18OnASlowGuest.setUp
+    NZ = F18OnASlowGuest.NZ
+
+    def run_f19(self, name):
+        out = self.NZ.replace("NAME=Pacific/Auckland|", "NAME=" + name)
+        with mock.patch.object(self.q, "record") as rec:
+            self.q.f19(mock.Mock(run=lambda cmd, timeout=180: (0, out)))
+        (tid, ok, detail), = [c.args for c in rec.call_args_list]
+        self.assertEqual(tid, "F19")
+        return ok, detail
+
+    def test_passes_with_the_right_name(self):
+        ok, detail = self.run_f19("Pacific/Auckland|")
+        self.assertTrue(ok, detail)
+        self.assertIn("name_auckland=True", detail)
+
+    def test_a_missing_wrong_or_second_name_fails(self):
+        for name in ("", "UTC|", "Pacific/Auckland|UTC|"):
+            with self.subTest(name=name):
+                ok, detail = self.run_f19(name)
+                self.assertFalse(ok)
+                self.assertIn("name_auckland=False", detail)
+                self.assertIn("link_auckland=True offset_plus_1300=True host_reports_zone=True", detail)
 
 
 class ResolvedLeavesNamesToAvahi(unittest.TestCase):

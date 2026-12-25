@@ -45,7 +45,7 @@ from .manifest import BackupSpec, backup_spec, database_spec
 from .move import AppMoves, MoveParams
 from .nodes import NodeBackups
 from .settings import BackupsSettings
-from .units import EXPORT_FILE, dir_fingerprint, public_view, unit_set, write_export
+from .units import EXPORT_FILE, SYSTEM_UNIT, dir_fingerprint, export_record, public_view, unit_set, write_export
 from .store import (
     SCHEMA,  # noqa: F401  (importing the module registers the tables)
     BackupsRepository,
@@ -546,9 +546,8 @@ class BackupService:
         """The export hook of the newest run whose `system` unit succeeded, if that run wrote the built-ins'
         export before it (its `carried` says which folders that snapshot holds)."""
         for r in self.repo.runs(50):
-            if any(u.get("unit") == "system" and u.get("state") == "succeeded" for u in r.units or []):
-                return next((h for h in r.hooks or [] if h.get("unit") == "builtins"
-                             and h.get("command") == EXPORT_FILE and h.get("ok")), None)
+            if any(u.get("unit") == SYSTEM_UNIT and u.get("state") == "succeeded" for u in r.units or []):
+                return export_record(r)
         return None
 
     def _agent_status(self, *, timeout: float | None = None) -> dict:

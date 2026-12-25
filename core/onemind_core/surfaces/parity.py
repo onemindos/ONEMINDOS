@@ -33,6 +33,7 @@ LIBRARY = "library"
 MAP_DATA = "map-data"
 GRAPH = "graph"
 SETUP = "setup"
+DELETED_ITEMS = "deleted-items"
 
 REASONS: dict[str, str] = {
     OVERSIGHT: "Approving, denying, approval policies, the motion lockout, confirming what a found radio is and "
@@ -62,6 +63,8 @@ REASONS: dict[str, str] = {
     SETUP: "The first-run starter kit (L4) is a fixed offer of Market app ids and Space layouts for the person setting "
            "the box up; installing still goes through an app.install request an owner approves, and an agent reads the "
            "same apps through list_apps, so a tool over it adds nothing.",
+    DELETED_ITEMS: "What a person deleted is theirs alone to see and to delete for good. No agent tool shows deleted "
+                   "items, and nothing an agent can ask an owner for deletes one for good.",
     GRAPH: "The relation graph (I6) is drawn over built-in records the signed-in person may open. The AI app policy "
            "keeps built-in records out of an agent's view, so a tool over it would only ever return 404.",
 }
@@ -69,6 +72,7 @@ REASONS: dict[str, str] = {
 # Per-app tools are expanded from each active record manifest at runtime.
 RECORD_TOOLS = {
     "GET /v1/builtin-apps/{app_id}/records": "list_<app>_records",
+    "GET /v1/builtin-apps/{app_id}/record-counts": "list_<app>_records",
     "GET /v1/builtin-apps/{app_id}/records/{record_id}": "get_<app>_records",
     "POST /v1/builtin-apps/{app_id}/record-requests": "request_<app>_records",
 }
@@ -160,6 +164,10 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/builtin-apps/{app_id}/records": WRITE,
     "PUT /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
     "DELETE /v1/builtin-apps/{app_id}/records/{record_id}": WRITE,
+    "POST /v1/builtin-apps/{app_id}/records/{record_id}/restore": WRITE,  # an agent asks through request_<app>_records
+    "POST /v1/builtin-apps/{app_id}/record-changes": WRITE,
+    "GET /v1/builtin-apps/{app_id}/deleted-records": DELETED_ITEMS,
+    "DELETE /v1/builtin-apps/{app_id}/deleted-records/{record_id}": DELETED_ITEMS,
     # Notes attachments (#1426) follow the record rules: a person reads their own note's files, and adding one is a direct write.
     "GET /v1/builtin-apps/notes/records/{record_id}/attachments": PERSON,
     "GET /v1/builtin-apps/notes/records/{record_id}/attachments/{attachment_id}": PERSON,
@@ -317,6 +325,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/login": CREDENTIAL,
     "POST /v1/auth/login/options": CREDENTIAL,
     "POST /v1/auth/logout": CREDENTIAL,
+    "POST /v1/auth/session/lock": CREDENTIAL,  # a signed-in page locks its own browser session
     "GET /v1/auth/methods": CREDENTIAL,
     "GET /v1/auth/passkeys": CREDENTIAL,
     "POST /v1/auth/passkeys/register": CREDENTIAL,
@@ -463,6 +472,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/assets/{id}/position": SITE_MAP,  # a surveyed position; agents read assets through the asset feed
     "GET /v1/map/twin": SITE_MAP,
     "GET /v1/instance/mode": PERSON,
+    "GET /v1/instance/address": PERSON,  # where a person's browser finds the apps; an agent reaches apps through its tools
     # ---- bytes: files, uploads, streams and repository protocols
     "GET /v1/backups/snapshots/{snapshot_id}/file": BYTES,
     "GET /v1/events": BYTES,
@@ -520,6 +530,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/sync/changes": DOOR,
     "POST /v1/sync/chunks/missing": DOOR,
     "POST /v1/sync/commit": DOOR,
+    "POST /v1/sync/delete": DOOR,
     "GET /v1/sync/versions": DOOR,
     "GET /{full_path:path}": DOOR,
     # ---- write: direct changes; agents file requests instead

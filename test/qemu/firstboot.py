@@ -1824,19 +1824,22 @@ HOSTSOCK = "curl -s --max-time 10 --unix-socket /run/onemind/host.sock"
 
 
 def zone_probe(vm):
-    """What the box says its zone is now: the symlink's target, the UTC offset, and the host's own GET /v1/time."""
+    """What the box says its zone is now: the symlink's target, the UTC offset, the host's own GET /v1/time, and the
+    name in /etc/timezone (its lines joined with "|", so a second line shows; section 69)."""
     _, out = vm.run("echo LINK=$(readlink -f /etc/localtime); echo OFFSET=$(date +%z); "
+                    "echo NAME=$(tr '\\n' '|' < /etc/timezone); "
                     f"echo TIME=$({HOSTSOCK} http://host/v1/time | tr -d '\\n')", 60)
     get = lambda k: (re.findall(rf"^{k}=(.*?)\s*$", out, re.M) or [""])[-1]
     try:
         host_zone = json.loads(get("TIME")).get("zone")
     except ValueError:
         host_zone = None
-    return get("LINK"), get("OFFSET"), host_zone
+    return get("LINK"), get("OFFSET"), host_zone, get("NAME")
 
 
 def f18(vm):
-    """The host applies a time zone now: the symlink on /data is swapped, the offset changes, an unknown zone is refused (section 13)."""
+    """The host applies a time zone now: the symlink on /data is swapped, the offset changes, an unknown zone is refused
+    (section 13), and /etc/timezone names the zone (section 69)."""
     before = zone_probe(vm)
     # The host answers in milliseconds on a quiet box, but the R530 runner's guest stalls for many seconds at a time
     # (#2307: the zone was applied while curl's 10 s limit and a 30 s poll had already given up). 60 s for the POST,
@@ -1855,17 +1858,20 @@ def f18(vm):
          "accepted": get("POST") in ("200", "202"), "succeeded": get("STATE") == "succeeded",
          "link_auckland": after[0].endswith("zoneinfo/Pacific/Auckland"), "offset_plus_1300": after[1] == "+1300",
          "host_reports_zone": after[2] == "Pacific/Auckland",
-         "unknown_refused": get("BAD") == "409" and "unknown_zone" in out}
+         "unknown_refused": get("BAD") == "409" and "unknown_zone" in out,
+         "name_started_utc": before[3] == "UTC|", "name_auckland": after[3] == "Pacific/Auckland|"}
+    vm.run("rm -f /data/state/timezone")   # a box from before WO-86 has no name: F19's start must write it (section 69)
     record("F18", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
            + f" before={before} after={after} post={get('POST')!r} state={get('STATE')!r}")
 
 
 def f19(vm):
-    """The zone survives the reboot (section 13)."""
-    link, offset, host_zone = zone_probe(vm)
+    """The zone survives the reboot (section 13), and the start wrote its name from the link (section 69)."""
+    link, offset, host_zone, name = zone_probe(vm)
     c = {"link_auckland": link.endswith("zoneinfo/Pacific/Auckland"), "offset_plus_1300": offset == "+1300",
-         "host_reports_zone": host_zone == "Pacific/Auckland"}
-    record("F19", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items()) + f" link={link} offset={offset} host_zone={host_zone}")
+         "host_reports_zone": host_zone == "Pacific/Auckland", "name_auckland": name == "Pacific/Auckland|"}
+    record("F19", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
+           + f" link={link} offset={offset} host_zone={host_zone} name={name!r}")
 
 # F20's helper, run in the guest (section 14): file a restart, approve it, and read the ledger after the reboot.
 F20_PY = r"""

@@ -179,7 +179,7 @@ def register(app: FastAPI, gw: Gateway):
         # A retry with the same key after a lost reply returns the note already filed: no second note, no second run.
         note_key = "dictation:" + (idempotency_key or uuid4().hex)
         if body.save and idempotency_key:
-            filed = records.read_revisions(records.path(notes, records.id_for_create(notes, p, note_key)))
+            filed = records.versions(notes, records.id_for_create(notes, p, note_key))
             if filed and filed[0].author == p.id:
                 response.headers["OneMind-Idempotent-Replay"] = "true"
                 return Dictated(text=unquote(filed[0].body or ""), record_id=str(filed[0].id))
