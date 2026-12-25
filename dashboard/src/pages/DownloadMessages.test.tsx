@@ -12,14 +12,15 @@ import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
 
 const ID = 'dl_aaaaaaaaaaaaaaaaaaaaaaaa';
+const OLD = 'dl_000000000000000000000000'; // the line that is in the Inbox when the page loads
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 const entry = (name: string) => ({ name, path: `/Downloads/${name}`, type: 'file', size: 12, mtime: '2026-12-25T10:00:00Z', mime: 'application/pdf' });
 const base = { id: ID, name: 'report.pdf', display_name: 'report.pdf', size: 2048, sha256: 'x', verdict: 'clean', reason: '', received_at: '2026-12-25T10:00:00Z', person_id: null, root: null, path: null };
 const heldAs = (verdict: string, name: string, message: string, more: object = {}): DownloadPlace => ({ ...base, name, display_name: name, state: 'held', verdict, message, reason: 'why', ...more });
 const arrived = (who: string): DownloadPlace => ({ ...base, state: 'in_files', message: 'report.pdf is in your Files, under Downloads.', root: `home:${who}`, path: '/Downloads/report.pdf' });
 
-function mount({ who = 'adult-demo', place, route = '/files', held = place && place.state !== 'in_files' ? [place] : [], stat = true }: {
-  who?: string; place?: DownloadPlace; route?: string; held?: DownloadPlace[]; stat?: boolean;
+function mount({ who = 'adult-demo', place, route = '/files', held = place && place.state !== 'in_files' ? [place] : [], stat = true, older, listed = ['another.pdf', 'report.pdf'] }: {
+  who?: string; place?: DownloadPlace; route?: string; held?: DownloadPlace[]; stat?: boolean; older?: DownloadPlace; listed?: string[];
 }) {
   const me = who === 'owner-demo' ? 'owner' : 'alex';
   const calls: string[] = [];
@@ -29,17 +30,18 @@ function mount({ who = 'adult-demo', place, route = '/files', held = place && pl
     const method = init?.method ?? 'GET';
     calls.push(`${method} ${u.pathname}`);
     if (u.pathname === '/v1/files/roots') return json([{ root: `home:${me}`, kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 1, quota_bytes: null, free_bytes: 5 }]);
-    if (u.pathname === '/v1/files/list') return json(u.searchParams.get('path') === '/Downloads' ? [entry('another.pdf'), entry('report.pdf')] : []);
+    if (u.pathname === '/v1/files/list') return json(u.searchParams.get('path') === '/Downloads' ? listed.map(entry) : []);
     if (u.pathname === '/v1/files/stat' && stat) return json(u.searchParams.get('path') === '/Downloads' ? { ...entry('x'), name: 'Downloads', path: '/Downloads', type: 'dir', root: `home:${me}` } : { ...entry('report.pdf'), root: `home:${me}` });
     if (u.pathname === '/v1/files/preview') return json({ mime: 'application/pdf', kind: 'pdf', size: 12, inline_safe: false });
     if (u.pathname === '/v1/files/downloads') return json({ items: rows });
     if (method === 'DELETE') { rows = []; return json({ id: ID, state: 'discarded' }); }
     if (u.pathname === `/v1/files/downloads/${ID}` && place) return json(place);
+    if (u.pathname === `/v1/files/downloads/${OLD}` && older) return json(older);
     return json({ error: 'not_found', message: 'no such download' }, 404);
   }));
   window.sessionStorage.setItem('onemind.token', who);
   const api = new MockApi(who);
-  const old: NotificationItem = { id: 'ntf_old', severity: 'info', topic: 'storage', title: 'Downloaded: old.pdf', body: '', link: '/files/downloads/dl_000000000000000000000000', source: 'gateway', action_id: null, alert_id: null, created_at: '2026-12-25T09:00:00Z', read_at: null };
+  const old: NotificationItem = { id: 'ntf_old', severity: 'info', topic: 'storage', title: 'Downloaded: old.pdf', body: '', link: `/files/downloads/${OLD}`, source: 'gateway', action_id: null, alert_id: null, created_at: '2026-12-25T09:00:00Z', read_at: null };
   let lines = [old];
   vi.spyOn(api, 'notifications').mockImplementation(async () => lines);
   Object.assign(api, { notificationSummary: undefined });
@@ -106,6 +108,52 @@ it.each([
 it('an Inbox line leads to the file itself', async () => {
   mount({ place: arrived('alex'), route: `/files/downloads/${ID}` });
   expect(await screen.findByText('Preview: report.pdf')).toBeInTheDocument();
+});
+
+it('asks again when the next Inbox line is opened after one whose file is gone', async () => {
+  mount({ place: { ...base, state: 'gone', message: 'This file is no longer there.' }, held: [], older: { ...arrived('alex'), id: OLD }, route: `/files/downloads/${ID}` });
+  const u = userEvent.setup();
+  expect(await screen.findByText(/This file is no longer there\./)).toBeInTheDocument();
+  await u.click(await screen.findByRole('button', { name: /^Notifications/ }));
+  await u.click(await screen.findByText('Downloaded: old.pdf'));
+  expect(await screen.findByText('Preview: report.pdf')).toBeInTheDocument();
+  expect(screen.queryByText(/This file is no longer there\./)).not.toBeInTheDocument();
+});
+
+it('"What now?" about a file that has arrived since says so, with a link to the file', async () => {
+  mount({ place: arrived('alex'), held: [], route: `/files?download=${ID}` });
+  expect(await screen.findByText(/report\.pdf is in your Files, under Downloads\./)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open report.pdf' })).toHaveAttribute('href', '/files?root=home%3Aalex&path=%2FDownloads%2Freport.pdf');
+  expect(screen.queryByText(/This file is no longer there\./)).not.toBeInTheDocument();
+});
+
+it.each([['gone', { ...base, state: 'gone', message: 'This file is no longer there.' } as DownloadPlace], ['refused', undefined]])(
+  '"What now?" about a file that is %s says that it is no longer there', async (_what, place) => {
+    mount({ place, held: [], route: `/files?download=${ID}` });
+    expect(await screen.findByText(/This file is no longer there\./)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open the Downloads folder' })).toBeInTheDocument();
+  });
+
+it('offers a guest no Downloads folder, because a guest has none', async () => {
+  mount({ who: 'guest-demo', held: [], route: `/files/downloads/${ID}` });
+  expect(await screen.findByText(/This file is no longer there\./)).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open the Downloads folder' })).not.toBeInTheDocument();
+});
+
+it('keeps an owner out of another person\'s home: the line of their file only says where it is', async () => {
+  const message = 'report.pdf is in their Files, under Downloads.';
+  const { calls } = mount({ who: 'owner-demo', place: { ...arrived('alex'), person_id: 'alex', message }, route: `/files/downloads/${ID}` });
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 1, name: 'Download' })).toBeInTheDocument();
+  expect(calls).not.toContain('GET /v1/files/stat');
+});
+
+it('"Show" puts the file on top when the folder\'s list does not reach it', async () => {
+  mount({ listed: ['another.pdf', 'more.pdf'], route: '/files?root=home%3Aalex&path=%2FDownloads%2Freport.pdf&show=1' });
+  const row = (await screen.findByRole('button', { name: 'Preview report.pdf' })).closest('tr')!;
+  expect(row).toHaveAttribute('aria-current', 'true');
+  expect(row.previousElementSibling).toBeNull();
+  expect(row.nextElementSibling).toHaveTextContent('another.pdf');
 });
 
 const SENTENCES: [string, string, string, string][] = [

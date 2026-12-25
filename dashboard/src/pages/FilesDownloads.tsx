@@ -13,7 +13,7 @@ import { programName } from '../files/programName';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
-import { NoLongerThere } from './FileDownload';
+import { NotHeldNow } from './FileDownload';
 import { Load, type useRun } from './parts';
 
 const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString());
@@ -46,7 +46,7 @@ export function FilesDownloads({ api, run, owner, me, focus }: {
       <p>Downloads from the browser wait here, unopened, until they are checked and released. Nothing listed here is in Files.</p>
       <Load res={held} what="Reading held downloads">
         {(rows) => <>
-          {focus && !rows.some((d) => d.id === focus) && <NoLongerThere person={me} />}
+          {focus && !rows.some((d) => d.id === focus) && <NotHeldNow key={focus} api={api} id={focus} me={me} />}
           {rows.length === 0 ? <p className="om-hint">No downloads are being held.</p> : (
             <ul aria-label="Held downloads" className="dash-list">
               {rows.map((d) => <HeldCard key={d.id} d={d} from={from(d.person_id)} owner={owner} focus={d.id === focus} asked={asked[d.id]} kept={!!kept[d.id]}
