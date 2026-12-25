@@ -227,7 +227,8 @@ def test_share_routes_redact_bearer_in_production_access_log(settings, clock, ex
             access.removeHandler(capture)
     lines = [r.getMessage() for r in records]
     assert any("GET /v1/share/[redacted] HTTP/" in line for line in lines), lines
-    assert any("GET /v1/share/[redacted]/items/0?inline=true HTTP/" in line for line in lines), lines
+    assert any("GET /v1/share/[redacted]/items/0 HTTP/" in line for line in lines), lines
+    assert not [line for line in lines if "?" in line], lines  # the path only, no query at all
     secret = path.rsplit("/", 1)[-1]
     assert all(secret not in r.getMessage() and secret not in repr(r.args) for r in records)
     assert all(secret not in h.format(r) for h in access.handlers for r in records)
