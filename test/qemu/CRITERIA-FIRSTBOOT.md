@@ -873,6 +873,17 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 - **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
 - **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
 
+## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
+
+**Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F18, adds to section 13's F18 | The zone's name follows the change | Every condition of section 13 holds, and: before the change `/etc/timezone` holds the one line `UTC`; after the operation has succeeded and `Mars/Olympus` has been refused it holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the file is missing, holds more than one line, or names another zone |
+| F19, adds to section 13's F19 | The start writes the name again from the link | F18 ends by deleting `/data/state/timezone`, as on a box set up before this change. Every condition of section 13 holds after the F3 reboot, and `/etc/timezone` holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the name is missing or another zone |
+
+The picture of the bar beside the output of `date` is evidence for the pull request, taken by hand on a virtual machine with a screen. It is not judged by the harness.
+
 ## 70. Amendment (2026-12-25): F87, on the box's desktop a double-click opens the file, and never runs a text (WO-119)
 
 **Status:** PRE-REGISTERED in its own commit, before F87 in `test/qemu/firstboot.py` and before the desktop changes it judges. Sections 1-66 are unchanged. **Numbering:** sections 67 to 69 and F86 are in open pull requests on the day this is written, so this is section 70 and its ID is F87. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Serves:** work order WO-119 (measured on the Latitude on 2026-12-25: the box's own file manager had no program for a PDF, a photo, a film, a song or a text, and opened a Word file as an archive), D-016/D-018 (the desktop is the front door). **The change being judged:** the x86_64-efi image adds Debian's Ristretto, Mousepad and mpv with the picture loaders for HEIC and WebP, names one program for each kind of file, and says in one message when it has no program for an office file.
