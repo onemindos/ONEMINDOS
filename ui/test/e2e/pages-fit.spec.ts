@@ -139,10 +139,10 @@ function findCut(root: Element): string[] {
 }
 
 /** Opens a page and returns the place it is in. */
-async function openPage(page: Page, name: string): Promise<Locator> {
+async function openPage(page: Page, name: string, screen = SCREEN): Promise<Locator> {
   const line = PAGES[name]!;
   const spaces = line.on === 'desktop' ? name === 'overview' : /\bspacesOnly: true/.test(source(name));
-  await page.setViewportSize(SCREEN);
+  await page.setViewportSize(screen);
   await page.clock.setFixedTime(FIXED_TIME);
   // Every card blurs the wallpaper behind it. The WebKit of this test paints that blur without a graphics card: up to
   // 40 s for one move of the mouse on a page with many cards. So WebKit opens the pages with the dashboard's own
@@ -159,7 +159,8 @@ async function openPage(page: Page, name: string): Promise<Locator> {
     expectLive(hub);
     await expect(place.getByText(line.live!).first()).toBeAttached();
   }
-  await expect(place.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking) / })).toHaveCount(0);
+  // The page itself, not what stands there while it loads: the grey bars while its script or data is on the way, or a line that says so.
+  await expect(place.locator('.oms-state-loading').or(place.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking) / }))).toHaveCount(0, { timeout: 15_000 });
   if (solid && line.on !== 'display') await expect(page.locator('html')).toHaveAttribute('data-om-glass', 'off');
   await settle(page);
   return place;
@@ -199,6 +200,19 @@ for (const [name, line] of Object.entries(PAGES)) {
     const gone = known.filter((k) => !found.some((f) => f.startsWith(k)));
     expect.soft(news, `${name}: cut at a window width`).toEqual([]);
     expect.soft(gone, `${name}: these fit now, delete them from known-cut.ts`).toEqual([]);
+  });
+}
+
+for (const [name, words] of [['activity', 'Activity'], ['home', /^Good /], ['display', 'Activity']] as const) {
+  test(`${name} is measured when it is there, also when its script comes late`, async ({ page }) => {
+    let late = 0;
+    // Every script but the first one. They hold the pages.
+    await page.route(/\/assets\/(?!index-)[^/]+\.js$/, async (route) => { late++; await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    const place = await openPage(page, name);
+    // Counted at once, without waiting: this is what findCut would measure.
+    expect(late, 'scripts that came late').toBeGreaterThan(0);
+    expect(await place.locator('.oms-state-loading').count(), 'still loading').toBe(0);
+    expect(await place.getByRole('heading', { level: 1, name: words }).count(), 'the heading of the page').toBeGreaterThan(0);
   });
 }
 
@@ -323,3 +337,87 @@ for (const wallpaper of WALLPAPER_IDS) {
     expect(low).toEqual([]);
   });
 }
+
+test.describe('the Market in a small window', () => {
+  const screen = { width: 1280, height: 860 };
+  const parts = (place: Locator) => ({
+    menu: place.getByRole('button', { name: 'Market menu' }),
+    list: place.getByRole('navigation', { name: 'Market' }).getByRole('link'),
+  });
+  /** It is inside the part of the window that shows, and nothing covers it. */
+  const inView = (el: Locator) => el.evaluate((h) => {
+    const b = h.getBoundingClientRect();
+    const w = h.closest('.dsk-window-body')!.getBoundingClientRect();
+    const top = document.elementFromPoint(b.left + Math.min(b.width / 2, 40), b.top + b.height / 2);
+    return b.height > 0 && b.top >= w.top && b.bottom <= Math.min(w.bottom, window.innerHeight) && (h === top || h.contains(top));
+  });
+
+  for (const [what, path, heading] of [['Discover', '/market', 'Market'], ['an app', '/market/photos', `${LONG_WORD} Photos`]] as const) {
+    test(`${what}: its heading is in view when the window opens at 1280 x 860, and the whole list is one button away @fit`, async ({ page }) => {
+      const place = await openPage(page, 'market', screen);
+      const { menu, list } = parts(place);
+      const h1 = place.getByRole('heading', { level: 1, name: heading, exact: true });
+      if (path !== '/market') {
+        await page.goto(new URL(path, DASH_URL).href);
+        await expect(h1).toBeVisible();
+        await expect(place.locator('.oms-state-loading')).toHaveCount(0);
+        await settle(page);
+      }
+      expect(await place.evaluate((el) => { const s = getComputedStyle(el); return el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); }), 'the window opens narrow').toBeLessThanOrEqual(760);
+      expect(await inView(h1), 'the heading is in view').toBe(true);
+      await expect(menu).toHaveAttribute('aria-expanded', 'false');
+      await expect(list).toHaveCount(0);
+
+      // With the keyboard: to the button, open it, and Tab goes through every entry in turn.
+      for (let i = 0; i < 40 && !(await menu.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+      await expect(menu).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(menu).toHaveAttribute('aria-expanded', 'true');
+      await expect(list).toHaveCount(12);
+      for (const entry of await list.all()) {
+        await page.keyboard.press('Tab');
+        await expect(entry).toBeFocused();
+        expect(await inView(entry), `${await entry.textContent()} is in view when it has the focus`).toBe(true);
+      }
+      // With the mouse: every entry can be clicked (trial: scrolls to it and checks that nothing covers it).
+      await menu.click();
+      await expect(list).toHaveCount(0);
+      await menu.click();
+      for (const entry of await list.all()) await entry.click({ trial: true });
+
+      // Choosing one opens it, folds the list again and shows the heading of the new page. Discover and Plugin are one
+      // page to the router, so there the list has to fold by itself, and the focus stays on the button.
+      if (path === '/market') {
+        await list.filter({ hasText: 'Plugin' }).press('Enter');
+        await expect(page).toHaveURL(/\/market\?plugins=1$/);
+        await expect(list).toHaveCount(0);
+        await expect(menu).toBeFocused();
+        expect(await inView(h1), 'the heading after a choice with the keyboard').toBe(true);
+        await menu.click();
+      }
+      await list.filter({ hasText: 'Requests' }).click();
+      const chosen = place.getByRole('heading', { level: 1, name: 'Requests', exact: true });
+      await expect(chosen).toBeVisible();
+      await expect(list).toHaveCount(0);
+      expect(await inView(chosen), 'the heading of the page that was chosen').toBe(true);
+    });
+  }
+
+  test('from 761 px the list stands beside the page, without a button @fit', async ({ page }) => {
+    const place = await openPage(page, 'market', { width: 1920, height: 860 });
+    await pull(page, place, 1100);
+    const { menu, list } = parts(place);
+    const h1 = place.getByRole('heading', { level: 1 }).first();
+    const room = (width: number) => place.evaluate((el, w) => { el.style.cssText = `box-sizing: content-box; flex: none; width: ${w}px`; }, width);
+    for (const width of [1000, 761]) {
+      await room(width);
+      await expect(menu).toHaveCount(0);
+      await expect(list).toHaveCount(12);
+      const entry = (await list.first().boundingBox())!;
+      expect(entry.x + entry.width, `${width}: beside the page`).toBeLessThan((await h1.boundingBox())!.x);
+    }
+    await room(760);
+    await expect(menu).toHaveCount(1);
+    await expect(list).toHaveCount(0);
+  });
+});
