@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-* { font-family: "DejaVu Sans"; font-size: 12px; }
+* { font-family: "Inter"; font-size: 12px; }
 window#waybar { background: #132229; color: #eaf5f3; }
 #network, #clock { padding: 0 8px; }
+/* Inter's digits differ in width ("1" is narrow); equal-width digits keep the bar still when the minute changes. */
+#clock { font-feature-settings: "tnum"; }
 #taskbar button { padding: 0 6px; margin: 2px 1px; border-radius: 8px; }
 #taskbar button.active { background: #27434c; }
 #taskbar button:hover { background: #1d333b; }
