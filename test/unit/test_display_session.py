@@ -997,6 +997,96 @@ class SavedBrightness(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (3, "refused\n"))      # what a real command says is kept for the line
 
 
+class BrightnessKeys(unittest.TestCase):
+    """WO-71: the brightness keys on the desktop, locked or not, through the route WO-70 made (logind)."""
+
+    UP, DOWN = True, False
+
+    def presses(self, raw, top, up, n=1):
+        out = []
+        for _ in range(n):
+            raw = disp.next_level(raw, top, up)
+            out.append(raw)
+        return out
+
+    def test_a_step_is_five_points_from_each_end(self):
+        self.assertEqual(self.presses(4800, 96000, self.UP), [9600])                 # 5 % (the Latitude) to 10 %
+        self.assertEqual(self.presses(96000, 96000, self.DOWN), [91200])             # 100 % to 95 %
+        self.assertEqual(self.presses(67200, 96000, self.UP), [72000])
+        self.assertEqual(self.presses(16320, 96000, self.UP), [19200])               # 17 %: to the next multiple of 5
+        self.assertEqual(self.presses(16320, 96000, self.DOWN), [14400])
+
+    def test_the_floor_is_five_percent_and_the_ceiling_a_hundred(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            up, down = self.presses(0, top, self.UP, 60), self.presses(top, top, self.DOWN, 60)
+            self.assertEqual((up[-1], up[-2]), (top, top), top)                      # it gets there and stays there
+            self.assertEqual(down[-1], down[-2], top)
+            self.assertGreaterEqual(down[-1] * 100, 5 * top)                         # never under 5 %, not by rounding
+            self.assertTrue(all(raw * 100 >= 5 * top for raw in up + down), top)
+            for way in (up, down):                                                   # each press moves, until the end
+                moved = way[:way.index(way[-1]) + 1]
+                self.assertEqual(len(set(moved)), len(moved), top)
+        # A level under the floor (the hardware kept it): down leaves it alone, up goes to the floor.
+        self.assertEqual(self.presses(960, 96000, self.DOWN), [960])
+        self.assertEqual(self.presses(960, 96000, self.UP), [4800])
+
+    def press(self, up, panels, code=0):
+        ran, logged = [], []
+        with tempfile.TemporaryDirectory() as sysfs, unittest.mock.patch.object(disp, "BACKLIGHT", sysfs), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            for name, raw, top in panels:
+                os.mkdir(os.path.join(sysfs, name))
+                for f, text in (("brightness", raw), ("max_brightness", top), ("type", "raw")):
+                    with open(os.path.join(sysfs, name, f), "w") as out:
+                        out.write(f"{text}\n")
+            self.assertEqual(disp.brightness_key(up, {}, run=lambda argv, **kw: ran.append(argv)
+                                                 or subprocess.CompletedProcess(argv, code, stdout="", stderr="no\n")), 0)
+        return ran, logged
+
+    def test_a_key_asks_logind_for_the_next_level(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)])
+        self.assertEqual((ran, logged), ([[*SavedBrightness.SET, "intel_backlight", "9600"]], []))
+        self.assertEqual(self.press(self.DOWN, [("intel_backlight", 4800, 96000)]), ([], []))    # at the floor already
+        self.assertEqual(self.press(self.UP, [("intel_backlight", 96000, 96000)]), ([], []))
+
+    def test_no_panel_does_nothing_and_logs_nothing(self):
+        self.assertEqual(self.press(self.UP, []), ([], []))
+        self.assertEqual(self.press(self.DOWN, []), ([], []))
+
+    def test_a_refusal_or_an_unreadable_level_is_one_log_line(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)], code=1)
+        self.assertEqual((len(ran), len(logged)), (1, 1))
+        self.assertIn("exit code 1", logged[0])
+        ran, logged = self.press(self.UP, [("intel_backlight", "?", 96000)])
+        self.assertEqual((len(ran), len(logged)), (0, 1))
+
+    def test_the_program_takes_the_two_fixed_words_and_nothing_after_them(self):
+        got = []
+        with unittest.mock.patch.object(disp, "brightness_key", lambda up, env: got.append(up) or 0), \
+                unittest.mock.patch("sys.stderr"):
+            self.assertEqual((disp.main(["brightness-up"]), disp.main(["brightness-down"])), (0, 0))
+            self.assertEqual((disp.main(["brightness-up", "100"]), disp.main(["brightness"])), (2, 2))
+        self.assertEqual(got, [True, False])
+
+    def test_only_the_two_brightness_keys_work_at_the_lock(self):
+        from xml.etree import ElementTree
+        rc = ElementTree.fromstring(rd("os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/rc.xml").encode())
+        locked = {k.get("key"): [dict(a.attrib) for a in k] for k in rc.iter("keybind") if "allowWhenLocked" in k.attrib}
+        self.assertEqual(locked, {
+            f"XF86MonBrightness{key}": [{"name": "Execute", "command": f"/usr/lib/onemind/onemind-display brightness-{word}"}]
+            for key, word in (("Up", "up"), ("Down", "down"))})
+
+    def test_a_held_key_runs_one_step_at_a_time(self):
+        # labwc repeats a held key about 25 times a second, also at the lock: flock lets one step run and drops the rest,
+        # before Python starts, so holding a key cannot pile up programs.
+        lines = [l.strip() for l in rd("os/rootfs/layers/onemind/usr/lib/onemind/onemind-display").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        run = "/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py \"$@\""
+        self.assertEqual(lines, ['case "${1:-}" in brightness-up|brightness-down)',
+                                 'exec /usr/bin/flock --nonblock "${XDG_RUNTIME_DIR:?}/onemind-brightness.lock" ' + run + " ;;",
+                                 "esac", "exec " + run])
+
+
 class IdleDefault(unittest.TestCase):
     """Issue #2384: a box nobody changed locks after 10 minutes without input and before it sleeps."""
 

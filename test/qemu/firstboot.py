@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F81-F84 and F86 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -3133,6 +3133,110 @@ def f84(vm, work, owner):
     except Exception as exc:  # noqa: BLE001
         record("F84", False, str(exc))
 
+
+# F86 (section 67, WO-71): at the lock the two brightness keys run their fixed command and no other shortcut works. QEMU
+# has no code for these keys, so the guest makes a keyboard with uinput; a press then goes through libinput and labwc.
+F86_KEYS = r"""
+import fcntl, os, struct, sys, time
+UID = int(sys.argv[1])
+PY, PROGRAM = "/usr/lib/onemind/gateway/venv/bin/python3", "/usr/lib/onemind/onemind_display.py"
+EV_SYN, EV_KEY = 0, 1
+UI_DEV_CREATE, UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_EVBIT, UI_SET_KEYBIT = 0x5501, 0x5502, 0x405C5503, 0x40045564, 0x40045565
+
+def commands():
+    # The argument lists of every process of the screen's user.
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.stat("/proc/" + pid).st_uid == UID:
+                with open("/proc/" + pid + "/cmdline", "rb") as f:
+                    out.append(f.read().decode("utf-8", "replace").split("\0")[:-1])
+        except OSError:
+            pass                                     # it ended meanwhile
+    return out
+
+def step(argv, word):
+    return argv == [PY, "-I", PROGRAM, word]
+
+def opened(argv):
+    return argv[-2:] == ["/usr/lib/onemind/onemind-desktop", "files"] or any(
+        os.path.basename(a).lower() == "thunar" for a in argv)
+
+def seen(match, seconds):
+    n, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        n += any(match(argv) for argv in commands())
+        time.sleep(0.01)
+    return n
+
+def key(code, down):
+    for kind, c, value in ((EV_KEY, code, down), (EV_SYN, 0, 0)):
+        os.write(board, struct.pack("llHHi", 0, 0, kind, c, value))
+
+def hold(code, word):
+    key(code, 1)
+    n = seen(lambda argv: step(argv, word), 4)
+    key(code, 0)
+    time.sleep(1)
+    return n
+
+board = os.open("/dev/uinput", os.O_WRONLY)
+fcntl.ioctl(board, UI_SET_EVBIT, EV_KEY)
+for code in [*range(1, 128), 224, 225]:
+    fcntl.ioctl(board, UI_SET_KEYBIT, code)
+fcntl.ioctl(board, UI_DEV_SETUP, struct.pack("HHHH80sI", 6, 1, 1, 1, b"OneMind F86 keyboard", 0))
+fcntl.ioctl(board, UI_DEV_CREATE)
+try:
+    time.sleep(5)                                    # udev, libinput and labwc take the new keyboard in
+    print("BEFORE=%d" % sum(step(a, w) for a in commands() for w in ("brightness-up", "brightness-down")), flush=True)
+    print("UP=%d" % hold(225, "brightness-up"), flush=True)
+    print("DOWN=%d" % hold(224, "brightness-down"), flush=True)
+    for code, down in ((125, 1), (18, 1), (18, 0), (125, 0)):
+        key(code, down)
+    print("OTHER=%d" % seen(opened, 8), flush=True)
+finally:
+    fcntl.ioctl(board, UI_DEV_DESTROY)
+"""
+F86_PROBE = SCREEN_ENV + r"""
+modprobe uinput
+locks() { pgrep -u $u -x swaylock | sort -n | tr '\n' ' '; }
+ok LOCKA "$(locks)"
+""" + PY + r""" -I /run/f86-keys.py $uid
+rm -f /run/f86-keys.py
+ok LOCKB "$(locks)"
+ok LOG "$(journalctl -b --no-pager -o cat 2>/dev/null | grep -c 'brightness not set')"
+ok PANELS "$(ls /sys/class/backlight 2>/dev/null | wc -l)"
+"""
+
+
+def f86_judge(owner, got, shot):
+    """F86's checks (a pure function: test/unit tests it)."""
+    def ran(key):
+        return got.get(key, "").isdigit() and int(got[key]) > 0
+    return owner and bool(got.get("LOCKA")), {
+        "a_quiet_before": got.get("BEFORE") == "0", "b_up_runs_its_command": ran("UP"),
+        "c_down_runs_its_command": ran("DOWN"), "d_files_shortcut_opens_nothing": got.get("OTHER") == "0",
+        "e_same_lock": bool(got.get("LOCKB")) and got.get("LOCKB") == got.get("LOCKA"),
+        "f_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE, "g_no_error_logged": got.get("LOG") == "0"}
+
+
+def f86(vm, work, owner):
+    try:
+        vm.mark("F86 at the lock the brightness keys work and no other shortcut does (WO-71)")
+        if not owner:
+            record("F86", False, "harness precondition not met: F81 made no owner with a password on this disk")
+            return
+        send_file(vm, "/run/f86-keys.py", F86_KEYS.strip() + "\n")
+        out = run_probe(vm, F86_PROBE, timeout=120)
+        got = probe_facts(out, ("LOCKA", "BEFORE", "UP", "DOWN", "OTHER", "LOCKB", "LOG", "PANELS"))
+        shot = f8x_shot(work, "f86-keys-locked")
+        ok_pre, checks = f86_judge(owner, got, shot)
+        ok = ok_pre and all(checks.values())
+        record("F86", ok, f"checks={checks} facts={got} shot={shot}" + ("" if ok else f" output={out[-1500:]}"))
+    except Exception as exc:  # noqa: BLE001
+        record("F86", False, str(exc))
+
+
 # Section 64, evidence only (never judged, never recorded as a test): does the screen's "OneMind is starting" page reach
 # the dashboard in the image's own Chromium, with the session's own managed policies? Run once after F36.
 STARTING_PROBE = SCREEN_ENV + r"""
@@ -3266,6 +3370,7 @@ def desktop_firstboot(vm, args, env):
         tokens = TOKEN.findall(vm.since(0))
         owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
         f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
+        f86(vm, args.work, owner)   # section 67: the brightness keys at that lock
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
@@ -3885,7 +3990,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84, F86)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

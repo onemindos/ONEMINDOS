@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "os/rootfs/layers"
@@ -615,11 +616,22 @@ class StartsLocked(unittest.TestCase):
             self.assertTrue(any(later in line for line in lines[2:]), later)
         # Approved launches (the user manager) see the ready mark too.
         self.assertIn("ONEMIND_SCREEN_READY", next(line for line in lines if "dbus-update-activation-environment" in line))
-        # Every key binding goes through the gated launcher; none starts a program directly.
-        rc = (LAYER / "etc/xdg/onemind-labwc/rc.xml").read_text()
-        commands = re.findall(r'command="([^"]+)"', rc)
-        self.assertEqual(sorted(commands), sorted("/usr/lib/onemind/onemind-desktop " + a
-                                                  for a in ("launcher", "files", "terminal", "browser")))
+        # Every key binding goes through the gated launcher, and none of those works at the lock. The only two others are
+        # the brightness keys (WO-71): one fixed command each, and the only ones that work at the lock. The whole keyboard
+        # part is compared, so another binding, a second or nested command, or another attribute fails here.
+        rc = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot()
+        bindings = [({"key": key}, "/usr/lib/onemind/onemind-desktop " + a) for key, a in (
+            ("W-space", "launcher"), ("W-e", "files"), ("W-Return", "terminal"), ("W-b", "browser"))]
+        bindings += [({"key": key, "allowWhenLocked": "yes"}, "/usr/lib/onemind/onemind-display " + a) for key, a in (
+            ("XF86MonBrightnessUp", "brightness-up"), ("XF86MonBrightnessDown", "brightness-down"))]
+
+        def tree(e):
+            return e.tag, e.attrib, (e.text or "").strip(), [tree(c) for c in e]
+        self.assertEqual([tree(k) for k in rc.iter() if k.tag.lower() == "keyboard"], [("keyboard", {}, "", [
+            ("default", {}, "", []),
+            *(("keybind", at, "", [("action", {"name": "Execute", "command": c}, "", [])]) for at, c in bindings)])])
+        everything = [w.lower() for e in rc.iter() for w in (e.tag, *e.attrib, *e.attrib.values())]
+        self.assertEqual([everything.count(w) for w in ("keybind", "execute", "command", "allowwhenlocked")], [6, 6, 6, 2])
 
 
 if __name__ == "__main__":

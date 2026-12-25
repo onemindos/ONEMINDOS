@@ -59,6 +59,12 @@ when the screen session starts and within one poll of each save:
 A level that cannot be set is one line in the system log with the command's exit code, and is not tried again until the
 next save or the next session start. A box with no built-in panel has nothing to set.
 
+WO-71, the brightness keys (the desktop only; cage has no key bindings). labwc's rc.xml binds the two keys, also at the
+lock screen, to `onemind-display brightness-up` and `brightness-down`. Each press moves the panel to the next multiple of
+KEY_STEP percent through logind, as above, never under 5 percent and never over 100; a held key repeats. The keys do not
+change the number in Settings. So when the screen session starts, and whenever the owner saves screen settings, the
+saved number is set again; with none saved, the panel keeps the level the hardware has. No panel: nothing happens.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
@@ -151,9 +157,40 @@ def panels(read=_read):
     return next((found[kind] for kind in BACKLIGHT_KINDS if kind in found), [])
 
 
+def level_for(pct, top):
+    return max(1, (top * pct + 50) // 100)
+
+
 def logind_level(pct):
     """The commands that set the panel to pct percent from inside a screen session, through logind (WO-70)."""
-    return [[*SET_BRIGHTNESS, name, str(max(1, (top * pct + 50) // 100))] for name, top in panels()]
+    return [[*SET_BRIGHTNESS, name, str(level_for(pct, top))] for name, top in panels()]
+
+
+KEY_STEP, KEY_FLOOR = 5, 5   # percent; the floor is the one Settings has (core/onemind_core/display.py)
+
+
+def next_level(raw, top, up):
+    """The level one key press leads to from raw (of top): the next multiple of KEY_STEP percent, and at least one level
+    on a panel with few of them. A level already under the floor is not lowered further; up brings it to the floor."""
+    floor = -(-top * KEY_FLOOR // 100)          # rounded up, so never under 5 percent
+    pct = (200 * raw + top) // (2 * top)        # to the nearest percent
+    if up:
+        return min(top, max(floor, raw + 1, level_for((pct // KEY_STEP + 1) * KEY_STEP, top)))
+    return max(floor, min(raw - 1, level_for((-(-pct // KEY_STEP) - 1) * KEY_STEP, top))) if raw > floor else raw
+
+
+def brightness_key(up, env, run=None, read=_read):
+    """`onemind-display brightness-up|brightness-down` (WO-71): one press of a brightness key. Always 0."""
+    for name, top in panels():
+        try:
+            raw = int(read(f"{BACKLIGHT}/{name}/brightness"))
+        except (OSError, ValueError) as exc:
+            log(f"brightness key: the level of {name} cannot be read: {exc}")
+            continue
+        level = next_level(raw, top, up)
+        if level != raw:
+            set_level([*SET_BRIGHTNESS, name, str(level)], env, run or captured)
+    return 0
 
 
 def log(line):
@@ -765,13 +802,15 @@ def main(argv):
     if argv == ["boot-open"]:
         boot_open()
         return 0
+    if argv in (["brightness-up"], ["brightness-down"]):
+        return brightness_key(argv == ["brightness-up"], dict(os.environ))
     if argv == ["session"]:
         for sig in (signal.SIGTERM, signal.SIGHUP):   # the session ends: serve()'s finally stops the children
             signal.signal(sig, lambda *_: sys.exit(0))
         return session(dict(os.environ))
     if argv:
-        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session]",
-              file=sys.stderr)
+        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session"
+              " | brightness-up | brightness-down]", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children
     serve(idle_default=DEFAULT_IDLE)
