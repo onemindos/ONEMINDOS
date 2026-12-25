@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, json, os, re, subprocess, tempfile, unittest, unittest.mock
+import importlib.util, json, os, re, socket, subprocess, tempfile, threading, time, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -1030,7 +1030,7 @@ class BrightnessKeys(unittest.TestCase):
         self.assertEqual(self.presses(960, 96000, self.DOWN), [960])
         self.assertEqual(self.presses(960, 96000, self.UP), [4800])
 
-    def press(self, up, panels, code=0):
+    def press(self, up, panels, code=0, allowed=lambda up, pct: True):
         ran, logged = [], []
         with tempfile.TemporaryDirectory() as sysfs, unittest.mock.patch.object(disp, "BACKLIGHT", sysfs), \
                 unittest.mock.patch.object(disp, "log", logged.append):
@@ -1040,8 +1040,134 @@ class BrightnessKeys(unittest.TestCase):
                     with open(os.path.join(sysfs, name, f), "w") as out:
                         out.write(f"{text}\n")
             self.assertEqual(disp.brightness_key(up, {}, run=lambda argv, **kw: ran.append(argv)
-                                                 or subprocess.CompletedProcess(argv, code, stdout="", stderr="no\n")), 0)
+                                                 or subprocess.CompletedProcess(argv, code, stdout="", stderr="no\n"),
+                                                 allowed=allowed), 0)
         return ran, logged
+
+    PANEL = [("intel_backlight", 4800, 96000)]
+
+    def ask(self, answer, up=True, panels=None, is_configured=True, wait=0.2):
+        """One press with the real question to a gateway that answers as `answer` does: (levels set, log, questions)."""
+        asked = []
+
+        def gateway(body, wait):
+            asked.append(body)
+            return answer()
+        ran, logged = self.press(up, panels or self.PANEL, allowed=lambda up, pct: disp.key_allowed(
+            up, pct, ask=gateway, is_configured=lambda: is_configured, wait=wait))
+        return [argv[-1] for argv in ran], logged, asked
+
+    def test_a_yes_of_the_gateway_sets_the_level(self):
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True})),
+                         (["9600"], [], [{"key": "brighter", "level": 10}]))
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True}), up=False, panels=[("p", 96000, 96000)]),
+                         (["91200"], [], [{"key": "dimmer", "level": 95}]))
+
+    def test_a_no_sets_nothing(self):
+        for no in ((404, {}), (403, {}), (422, {}), (429, {}), (500, {}), (200, {}), (200, {"allowed": False}),
+                   (200, {"allowed": "yes"}), (200, []), (200, None), (503, {}), (503, {"error": "conflict"}), (-1, None)):
+            ran, logged, asked = self.ask(lambda: no)
+            self.assertEqual((ran, logged, len(asked)), ([], [], 1), no)
+
+    def test_without_a_gateway_the_key_works_and_leaves_one_log_line(self):
+        def late():
+            time.sleep(0.6)
+            return 404, {}
+        for why, answer in (("no answer", lambda: (0, {})), ("late", late), ("starting", lambda: (503, {"error": "unavailable"}))):
+            began = time.monotonic()
+            ran, logged, asked = self.ask(answer)
+            self.assertLess(time.monotonic() - began, 0.55, why)                   # it did not wait for the late answer
+            self.assertEqual((ran, len(logged), len(asked)), (["9600"], 1, 1), why)
+            self.assertIn("without it", logged[0])
+        self.assertLessEqual(disp.KEY_WAIT, 1.0)
+
+    def test_a_box_that_is_not_set_up_yet_is_not_asked(self):
+        ran, logged, asked = self.ask(lambda: (404, {}), is_configured=False)
+        self.assertEqual((ran, len(logged), asked), (["9600"], 1, []))
+
+    def test_the_question_fits_the_gateways_limits_on_every_panel(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            for raw in sorted({0, 1, top // 20, top // 2, top - 1, top} & set(range(top + 1))):
+                for up in (True, False):
+                    asked = []
+                    ran, _ = self.press(up, [("p", raw, top)], allowed=lambda up, pct: asked.append(pct))
+                    self.assertEqual(ran, [])                                      # None is not a yes
+                    self.assertEqual(len(asked), int(disp.next_level(raw, top, up) != raw))   # nothing to change: no question
+                    self.assertTrue(all(5 <= pct <= 100 for pct in asked), (raw, top, up, asked))
+
+    def answer_of(self, raw, close=True):
+        """key_allowed with the program's own HTTP client and decoder, against a server that sends `raw`: (it, the log,
+        what arrived)."""
+        got, logged, over = [], [], threading.Event()
+        server = socket.create_server(("127.0.0.1", 0))
+
+        def serve():
+            c = server.accept()[0]
+            with c:
+                seen = b""
+                while b"}" not in seen:
+                    seen += c.recv(65536)
+                got.append(seen)
+                c.sendall(raw)
+                if not close:
+                    over.wait(5)
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{server.getsockname()[1]}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            try:
+                allowed = disp.key_allowed(True, 10, is_configured=lambda: True, wait=0.5)
+            finally:
+                over.set()
+                t.join(5)
+                server.close()
+        return allowed, logged, got[0]
+
+    @staticmethod
+    def http(status, body, length=None):
+        return (f"HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: "
+                f"{len(body) if length is None else length}\r\nConnection: close\r\n\r\n").encode() + body
+
+    def test_the_real_client_takes_only_a_genuine_yes(self):
+        allowed, logged, sent = self.answer_of(self.http(200, b'{"allowed": true}'))
+        self.assertEqual((allowed, logged), (True, []))
+        head, _, body = sent.partition(b"\r\n\r\n")
+        self.assertTrue(head.startswith(b"POST /v1/system/screen-keys HTTP/1.1"))
+        self.assertEqual(json.loads(body), {"key": "brighter", "level": 10})
+        self.assertNotRegex(head.lower(), rb"\n(origin|sec-fetch-site|authorization|cookie):")
+        refusal = b'{"error": "permission_denied", "message": "no"}'
+        for why, raw in {"not JSON": self.http(200, b"<html>hello</html>"), "empty": self.http(200, b""),
+                         "not UTF-8": self.http(200, b"\xff\xfe{"), "cut short": self.http(200, b'{"allowed": tr', 900),
+                         "allowed false": self.http(200, b'{"allowed": false}'), "a word": self.http(200, b'{"allowed": "true"}'),
+                         "a list": self.http(200, b"[true]"), "not HTTP": b"hello\r\n\r\n",
+                         "403": self.http(403, refusal), "404": self.http(404, refusal), "422": self.http(422, b"x"),
+                         "429": self.http(429, b""), "500": self.http(500, b'{"error": "unavailable"}'),
+                         "a 503 that refuses": self.http(503, refusal), "a 503 that says yes": self.http(503, b'{"allowed": true}'),
+                         "a 503 that is not JSON": self.http(503, b"busy")}.items():
+            self.assertEqual(self.answer_of(raw)[:2], (False, []), why)
+
+    def test_the_real_client_goes_on_without_a_gateway_only_when_none_answers(self):
+        busy = self.http(503, b'{"error": "unavailable", "message": "starting"}')
+        for why, raw, close in (("unavailable", busy, True), ("closed without a word", b"", True), ("silent", b"", False),
+                                ("the text never comes", self.http(200, b"", 17), False)):
+            allowed, logged, _ = self.answer_of(raw, close)
+            self.assertEqual((allowed, len(logged)), (True, 1), why)
+        refusal = self.http(403, b"", 17)                                          # a no counts before its text is there
+        self.assertEqual(self.answer_of(refusal, close=False)[:2], (False, []))
+        free = socket.create_server(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        free.close()
+        logged = []
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{port}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            self.assertTrue(disp.key_allowed(True, 10, is_configured=lambda: True))     # nobody listens
+        self.assertEqual(len(logged), 1)
+
+    def test_a_question_that_breaks_is_not_a_missing_gateway(self):
+        def breaks():
+            raise RuntimeError("made up")
+        with unittest.mock.patch.object(threading, "excepthook"):
+            self.assertEqual(self.ask(breaks)[:2], ([], []))
 
     def test_a_key_asks_logind_for_the_next_level(self):
         ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)])
