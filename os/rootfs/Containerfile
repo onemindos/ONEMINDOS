@@ -509,6 +509,8 @@ RUN set -eu; \
     # back up and no writable /var/backups for the copy: the unit failed at midnight. Masked, not worked around. \
     systemctl mask dpkg-db-backup.timer dpkg-db-backup.service >/dev/null; \
     ln -sfn /data/state/localtime /etc/localtime; test "$(readlink /etc/localtime)" = /data/state/localtime; \
+    # The zone's name, for programs that ask for it: they read one step of /etc/localtime and find no zone there (WO-86). \
+    ln -sfn /data/state/timezone /etc/timezone; test "$(readlink /etc/timezone)" = /data/state/timezone; \
     passwd -l root >/dev/null; \
     if command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme onemind; \
     else update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \
