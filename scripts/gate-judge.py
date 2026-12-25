@@ -44,10 +44,11 @@ _spec.loader.exec_module(gate)
 
 TRIAL, LIVE = "merge-gate-trial", "merge-gate"      # main requires the second one
 QUEUE_BRANCH = "gh-readonly-queue/"
-SIGNAL = "gate-signal"          # .github/workflows/gate-signal.yml
+# A run's `name` is its run-name when the workflow sets one, so only the path tells which workflow it is.
+SIGNAL = ".github/workflows/gate-signal.yml"
 READY = "gate-signal: ready"    # its run-name on a pull request that is not a draft
 BACK_TO_DRAFT = "gate-signal: back to draft"        # the one event that starts no other workflow
-SAME_EVENT_S = 5                # GitHub creates all runs of one event within the same second or so
+SAME_EVENT_S = 5                # the runs of one event were created up to 3 s apart (155 events, December 2026)
 QUIET_S = 45
 TRIES, PAUSE_S = 3, 5
 
@@ -95,8 +96,8 @@ def left_over(runs: list[dict], signal: dict) -> list[str]:
 
     def since(r, seconds):
         return gate._ts(r["created_at"]) >= start - seconds
-    events = sum(r["name"] == SIGNAL and r["display_title"] != BACK_TO_DRAFT and since(r, SAME_EVENT_S) for r in runs)
-    counted = [r for r in runs if r["name"] not in gate.INFORMATIONAL | {SIGNAL, gate.GATE_NAME}
+    events = sum(r["path"] == SIGNAL and r["display_title"] != BACK_TO_DRAFT and since(r, SAME_EVENT_S) for r in runs)
+    counted = [r for r in runs if r["path"] != SIGNAL and r["name"] not in gate.INFORMATIONAL | {gate.GATE_NAME}
                and since(r, gate.FRESH_WINDOW_S)]
     return [w["name"] for w in gate.latest_per_workflow(counted)
             if sum(r["workflow_id"] == w["workflow_id"] and since(r, SAME_EVENT_S) for r in counted) < events]
@@ -109,9 +110,9 @@ def look(pulls: list[dict], runs: list[dict], now: float) -> tuple[str, str, flo
         return None
     if any(p["draft"] is not False for p in pulls):
         return "pending", "draft: its checks start when it is marked ready", 0
-    signals = [r for r in runs if r["name"] == SIGNAL]
+    signals = [r for r in runs if r["path"] == SIGNAL]
     if not signals:
-        print(f"gate-judge: no {SIGNAL} run on this commit; its own merge-gate job decides")
+        print("gate-judge: no gate-signal run on this commit; its own merge-gate job decides")
         return None
     signal = max(signals, key=lambda r: r["id"])
     if signal.get("display_title") != READY:

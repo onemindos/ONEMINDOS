@@ -29,12 +29,14 @@ def iso(t):
 def run(rid, name, status="completed", conclusion="success", at=0, again=None):
     return {"id": rid, "name": name, "workflow_id": sum(map(ord, name)), "status": status,
             "conclusion": conclusion if status == "completed" else None, "display_title": "WO-00: a title",
+            "path": f".github/workflows/{'gate' if name == 'merge-gate' else name}.yml",
             "html_url": f"https://x/{rid}", "created_at": iso(T0 + at),
             "run_started_at": iso(T0 + (at if again is None else again))}
 
 
 def signal(rid=100, at=0, title=J.READY, **kw):
-    return {**run(rid, J.SIGNAL, at=at, **kw), "display_title": title}
+    """As GitHub sends it: the run-name is the title and the name too, so only the path says which workflow it is."""
+    return {**run(rid, "gate-signal", at=at, **kw), "name": title, "display_title": title}
 
 
 GREEN = [run(1, "ci"), run(2, "hygiene"), run(3, "image")]
@@ -125,6 +127,14 @@ class Look(unittest.TestCase):
                         self.assertEqual(self.look(runs, now=since + 60)[0], "pending")
                     runs += [run(202, "image", at=since), run(203, "hygiene", at=since)]
                     self.assertEqual(self.look(runs, now=since + 60)[0], "success")
+
+    def test_which_runs_belong_to_the_newest_signal(self):
+        # GitHub creates the runs of one event up to 3 seconds apart, in any order. A check from well before the signal
+        # is not of its event, and verdict() alone would still count it.
+        for before, want in ((3, "success"), (20, "pending"), (55, "pending")):
+            with self.subTest(before=before):
+                runs = [signal(), *GREEN[:2], run(3, "image", at=-before)]
+                self.assertEqual(self.look(runs)[0], want)
 
     def test_going_back_to_draft_for_a_moment_does_not_block_for_ever(self):
         # It starts no other workflow, so it must not raise the number of runs that are waited for.
@@ -363,7 +373,8 @@ class Workflows(unittest.TestCase):
         self.assertEqual(on, {"pull_request": {"types": ["opened", "synchronize", "reopened", "ready_for_review",
                                                           "converted_to_draft"]}})
         self.assertEqual(d["permissions"], {})
-        self.assertEqual(d["name"], J.SIGNAL)
+        self.assertEqual(J.SIGNAL, ".github/workflows/gate-signal.yml")      # the file loaded above
+        self.assertEqual(d["name"], "gate-signal")
         self.assertEqual(d["run-name"].replace("${{ github.event.action == 'converted_to_draft' && 'back to draft' || "
                                                  "github.event.pull_request.draft && 'draft' || 'ready' }}", "ready"),
                          J.READY)
