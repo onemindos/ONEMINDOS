@@ -1040,7 +1040,8 @@ class ActionService:
         """File an app.configure whose params list secret changes (routers/secrets.py, owner only).
 
         POST /v1/actions and the MCP tool cannot carry these params (ActionParams forbids them),
-        and this path is never offered to a standing approval: only a person approves it.
+        and this path is never offered to a standing approval: only a person approves it. A deny rule
+        covers it like any other request (_gate).
         """
         data = {"type": "app.configure", "params": params, "idempotency_key": idempotency_key}
         return self._audited(
@@ -1072,6 +1073,7 @@ class ActionService:
             raise ApiError(404, "not_found", problem or "unknown app")
         if problem:
             raise ApiError(409, "stale_precondition", problem)
+        self._gate({"id": principal.id, "kind": principal.kind}, "app.configure", params, lc.TYPES["app.configure"].risk)
         action = Action(
             id=new_action_id(), type="app.configure", params=params, state="requested",
             requested_by={"id": principal.id, "kind": principal.kind}, idempotency_key=idempotency_key,

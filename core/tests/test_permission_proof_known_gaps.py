@@ -58,3 +58,17 @@ def test_gap_4_an_action_service_without_the_engine_approves_nothing(client, clo
     client.app.state.actions.permissions = None
     assert answer(client, clock) == "awaiting_approval"
     assert recorder.ran == []
+
+
+@fire
+def test_gap_5_a_deny_also_covers_the_change_settings_with_secrets_path(client, clock, recorder):
+    """Rule 6. Reachable in a household with two owners: this filing path never asks the rule book.
+
+    Nothing runs by itself here: the request is stored and still waits for an owner."""
+    install(client, clock)
+    second = Principal("owner2", "person", "owner")
+    client.app.state.permissions.denies.add(second, "owner2", "person:owner", None, "T1", "proof")
+    assert answer(client, clock, who=OWNER_P) == "refused"  # the ordinary path does refuse
+    with pytest.raises(ApiError) as e:
+        client.app.state.actions.request_configure(OWNER_P, {"app_id": "whoami"}, "gap-5", clock.now + timedelta(minutes=10))
+    assert e.value.reason == "denied_by_rule"

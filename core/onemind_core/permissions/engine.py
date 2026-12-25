@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The permission engine: facts for one request, and `decide()` applied on every filing path.
 
-ActionService calls it twice for each request it files (`_create`, `file()`, `_file_feature`; never
-`request_configure`, whose secrets only a person types):
+ActionService calls it twice for each request it files (`_create`, `file()`, `_file_feature`). A settings
+change with secrets (`request_configure`) gets only the first call: no rule may ever approve it.
 
 - `gate()` before the request is stored. A refusal (steps 1 to 5, Headless at 6 and 11) raises 403
   with the reason, audited as `authz.denied`, and nothing is filed.
