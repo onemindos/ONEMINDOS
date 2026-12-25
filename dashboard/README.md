@@ -132,6 +132,8 @@ is called a container query.
 - **Who tells the page.** Five places carry the name `om-page`: a window, a panel of a Space, the desktop layer, the
   Console view and a panel on a display. In a page's CSS write `@container om-page (max-width: 720px)`, not `@media`,
   and `cqw` or `cqh` instead of `vw` or `vh`. The number is the room inside the padding, not the outer size.
+- **A list beside the page** moves above it in a narrow window. If it is so long that it would push the page's heading
+  out of view, fold it behind one button, as `MarketSidebar.tsx` does.
 - **What stays on the screen's width:** the frame around the pages (bar, dock, side menu) and full-screen pages such as
   sign-in. The note beside `.om-main` in `ui/src/styles/components.css` says which is which.
 - **A wide table** goes into `TableScroll` from `@onemind/ui`: it scrolls inside itself, with the keyboard too.
