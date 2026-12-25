@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+id: files
+summary: Browse the folders you can access, upload and download files, and find trashed items.
+lives: "core/onemind_core/files/ and core/onemind_core/routers/files.py"
+reach:
+  screen: Files
+  cli: "`onemind files roots`"
+  api: "`GET /v1/files/list`"
+licence: Apache-2.0
+added_by_pr: 77
+covers:
+  openapi:
+    - GET /v1/files/roots
+    - GET /v1/files/list
+    - GET /v1/files/stat
+    - GET /v1/files/download
+    - POST /v1/files/uploads
+    - POST /v1/files/ops
+    - GET /v1/files/trash
+  manifest:
+    - "core/onemind_core/files/onemind.app.yaml: GET /v1/files/roots"
+    - "core/onemind_core/files/onemind.app.yaml: GET /v1/files/list"
+    - "core/onemind_core/files/onemind.app.yaml: GET /v1/files/stat"
+    - "core/onemind_core/files/onemind.app.yaml: GET /v1/files/download"
+    - "core/onemind_core/files/onemind.app.yaml: POST /v1/files/uploads"
+    - "core/onemind_core/files/onemind.app.yaml: POST /v1/files/ops"
+    - "core/onemind_core/files/onemind.app.yaml: GET /v1/files/trash"
