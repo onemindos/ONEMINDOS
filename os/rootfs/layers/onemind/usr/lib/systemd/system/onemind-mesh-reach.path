@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Remote access through the owner's own relay changes what the mesh tells devices (NETWORKING.md §4.4): while the
+# hub has a relay link, the DERP map names the control host instead of the hub's LAN address, so a phone or computer
+# away from home reaches it through the relay and never dials a home address (an overlapping 192.168.1.x network
+# would send it to a stranger's machine). When the link is saved or taken away, run the mesh setup again: it renders
+# Headscale's config for the new reach mode and restarts Headscale only when the config changed.
+[Unit]
+Description=OneMind mesh reach follows the relay link
+Documentation=https://github.com/onemindos/onemindos/blob/main/docs/architecture/NETWORKING.md
+RequiresMountsFor=/data
+
+[Path]
+PathChanged=/data/onemind/relay/link.json
+Unit=onemind-mesh-setup.service
+
+[Install]
+WantedBy=paths.target
