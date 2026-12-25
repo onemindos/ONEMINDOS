@@ -5,7 +5,7 @@ The hub tests use the gateway's own box CA and NATS key code (core/onemind_core:
 which needs the `cryptography` package: run them with core's venv, as CI's `unit` job does
 (`uv sync --project core`, then core/.venv/bin/python -I -m unittest ...). Without it they are skipped.
 """
-import contextlib, io, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import contextlib, io, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1858,6 +1858,35 @@ class KioskDefault(Box):
         self.assertNotIn("kiosk", fb.validate({"role": "hub"}))
         with self.assertRaises(fb.ConfigError):
             fb.validate({"role": "hub", "kiosk": "maybe"})
+
+    @needs_core
+    def test_the_choice_the_box_already_has_does_not_touch_the_folder(self):
+        # onemind-kiosk.path watches the folder, and a chmod or chown that changes nothing also counts as a change: it
+        # restarted the screen in the middle of setup, so the owner token was never shown there (WO-06).
+        self.with_compositor()
+        with mock.patch.object(fb, "onemind_ids", lambda: (os.getuid(), os.getgid())):
+            fb.kiosk_default(self.p)
+            os.chown(self.p.kiosk_dir, os.getuid(), os.getgid())   # macOS gives a new folder its parent's group
+            os.chown(self.p.kiosk_flag, os.getuid(), os.getgid())
+            before = [os.stat(f) for f in (self.p.kiosk_dir, self.p.kiosk_flag)]
+            time.sleep(0.05)                                       # the clock behind st_ctime_ns is coarse
+            fb.configure(self.p, fb.validate({"role": "hub", "kiosk": "on"}), "wizard")
+        after = [os.stat(f) for f in (self.p.kiosk_dir, self.p.kiosk_flag)]
+        for a, b in zip(before, after):
+            self.assertEqual((a.st_ino, a.st_ctime_ns, a.st_mtime_ns), (b.st_ino, b.st_ctime_ns, b.st_mtime_ns))
+        self.assertEqual(json.load(open(self.p.state))["kiosk"], "on")
+
+    def test_a_folder_with_the_wrong_mode_or_owner_is_still_put_right(self):
+        os.makedirs(self.p.kiosk_dir)
+        os.chmod(self.p.kiosk_dir, 0o700)
+        st = os.stat(self.p.kiosk_dir)
+        chowned = []
+        with mock.patch.object(fb, "onemind_ids", lambda: (st.st_uid + 1, st.st_gid)), \
+                mock.patch.object(fb.os, "chown", lambda path, *ids: chowned.append((path, *ids))), \
+                mock.patch.object(fb, "write", lambda *a: True):
+            fb.set_kiosk(self.p, True)
+        self.assertEqual(self.mode(self.p.kiosk_dir), 0o755)
+        self.assertEqual(chowned, [(self.p.kiosk_dir, st.st_uid + 1, st.st_gid)])
 
     def test_a_worker_screen_shows_the_text_screen(self):
         self.with_compositor()

@@ -5,7 +5,7 @@ only asks; the root helper takes three fixed requests, checks every field again 
 Runs with plain python3 (no core venv): the hub path, which needs onemind_core, is covered in
 test_firstboot.py. The unit-file checks here read the files only; the score checks need systemd-analyze.
 """
-import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
+import contextlib, io, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
 import urllib.error, urllib.request
 from unittest import mock
 
@@ -399,6 +399,130 @@ class HelperAnswersLate(Root):
         self.assertEqual(code, 503)
         self.assertIn("This box is set up", body)
         self.assert_port_is_free()
+
+
+    # Runs a page's own scripts: the port answers as the setup page, then nobody has it, then the gateway is not ready,
+    # then it answers. Prints where the page went by itself, and where its button then goes.
+    BROWSER_JS = """
+const [body, search] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const went = [], timers = [], button = {disabled: true, onclick: null};
+const answers = [() => ({ok: true, text: () => "setup"}), () => { throw new Error("refused"); },
+                 () => ({ok: false, text: () => "starting"}), () => ({ok: true, text: () => '{"status":"ok"}'})];
+const page = {
+  location: {search, replace: (to) => went.push(to)}, navigator: {}, setTimeout: (f, ms) => timers.push([f, ms]),
+  document: {getElementById: () => button, querySelector: () => ({textContent: "x"})},
+  fetch: async (path) => { if (path !== "/healthz") throw new Error(path); return answers[0](); },
+};
+(async () => {
+  for (const [, code] of body.matchAll(/<script>([^]*?)<\\/script>/g)) new Function(...Object.keys(page), code)(...Object.values(page));
+  for (let asked = 0; asked < 6; asked++) {
+    const due = timers.filter(([, ms]) => ms <= 3000);
+    timers.length = 0;
+    for (const [f] of due) f();
+    await new Promise((done) => setImmediate(done));
+    if (answers.length > 1) answers.shift();
+  }
+  const alone = [...went];
+  if (button.onclick && !button.disabled) button.onclick();
+  console.log(JSON.stringify([alone, went.slice(alone.length)]));
+})();
+"""
+
+    def in_a_browser(self, body, address):
+        """([where the page goes by itself], [where its button goes]) once the gateway answers. The scripts run in
+        Node where there is one; the callers also read the page's text, which needs none."""
+        search = address[address.index("?"):] if "?" in address else ""
+        r = subprocess.run(["node", "-e", self.BROWSER_JS], input=json.dumps([body, search]), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return tuple(json.loads(r.stdout))
+
+    def assert_moves_on(self, body, address, to):
+        self.assertIn('fetch("/healthz"', body)
+        self.assertIn(f'ready(function(){{location.replace("{to}");}})', body)
+        if shutil.which("node"):
+            self.assertEqual(self.in_a_browser(body, address), ([to], []))
+
+    def assert_token_page_stays(self, body, address, to):
+        self.assertIn(f"<code>{self.TOKEN}</code>", body)
+        self.assertNotIn("ready(function(){location", body)                     # only the button leaves
+        self.assertNotIn("http-equiv", body)
+        self.assertIn('b.onclick=function(){location.replace("/"+location.search)', body)
+        self.assertEqual("/" + address[address.index("?"):] if "?" in address else "/", to)
+        if shutil.which("node"):
+            self.assertEqual(self.in_a_browser(body, address), ([], [to]))
+
+    def next_address(self, body):
+        """The address this page itself sends the browser to: its form, or its refresh."""
+        found = re.findall(r'<form method="post" action="([^"]*)"|http-equiv="refresh" content="3;url=([^"]*)"', body)
+        self.assertEqual(len(found), 1, body)
+        return "".join(found[0])
+
+    def test_the_box_screen_keeps_its_marker_when_the_helper_is_late(self):
+        me = self.browser()
+        address = self.next_address(self.ask(me, "/?kiosk=1")[1])               # what the launcher opens
+        code, body = self.ask(me, address, b"role=hub")
+        self.assertEqual(code, 202)
+        address = self.next_address(body)
+        self.assertEqual(self.ask(me, address)[0], 202)
+        self.answered()
+        code, body = self.ask(me, address)
+        self.assertEqual(code, 200)
+        self.assert_token_page_stays(body, address, "/?kiosk=1")
+
+    def test_the_box_screen_keeps_its_marker_when_the_helper_is_on_time_and_after_a_failure(self):
+        self.go.set()
+        self.fail_before = True
+        me = self.browser()
+        with mock.patch.object(setup, "PAGE_WAIT_S", 20):
+            address = self.next_address(self.ask(me, "/?kiosk=1")[1])
+            code, body = self.ask(me, address, b"role=hub")
+            self.assertEqual(code, 503)
+            self.fail_before = False
+            address = self.next_address(body)                                   # the form again
+            code, body = self.ask(me, address, b"role=hub")
+        self.assertEqual(code, 200)
+        self.assert_token_page_stays(body, address, "/?kiosk=1")
+
+    def test_the_box_screen_moves_on_when_another_device_did_the_setup(self):
+        screen, phone = self.browser(), self.browser()
+        _, form = self.ask(screen, "/?kiosk=1")
+        self.assert_moves_on(form, "/?kiosk=1", "/?kiosk=1")
+        with mock.patch.object(setup, "is_local", return_value=False):          # a phone on the LAN
+            _, body = self.ask(phone)
+            self.assertNotIn("<script", body)                                   # the LAN's form stays as it was
+            self.assertEqual(self.ask(phone, "/setup", f"role=hub&code={setup.Wizard.gate.code}".encode())[0], 202)
+        address = self.next_address(form)
+        code, body = self.ask(screen, address, b"role=hub")                     # the person at the screen was second
+        self.assertEqual(code, 409)
+        self.assertIn("being set up from another page", body)
+        self.assert_moves_on(body, address, "/?kiosk=1")
+        self.answered()
+        code, body = self.ask(screen, address, b"role=hub")
+        self.assertEqual(code, 409)
+        self.assertIn("already set up", body)
+        self.assertNotIn(self.TOKEN, body)
+        self.assert_moves_on(body, address, "/?kiosk=1")
+        with mock.patch.object(setup, "is_local", return_value=False):
+            _, body = self.ask(phone)
+            self.assertIn(self.TOKEN, body)
+            self.assertNotIn("location.replace", body)
+
+    def test_only_the_fixed_marker_is_carried_and_only_for_the_box_itself(self):
+        me, evil = self.browser(), "kiosk=1&x=%22%3E%3Cscript%3Ealert(1)%3C/script%3E"
+        for address, form, home in (("/", "/setup", "/"), ("/?kiosk=2", "/setup", "/"), ("/?kiosk=1&kiosk=2", "/setup", "/"),
+                                    ("/?" + evil, "/setup?kiosk=1", "/?kiosk=1")):
+            _, body = self.ask(me, address)
+            self.assertEqual(self.next_address(body), form, address)
+            self.assertIn(f'location.replace("{home}")', body)
+            self.assertNotIn("alert(1)", body)
+        self.assertEqual(self.ask(me, "/setup?" + evil, b"role=hub")[0], 404)
+        with mock.patch.object(setup, "is_local", return_value=False):
+            _, body = self.ask(me, "/?kiosk=1")
+            self.assertEqual(self.next_address(body), "/setup")
+            self.assertNotIn("kiosk=1", body)
+            self.assertEqual(self.ask(me, "/setup?kiosk=1", b"role=hub")[0], 404)
+        self.assertIsNone(setup.Wizard.job)
 
 
 class StatusIsBounded(Root):

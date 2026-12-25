@@ -1332,12 +1332,16 @@ def ensure_rescue_tls(p: Paths) -> None:
 # ------------------------------------------------------------------ configure
 def set_kiosk(p: Paths, on: bool) -> None:
     """Create or remove the kiosk flag. The folder belongs to the gateway user (it switches the flag over the
-    API), so a flag made here as root stays removable by it. onemind-kiosk.path applies the change."""
+    API), so a flag made here as root stays removable by it. onemind-kiosk.path applies the change.
+    A choice the box already has touches nothing: that watch also fires on a chmod or chown that changes nothing, and
+    restarts the screen, whose browser is the one waiting for the owner token (WO-06)."""
     if on:
         os.makedirs(p.kiosk_dir, mode=0o755, exist_ok=True)
-        os.chmod(p.kiosk_dir, 0o755)        # the unit's UMask=0077 would make it 0700: the kiosk user must see the flag
+        st = os.stat(p.kiosk_dir)
+        if (st.st_mode & 0o7777) != 0o755:  # the unit's UMask=0077 makes it 0700: the kiosk user must see the flag
+            os.chmod(p.kiosk_dir, 0o755)
         ids = onemind_ids()
-        if ids:
+        if ids and (st.st_uid, st.st_gid) != ids:
             os.chown(p.kiosk_dir, *ids)
         write(p.kiosk_flag, "on\n", 0o644, ids)
     else:

@@ -76,7 +76,7 @@ STYLE = ("body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto
 FORM = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
 <h1>Set up this OneMind box</h1>{error}{phone}
-<form method="post" action="/setup">
+<form method="post" action="/setup{marker}">
 {code_field}
 <fieldset><legend>Role</legend>
 <label><input type="radio" name="role" value="hub" checked> Hub: the box that runs the dashboard and the bus</label>
@@ -89,7 +89,7 @@ dashboard) and copy the join code. The owner then approves this box on the hub.<
 <label>Join code <input type="text" name="join_code" autocomplete="off" placeholder="onemind-join:v1?code=..."></label>
 <label>Hub IP address (optional: only if this box cannot find the hub by name) <input type="text" name="hub_addr" placeholder="192.0.2.10"></label>
 {kiosk_field}
-<button type="submit">Set up</button></form></body></html>"""
+<button type="submit">Set up</button></form>{move_on}</body></html>"""
 
 DONE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
@@ -98,7 +98,7 @@ DONE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport"
 
 
 WORKING = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<meta http-equiv="refresh" content="3;url=/"><title>OneMind setup</title><style>{style}</style></head><body>
+<meta http-equiv="refresh" content="3;url=/{marker}"><title>OneMind setup</title><style>{style}</style></head><body>
 <h1>Still setting up this box</h1>
 <p>Keep this page open. It checks again every few seconds and shows the result here; for a hub that is also where
 your <strong>owner token</strong> appears, once.</p>
@@ -118,13 +118,25 @@ KIOSK_FIELD = """<fieldset><legend>This box's own monitor (hub only)</legend>
 <label><input type="radio" name="kiosk" value="off"> Show a text screen with the address only</label>
 </fieldset>"""
 
+# The launcher opens this page with this marker (onemind_kiosk.py KIOSK_URL), and the dashboard knows the box's own
+# screen only by it (forced idle lock, box code). Every address a page gives that screen carries it, as this fixed
+# text and never as the query that came in: anyone on the LAN can send any query.
+KIOSK_MARKER = "?kiosk=1"
+
+# Calls go() once the gateway answers on this port in place of this page (which answers "setup"). Loopback only.
+GATEWAY_READY = """function ready(go){function poll(){fetch("/healthz",{cache:"no-store"})
+.then(function(r){return r.ok?r.text():"";}).then(function(t){if(t&&t.trim()!=="setup"){go();}else{setTimeout(poll,3000);}})
+.catch(function(){setTimeout(poll,3000);});}setTimeout(poll,3000);}"""
+
 # On the box's own monitor only: once the gateway answers on this port, the button opens the desktop's sign-in.
 # It never leaves by itself, so the owner token above stays on screen until the person has copied it.
 CONTINUE = """<p><button type="button" id="go" disabled>Starting OneMind...</button></p>
-<script>(function(){var b=document.getElementById("go");function poll(){fetch("/healthz",{cache:"no-store"})
-.then(function(r){return r.ok?r.text():"";}).then(function(t){if(t&&t.trim()!=="setup"){b.disabled=false;
-b.textContent="Continue to the OneMind desktop";b.onclick=function(){location.replace("/"+location.search);};}else{setTimeout(poll,3000);}})
-.catch(function(){setTimeout(poll,3000);});}setTimeout(poll,3000);})();</script>"""
+<script>(function(){""" + GATEWAY_READY + """var b=document.getElementById("go");ready(function(){b.disabled=false;
+b.textContent="Continue to the OneMind desktop";b.onclick=function(){location.replace("/"+location.search);};});})();</script>"""
+
+# On the box's own monitor only, for the pages that hold no token: another device may have done the setup, and nobody
+# may be at the monitor to press a button, so these open the dashboard by themselves.
+MOVE_ON = """<script>(function(){""" + GATEWAY_READY + """ready(function(){location.replace("/%s");});})();</script>"""
 
 
 # The owner token on the done page is hidden again once it was copied, or after two minutes, so a monitor left
@@ -409,6 +421,19 @@ class Wizard(BaseHTTPRequestHandler):
         except HelperError:
             return None
 
+    def _marker(self) -> str:
+        """KIOSK_MARKER when the box's own screen asks with it, else "". Never anything else from the query."""
+        query = parse_qs(self.path.partition("?")[2])
+        return KIOSK_MARKER if self._local() and query.get("kiosk") == ["1"] else ""
+
+    def _move_on(self) -> str:
+        """What takes the box's own screen from a page without a token to the dashboard. The LAN gets nothing."""
+        return MOVE_ON % self._marker() if self._local() else ""
+
+    def _taken(self, text: str = "This box is already set up.") -> None:
+        """Somebody else did, or is doing, the setup."""
+        self._send(409, f"<p>{text}</p>" + self._move_on())
+
     def _refuse_lan(self) -> bool:
         """Once an owner exists the wizard answers the box itself only. True when it refused.
         Without an answer from the helper the LAN is refused too (fail closed)."""
@@ -423,7 +448,7 @@ class Wizard(BaseHTTPRequestHandler):
         local = self._local()
         phone = phone_panel(self.gate.code, lan_address(), socket.gethostname()) if local else ""
         return FORM.format(style=STYLE, error=error, phone=phone, code_field="" if local else CODE_FIELD,
-                           kiosk_field=kiosk_field())
+                           kiosk_field=kiosk_field(), marker=self._marker(), move_on=self._move_on())
 
     def _show_form(self, code: int, error: str = "") -> None:
         """The form, with a ticket for this browser (the one it has, else a new one)."""
@@ -456,12 +481,12 @@ class Wizard(BaseHTTPRequestHandler):
         """Answer for a job: its result when it ends within `wait` seconds (None: however long the helper takes),
         else the page that asks again. Never "failed" while the helper is still working."""
         if not job.finished.wait(wait):
-            return self._send(202, WORKING.format(style=STYLE))
+            return self._send(202, WORKING.format(style=STYLE, marker=self._marker()))
         if job.error is not None:
             return self._failed(job.error)
         with job.lock:
             if job.reply is None:
-                return self._send(409, "<p>This box is already set up.</p>")
+                return self._taken()
             if self._gone():
                 return                           # kept for this browser's next request
             try:
@@ -473,7 +498,7 @@ class Wizard(BaseHTTPRequestHandler):
 
     def _failed(self, exc: HelperError) -> None:
         if exc.kind == "configured":
-            return self._send(409, "<p>This box is already set up.</p>")
+            return self._taken()
         if exc.kind == "invalid":
             return self._show_form(400, str(exc))
         if self.helper.owner_known():            # it was applied, only the answer is missing
@@ -495,7 +520,7 @@ class Wizard(BaseHTTPRequestHandler):
         self._show_form(200)
 
     def do_POST(self):
-        if self.path != "/setup":
+        if self.path != "/setup" + self._marker():   # the marker is the only query a form is given
             return self._send(404, "not found")
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
@@ -510,7 +535,7 @@ class Wizard(BaseHTTPRequestHandler):
         if configured is None:
             return self._send(503, "<p>The setup helper is not answering. Try again in a moment.</p>")
         if configured:
-            return self._send(409, "<p>This box is already set up.</p>")
+            return self._taken()
         if not self._local() and not self.gate.check(form.get("code", "")):
             wait = self.gate.locked()
             msg = (f"Too many wrong codes. Wait {int(wait) + 1} seconds, or set up on the box screen."
@@ -527,8 +552,8 @@ class Wizard(BaseHTTPRequestHandler):
                 Wizard.job = Job(self.helper, cfg, ticket)
             job = Wizard.job
         if running and job is not self._my_job():
-            return self._send(409, "<p>This box is being set up from another page. The result, with the owner token, "
-                                   "is shown there.</p>")
+            return self._taken("This box is being set up from another page. The result, with the owner token, is "
+                               "shown there.")
         self._follow(job, PAGE_WAIT_S if ticket else None)
 
     def _done_page(self, role: str, reply: dict) -> str:
