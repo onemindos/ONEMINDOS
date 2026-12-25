@@ -32,12 +32,28 @@ edit of a large file stores only the chunks that changed. A file changed outside
 the Files app) is cut into chunks by the hub before a commit replaces it, so it becomes a version
 too. Everything here names a root id and a path inside the space, never a host path.
 
+A commit never steps on a save made another way (the Files app, WebDAV, the office editor, a shared
+folder over Samba). One lock covers every writer in the gateway (service.py), but Samba does not know
+it, so the lock alone is not enough:
+
+- Before the lock, everything that takes long: read the old file and hash it, keep it as a version,
+  join the chunks into a new file. The bytes decide, not the index: a program can save a file, keep
+  its size and put the old time back. Then the index learns the real hash, so the change feed shows
+  that save, and the commit answers 412. `base_hash` lets a client name the content as well, because
+  revision numbers are handed out again after the box is restored from an older backup.
+- Under the lock: look, put in place, look again. The look compares the kernel's own change time
+  (ctime), which no program can set back. A new file takes its name by a hard link, which cannot
+  replace anything. An existing file swaps places with the new one in a single step (paths.exchange),
+  so whatever stood there at that instant is still in hand, and goes to the Trash if it is not the
+  file that was read.
+
 POST /v1/sync/delete removes only what the client names. For a file that is its revision and its
-hash: the hub hashes the bytes, moves the file to the Trash and then looks at what it took. If
-somebody saved in between, the file goes back under its name, or stays in the Trash when that name is
-taken again, and the client gets the same 412 as for a stale commit. A folder's revision does not
-change with what is inside it, so a folder goes only when it is empty (rmdir, which cannot take
-anything with it); a client deletes the files it saw first.
+hash: the hub hashes the bytes before the lock, and under it moves the file to the Trash, looks at
+what it took and writes the Trash entry at once. If somebody saved in between, the file goes back
+under its name, or stays in the Trash when that name is taken again, and the client gets the same 412
+as for a stale commit. A folder's revision does not change with what is inside it, so a folder goes
+only when it is empty (rmdir, which cannot take anything with it); a client deletes the files it saw
+first.
 """
 
 from __future__ import annotations
@@ -49,6 +65,7 @@ import os
 import re
 import secrets
 import time
+from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import JSON, BigInteger, DateTime, Index, String, delete, select
@@ -60,7 +77,7 @@ from ..ledger import Base, iso
 from . import paths
 from .access import Root, is_person, parse_root, person_access
 from .errors import FilesError, conflict
-from .index import IndexRow, hash_at
+from .index import IndexRow, hash_fd
 from .service import Target
 from .store import SCHEMA, TrashRow, aware, new_id
 
@@ -75,6 +92,7 @@ RECORD = 36                         # a binary manifest record: sha256 (32 bytes
 VERSIONS_KEEP = 10                  # manifests kept per file
 CHUNK_TTL = 24 * 3600               # seconds a chunk nobody commits is kept after it was last sent or asked about
 SWEEP_EVERY = 3600                  # seconds between sweeps of one root's unreferenced chunks
+TICK_NS = 20_000_000                # longer than one step of the clock the kernel stamps ctime with (10 ms at most)
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 # The gear table: 256 fixed 64-bit values, derived so every implementation can rebuild it.
@@ -161,8 +179,15 @@ def _hash_error(message: str) -> FilesError:
     return FilesError(422, "conflict", message, reason="hash_mismatch")
 
 
-def _stamp(st: os.stat_result) -> tuple[int, int, int, int]:
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+@dataclass(frozen=True)
+class Look:
+    """What is at a path, read without the lock. `st` and `digest` are None unless a file was read in peace."""
+    row: IndexRow | None
+    st: os.stat_result | None = None
+    digest: str | None = None
+
+    def stale(self) -> StaleBase:
+        return StaleBase(self.row.revision if self.row is not None else None, self.digest)
 
 
 class Transfer:
@@ -278,43 +303,82 @@ class Transfer:
         if not t.parts:
             raise paths.PathRefused("cannot delete a space")
         name = t.parts[-1]
-        trash_id = None
-        with files._lock, files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
-            cur = self._current(t.root, t.parts)
-            before = paths.lstat_at(d, name)  # 404 only when the disk says so: a client takes 404 as "gone"
-            if paths.kind_of(before) != kind or (cur is not None and cur.type != kind):
-                raise conflict("a different kind of entry is at that path", "type_mismatch")
-            if cur is None:
-                raise conflict("the entry is not in the index yet; ask for changes and retry", "raced")
+        cur = self._current(t.root, t.parts)
+        with files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
+            there = paths.kind_of(paths.lstat_at(d, name))  # 404 only when the disk says so: a client takes 404 as "gone"
+        if there != kind or (cur is not None and cur.type != kind):
+            raise conflict("a different kind of entry is at that path", "type_mismatch")
+        if cur is None:
+            raise conflict("the entry is not in the index yet; ask for changes and retry", "raced")
+        look = self._look(t, cur) if kind == "file" else Look(cur)  # reads the whole file, so before the lock
+        if kind == "file" and look.st is None:
+            raise self._stale(t)
+        if look.row is None or look.row.revision != base or look.digest != base_hash:
+            raise look.stale()
+        with files._lock:
+            trash_id = None
             try:
-                if kind == "dir":
-                    if cur.revision != base:
-                        raise StaleBase(cur.revision, None)
-                    os.rmdir(name, dir_fd=d)
-                    os.fsync(d)
-                else:
-                    digest = hash_at(d, name, None)
-                    if digest is None or cur.revision != base or digest != base_hash:
-                        raise StaleBase(cur.revision, digest)
-                    if (cur.ino, cur.size, cur.mtime_ns) != (f"{before.st_dev}:{before.st_ino}",
-                                                           before.st_size, before.st_mtime_ns):
-                        raise self._stale(t, d)
-                    trash_id = self._trash_checked(p, t, d, before, digest)
+                with files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
+                    if kind == "dir":
+                        os.rmdir(name, dir_fd=d)
+                        os.fsync(d)
+                    else:
+                        trash_id = self._trash_checked(p, t, d, look.st)
             except OSError as exc:
                 if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
                     raise conflict("the folder is not empty", "not_empty") from None
                 raise paths.os_error(exc) from None
-            files.reindex(t.root, t.parts)
-            result = {"root": t.root.id, "path": t.path, "id": cur.file_id,
-                      "revision": files.index.revision(t.root.id), "trash_id": trash_id}
+            taken = kind == "dir" or trash_id is not None
+            if taken:
+                files.reindex(t.root, t.parts, hash_max=0)
+                result = {"root": t.root.id, "path": t.path, "id": look.row.file_id,
+                          "revision": files.index.revision(t.root.id), "trash_id": trash_id}
+        if not taken:
+            raise self._stale(t)
         files.event("sync.deleted", p, {**result, "base_revision": base})
         return result
 
-    def _stale(self, t: Target, d: int) -> StaleBase:
-        cur = self._current(t.root, t.parts)
-        if cur is None:
-            return StaleBase(None, None)
-        return StaleBase(cur.revision, hash_at(d, t.parts[-1], None) if cur.type == "file" else None)
+    # ---- looking, without the lock --------------------------------------------------------
+    @staticmethod
+    def _read(d: int, name: str) -> tuple[os.stat_result, str] | None:
+        """(stat, hash) of a file nobody touched meanwhile, else None. The stat then proves the bytes: a later
+        write moves ctime. For that the last write must lie a clock step back (filesig.py says why)."""
+        fd, st = paths.open_file_at(d, name)
+        try:
+            age = time.time_ns() - st.st_ctime_ns
+            if 0 <= age < TICK_NS:
+                time.sleep((TICK_NS - age) / 1e9)
+            digest = hash_fd(fd)
+        except OSError as exc:
+            raise paths.os_error(exc) from None
+        finally:
+            os.close(fd)
+        return (st, digest) if paths.untouched(st, paths.lstat_at(d, name)) else None
+
+    def _look(self, t: Target, cur: IndexRow | None) -> Look:
+        """Read what is at `t`, where the index has `cur`. When the index holds another hash for these bytes, it
+        learns the real one: the entry gets a new revision, so the change feed shows the edit it had missed."""
+        if cur is None or cur.type != "file":
+            return Look(cur)
+        try:
+            with self.files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
+                read = self._read(d, t.parts[-1])
+        except FilesError as exc:
+            if exc.status != 404:
+                raise
+            read = None
+        if read is None:
+            return Look(cur)
+        st, digest = read
+        if (cur.ino, cur.size, cur.mtime_ns) != (f"{st.st_dev}:{st.st_ino}", st.st_size, st.st_mtime_ns):
+            return Look(cur)  # saved after the index looked
+        if cur.hash not in (None, digest):
+            self.files.reindex(t.root, t.parts, depth=0, known_hash=digest, known_stat=st)
+            cur = self.files.index.rows(t.root.id, [t.path]).get(t.path)
+        return Look(cur, st, digest)
+
+    def _stale(self, t: Target) -> StaleBase:
+        return self._look(t, self._current(t.root, t.parts)).stale()
 
     @staticmethod
     def _put_back(tr: int, trash_id: str, d: int, name: str) -> bool:
@@ -329,10 +393,14 @@ class Transfer:
         os.fsync(tr)
         return True
 
-    def _trash_checked(self, p: Principal, t: Target, d: int, before: os.stat_result, digest: str) -> str:
+    def _trash_checked(self, p: Principal, t: Target, d: int, seen: os.stat_result) -> str | None:
+        """Under the lock: take the file that was read to the Trash. None: it is not that file any more. No byte is
+        read here, so the time between the move and the Trash entry does not grow with the file."""
         files = self.files
         owner = files.trash_owner(t.root)
         trash_id, name = new_id("trs"), t.parts[-1]
+        if not paths.untouched(paths.lstat_at(d, name), seen):
+            return None
         with files._trash(owner) as tr:
             # A file destination makes rename refuse even a whole folder swapped in at the last instant.
             os.close(os.open(trash_id, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=tr))
@@ -341,27 +409,31 @@ class Transfer:
             except OSError as exc:
                 os.unlink(trash_id, dir_fd=tr)
                 if exc.errno in (errno.EISDIR, errno.ENOTDIR):
-                    raise self._stale(t, d) from None
+                    return None
                 raise
             taken = paths.lstat_at(tr, trash_id)
-            changed = _stamp(taken) != _stamp(before) or hash_at(tr, trash_id, None) != digest
+            changed = paths.stamp(taken) != paths.stamp(seen)
             if changed and self._put_back(tr, trash_id, d, name):
-                raise self._stale(t, d)
+                return None
             try:
                 os.fsync(tr)
                 os.fsync(d)
-                files.repo.add_trash(TrashRow(id=trash_id, person_id=owner, root=t.root.id, path=t.path,
-                                              kind="file", size_bytes=taken.st_size, trashed_at=files.clock(),
-                                              trashed_by=p.id))
+                self._trash_row(p, t, owner, trash_id, "file", taken.st_size)
             except Exception:  # keep disk and ledger in step
                 if not self._put_back(tr, trash_id, d, name):
                     log.error("files trash: %s in %s has no Trash entry and could not be put back", trash_id, t.root.id)
                 raise
-            if changed:
-                files.event("trashed", p, {"root": t.root.id, "path": t.path, "trash_id": trash_id,
-                                           "size": taken.st_size})
-                raise self._stale(t, d)
+        if changed:
+            self._trashed(p, t, trash_id, taken.st_size)
+            return None
         return trash_id
+
+    def _trash_row(self, p: Principal, t: Target, owner: str, trash_id: str, kind: str, size: int) -> None:
+        self.files.repo.add_trash(TrashRow(id=trash_id, person_id=owner, root=t.root.id, path=t.path, kind=kind,
+                                           size_bytes=size, trashed_at=self.files.clock(), trashed_by=p.id))
+
+    def _trashed(self, p: Principal, t: Target, trash_id: str, size: int) -> None:
+        self.files.event("trashed", p, {"root": t.root.id, "path": t.path, "trash_id": trash_id, "size": size})
 
     def _manifest_from_chunks(self, root: Root, pieces: list[str]) -> list[dict]:
         cap = MANIFEST_MAX_CHUNKS * RECORD
@@ -381,7 +453,8 @@ class Transfer:
                 for i in range(0, len(blob), RECORD)]
 
     def commit(self, p: Principal, root: str | None, path: str | None, size: int, sha256: str,
-               chunks: list[dict] | None, base: int | None, manifest_chunks: list[str] | None = None) -> dict:
+               chunks: list[dict] | None, base: int | None, manifest_chunks: list[str] | None = None,
+               base_hash: str | None = None) -> dict:
         t = self.files.target(p, root, path, "entry")   # a read-only grant or role is refused here
         if not t.parts:
             raise FilesError(422, "conflict", "commit names a file, not the root", reason="invalid_path")
@@ -402,19 +475,36 @@ class Transfer:
         if missing:
             raise ChunksMissing(missing)
         files = self.files
-        with files._lock:
-            cur = self._current(t.root, t.parts)
-            if cur is not None and cur.type != "file":
-                raise conflict("a folder or link is at that path", "not_a_file")
-            have = cur.revision if cur is not None else None
-            if base != have:
-                raise StaleBase(have, cur.hash if cur is not None else None)
-            files.check_space(t.root, size - ((cur.size or 0) if cur is not None else 0))  # 413 quota_exceeded
-            if cur is not None:
-                self._keep_previous(t.root, t.parts, cur)
-            self._place(t.root, t.parts, chunks, size, sha256)
-            files.reindex(t.root, t.parts, depth=0, known_hash="sha256:" + sha256)
-            row = files.index.rows(t.root.id, [t.path]).get(t.path)
+        cur = self._current(t.root, t.parts)
+        if cur is not None and cur.type != "file":
+            raise conflict("a folder or link is at that path", "not_a_file")
+        have = cur.revision if cur is not None else None
+        if base != have:
+            raise StaleBase(have, cur.hash if cur is not None else None)
+        look = self._look(t, cur)
+        if cur is not None and look.st is None:
+            raise self._stale(t)
+        if base != (look.row.revision if look.row is not None else None) or base_hash not in (None, look.digest):
+            raise look.stale()
+        grows = size - (look.st.st_size if look.st is not None else 0)
+        files.check_space(t.root, grows)  # 413 quota_exceeded, before anything is written
+        if look.st is not None and not self._keep_previous(t, look):
+            raise self._stale(t)
+        with files._system("uploads") as up:
+            tmp, placed = self._join(t, up, chunks, sha256)
+            try:
+                files.check_space(t.root, grows, staged=True)  # joining can take long: others may have filled the space
+                with files._lock:
+                    done = self._place(p, t, up, tmp, look.st)
+                    if done:
+                        files.reindex(t.root, t.parts, depth=0, known_hash="sha256:" + sha256, known_stat=placed)
+                        row = files.index.rows(t.root.id, [t.path]).get(t.path)
+            except OSError as exc:
+                raise paths.os_error(exc) from None
+            finally:
+                self._drop(up, tmp, placed)
+        if not done:
+            raise self._stale(t)
         if row is None:  # the file vanished between the rename and the index (another writer)
             raise conflict("the file changed while it was committed; ask for changes and retry", "raced")
         version = self._add_version(t.root, row, chunks, size, sha256, "sync", p.id)
@@ -427,11 +517,13 @@ class Transfer:
                 "size": size, "hash": "sha256:" + sha256, "version_id": version.id,
                 "locks": self.locks.held_by_others(p, t.root.id, t.path) if self.locks is not None else []}
 
-    def _place(self, root: Root, parts: tuple[str, ...], chunks: list[dict], size: int, sha256: str) -> None:
-        """Join the chunks into a new file beside the uploads, check it, then rename it into place."""
+    def _join(self, t: Target, up: int, chunks: list[dict], sha256: str) -> tuple[str, os.stat_result]:
+        """Join the chunks into a new file beside the uploads and check it: (its name there, its stat)."""
+        with self.files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]):
+            pass  # no folder to put it in: say so before joining
         tmp = f"sync-{secrets.token_hex(12)}.part"
         h = hashlib.sha256()
-        with self.files._system("uploads") as up, self._chunks_dir(root) as cd:
+        with self._chunks_dir(t.root) as cd:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=up)
             try:
                 for c in chunks:
@@ -443,26 +535,66 @@ class Transfer:
                     while view:
                         view = view[os.write(fd, view):]
                 os.fsync(fd)
+                if h.hexdigest() != sha256:
+                    raise _hash_error("the joined chunks do not hash to the file's sha256")
+                return tmp, os.fstat(fd)
             except BaseException:
+                os.unlink(tmp, dir_fd=up)
+                raise
+            finally:
                 os.close(fd)
-                os.unlink(tmp, dir_fd=up)
-                raise
-            os.close(fd)
-            if h.hexdigest() != sha256:
-                os.unlink(tmp, dir_fd=up)
-                raise _hash_error("the joined chunks do not hash to the file's sha256")
+
+    def _place(self, p: Principal, t: Target, up: int, tmp: str, seen: os.stat_result | None) -> bool:
+        """Under the lock: look, put the joined file in place, look again. False: what is there is not what was read
+        (`seen`, None for "nothing"), and nothing was replaced."""
+        name = t.parts[-1]
+        with self.files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
+            if seen is None:
+                try:  # a hard link takes the name only while it is free, also against Samba
+                    os.link(tmp, name, src_dir_fd=up, dst_dir_fd=d, follow_symlinks=False)
+                except FileExistsError:
+                    return False
+                os.fsync(d)
+                return True
             try:
-                with self.files._space(root) as space, paths.dir_at(space, parts[:-1]) as d:
-                    os.rename(tmp, parts[-1], src_dir_fd=up, dst_dir_fd=d)
-                    os.fsync(d)
-            except BaseException as exc:
-                try:
-                    os.unlink(tmp, dir_fd=up)
-                except FileNotFoundError:
-                    pass
-                if isinstance(exc, OSError):
-                    raise paths.os_error(exc) from None
+                if not paths.untouched(os.stat(name, dir_fd=d, follow_symlinks=False), seen):
+                    return False
+                paths.exchange(up, tmp, d, name)
+            except FileNotFoundError:
+                return False
+            old = paths.lstat_at(up, tmp)
+            if paths.stamp(old) == paths.stamp(seen):
+                os.unlink(tmp, dir_fd=up)  # its content is a version already
+            else:
+                self._keep_swapped_out(p, t, up, tmp, d)
+            os.fsync(d)
+        return True
+
+    def _keep_swapped_out(self, p: Principal, t: Target, up: int, tmp: str, d: int) -> None:
+        """Somebody saved between the last look and the swap: their file goes to the Trash, where it can be restored."""
+        files = self.files
+        owner, trash_id = files.trash_owner(t.root), new_id("trs")
+        with files._trash(owner) as tr:
+            os.rename(tmp, trash_id, src_dir_fd=up, dst_dir_fd=tr)
+            try:
+                os.fsync(tr)
+                kind = paths.kind_of(paths.lstat_at(tr, trash_id))
+                size = paths.tree_size(tr, trash_id)
+                self._trash_row(p, t, owner, trash_id, "dir" if kind == "dir" else "file", size)
+            except Exception:  # no Trash entry: their file goes back to its name, and the commit fails
+                paths.exchange(tr, trash_id, d, t.parts[-1])
+                os.rename(trash_id, tmp, src_dir_fd=tr, dst_dir_fd=up)
                 raise
+        self._trashed(p, t, trash_id, size)
+
+    @staticmethod
+    def _drop(up: int, tmp: str, placed: os.stat_result) -> None:
+        """Leave no joined file behind. Only our own: after a swap that name can hold somebody's save."""
+        try:
+            if os.path.samestat(os.stat(tmp, dir_fd=up, follow_symlinks=False), placed):
+                os.unlink(tmp, dir_fd=up)
+        except FileNotFoundError:
+            pass
 
     @staticmethod
     def _read_chunk(d: int, digest: str) -> bytes | None:
@@ -485,14 +617,16 @@ class Transfer:
             q = select(VersionRow).where(VersionRow.root == root.id, VersionRow.file_id == file_id)
             return s.scalars(q.order_by(VersionRow.revision.desc(), VersionRow.created_at.desc()).limit(1)).first()
 
-    def _keep_previous(self, root: Root, parts: tuple[str, ...], cur: IndexRow) -> None:
-        """The file about to be replaced is a version already unless it changed outside sync; then cut it now."""
+    def _keep_previous(self, t: Target, look: Look) -> bool:
+        """The bytes about to be replaced are a version already unless they came from outside sync; then cut them now.
+        False: the file changed while it was read."""
+        root, cur = t.root, look.row
         last = self._latest(root, cur.file_id)
-        if last is not None and (last.revision == cur.revision or cur.hash == "sha256:" + last.sha256):
-            return
+        if last is not None and look.digest == "sha256:" + last.sha256:
+            return True
         manifest, whole = [], hashlib.sha256()
-        with self.files._space(root) as space, paths.dir_at(space, parts[:-1]) as d, self._chunks_dir(root) as cd:
-            fd, _st = paths.open_file_at(d, parts[-1])
+        with self.files._space(root) as space, paths.dir_at(space, t.parts[:-1]) as d, self._chunks_dir(root) as cd:
+            fd, _st = paths.open_file_at(d, t.parts[-1])
             try:
                 buf, eof = bytearray(), False
                 while buf or not eof:
@@ -511,7 +645,10 @@ class Transfer:
                     manifest.append({"hash": digest, "size": n})
             finally:
                 os.close(fd)
+        if "sha256:" + whole.hexdigest() != look.digest:
+            return False
         self._add_version(root, cur, manifest, sum(c["size"] for c in manifest), whole.hexdigest(), "hub", None)
+        return True
 
     def _add_version(self, root: Root, row: IndexRow, chunks: list[dict], size: int, sha256: str,
                      origin: str, by: str | None) -> VersionRow:

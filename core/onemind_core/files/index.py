@@ -86,6 +86,14 @@ def _files_v2(conn: Connection) -> None:
     IndexRootRow.__table__.create(conn, checkfirst=True)
 
 
+def hash_fd(fd: int) -> str:
+    """`sha256:<hex>` of an open file, read from where it stands to its end."""
+    h = hashlib.sha256()
+    while chunk := os.read(fd, READ_CHUNK):
+        h.update(chunk)
+    return "sha256:" + h.hexdigest()
+
+
 def hash_at(dir_fd: int, name: str, limit: int | None) -> str | None:
     """`sha256:<hex>` of a regular file, or None when it is larger than `limit` or went away."""
     try:
@@ -95,10 +103,7 @@ def hash_at(dir_fd: int, name: str, limit: int | None) -> str | None:
     try:
         if limit is not None and os.fstat(fd).st_size > limit:
             return None
-        h = hashlib.sha256()
-        while chunk := os.read(fd, READ_CHUNK):
-            h.update(chunk)
-        return "sha256:" + h.hexdigest()
+        return hash_fd(fd)
     except OSError:
         return None
     finally:
@@ -273,17 +278,22 @@ class FileIndex:
 
     def reconcile(self, space_fd: int, root: str, parts: tuple[str, ...] = (), *, depth: int | None = None,
                   also: tuple[str, ...] | None = None, known_hash: str | None = None,
-                  hash_max: int | None = INLINE_HASH_BYTES, on_dir: Callable[[int], None] | None = None) -> int:
+                  known_stat: os.stat_result | None = None, hash_max: int | None = INLINE_HASH_BYTES,
+                  on_dir: Callable[[int], None] | None = None) -> int:
         """Make the index match the disk at and under `parts`. `also`: a path that no longer exists
         (the source of a move) whose rows may be matched by inode, so they keep their ids.
-        `known_hash`: the hash of the file at `parts` (an upload already computed it).
+        `known_hash`: the hash of the file at `parts` (an upload already computed it), so it is not read again.
+        `known_stat`: the file that hash belongs to. The index records that file even when the disk has moved
+        on since, so the next look sees the newer edit instead of taking it for these bytes.
         Returns how many rows changed."""
+        if known_hash is not None and depth == 0:
+            hash_max = 0
         with self.db.session() as s:
             snapshot = self._scope(s, root, parts, depth)
         seen = self._walk(space_fd, parts, depth, snapshot, hash_max, on_dir)
         if known_hash is not None and parts and paths.join(parts) in seen:
             entry = seen[paths.join(parts)]
-            seen[paths.join(parts)] = (entry[0], entry[1], known_hash)
+            seen[paths.join(parts)] = (entry[0], known_stat or entry[1], known_hash)
         changed = 0
         with _LOCK, self.db.session.begin() as s:
             start = self._root_row(s, root).revision
@@ -416,4 +426,4 @@ class FileIndex:
             return max(0, res.rowcount or 0)
 
 
-__all__ = ["CHANGES_MAX", "FileIndex", "INLINE_HASH_BYTES", "IndexRootRow", "IndexRow", "hash_at"]
+__all__ = ["CHANGES_MAX", "FileIndex", "INLINE_HASH_BYTES", "IndexRootRow", "IndexRow", "hash_at", "hash_fd"]

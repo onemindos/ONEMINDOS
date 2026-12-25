@@ -234,8 +234,9 @@ class Nearby:
         dest = self.files.target(principal, home, offer.name, "entry")
         tmp = f"nearby-{uuid4().hex}.part"
         digest = hashlib.sha256()
-        with self.files._lock, self.files._space(dest.root) as space, self.files._system("uploads") as uploads:
-            self.files.check_space(dest.root, offer.size)
+        # The copy is made before the Files lock, which everybody who saves waits for; under it only the link.
+        self.files.check_space(dest.root, offer.size)
+        with self.files._space(dest.root) as space, self.files._system("uploads") as uploads:
             out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=uploads)
             try:
                 with os.fdopen(out, "wb") as target:
@@ -250,14 +251,16 @@ class Nearby:
                     os.fsync(target.fileno())
                 if self.gw.clock() >= offer.expires_at:
                     raise missing()
-                # link(2) fails atomically if a local or SMB writer has created the destination now.
-                os.link(tmp, offer.name, src_dir_fd=uploads, dst_dir_fd=space, follow_symlinks=False)
-                os.fsync(space)
+                self.files.check_space(dest.root, offer.size, staged=True)
+                with self.files._lock:
+                    # link(2) fails atomically if a local or SMB writer has created the destination now.
+                    os.link(tmp, offer.name, src_dir_fd=uploads, dst_dir_fd=space, follow_symlinks=False)
+                    os.fsync(space)
+                    self.files.reindex(dest.root, dest.parts, depth=0, known_hash="sha256:" + digest.hexdigest())
             except FileExistsError:
                 raise conflict("A file with this name is already in your Files Home", "exists") from None
             except OSError as exc:
                 raise paths.os_error(exc) from None
             finally:
                 os.unlink(tmp, dir_fd=uploads)
-            self.files.reindex(dest.root, dest.parts, depth=0, known_hash="sha256:" + digest.hexdigest())
         return dest.path
