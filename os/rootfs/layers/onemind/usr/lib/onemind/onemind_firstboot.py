@@ -1686,6 +1686,12 @@ def ensure_files_history(p: Paths, ids: tuple[int, int] | None) -> None:
 
 
 def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
+    """Make the folder the built-in apps (Notes, Calendar, ...) keep their records in: <storage>/apps, the gateway's own.
+
+    On btrfs, <storage> is the mounted @storage subvolume and keeps the mode it has. On ext4 it is a plain folder made
+    here, and on every boot it is set to root:onemind 0710: the gateway (user and group onemind) must pass through it
+    to reach apps, and nobody else needs to. Without that, this unit's UMask=0077 left it root 0700 and every built-in
+    app answered 503 storage_unavailable. Setting it on each boot also repairs boxes set up before the fix."""
     apps = os.path.join(p.storage, "apps")
     plain = os.path.join(p.storage, ".onemind-plain-storage")
     if any(os.path.islink(path) for path in (p.storage, apps, plain)):
@@ -1693,7 +1699,7 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
         return
     if not os.path.exists(p.storage):
         # Older ext4 images have no @storage mount point. Keep the same data layout on ext4.
-        os.makedirs(p.storage, mode=0o755)
+        os.makedirs(p.storage, mode=0o710)
         with open(plain, "x", encoding="utf-8"):
             pass
     if not (os.path.isdir(os.path.join(p.storage, ".snapshots")) or os.path.isfile(plain)):
@@ -1702,6 +1708,10 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(apps, mode=0o700, exist_ok=True)
     if ids:
         os.chown(apps, *ids, follow_symlinks=False)
+        if os.path.isfile(plain):
+            os.chown(p.storage, -1, ids[1], follow_symlinks=False)  # the group only: root stays the owner
+            os.chmod(p.storage, 0o710)
+            os.chmod(apps, 0o700)
 
 
 def ensure_pim_dav_root(p: Paths) -> None:
