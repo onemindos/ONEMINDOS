@@ -110,6 +110,7 @@ dashboard sync.changes.list client-protocol
 dashboard sync.chunks.missing client-protocol
 dashboard sync.chunks.put client-protocol
 dashboard sync.commit client-protocol
+dashboard sync.delete client-protocol
 dashboard sync.locks.create client-protocol
 dashboard sync.locks.delete client-protocol
 dashboard sync.locks.list client-protocol
@@ -127,6 +128,7 @@ cli push.registrations.delete client-protocol
 cli sync.chunks.missing client-protocol
 cli sync.chunks.put client-protocol
 cli sync.commit client-protocol
+cli sync.delete client-protocol
 cli sync.locks.create client-protocol
 cli sync.locks.delete client-protocol
 cli sync.locks.refresh client-protocol

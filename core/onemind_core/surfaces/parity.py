@@ -520,6 +520,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/sync/changes": DOOR,
     "POST /v1/sync/chunks/missing": DOOR,
     "POST /v1/sync/commit": DOOR,
+    "POST /v1/sync/delete": DOOR,
     "GET /v1/sync/versions": DOOR,
     "GET /{full_path:path}": DOOR,
     # ---- write: direct changes; agents file requests instead
