@@ -80,8 +80,7 @@ def link_args(who):
 
 
 def addr_cmd(who):
-    return (f"IF=$(ip -o link | awk '/{MAC[who]}/ {{sub(\":\",\"\",$2); print $2; exit}}'); echo IF=$IF; "
-            f"ip link set $IF up && ip addr add {LAN[who]}/24 dev $IF; echo ADDR-RC=$?")
+    return fw.link_cmd(MAC[who], [LAN[who]])
 
 
 def val(out, key, default=""):

@@ -167,7 +167,7 @@ firstboot:
 	  $(if $(filter 1,$(FDESKTOP)),--desktop); \
 	  rc=$$?; rm -f $(OUT)/$(FIRSTBOOT_OUT)/work/disk.img; exit $$rc
 
-# Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
+# Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4, AW1-AW10).
 .PHONY: firewall
 firewall:
 	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
