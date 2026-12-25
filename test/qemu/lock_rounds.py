@@ -104,6 +104,8 @@ class Screen:
 def rounds(screen, count, result):
     for n in range(1, count + 1):
         code = screen.lock()
+        if code == 0:
+            screen.look()   # thrown away: it can still be the last frame from before the lock (section 71, amendment)
         locked = screen.look() if code == 0 else f"boot-lock ended with {code}"
         lifted = screen.lift() if code == 0 else False
         opened = screen.comes_to_show("open", OPENS_WITHIN)

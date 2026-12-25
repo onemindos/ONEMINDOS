@@ -886,6 +886,12 @@ class LockAlwaysHasAWayOut(unittest.TestCase):
                                kill=lambda pid, sig: sent.append(pid))
         self.assertEqual((status, sent), (200, [41]))
 
+    def test_the_idle_locks_question_is_asked_as_long_as_the_lock_stands(self):
+        looks, asked = iter([[41]] * 501 + [[]]), []
+        status = disp.catch_up(True, post=lambda p, b: asked.append(p) or (0, {}), sleep=lambda s: None,
+                               running=lambda: next(looks), kill=lambda *a: self.fail("no answer opens nothing"))
+        self.assertEqual((status, len(asked)), (0, 502))
+
     def test_a_window_that_dies_at_the_signal_is_followed_to_the_next_one(self):
         for answer, want in (((200, {"lock_screen": False}), [41, 51]),
                              ((200, {"lock_screen": True}), [41]), ((0, {}), [41])):   # somebody has a password by now
@@ -1073,6 +1079,17 @@ class LockAlwaysHasAWayOut(unittest.TestCase):
         self.assertEqual((locked, child.wait()), (False, 2))
         child, locked = disp.start_window(dict(os.environ), self.program("import time; time.sleep(60)"), seconds=1)
         self.assertEqual((locked, child.wait()), (False, -9))        # it never said so: stopped, not trusted
+
+    def test_a_window_counts_as_locked_only_once_it_handles_the_signal(self):
+        # swaylock says ready a moment before it handles "unlock and exit"; a signal in between would kill it.
+        asked, answers = [], iter([False, False, True])
+        ready = "import os, sys, time; os.write(int(sys.argv[sys.argv.index('--ready-fd') + 1]), b'\\n'); time.sleep(60)"
+        with unittest.mock.patch.object(disp, "catches", lambda pid, sig: asked.append((pid, sig)) or next(answers)):
+            child, locked = disp.start_window(dict(os.environ), self.program(ready), seconds=20)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertEqual((locked, child.poll()), (True, None))
+        self.assertEqual(asked, [(child.pid, disp.signal.SIGUSR1)] * 3)
 
     def test_the_command_comes_back_when_the_screen_is_locked_and_the_keeper_stays(self):
         kept = []

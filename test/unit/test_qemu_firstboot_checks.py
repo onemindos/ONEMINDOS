@@ -821,6 +821,19 @@ class F90AndF91(unittest.TestCase):
         self.assertEqual(self.fb.f91_result("LOCK_ROUNDS={half}\n"), {})
         self.assertEqual(self.fb.f91_result("python3 lock-rounds.py; echo LOCK_ROUNDS=\n"), {})
 
+    def test_f91_throws_one_picture_away_and_judges_the_next(self):
+        class Screen:
+            def __init__(self, pictures):
+                self.pictures = iter(pictures)
+            lock, lift = (lambda self: 0), (lambda self: True)
+            look = lambda self: next(self.pictures)
+            comes_to_show = lambda self, want, seconds: want
+        for pictures, bad in ((["open", "locked"], 0), (["locked", "locked"], 0),   # the first is never judged
+                              (["open", "open", "locked"], 1), (["locked", "black"], 1)):   # a late lock still fails
+            result = {"rounds": 0, "bad": []}
+            self.lr.rounds(Screen(pictures), 1, result)
+            self.assertEqual((result["rounds"], len(result["bad"])), (1, bad), pictures)
+
     def test_f91_tells_locked_open_and_black_apart(self):
         def picture(*areas):
             return b"P6\n10 10\n255\n" + b"".join(bytes(rgb) * count for rgb, count in areas)
