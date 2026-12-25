@@ -71,6 +71,7 @@ Run every command from the repo root. On a Mac, install the tools once:
 | Design system | `ui/` | the same five npm commands in `ui/` |
 | Mobile app (Expo) | `mobile/` | `cd mobile && npm ci && npm run typecheck && npx jest --ci` |
 | Desktop app (Tauri) | `desktop/` | `cd desktop && npm ci && npm run check:ui && (cd src-tauri && cargo test --locked)` |
+| Sync core (Rust) | `sync-core/` | `cd sync-core && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked` |
 | Mac client (Swift, spike) | `desktop-mac/` | see [desktop-mac/README.md](desktop-mac/README.md) (Xcode; macOS only) |
 | Website (Astro) | `site/` | `cd site && npm ci && npm run check && npm run build` |
 | Tips | `tips/` | `./tips/author check` ([tips/README.md](tips/README.md)) |

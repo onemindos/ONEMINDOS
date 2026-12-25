@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "onemind-sync-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std", "bit-set"] }
