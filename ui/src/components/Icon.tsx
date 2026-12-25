@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  Activity, Battery, Bell, Check, ChevronRight, Clock, DatabaseBackup, ExternalLink, Gauge,
+  Activity, Battery, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
+  Clock, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
   Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
   Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
-  Sparkles, Sun, Trash2, TriangleAlert, UserRound, X, type LucideIcon,
+  Sparkles, Sun, Trash2, TriangleAlert, UserRound, Wifi, WifiOff, X, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
@@ -41,6 +42,14 @@ const ICONS = {
   trash: Trash2,
   hub: Network,
   battery: Battery,
+  'battery-full': BatteryFull,
+  'battery-medium': BatteryMedium,
+  'battery-low': BatteryLow,
+  'battery-warning': BatteryWarning,
+  'battery-charging': BatteryCharging,
+  wifi: Wifi,
+  'wifi-off': WifiOff,
+  ethernet: EthernetPort,
   microphone: Mic,
 } as const;
 

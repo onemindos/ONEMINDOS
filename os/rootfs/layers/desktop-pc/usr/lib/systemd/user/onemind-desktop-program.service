@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# WO-75: reads one request and opens the box's browser, terminal or file manager, or brings it to the front
+# (onemind-desktop program-request): the file must be the gateway's own, at most ten seconds old, with a new number and
+# one of the three names, and the screen must have shown its lock.
+[Unit]
+Description=OneMind Desktop: open one of this computer's programs
+ConditionUser=onemind-kiosk
+# The gateway lets a few requests a second through. systemd's default (five starts in ten seconds) would shut the path
+# unit for good after a few quick presses.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/onemind/onemind-desktop program-request
+# Sandbox: the same lines as onemind-desktop-launch.service, for the same reasons (written there): it reads the request,
+# keeps the numbers it has seen in $XDG_RUNTIME_DIR, writes its answer into /run/onemind-session, and talks to the
+# compositor (wlrctl) and the user manager (systemd-run --user, systemctl --user) over their sockets. The program runs
+# in its own transient unit, outside this sandbox. No mount-namespace line: it would make systemd add PrivateUsers=self,
+# where the gateway's file reads as owned by nobody and every request would be refused.
+User=onemind-kiosk
+NoNewPrivileges=yes
+UMask=0077
+KeyringMode=private
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @mount @obsolete @privileged @raw-io @reboot @resources @swap
+SystemCallErrorNumber=EPERM

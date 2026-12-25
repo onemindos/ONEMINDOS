@@ -18,6 +18,9 @@
 /usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS ONEMIND_SCREEN_READY || true
 # Owner-approved launches open here (desktop.app.launch, where=screen): the path unit watches the request file.
 /usr/bin/systemctl --user start onemind-desktop-launch.path || true
+# WO-75: the box's own browser, terminal and files, opened from OneMind's dock on this screen; then tell the gateway
+# which of them this screen can open.
+/usr/bin/systemctl --user start onemind-desktop-program.path && /usr/lib/onemind/onemind-desktop offer-programs || true
 /usr/bin/waybar -c /etc/xdg/waybar/onemind.conf -s /etc/xdg/waybar/onemind.css &
 /usr/bin/mako --config /etc/xdg/mako/onemind.conf &
 /usr/lib/onemind/onemind-desktop dashboard &

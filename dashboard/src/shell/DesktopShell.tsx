@@ -50,6 +50,7 @@ import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar } from './PreviewMenuBar';
+import { BoxScreenProvider } from './boxScreen';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
 
@@ -214,7 +215,9 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const desktop = <DesktopShellContent {...props} />;
+  // Only the Spaces desktop shows what the box's own screen has, so only it asks.
+  const content = <DesktopShellContent {...props} />;
+  const desktop = props.previewMenuBar && !props.demo ? <BoxScreenProvider>{content}</BoxScreenProvider> : content;
   return <SpacesController><WindowNamesProvider>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</WindowNamesProvider></SpacesController>;
 }
 

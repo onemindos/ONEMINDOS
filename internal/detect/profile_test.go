@@ -253,6 +253,13 @@ func TestProfileFieldsOneByOne(t *testing.T) {
 		if p := c.power(); p.Source != nil || p.BatteryPct != nil {
 			t.Fatalf("charging, no capacity = %#v", p)
 		}
+		// A PC without a battery, and a wireless mouse with one: the mouse's is not the machine's.
+		c = write(t, t.TempDir(), map[string]string{"sys/class/power_supply/hidpp_battery_0/type": "Battery",
+			"sys/class/power_supply/hidpp_battery_0/scope": "Device", "sys/class/power_supply/hidpp_battery_0/capacity": "40",
+			"sys/class/power_supply/hidpp_battery_0/status": "Discharging"})
+		if p := c.power(); p.Source != nil || p.BatteryPct != nil {
+			t.Fatalf("a mouse's battery = %#v", p)
+		}
 	})
 
 	t.Run("thermal", func(t *testing.T) {

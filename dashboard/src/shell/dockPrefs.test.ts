@@ -54,6 +54,28 @@ it('draws pinned, then running, then recent, never twice and never an id that do
   expect(dockView(EMPTY_PREFS, ['home'], []).pinned).toEqual(['home']);
 });
 
+it('gives an arranged dock the pins that came later, until the person takes them out', () => {
+  const arranged = { pinned: ['files', 'home'], recent: [] };
+  expect(pinnedIds(arranged)).toEqual(['files', 'home', 'box-browser']);
+  const moved = move(arranged, 'box-browser', -1);
+  expect(moved.pinned).toEqual(['files', 'box-browser', 'home']);
+  expect(pinnedIds(moved)).toEqual(moved.pinned);
+  const out = unpin(arranged, 'box-browser');
+  saveDockPrefs('zeus', out);
+  expect(pinnedIds(loadDockPrefs('zeus'))).toEqual(['files', 'home']);
+  expect(pinnedIds(pin(loadDockPrefs('zeus'), 'photos'))).toEqual(['files', 'home', 'photos']);
+  expect(pinnedIds(pin(out, 'box-browser'))).toEqual(['files', 'home', 'box-browser']);
+  expect(pinnedIds(unpin(EMPTY_PREFS, 'box-browser'))).not.toContain('box-browser');
+});
+
+it('steps over a pin that is not there, so one press moves one visible place', () => {
+  const shown = DEFAULT_PINS.filter((id) => id !== 'box-browser');
+  const p = move(EMPTY_PREFS, 'terminal', -1, shown);
+  expect(pinnedIds(p).filter((id) => shown.includes(id)).slice(-2)).toEqual(['terminal', 'notes']);
+  expect(pinnedIds(p)).toContain('box-browser');
+  expect(move(EMPTY_PREFS, 'notes', 1, ['home', 'notes'])).toBe(EMPTY_PREFS);
+});
+
 it('is remembered per person and survives broken storage', () => {
   saveDockPrefs('zeus', pin(EMPTY_PREFS, 'photos'));
   expect(pinnedIds(loadDockPrefs('zeus')).at(-1)).toBe('photos');

@@ -6,7 +6,12 @@
 import { personStorage } from '../data/prefs';
 
 /** The Spaces dock defaults, filtered to the destinations available to each person. */
-export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'notes', 'terminal'];
+export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'notes', 'box-browser', 'terminal'];
+/**
+ * Pins added after people had arranged their docks. An arranged dock gets them at its end, until the person removes
+ * them (`removed`). The browser of the box's own screen (WO-75) exists only there; elsewhere the dock leaves it out.
+ */
+export const LATER_PINS: readonly string[] = ['box-browser'];
 /** How many recently opened places stay in the dock beside the running ones. */
 export const RECENT_LIMIT = 4;
 const KEY = 'dock.v1';
@@ -14,6 +19,8 @@ const KEY = 'dock.v1';
 export interface DockPrefs {
   /** Pinned ids in dock order. Undefined until the person changes it: then the shipped pins apply. */
   pinned?: string[];
+  /** The LATER_PINS this person took out: without this note they would come back. */
+  removed?: string[];
   /** Most recently opened first. */
   recent: string[];
 }
@@ -23,27 +30,34 @@ export const EMPTY_PREFS: DockPrefs = { recent: [] };
 const uniq = (ids: readonly string[]) => ids.filter((id, i) => ids.indexOf(id) === i);
 
 export function pinnedIds(prefs: DockPrefs, defaults: readonly string[] = DEFAULT_PINS): string[] {
-  return uniq(prefs.pinned ?? defaults);
+  if (!prefs.pinned) return uniq(defaults);
+  return uniq([...prefs.pinned, ...LATER_PINS.filter((id) => !prefs.removed?.includes(id))]);
 }
 
 export function pin(prefs: DockPrefs, id: string, defaults: readonly string[] = DEFAULT_PINS): DockPrefs {
   const now = pinnedIds(prefs, defaults);
-  return now.includes(id) ? prefs : { ...prefs, pinned: [...now, id], recent: prefs.recent.filter((r) => r !== id) };
+  if (now.includes(id)) return prefs;
+  const removed = prefs.removed?.filter((r) => r !== id);
+  return { ...prefs, pinned: [...now, id], ...(removed ? { removed } : {}), recent: prefs.recent.filter((r) => r !== id) };
 }
 
 export function unpin(prefs: DockPrefs, id: string, defaults: readonly string[] = DEFAULT_PINS): DockPrefs {
   const now = pinnedIds(prefs, defaults);
-  return now.includes(id) ? { ...prefs, pinned: now.filter((p) => p !== id) } : prefs;
+  if (!now.includes(id)) return prefs;
+  const removed = LATER_PINS.includes(id) ? { removed: uniq([...(prefs.removed ?? []), id]) } : {};
+  return { ...prefs, pinned: now.filter((p) => p !== id), ...removed };
 }
 
-/** Move a pinned id one place earlier (-1) or later (1); the ends stay put. */
-export function move(prefs: DockPrefs, id: string, by: -1 | 1, defaults: readonly string[] = DEFAULT_PINS): DockPrefs {
+/** Move a pinned id one place earlier (-1) or later (1); the ends stay put. With `shown`, a place is one the person
+ *  can see: pins that do not exist here are stepped over, so one press is always one visible step. */
+export function move(prefs: DockPrefs, id: string, by: -1 | 1, shown?: readonly string[], defaults: readonly string[] = DEFAULT_PINS): DockPrefs {
   const now = pinnedIds(prefs, defaults);
   const from = now.indexOf(id);
-  const to = from + by;
+  let to = from + by;
+  while (shown && to >= 0 && to < now.length && !shown.includes(now[to]!)) to += by;
   if (from < 0 || to < 0 || to >= now.length) return prefs;
-  const next = [...now];
-  [next[from], next[to]] = [next[to]!, next[from]!];
+  const next = now.filter((p) => p !== id);
+  next.splice(to, 0, id);
   return { ...prefs, pinned: next };
 }
 
@@ -81,11 +95,12 @@ export function dockView(prefs: DockPrefs, available: readonly string[], running
 
 function valid(value: unknown): DockPrefs | undefined {
   if (!value || typeof value !== 'object') return undefined;
-  const { pinned, recent } = value as Record<string, unknown>;
+  const { pinned, removed, recent } = value as Record<string, unknown>;
   const ids = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string' && x.length < 80);
   if (pinned !== undefined && !ids(pinned)) return undefined;
+  if (removed !== undefined && !ids(removed)) return undefined;
   if (!ids(recent)) return undefined;
-  return { ...(pinned ? { pinned: uniq(pinned as string[]) } : {}), recent: uniq(recent as string[]).slice(0, RECENT_LIMIT) };
+  return { ...(pinned ? { pinned: uniq(pinned as string[]) } : {}), ...(removed ? { removed: uniq(removed as string[]) } : {}), recent: uniq(recent as string[]).slice(0, RECENT_LIMIT) };
 }
 
 export function loadDockPrefs(person: string | undefined): DockPrefs {

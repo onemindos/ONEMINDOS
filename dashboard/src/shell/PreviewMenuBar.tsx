@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import { BrandMark, Button, Dialog, Icon } from '@onemind/ui';
+import { BrandMark, Button, Dialog, Icon, type IconName } from '@onemind/ui';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useBoxScreen, type BoxScreen } from './boxScreen';
 import { ModeDisplay } from './modeDisplay';
 import { ModeChip } from './modes/ModeControls';
 import { href } from './routes';
@@ -119,15 +120,36 @@ export function PreviewMenuBar({
   </>;
 }
 
-/** The network: the one status that stays in the bar. */
+/** Below this many percent the battery is a warning. */
+const LOW_BATTERY = 15;
+const NETWORKS: Record<NonNullable<BoxScreen['network']>, { icon: IconName; word: string }> = {
+  wired: { icon: 'ethernet', word: 'Wired' }, wifi: { icon: 'wifi', word: 'Wi-Fi' }, offline: { icon: 'wifi-off', word: 'Not connected' },
+};
+
+/** The connection to the hub; on the box's own screen the network and the battery stand there while the hub answers. */
 function PlaceStatus({ demo }: { demo?: boolean }) {
   const { freshness } = useHub();
+  const box = useBoxScreen();
+  const network = box?.network ? NETWORKS[box.network] : undefined;
   const online = demo ? 'Demo data' : { live: 'Online', stale: 'Stale', offline: 'Offline', unknown: 'Connecting' }[freshness];
   return <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your place">
-    <span className="dsk-preview-fact" title={demo ? online : `Hub: ${online}`} data-live={!demo && freshness === 'live' || undefined}>
-      <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{online}</span>
-    </span>
+    {(!network || freshness !== 'live') && <span className="dsk-preview-fact" title={demo ? online : `Hub: ${online}`} data-live={!demo && freshness === 'live' || undefined}>
+      <span className="dsk-preview-hub-dot" aria-hidden="true" /><span className="dsk-preview-hub-label">{box ? `Hub: ${online}` : online}</span>
+    </span>}
+    {network && <span className="dsk-preview-fact" title={`Network: ${network.word}`}><Icon name={network.icon} size={16} label={`Network: ${network.word}`} /></span>}
+    {box?.battery && <Battery {...box.battery} />}
   </div>;
+}
+
+function Battery({ percent, charging }: NonNullable<BoxScreen['battery']>) {
+  const low = percent < LOW_BATTERY;
+  const icon: IconName = charging ? 'battery-charging' : low ? 'battery-warning' : percent < 40 ? 'battery-low' : percent < 75 ? 'battery-medium' : 'battery-full';
+  return <span className="dsk-preview-fact dsk-preview-battery" data-low={low || undefined} title={`Battery: ${percent}%${charging ? ', charging' : ''}`}>
+    <Icon name={icon} size={18} label={charging ? 'Battery, charging' : 'Battery'} />
+    <span>{percent}%</span>
+    {/* Always there, so a screen reader hears the warning when it appears; without the number, so it hears it once. */}
+    <span role="status">{low ? (charging ? 'Battery low' : 'Battery low, plug in') : ''}</span>
+  </span>;
 }
 
 /** The mesh and power readings, moved out of the bar into the quick-settings panel. */

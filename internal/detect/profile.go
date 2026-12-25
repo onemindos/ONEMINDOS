@@ -533,6 +533,9 @@ func (c *Collector) power() heartbeat.PowerProfile {
 	mains, usb, discharging := false, false, false
 	for _, s := range supplies {
 		rel := "sys/class/power_supply/" + s
+		if c.readTrim(rel+"/scope") == "Device" {
+			continue // a wireless mouse or keyboard's own battery, not this machine's (the kernel's word for it)
+		}
 		online := c.readTrim(rel+"/online") == "1"
 		switch c.readTrim(rel + "/type") {
 		case "Mains":

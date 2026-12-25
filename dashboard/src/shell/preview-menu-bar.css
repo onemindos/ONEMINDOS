@@ -54,6 +54,9 @@
 .dsk-preview-attention, .dsk-preview-hub-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .dsk-preview-attention { color: var(--om-color-logo-circuit); }
 .dsk-preview-fact[data-live] .dsk-preview-hub-dot { color: var(--om-color-ok-border); }
+.dsk-preview-battery { font-size: var(--om-font-size-xs); font-variant-numeric: tabular-nums; }
+.dsk-preview-battery[data-low] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); font-weight: var(--om-font-weight-bold); }
+.dsk-preview-battery [role='status']:empty { margin-inline-start: calc(-1 * var(--om-space-1)); }
 .dsk-preview-chip { background: var(--preview-bar-tint); }
 .dsk-preview-mode[data-mode='omni'] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
 .dsk-preview-chip .om-icon { display: none; }
