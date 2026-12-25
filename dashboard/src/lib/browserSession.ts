@@ -35,6 +35,13 @@ export function onLockedAnswer(listener: (reason: LockReason) => void): () => vo
   return () => { listeners.delete(listener); };
 }
 
+/** For the one read that does not leave through withBrowserSession, the map's feed: the hub answered `screen_locked`. The
+ *  session then hides the page and asks the hub until the unlock, as after any other read. */
+export function heardScreenLocked() {
+  lockedNow = true;
+  listeners.forEach((l) => l('screen_locked'));
+}
+
 /** A refusal that means "locked", not "signed out": the session answers for the whole page (session.tsx). Also true
  *  when a screen passed the refusal on without its reason. */
 export function isLocked(e: { reason?: string } | null | undefined): boolean {
