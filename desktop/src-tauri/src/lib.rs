@@ -1147,6 +1147,13 @@ fn start_meshd(app_handle: &AppHandle, app: &App, b: &store::SavedBox, key: Opti
         None => None,
     };
     let started = meshd::args(control, &dir, key_file.as_deref(), Some(&ca), b.mesh_label.as_deref().unwrap_or("onemind-desktop"))
+        .map(|mut a| {
+            // Away from home through the owner's relay: the sidecar reaches the box's Headscale there, pinned to the box CA.
+            if let Some(relay) = meshd::control_via(control, b.relay_url.as_deref()) {
+                a.extend(["--control-via".to_string(), relay]);
+            }
+            a
+        })
         .map_err(str::to_string)
         .and_then(|args| {
             let handle = app_handle.clone();
