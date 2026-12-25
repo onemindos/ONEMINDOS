@@ -863,6 +863,16 @@ With `virtio-vga` (2D, no virgl), QEMU keeps its own copy of each guest framebuf
 
 Reporting rule: F6's result line carries the last attempt's full status output (at most 12 lines), sent from the guest as one base64 line so the console echo and line breaks cannot hide or cut it, and the number of attempts. What this does not change: the Secret probe, the datastore read, the plaintext-zero and envelope-at-least-one rules, and the delete are judged exactly as section 4 states; a box whose encryption is off still fails F6, because `Disabled` never turns into `Enabled` while it waits.
 
+## 66. Evidence only (2026-12-25): section 64's marker moves from the query into the path (WO-15)
+
+**Status:** PRE-REGISTERED in its own commit, before the harness change. **Evidence only, as section 64: never judged, never a test result, and it gates nothing.** Sections 1-65 are unchanged except as stated here. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** the gateway's log stops writing what comes after the `?` of a request's address (typed search words, street addresses, tickets). Section 64 reads its marker from exactly there (`GET /?kiosk=1&f8xprobe=<n>`), so from that change on the probe would always say that the page did not reach the dashboard, whether it did or not.
+
+**Changes:**
+- **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
+- **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
+
 ## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
 
 **Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
