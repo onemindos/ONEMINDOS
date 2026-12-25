@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// "Trust this box": step 0 of signing in. The box signs its own certificate, and browsers refuse
+// "Trust this box", under "Need help?" on the sign-in page. The box signs its own certificate, and browsers refuse
 // passkeys on a page with a certificate error, so a new device must trust the box CA first. Both
 // links are open gateway routes (public data, no secret), so they work before anyone is signed in.
 import { t } from '../i18n';
@@ -9,8 +9,7 @@ export const PROFILE_URL = '/v1/tls/onemind.mobileconfig';
 
 export function TrustThisBox() {
   return (
-    <details className="dash-trust">
-      <summary>{t('trust.title')}</summary>
+    <>
       <p className="om-hint">{t('trust.why')}</p>
       <p className="dash-signin-links">
         <a className="om-link" href={PROFILE_URL} download>
@@ -26,6 +25,6 @@ export function TrustThisBox() {
         <li>{t('trust.android')}</li>
         <li>{t('trust.firefox')}</li>
       </ul>
-    </details>
+    </>
   );
 }

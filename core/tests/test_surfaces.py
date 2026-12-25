@@ -114,6 +114,20 @@ def test_approve_deny_and_credentials_are_human_only():
     assert not [k for k in parity.AWAITING_TOOL if not k.startswith(("GET ", "POST /v1/plans", "POST /v1/notifications/send"))]
 
 
+def test_the_rescue_code_is_in_the_api_file_and_no_agent_is_offered_it(c):
+    """WO-77: the dashboard's sign-in page calls the redeem route, so the API file describes it. The routes that need the
+    box's console stay out of that file, and nothing an agent can list names any of them."""
+    route = "/v1/auth/recovery/kit/redeem"
+    assert [p for p in c.app.openapi()["paths"] if p.startswith("/v1/auth/recovery/kit")] == [route]
+    assert parity.HUMAN_ONLY[f"POST {route}"] == parity.CREDENTIAL
+    assert not [t.name for t in CORE_TOOLS if "/v1/auth/" in t.route]
+    offered = [rpc(c, "tools/list").json()["result"], c.get("/v1/surfaces", headers=AGENT).json(),
+               c.get("/v1/surfaces", headers=OWNER).json(), c.app.openapi()["paths"]["/mcp"]]
+    for surface in offered:
+        text = json.dumps(surface).lower()
+        assert "recovery/kit" not in text and "recovery.kit" not in text and "redeem" not in text
+
+
 # AWAITING_TOOL is a ratchet: it may only lose entries. This snapshot is the list as it stood when the
 # ratchet was frozen; an entry leaves both when its tool lands, and a new route never joins either.
 AWAITING_TOOL_SNAPSHOT = frozenset({

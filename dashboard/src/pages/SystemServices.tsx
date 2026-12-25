@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMindError, uuid4, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, EmptyState, StatusPill, type Tone } from '@onemind/ui';
+import { bearer } from '../lib/browserSession';
 import { gatewayFetch, useGateway, viaSdk } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -74,7 +75,7 @@ function LogsDialog({ service, token, onClose }: { service?: Service; token: str
   const load = async (u: string) => {
     setBusy(true); setError('');
     try {
-      const res = await gatewayFetch(`${window.location.origin}/v1/system/services/${encodeURIComponent(u)}/logs?tail=200`, { method: 'GET', headers: { authorization: `Bearer ${token}` } });
+      const res = await gatewayFetch(`${window.location.origin}/v1/system/services/${encodeURIComponent(u)}/logs?tail=200`, { method: 'GET', headers: bearer(token) });
       if (!res.ok) throw new Error(res.status === 403 ? 'Only an owner can read service logs.' : `The box answered ${res.status}.`);
       setText(await res.text());
     } catch (e) { setText(undefined); setError(e instanceof Error ? e.message : 'The logs could not be read.'); }

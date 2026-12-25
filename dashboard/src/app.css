@@ -10,9 +10,10 @@
 .dash-tabs a:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .dash-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--om-space-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 
-.dash-signin { position: relative; isolation: isolate; min-height: 100vh; display: grid; place-items: center; padding: var(--om-space-4); background: var(--om-color-bg); color: var(--om-color-text); overflow: hidden; }
+.dash-signin { position: relative; isolation: isolate; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: var(--om-space-4); background: var(--om-color-bg); color: var(--om-color-text); overflow: clip; }
 .dash-signin-card { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: var(--om-space-3); padding: var(--om-space-6); border-radius: var(--om-radius-xl); background: color-mix(in srgb, var(--om-color-surface-raised) 82%, transparent); backdrop-filter: saturate(150%) blur(24px); -webkit-backdrop-filter: saturate(150%) blur(24px); border: 1px solid var(--om-color-border); box-shadow: var(--om-shadow-3, var(--om-shadow-2)); align-items: stretch; }
 .dash-signin-card h1 { margin: 0; }
+.dash-signin-card h1[tabindex='-1']:focus { outline: none; box-shadow: none; }
 .dash-signin-mark { width: 40px; height: 40px; }
 .dash-signin-form { display: flex; flex-direction: column; gap: var(--om-space-2); }
 .dash-signin-form label { font-weight: var(--om-font-weight-semibold); }
@@ -30,7 +31,28 @@
   .dash-kit-sheet { position: fixed; inset: 0; width: 100%; padding: 1rem; }
 }
 
-/* Sign-in over the wallpaper (polish): the picture sits behind a veil in the page colour, so text on the card keeps its contrast. */
+/* The sign-in page (WO-77) looks like the box's own sign-in screen (WO-72, onemind_sign_in.py): the mark, the page colour, fields with a
+   strong edge and a button in the accent colour. Every value is a token, so light and dark follow by themselves. */
+.dash-signin-plain { max-width: 380px; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.dash-signin-plain > .dash-signin-mark { width: 64px; height: 64px; align-self: center; }
+.dash-signin-plain > h1 { text-align: center; font-size: var(--om-font-size-2xl); font-weight: var(--om-font-weight-semibold); }
+.dash-signin-plain > p { margin: 0; text-align: center; }
+.dash-signin-plain .dash-signin-form input:not([type='checkbox'], [type='radio']) { min-height: 48px; border-width: 2px; }
+.dash-signin-plain .dash-signin-form input:focus-visible { border-color: var(--om-color-accent); }
+.dash-signin-plain .dash-signin-form > button[type='submit'] { min-height: 48px; margin-top: var(--om-space-2); }
+.dash-signin-plain .om-btn-primary:not(:disabled) { background: var(--om-color-accent); color: var(--om-color-accent-text); }
+.dash-signin-plain .om-btn-primary:hover:not(:disabled) { background: var(--om-color-accent-hover); }
+/* After joining: the way on stays in sight, however long the page above it gets. */
+.dash-signin-onward { position: sticky; bottom: var(--om-space-4); box-shadow: 0 0 0 var(--om-space-3) var(--om-color-bg); }
+.dash-signin-box { color: var(--om-color-text-muted); font-size: var(--om-font-size-sm); }
+.dash-signin-ways { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-1); }
+.dash-signin-way { display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: var(--om-layout-touch-target); padding: var(--om-space-2) var(--om-space-3); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-md); background: var(--om-color-surface); color: var(--om-color-text); font: inherit; text-align: start; cursor: pointer; }
+.dash-signin-way:hover { background: var(--om-color-surface-raised); border-color: var(--om-color-control-border); }
+.dash-signin-way:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.dash-signin-way-title { font-weight: var(--om-font-weight-semibold); }
+.dash-signin-way .om-hint { margin: 0; line-height: 1.3; }
+
+/* A lock over the wallpaper (polish): the picture sits behind a veil in the page colour, so text on the card keeps its contrast. */
 .dash-signin-wp { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
 .dash-signin-wp .om-cz-wp { position: absolute; inset: 0; }
 .dash-signin-wp::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--om-color-bg) 30%, transparent); }
@@ -55,12 +77,6 @@
   .dash-lock-glance, .dash-lock-where { position: static; justify-content: center; }
   .dash-lock-glance { justify-self: center; }
 }
-.dash-signin-or { display: flex; align-items: center; gap: var(--om-space-2); margin: 0; color: var(--om-color-text-muted); font-size: var(--om-font-size-sm); }
-.dash-signin-or::before, .dash-signin-or::after { content: ''; flex: 1; border-top: 1px solid var(--om-color-border); }
-.dash-signin-more { display: flex; flex-direction: column; gap: var(--om-space-3); }
-.dash-signin-more > summary { cursor: pointer; display: flex; align-items: center; min-height: var(--om-layout-touch-target); font-weight: var(--om-font-weight-semibold); color: var(--om-color-accent-link, var(--om-color-accent)); text-decoration: underline; }
-.dash-signin-more > summary:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
-.dash-signin-more[open] > summary { margin-bottom: var(--om-space-1); }
 .dash-chip { display: flex; align-items: center; gap: var(--om-space-2); margin: 0; padding: var(--om-space-1) var(--om-space-1) var(--om-space-1) var(--om-space-3); border-radius: var(--om-radius-pill); background: var(--om-color-surface); border: 1px solid var(--om-color-border); color: var(--om-color-text); font-size: 14px; line-height: 1.35; }
 .dash-chip > span:first-child { flex: 1; }
 .dash-chip-x { flex: none; display: grid; place-items: center; width: var(--om-layout-touch-target); height: var(--om-layout-touch-target); border-radius: 50%; border: 0; background: transparent; color: var(--om-color-text); font-size: 20px; cursor: pointer; }
@@ -68,9 +84,6 @@
 .dash-chip-x:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 0; }
 
 /* wiring pass: sign-in extras, forms and small lists */
-.dash-signin-sub { margin: var(--om-space-2) 0 0; font-size: var(--om-font-size-md); }
-.dash-trust { border: 1px solid var(--om-border, currentColor); border-radius: 8px; padding: var(--om-space-2) var(--om-space-3); }
-.dash-trust summary { cursor: pointer; font-weight: 600; }
 .dash-trust-steps { padding-inline-start: 1.2em; margin: 0; }
 .dash-signin-links { display: flex; flex-direction: column; gap: var(--om-space-2); margin: 0; }
 .om-link { background: none; border: 0; padding: 0; color: var(--om-color-accent-link, var(--om-color-accent)); text-align: start; font: inherit; text-decoration: underline; cursor: pointer; min-height: var(--om-layout-touch-target); }
@@ -168,3 +181,6 @@ a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); co
 
 /* Links screen (pages/Graph.tsx): the picture is decoration over the list. */
 .graph-canvas { width: 100%; height: min(60vh, 28rem); border-radius: var(--om-radius-md); background: var(--om-color-surface); }
+
+/* While the page waits (App.tsx, WaitingScreen) nothing of the open work shows, also not a dialog beside #root or a message about it. */
+body[data-waiting] > :not(#root), body[data-waiting] .om-toasts { display: none !important; }

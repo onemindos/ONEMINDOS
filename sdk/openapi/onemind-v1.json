@@ -18136,6 +18136,160 @@
         "title": "KitMember",
         "type": "object"
       },
+      "KitPrincipal": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "role",
+          "display_name"
+        ],
+        "title": "KitPrincipal",
+        "type": "object"
+      },
+      "KitRedeemBody": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "default": "browser",
+            "description": "browser: the answer sets the sign-in cookies. app or cli: it carries tokens instead.",
+            "pattern": "^(browser|app|cli)$",
+            "title": "Client",
+            "type": "string"
+          },
+          "code": {
+            "description": "The code the box's console shows after the owner recovery key was typed there: 12 letters and digits, hyphens and case ignored. Works once, for 15 minutes.",
+            "maxLength": 32,
+            "minLength": 12,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "KitRedeemBody",
+        "type": "object"
+      },
+      "KitSession": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expires_at"
+        ],
+        "title": "KitSession",
+        "type": "object"
+      },
+      "KitSignIn": {
+        "description": "The owner's new session, as after a password sign-in (IdentityService.start_session).",
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Access Token"
+          },
+          "csrf_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Browser only: repeat it in OneMind-CSRF on every change.",
+            "title": "Csrf Token"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only: when access_token ends.",
+            "title": "Expires At"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/KitPrincipal"
+          },
+          "refresh_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Expires At"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Token"
+          },
+          "session": {
+            "$ref": "#/components/schemas/KitSession"
+          }
+        },
+        "required": [
+          "session",
+          "principal"
+        ],
+        "title": "KitSignIn",
+        "type": "object"
+      },
       "KitState": {
         "properties": {
           "confirmed_at": {
@@ -49426,6 +49580,78 @@
         "summary": "Invitations",
         "tags": [
           "recovery"
+        ]
+      }
+    },
+    "/v1/auth/recovery/kit/redeem": {
+      "post": {
+        "description": "From any device: a one-time code from the box's console signs its owner in, as a normal owner session at\npassword level (auth_method \"kit\", the normal lifetime; design path 2), so they can add a new passkey. It is\nnot a passkey step-up, so approvals that need a passkey still ask for one.",
+        "operationId": "auth.recovery.kit.redeem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitRedeemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitSignIn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Kit Redeem",
+        "tags": [
+          "auth"
         ]
       }
     },

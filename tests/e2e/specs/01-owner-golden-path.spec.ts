@@ -27,7 +27,7 @@ test('a wrong token is refused on the sign-in screen', async ({ page }) => {
   await page.goto('/');
   await openTokenForm(page);
   await page.getByLabel('Access token').fill('not-a-real-token-0000000000000000');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('That token was not accepted by the hub.');
 });
 

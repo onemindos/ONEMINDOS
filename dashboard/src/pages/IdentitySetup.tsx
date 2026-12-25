@@ -8,12 +8,13 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { IdentityFactors } from './IdentityFactors';
 import { RecoveryKit } from './RecoveryKit';
-import { SignInCard } from './SignIn';
+import { SignInCard, type Arrival } from './SignIn';
 import { TextField, useBusy } from './parts';
 
 type FinishBody = components['schemas']['SetupFinishBody'];
 
-export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () => void }) {
+/** After first setup (owner), or once after a person joined with an invite or signed in with the box's rescue code. */
+export function IdentitySetup({ owner, arrival, onDone }: { owner: boolean; arrival?: Arrival; onDone: () => void }) {
   const { api, signOut } = useSignedIn();
   const me = usePoll(() => api.me(), 0);
   const [busy, run] = useBusy();
@@ -81,13 +82,17 @@ export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () =>
       </form>
       <Button variant="ghost" disabled={busy} onClick={loadKit}>{t('kit.continue')}</Button>
     </> : <>
-      <p className="om-hint">{t('factors.optional')}</p>
+      {owner ? <p className="om-hint">{t('factors.optional')}</p> : <>
+        {arrival === 'boxcode' ? <p>{t('enrol.identity.boxCode')}</p>
+          : me.data?.principal.username && <p>{t('enrol.identity.name', { username: me.data.principal.username })}</p>}
+        <p className="om-hint">{t('enrol.identity.why')}</p>
+      </>}
       {owner && !me.data?.totp && !me.data?.passkeys && <p className="om-hint">{t('factors.approvals')}</p>}
       <IdentityFactors api={api} offerEmail offerPasskey email={me.data?.email} emailVerified={me.data?.email_verified} totp={me.data?.totp} reload={me.reload} />
       {owner ? <>
         <p className="om-note om-tone-warn">{t('kit.required')}</p>
         <Button variant="primary" disabled={busy} onClick={loadKit}>{t('kit.continue')}</Button>
-      </> : <Button variant="primary" onClick={onDone}>{t('enrol.identity.done')}</Button>}
+      </> : <Button variant="primary" className="dash-signin-onward" onClick={onDone}>{t('enrol.identity.done')}</Button>}
     </>}
     <Button variant="ghost" disabled={busy} onClick={signOut}>{t('account.signout')}</Button>
     {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}

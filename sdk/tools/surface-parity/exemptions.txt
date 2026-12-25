@@ -143,6 +143,7 @@ cli auth.approver_keys.register cli-browser-ceremony
 cli auth.login_options cli-browser-ceremony
 cli auth.logout cli-browser-ceremony
 cli auth.passkeys.register cli-browser-ceremony
+cli auth.recovery.kit.redeem cli-browser-ceremony
 cli auth.session.lock cli-browser-ceremony
 cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
@@ -328,9 +329,7 @@ cli vault.request_import client-apps-own-routes
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
 
-group session-lock-dashboard issue=#1232 A signed-in page locks its own browser session. The dashboard starts to sign people in as a browser, and to call this, in the next pull request of the same lane (WO-79); delete this group there.
-dashboard auth.session.lock session-lock-dashboard
-group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
+group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard says the page is locked, comes back by itself after the unlock and offers a new sign-in (WO-79). Founder to confirm.
 dashboard auth.screen.unlock screen-unlock-at-box
 
 # ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------

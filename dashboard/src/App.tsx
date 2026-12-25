@@ -3,17 +3,19 @@
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
-import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
+import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
+import { takeInvite } from './lib/invite';
 import { useUpdateNeeded } from './lib/protocol';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
-import { SignIn } from './pages/SignIn';
+import { SignIn, SignInCard, type Arrival } from './pages/SignIn';
 import { LocaleProvider } from './i18n/LocaleProvider';
-import { useSession, useSignedIn } from './session';
+import { useSession, useSignedIn, type Waiting } from './session';
+import { t } from './i18n';
 import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
@@ -60,22 +62,57 @@ function Appliance() {
   );
 }
 
-export function SignedInApp({ newMember, onEnrolled }: { newMember?: boolean; onEnrolled?: () => void } = {}) {
+export function SignedInApp({ arrival, onArrivalDone }: { arrival?: Arrival; onArrivalDone?: () => void } = {}) {
   const { setupPending } = useSignedIn();
   const [setupDone, setSetupDone] = useState(false);
   const waiting = <p role="status">Checking account setup…</p>;
   if (setupPending === undefined) return waiting;
   const owner = setupPending && !setupDone;
-  if (owner || newMember) return <Suspense fallback={waiting}>
-    <IdentitySetup owner={owner} onDone={owner ? () => setSetupDone(true) : () => onEnrolled?.()} />
+  if (owner || arrival) return <Suspense fallback={waiting}>
+    <IdentitySetup owner={owner} arrival={arrival} onDone={owner ? () => setSetupDone(true) : () => onArrivalDone?.()} />
   </Suspense>;
   return <Appliance />;
 }
 
-export function App({ mock }: { mock: boolean }) {
-  const { session, locked } = useSession();
-  const [newMember, setNewMember] = useState(false);
-  useEffect(() => { if (!session) setNewMember(false); }, [session]);
+/** Shown until the hub has said who is signed in here, and over the open work while the hub says `screen_locked`. The
+ *  hub also says that when nobody used the sign-in for the screen's lock time, and then no screen shows a lock and no
+ *  unlock is asked for anywhere. So the page always offers a new sign-in as well. */
+function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; workOpen: boolean; onSignIn: () => void }) {
+  useEffect(() => {
+    document.body.dataset.waiting = waiting; // open dialogs sit beside the app in the page: app.css hides them too
+    return () => { delete document.body.dataset.waiting; };
+  }, [waiting]);
+  const [title, hint] = waiting === 'screen_locked' ? [t('waiting.screenLocked'), t('waiting.screenLocked.hint')]
+    : waiting === 'unreachable' ? [t('waiting.unreachable'), t('waiting.unreachable.hint')]
+      : [t('waiting.asking'), t('waiting.asking.hint')];
+  return <SignInCard locked={waiting === 'screen_locked'}>
+    <h1>{title}</h1>
+    <p role="status" className="om-hint">{hint}</p>
+    {waiting === 'screen_locked' && <>
+      {workOpen && <p className="om-hint">{t('waiting.screenLocked.workOpen')}</p>}
+      <Button variant="primary" onClick={onSignIn}>{t('waiting.signIn')}</Button>
+    </>}
+  </SignInCard>;
+}
+
+/** An invite link, opened in a browser where somebody is signed in: say so, instead of passing the invite by. */
+function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
+  const { account, principal, signOut } = useSignedIn();
+  const name = account?.display_name ?? account?.username ?? principal?.id;
+  return <SignInCard>
+    <h1>{t('enrol.other.title')}</h1>
+    {name && <p>{t('enrol.other.who', { name })}</p>}
+    <Button variant="primary" onClick={signOut}>{t('enrol.other.use')}</Button>
+    <Button onClick={onStay}>{t('enrol.other.stay')}</Button>
+  </SignInCard>;
+}
+
+/** `invite`: the code main.tsx took out of the address before anything else read it. */
+export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
+  const { session, locked, waiting, leaveLock } = useSession();
+  const [invite, setInvite] = useState(() => opened ?? takeInvite());
+  const [arrival, setArrival] = useState<Arrival>();
+  useEffect(() => { if (!session) setArrival(undefined); }, [session]);
   const update = useUpdateNeeded();
   return (
     <LocaleProvider person={session?.person ?? null}>
@@ -85,7 +122,13 @@ export function App({ mock }: { mock: boolean }) {
           <KioskKeyboard />
           <KioskScreenCode />
           <DevLayerBanner />
-          {locked ? <LockScreen summary={locked} mock={mock} /> : update ? <UpdateNeeded state={update} /> : session ? <SignedInApp key={session.token} newMember={newMember} onEnrolled={() => setNewMember(false)} /> : <SignIn mock={mock} onEnrolled={() => setNewMember(true)} />}
+          {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leaveLock} /> : update ? <UpdateNeeded state={update} /> : <>
+            {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
+            {/* The open work stays as it is behind the lock; nothing of it is shown. */}
+            {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
+              : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
+              : !waiting && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
+          </>}
         </ToastProvider>
       </ErrorBoundary>
     </LocaleProvider>
