@@ -107,6 +107,17 @@ taken out into a window all ask it. For an app it looks in the two lists the hub
 built-in list only while an app window is open. Until the names are loaded the name is empty; an app
 that is in neither reads "App not found", so the name of an app someone may not see is never shown.
 
+## On the box's own screen
+
+At the screen of the box itself the dock has a Browser and the box's own Terminal, the Apps list a group "On this
+computer", and the bar the network and the battery. `src/shell/boxScreen.tsx` asks the hub whether this page is on that
+screen (`GET /v1/instance/screen`) and opens the programs; `useBoxScreen()` is undefined everywhere else and until the
+hub has answered, so nothing else may decide it, least of all the address. How a press reaches the screen:
+[docs/learning/box-screen-programs.md](../docs/learning/box-screen-programs.md).
+
+A pin that is added to the dock after people have arranged theirs goes into `LATER_PINS` (`src/shell/dockPrefs.ts`):
+it appears at the end of an arranged dock and stays away once the person has removed it.
+
 ## The one bar, and the menu under the Space's name
 
 There is one bar at the top. The name of the Space you are in stands in it, and that name is a menu: every Space
@@ -122,17 +133,6 @@ first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` 
   with "Try again" and "Reload from hub".
 - **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
   their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
-
-## On the box's own screen
-
-At the screen of the box itself the dock has a Browser and the box's own Terminal, the Apps list a group "On this
-computer", and the bar the network and the battery. `src/shell/boxScreen.tsx` asks the hub whether this page is on that
-screen (`GET /v1/instance/screen`) and opens the programs; `useBoxScreen()` is undefined everywhere else and until the
-hub has answered, so nothing else may decide it, least of all the address. How a press reaches the screen:
-[docs/learning/box-screen-programs.md](../docs/learning/box-screen-programs.md).
-
-A pin that is added to the dock after people have arranged theirs goes into `LATER_PINS` (`src/shell/dockPrefs.ts`):
-it appears at the end of an arranged dock and stays away once the person has removed it.
 
 ## Roles in the UI
 
