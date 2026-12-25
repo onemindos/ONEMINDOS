@@ -47035,7 +47035,7 @@
         ]
       },
       "post": {
-        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nBearer-only (a cookie cannot call it), so a cross-site page cannot plant a session. The proxy\nstrips this cookie before a request reaches an app (proxy.py).",
+        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nA bearer token or a browser session may call it. The browser session needs its OneMind-CSRF header, as for\nevery change, so a cross-site page cannot plant a session. The proxy strips this cookie before a request\nreaches an app (proxy.py).",
         "operationId": "auth.app_session_set",
         "responses": {
           "204": {
@@ -50482,6 +50482,58 @@
           }
         },
         "summary": "Screen Unlock",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/session/lock": {
+      "post": {
+        "description": "The signed-in page locks its own browser session (the session cookie and the OneMind-CSRF header). Every\nother route but signing out and the locks then answers 401 session_locked, until the person signs in again,\nwhich ends the locked session. A bearer sign-in has no page to lock: 409 not_a_browser_session.",
+        "operationId": "auth.session.lock",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Session Lock",
         "tags": [
           "auth"
         ]

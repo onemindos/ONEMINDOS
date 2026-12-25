@@ -158,6 +158,9 @@ POLICY |= {
     ("POST", "/v1/auth/logout"): Row(cells(409, **GONE, child=204, plugin=NOT_2XX | {409}, automation=NOT_2XX | {409},
                                            node=NOT_2XX | {409}), w.p_static("/v1/auth/logout"),
                                      "§12.6 the session; a token is not a session (409 not_a_session)", ID),
+    ("POST", "/v1/auth/session/lock"): Row(cells(409, **GONE, plugin=NOT_2XX | {409}, automation=NOT_2XX | {409},
+                                                 node=NOT_2XX | {409}), w.p_static("/v1/auth/session/lock"),
+                                           "§12.6 a browser session locks itself; a bearer is not one (409)", ID),
     ("GET", "/v1/auth/sessions"): Row(SIGNED_IN, w.p_static("/v1/auth/sessions"), "§12.6 own; owner all", ID),
     # Worklist 60: the box screen's lock. The probes come from the LAN, not the box: locking takes an owner there
     # (the screen's own idle timer locks over loopback with no credential), and unlocking is refused away from the box
@@ -1204,7 +1207,7 @@ POLICY |= {
                                      "NETWORKING §9.3: forward-auth for the app proxy, loopback only (the test client is not loopback: 404)"),
     ("POST", "/v1/auth/app-session"): Row(
         cells(403, **GONE, owner=204, adult=204, guest=204, child=204, **PENDING_DENY), w.p_static("/v1/auth/app-session"),
-        "NETWORKING §9: a person's own bearer becomes the app-host cookie; agents are not people (refusal audited)"),
+        "NETWORKING §9: a person's own sign-in becomes the app-host cookie; agents are not people (refusal audited)"),
     ("DELETE", "/v1/auth/app-session"): Row(cells(204), w.p_static("/v1/auth/app-session"),
                                             "NETWORKING §9: only clears the caller's own cookie; no data, so no credential"),
 }
