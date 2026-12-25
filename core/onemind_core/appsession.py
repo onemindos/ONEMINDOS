@@ -136,6 +136,11 @@ class AppSessions:
                 return None
         return SealedSession(body["s"], hour_over) if "s" in body else body["t"]
 
+    def of_browser(self, value: str) -> bool:
+        """Whether this cookie was sealed for a browser sign-in, also once it is over or cleared. What a cookie stands
+        for never changes, so a check that comes later cannot mistake a browser's request for one with nothing to ask."""
+        return "s" in (self._open(value) or {})
+
     def revoke(self, value: str) -> bool:
         body = self._open(value)
         if body is None:

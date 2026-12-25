@@ -63,6 +63,15 @@ async def feed(_: Request):
     return StreamingResponse(gen(), media_type="text/plain")
 
 
+async def quiet(_: Request):
+    """An answer that begins and then says nothing for a long time."""
+    async def gen():
+        yield b"line0\n"
+        await asyncio.sleep(30)
+        yield b"late\n"
+    return StreamingResponse(gen(), media_type="text/plain")
+
+
 async def slow(_: Request):
     await asyncio.sleep(2)
     return JSONResponse({"late": True})
@@ -96,7 +105,7 @@ async def set_cookies(_: Request):
 
 
 UPSTREAM = Starlette(routes=[
-    Route("/set-cookies", set_cookies), Route("/stream", stream), Route("/slow", slow), Route("/feed", feed),
+    Route("/set-cookies", set_cookies), Route("/stream", stream), Route("/slow", slow), Route("/feed", feed), Route("/quiet", quiet),
     WebSocketRoute("/ws", ws_echo),
     Route("/{path:path}", echo, methods=["GET", "POST", "PUT", "DELETE", "HEAD"]),
 ])
