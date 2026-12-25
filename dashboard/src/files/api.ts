@@ -39,6 +39,7 @@ export type GrantBody = components['schemas']['GrantBody'];
 /** An app that accepts a shared object of one type (GET /v1/share/targets). */
 export type ShareTarget = components['schemas']['ShareTarget'];
 export type HeldDownload = components['schemas']['HeldDownload'];
+export type DownloadPlace = components['schemas']['DownloadPlace'];
 export type ShareTargets = components['schemas']['ShareTargetsOut'];
 export type ShareType = components['schemas']['ShareTypeOut'];
 export type ShareBody = components['schemas']['ShareIn'];
@@ -176,7 +177,13 @@ export class FilesApi {
   /** Browser downloads held in quarantine: a person sees their own, an owner all (GET /v1/files/downloads). */
   async heldDownloads() {
     const out = obj(await this.get('/v1/files/downloads'), 'held download list');
-    return list<HeldDownload>(out.items, 'held download', (j) => str(j.id) && str(j.name) && typeof j.size === 'number' && str(j.state));
+    return list<HeldDownload>(out.items, 'held download', (j) => str(j.id) && str(j.name) && str(j.display_name) && str(j.message) && typeof j.size === 'number' && str(j.state));
+  }
+  /** Where one download is now: held, waiting for room, in Files with its place, or gone (GET /v1/files/downloads/{id}). */
+  async downloadPlace(id: string) {
+    const place = obj(await this.get(fill('/v1/files/downloads/{download_id}', 'download_id', id)), 'download');
+    if (place.id !== id || !str(place.display_name) || !str(place.message) || !str(place.state)) throw new Error('The hub returned an invalid download.');
+    return place as unknown as DownloadPlace;
   }
   /** Owner only: ask to move a held download into Files. Files an approval; nothing moves until it is approved. */
   async askReleaseDownload(id: string, key: string) {

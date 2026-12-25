@@ -94,6 +94,7 @@ export function Market() {
   const { appId } = useParams();
   const [search] = useSearchParams();
   const pluginsOnly = search.get('plugins') === '1';
+  const asked = (search.get('q') ?? '').slice(0, 120); // a search somebody was sent here with ("Look in the Market")
   const apps = useMemo(() => {
     const systemIds = systemApps.data && new Set(systemApps.data.map(app => app.id));
     return (hub.apps.data ?? []).map(app => ({
@@ -162,8 +163,8 @@ export function Market() {
       {askParent}
       {!mock && !pluginsOnly && <StarterKitCard token={token} blocked={blockedForYou} onRequestInstall={(id) => request('app.install', id)} />}
       <StoreMarket
-        key={pluginsOnly ? 'plugins' : 'all'}
-        initialFilters={pluginsOnly ? { pluginsOnly: true } : undefined}
+        key={`${pluginsOnly ? 'plugins' : 'all'}:${asked}`}
+        initialFilters={pluginsOnly || asked ? { pluginsOnly, q: asked } : undefined}
         apps={apps}
         state={state}
         now={hub.now}

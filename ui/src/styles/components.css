@@ -175,6 +175,8 @@
 .om-toast { pointer-events: auto; display: flex; align-items: flex-start; gap: var(--om-space-3); padding: var(--om-space-3) var(--om-space-3) var(--om-space-3) var(--om-space-4); background: var(--om-color-surface-raised); border: 1px solid var(--om-tone-border); border-left: 4px solid var(--om-tone-fg); border-radius: var(--om-radius-md); box-shadow: var(--om-shadow-2); animation: om-rise var(--om-motion-duration-base) var(--om-motion-ease-standard); }
 .om-toast > .om-icon { color: var(--om-tone-fg); margin-top: 2px; }
 .om-toast-text { flex: 1; min-width: 0; }
+.om-toast-text p { overflow-wrap: anywhere; }
+.om-toast-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--om-space-1); }
 .om-toast-title { font-weight: var(--om-font-weight-semibold); font-size: var(--om-font-size-sm); }
 .om-toast-body { color: var(--om-color-text-muted); font-size: var(--om-font-size-sm); }
 @keyframes om-rise { from { opacity: 0; transform: translateY(8px); } }

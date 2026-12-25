@@ -416,6 +416,7 @@ HUMAN_ONLY: dict[str, str] = {
     # ---- person: the signed-in person's own record
     # #693: the signed-in person's own quarantined browser downloads (an owner sees everyone's).
     "GET /v1/files/downloads": PERSON,
+    "GET /v1/files/downloads/{download_id}": PERSON,
     "GET /v1/files/versions": PERSON,
     "GET /v1/files/details": PERSON,                     # a photo's camera and GPS, or a video's codecs, read in the media sandbox
     "GET /v1/photos/assets/{asset_id}/details": PERSON,  # the same, for the person's own photo (shares strip the location)

@@ -340,3 +340,5 @@ dashboard geo.set_position asset-position-cli
 group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
 dashboard tak.bridge.enroll tak-link-dashboard
 dashboard tak.markers.list tak-link-dashboard
+group download-place-phone issue=#693 WO-98: the phone shows the Inbox line and the held downloads (Files > Manage). Opening the line needs a Files screen that can start in a given folder, which it cannot do yet; that is an order of its own.
+mobile files.downloads.show download-place-phone

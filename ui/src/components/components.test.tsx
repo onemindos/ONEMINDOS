@@ -338,6 +338,24 @@ describe('Toast', () => {
   });
 });
 
+describe('Toast with two buttons', () => {
+  it('names each button for a screen reader and closes after one is used', () => {
+    const open = vi.fn();
+    const show = vi.fn();
+    function Shower() {
+      const t = useToast();
+      return <Button onClick={() => t.show({ title: 'report.pdf is in your Files', actions: [{ label: 'Open', name: 'Open report.pdf', onClick: open }, { label: 'Show', name: 'Show report.pdf', onClick: show }] })}>Go</Button>;
+    }
+    render(<ToastProvider><Shower /></ToastProvider>);
+    act(() => screen.getByRole('button', { name: 'Go' }).click());
+    expect(screen.getByRole('button', { name: 'Open report.pdf' })).toHaveTextContent('Open');
+    act(() => screen.getByRole('button', { name: 'Show report.pdf' }).click());
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByText('report.pdf is in your Files')).toBeNull();
+  });
+});
+
 describe('AppShell', () => {
   const nav: NavItem[] = [
     { id: 'home', label: 'Home', href: '#/home', icon: 'home', primary: true },

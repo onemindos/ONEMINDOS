@@ -397,6 +397,9 @@ class NotifyService:
         people = self._recipients(self._audience(spec, data))
         if required_person is not None and required_person not in people:
             people.append(required_person)
+        alert = self.repo.open_alert(catalogue.render(spec.unless_alerted, data)) if spec.unless_alerted else None
+        if alert is not None:
+            people = [pid for pid in people if not self.repo.has_alert_notification(pid, alert.id)]
         if not people:
             return False
         self._fanout(

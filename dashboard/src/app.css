@@ -94,6 +94,13 @@ a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); co
 }
 .dash-config-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dash-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-3); }
+/* Files > Held downloads (WO-98): one card per file; the one a message led to, and the file "Show" points at, are marked. */
+.dash-held { display: flex; flex-direction: column; gap: var(--om-space-2); padding: var(--om-space-3); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-md); overflow-wrap: anywhere; }
+.dash-held p, .dash-held dl { margin: 0; }
+.dash-held a { display: inline-flex; align-items: center; min-height: 44px; }
+.dash-held-focus { border-color: var(--om-color-accent); }
+.dash-held:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.dash-file-marked { background: var(--om-color-accent-soft); }
 .dash-secret { display: block; padding: var(--om-space-3); border-radius: var(--om-radius-md); background: var(--om-color-surface); border: 1px dashed var(--om-color-border-strong); word-break: break-all; user-select: all; }
 
 @media (max-width: 720px) {
