@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import ApiError, PlaceRefused
+from ..errors import ApiError, ValidSignInRefused
 from ..netconf import NetSettings
 from .. import screenpeer
 from ..netpath import SCOPE_INNER_HOME_KEY, SCOPE_PATH_KEY, PathClassifier, parse_networks
@@ -305,9 +305,9 @@ class IdentityService:
 
     def _require_session_path(self, request: Request, session: SessionRow) -> None:
         if session.auth_method not in ("passkey", "password+totp") and not self.is_home(request):
-            raise PlaceRefused(401, "unauthenticated",
-                               "outside your home network, sign in with an authenticator or a passkey",
-                               reason="remote_factor_required")
+            raise ValidSignInRefused(401, "unauthenticated",
+                                     "outside your home network, sign in with an authenticator or a passkey",
+                                     reason="remote_factor_required")
 
     # ---- authentication: the gateway's Authenticator hook --------------------------------------
     def authenticate(self, request: Request, token: str | None) -> Principal | None:

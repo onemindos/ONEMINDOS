@@ -32,7 +32,7 @@ from fastapi import Request
 from sqlalchemy import select
 
 from ..auth import Principal
-from ..errors import ApiError
+from ..errors import ApiError, ValidSignInRefused
 from .crypto import verify_password
 from .models import SessionRow, UserRow, iso, utc
 
@@ -73,8 +73,10 @@ class ScreenLock:
             self.svc.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.locked_at.is_(None)], {"locked_at": now})
             self.svc.emit("auth", "screen.locked", {"session_ids": [s.id], "by": "idle", "user_id": user.id},
                           self.svc.principal_for(user))
-        raise ApiError(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your password, "
-                       "or sign in again", reason="screen_locked")
+        # The page behind the lock goes on asking. Counted as failed sign-ins, its questions would shut out this address,
+        # and the lock with it (WO-130). A wrong password at the lock (unlock, below) does count.
+        raise ValidSignInRefused(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your "
+                                 "password, or sign in again", reason="screen_locked")
 
     # ---- lock and unlock ------------------------------------------------------------------------------
     def can_unlock(self) -> bool:

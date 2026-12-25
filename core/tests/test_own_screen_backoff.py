@@ -10,12 +10,12 @@ import json
 from dataclasses import replace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from onemind_core import screenpeer
 from onemind_core.app import create_app
-from onemind_core.errors import ApiError, PlaceRefused, install_handlers
+from onemind_core.errors import ApiError, ValidSignInRefused, install_handlers
 from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.netconf import NetSettings
 from onemind_core.netpath import LAN_NETS, MESH_NETS, POD_NETS, SCOPE_INNER_HOME_KEY, SCOPE_PATH_KEY
@@ -155,9 +155,9 @@ def test_a_password_session_outside_is_refused_every_time_and_is_no_failed_guess
     assert inner_reads(hub) == [] and pauses(hub) == []
 
 
-MARKS = ("onemind.path", "onemind.inner_home", "onemind.place_refused", "onemind.box_screen", "OneMind-Path",
-         "OneMind-Inner-Home", "OneMind-Place-Refused", "X-OneMind-Path", "X-OneMind-Inner-Home",
-         "X-OneMind-Place-Refused")
+MARKS = ("onemind.path", "onemind.inner_home", "onemind.valid_sign_in_refused", "onemind.box_screen", "OneMind-Path",
+         "OneMind-Inner-Home", "OneMind-Valid-Sign-In-Refused", "X-OneMind-Path", "X-OneMind-Inner-Home",
+         "X-OneMind-Valid-Sign-In-Refused")
 
 
 @pytest.mark.parametrize("value", ["lan", "true", "1"])
@@ -190,7 +190,11 @@ def wrong_token(browser):
     return browser.get(BRIEF, headers={"Authorization": "Bearer om_ses_wrong"})
 
 
-@pytest.mark.parametrize("guess", [wrong_password, wrong_code, wrong_token])
+def wrong_refresh_token(browser):
+    return browser.post("/v1/auth/refresh", json={"refresh_token": "om_ref_wrong"})
+
+
+@pytest.mark.parametrize("guess", [wrong_password, wrong_code, wrong_token, wrong_refresh_token])
 @pytest.mark.parametrize("place", ["screen", "home", "outside"])
 def test_eleven_wrong_guesses_still_start_the_pause(hub, clock, guess, place):
     if guess is wrong_code:
@@ -220,6 +224,50 @@ def test_refusals_for_the_place_neither_add_to_the_count_nor_clear_it(hub):
     assert len(pauses(hub)) == 1
 
 
+# ---- the page behind the lock ----------------------------------------------------------------------------------------
+LOCK_PEER = ("127.0.0.1", 41002)  # the lock's own program: the box's address, another connection
+
+
+def locked_screen(hub):
+    """Signed in with name and password at the box's screen, then the screen locks."""
+    page = sign_in(at_screen(hub))
+    assert page.get("/v1/nodes").status_code == 200
+    assert at(hub, LOCK_PEER, GATEWAY).post("/v1/auth/screen/lock").json()["locked_sessions"] == 1
+    return page
+
+
+def unlock(hub, password):
+    return at(hub, LOCK_PEER, GATEWAY).post("/v1/auth/screen/unlock", json={"password": password})
+
+
+def assert_locked(response):
+    assert response.status_code == 401 and response.json()["reason"] == "screen_locked", response.text
+
+
+def test_the_page_behind_the_lock_goes_on_asking_and_the_right_password_still_opens_it(hub):
+    page = locked_screen(hub)
+    for path in ("/v1/nodes", "/v1/actions", "/v1/me") * 6:
+        assert_locked(page.get(path))
+    assert pauses(hub) == []
+    opened = unlock(hub, PASSWORD)
+    assert opened.status_code == 200 and opened.json()["unlocked_sessions"] == 1, opened.text
+    assert page.get("/v1/nodes").status_code == 200 and pauses(hub) == []
+
+
+@pytest.mark.parametrize("asking", [False, True])
+def test_eleven_wrong_passwords_at_the_lock_still_start_the_pause(hub, asking):
+    page = locked_screen(hub)
+    for n in range(11):
+        if asking:
+            assert_locked(page.get("/v1/nodes"))
+        assert pauses(hub) == [], n
+        r = unlock(hub, "not the right password")
+        assert r.status_code == 401 and r.json()["reason"] == "bad_credentials"
+    assert [e["data"]["source"] for e in pauses(hub)] == [LOCK_PEER[0]]
+    r = unlock(hub, PASSWORD)
+    assert r.status_code == 429 and r.json()["reason"] == "auth_backoff"
+
+
 def test_only_the_refusal_that_is_the_answer_is_left_out_of_the_count():
     """A route may catch the refusal for the place (an optional sign-in) and then refuse a wrong password itself."""
     app, paused = FastAPI(), []
@@ -229,8 +277,8 @@ def test_only_the_refusal_that_is_the_answer_is_left_out_of_the_count():
     @app.get("/{what}")
     def answer(what: str):
         try:
-            raise PlaceRefused(401, "unauthenticated", "not from here", reason="remote_factor_required")
-        except PlaceRefused:
+            raise ValidSignInRefused(401, "unauthenticated", "not from here", reason="remote_factor_required")
+        except ValidSignInRefused:
             if what == "place":
                 raise
         # The same words, without the server's mark.
@@ -264,6 +312,20 @@ def test_an_answer_to_the_hubs_own_read_never_starts_the_pause():
     for _ in range(3):
         assert TestClient(guard, client=OUTSIDE).get("/").status_code == 401
     assert paused == [OUTSIDE[0]]
+
+
+def test_a_request_from_the_tor_listener_with_a_home_address_is_not_at_home(hub):
+    """The listener's word wins over the address, also in what the hub hands to its own reads."""
+    places = []
+
+    async def noted(scope, receive, send):
+        places.append(hub.app.state.identity.place_of(Request(scope)))
+        await hub.app(scope, receive, send)
+
+    assert at(hub, LOCAL_PEER, app=pinned_path_app(noted, "tor")).get("/healthz").status_code == 200
+    assert at(hub, LOCAL_PEER, app=noted).get("/healthz").status_code == 200
+    assert places == [{SCOPE_INNER_HOME_KEY: False, SCOPE_PATH_KEY: "tor"},
+                      {SCOPE_INNER_HOME_KEY: True, SCOPE_PATH_KEY: "lan"}]
 
 
 # ---- the hub's own reads have the place of the real request, never more ---------------------------------------------

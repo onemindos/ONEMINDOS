@@ -19,8 +19,9 @@ One pure-ASGI middleware, added by routers/guard.py:
   and the audit record all still apply.
 - **Wrong tokens:** more than `auth_failures_per_min` 401s from one source in a minute starts a
   15-minute back-off for that source (429, audited once as `auth.backoff`). /healthz stays open.
-  Not counted, by marks only the server sets: a valid sign-in refused for its place
-  (errors.PlaceRefused) and answers to the hub's own reads (legacy/context.py).
+  Not counted, by marks only the server sets: a valid sign-in refused for its place or because
+  the box's screen is locked (errors.ValidSignInRefused), and answers to the hub's own reads
+  (legacy/context.py).
 - **Headers:** Content-Security-Policy, nosniff, no-referrer, frame denial and friends on every
   response that does not set its own (the app proxy of CORE-NET sets the app's own headers).
 
@@ -42,7 +43,7 @@ from dataclasses import dataclass
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
-from .errors import PLACE_REFUSED_KEY, error_response
+from .errors import VALID_SIGN_IN_REFUSED_KEY, error_response
 from .netpath import SCOPE_INNER_HOME_KEY
 from .sections import config_section
 
@@ -344,9 +345,9 @@ class GuardMiddleware:
                 raise _BodyTooLarge
             return await _reject(scope, receive, send, 413, "payload_too_large",
                                  f"request body is over {limit} bytes", None, None)
-        # Two 401s are no failed guess (WO-130): a valid sign-in that is only in the wrong place, and an answer to one
-        # of the hub's own reads, whose real request is counted by itself. Both marks are set by the server.
-        counts = SCOPE_INNER_HOME_KEY not in scope and not scope.get(PLACE_REFUSED_KEY)
+        # Two 401s are no failed guess (WO-130): a valid sign-in in the wrong place or behind the lock, and an answer
+        # to one of the hub's own reads, whose real request is counted by itself. Both marks are set by the server.
+        counts = SCOPE_INNER_HOME_KEY not in scope and not scope.get(VALID_SIGN_IN_REFUSED_KEY)
         if status.get("code") == 401 and counts and self.limits.enabled and self.auth.failed(source):
             if self.on_backoff is not None:
                 self.on_backoff(source)
