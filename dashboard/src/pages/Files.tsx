@@ -15,6 +15,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { FilesQuotas } from './FilesQuotas';
+import { NoLongerThere } from './FileDownload';
 import { FilesDownloads } from './FilesDownloads';
 import { FilesDropZone, FilesFooter, FilesLayout, useBackupState } from './files/FilesAtlas';
 import { copiesOf } from './files/backupFacts';
@@ -37,7 +38,9 @@ export function Files() {
   const query = new URLSearchParams(search);
   const linked = query.has('root') || query.has('path');
   const target = linked ? fileLocation(query) ?? null : undefined;
-  return <LiveFiles key={`${person}:${linked ? search : ''}`} token={token} person={account?.id ?? principal?.id} role={role} target={target} />;
+  const download = query.get('download') ?? undefined;
+  return <LiveFiles key={`${person}:${linked || download ? search : ''}`} token={token} person={account?.id ?? principal?.id} role={role} target={target}
+    show={query.get('show') === '1'} download={download} />;
 }
 
 export function FilesTrash() {
@@ -56,19 +59,20 @@ export function FilesTrash() {
 
 // #1232: every person role uses Files for their own data. A guest has no Home (so no trash of their own) and
 // only an owner stores limits or decides a request; the hub enforces all of it, this only decides what is offered.
-function LiveFiles({ token, person, role, target }: {
-  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null;
+function LiveFiles({ token, person, role, target, show, download }: {
+  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null; show?: boolean; download?: string;
 }) {
   const owner = role === 'owner';
   const canUseSharedTrash = owner || role === 'adult';
   const canUseTrash = canUseSharedTrash || role === 'teen' || role === 'child';
+  const canSeeHeld = role !== 'guest' || !!download; // a guest comes here only from the message about their own held file
   const canShare = owner || role === 'adult'; // share links (#1310): the owner and adults ask, the owner approves
   const api = useMemo(() => new FilesApi(token), [token]);
   const run = useRun();
   const roots = usePoll(() => api.roots(), 60_000);
   const engine = usePoll(() => owner ? api.officeEditor() : Promise.resolve(undefined), owner ? 60_000 : 0);
   const office = owner && engine.data?.origin ? engine.data : undefined;
-  const [tab, setTab] = useState<Tab>('files');
+  const [tab, setTab] = useState<Tab>(download ? 'downloads' : 'files');
   const [root, setRoot] = useState<FileRoot>();
   const current = root ?? (target ? fileLocationRoot(target, roots.data ?? []) : target === null ? undefined : roots.data?.[0]);
   const showTarget = !root && target !== undefined;
@@ -76,19 +80,19 @@ function LiveFiles({ token, person, role, target }: {
   return <div className="dash-stack">
     <PageHeader title="Files" lede="Your files on your box. The owner reviews rename and sharing requests, folder access and permanent trash deletion in Sharing." />
     <div role="group" aria-label="Files sections">
-      {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(role === 'guest' ? [] : ['downloads']), ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
+      {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(canSeeHeld ? ['downloads'] : []), ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
     </div>
     {owner && engine.error?.reason === 'office_engine_unavailable' && <p role="status">The configured office engine is unavailable.</p>}
     <Load res={roots} what="Loading your spaces">{(rs) => rs.length === 0 ? <p>No space is available to this account.</p> : <>
       {(active === 'files' || active === 'documents') && <FilesLayout roots={rs} current={current} onPick={setRoot}>
         {current ? (showTarget && target && active === 'files'
-          ? <FileLinkBrowser api={api} space={current} run={run} canShare={canShare} onChanged={() => void roots.reload()} path={target.path} />
+          ? <FileLinkBrowser api={api} space={current} run={run} canShare={canShare} onChanged={() => void roots.reload()} path={target.path} show={show} person={person} />
           : <Browser key={`${active}:${current.root}:${current.path}`} api={api} space={current} run={run} canShare={canShare}
             office={active === 'documents' ? office : undefined} onChanged={() => void roots.reload()} />)
           : showTarget && <p role="status">{target === null ? 'This file link is invalid.' : 'That file location is unavailable to this account.'}</p>}
       </FilesLayout>}
       {tab === 'trash' && canUseTrash && <TrashTab api={api} run={run} canUseSharedTrash={canUseSharedTrash} owner={owner} />}
-      {tab === 'downloads' && role !== 'guest' && <FilesDownloads api={api} run={run} owner={owner} />}
+      {tab === 'downloads' && canSeeHeld && <FilesDownloads api={api} run={run} owner={owner} me={person} focus={download} />}
       {tab === 'quotas' && owner && <FilesQuotas api={api} run={run} />}
       {tab === 'sharing' && <Sharing api={api} run={run} person={person} roots={rs} canShare={canShare} owner={owner} />}
     </>}</Load>
@@ -99,12 +103,13 @@ type Run = ReturnType<typeof useRun>;
 
 interface BrowserProps { api: FilesApi; space: FileRoot; run: Run; canShare: boolean; onChanged: () => void; office?: Office }
 
-function FileLinkBrowser({ path, ...props }: BrowserProps & { path: string }) {
+function FileLinkBrowser({ path, show, person, ...props }: BrowserProps & { path: string; show?: boolean; person?: string }) {
   const entry = usePoll(() => props.api.stat(props.space.root, path), 0);
+  if (!entry.data && entry.error?.status === 404) return <NoLongerThere person={person} />;
   return <Load res={entry} what="Opening the file location">{(item) => item.type === 'dir'
     ? <Browser {...props} initialDir={item.path} />
     : item.type === 'file'
-      ? <Browser {...props} initialDir={parent(item.path)} initialPreview={item} />
+      ? <Browser {...props} initialDir={parent(item.path)} {...(show ? { marked: item } : { initialPreview: item })} />
       : <p role="status">This file type cannot be opened.</p>}</Load>;
 }
 
@@ -117,8 +122,8 @@ function CopyCount({ entry }: { entry: Entry }) {
   return <span title={title}>{c.have === 0 ? 'Not backed up since it changed' : `${c.have} of ${c.of} ${c.of === 1 ? 'copy' : 'copies'} of this version`}</span>;
 }
 
-function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview }: BrowserProps & {
-  initialDir?: string; initialPreview?: Entry;
+function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview, marked }: BrowserProps & {
+  initialDir?: string; initialPreview?: Entry; marked?: Entry;
 }) {
   const [dir, setDir] = useState(initialDir);
   const entries = usePoll(() => api.list(space.root, dir), 30_000);
@@ -220,7 +225,16 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     setProgress(undefined); if (input.current) input.current.value = '';
     void entries.reload(); onChanged();
   };
-  const files = (entries.data ?? []).filter((entry) => !office || entry.type === 'dir' ||
+  // "Show" marks one file and brings it into view. The list has the first 500 entries, so it is put on top when it is not one of them.
+  const markedRow = useRef<HTMLTableRowElement>(null);
+  const listed = entries.data && marked && dir === initialDir && !entries.data.some((e) => e.path === marked.path) ? [marked, ...entries.data] : entries.data;
+  const ready = !!entries.data;
+  useEffect(() => {
+    if (!marked || !ready) return;
+    markedRow.current?.scrollIntoView?.({ block: 'center' });
+    markedRow.current?.querySelector('button')?.focus();
+  }, [marked, ready]);
+  const files = (listed ?? []).filter((entry) => !office || entry.type === 'dir' ||
     office.extensions.includes(/\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ''));
   const backup = useBackupState();
   const showCopies = !!backup && files.some((e) => e.type === 'file' && copiesOf(backup, e.changed_at) !== undefined);
@@ -259,7 +273,7 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     {entries.error && entries.data !== undefined && <p role="status">Could not refresh. Showing the folder as last fetched.</p>}
     <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
       <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th>{showCopies && <th scope="col">Backed up</th>}<th scope="col">Actions</th></tr></thead>
-      <tbody>{files.map((e) => <tr key={e.path}>
+      <tbody>{files.map((e) => <tr key={e.path} {...(e.path === marked?.path ? { ref: markedRow, 'aria-current': 'true' as const, className: 'dash-file-marked' } : {})}>
         <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
           disabled={opening && e.type !== 'dir'} onClick={() => open(e)}>{e.type === 'dir' ? '📁 ' : ''}{e.name}</Button></td>
         <td>{e.type === 'dir' ? '' : human(e.size)}</td><td>{when(e.mtime)}</td>

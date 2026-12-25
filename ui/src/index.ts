@@ -48,7 +48,7 @@ export { Table } from './components/Table';
 export type { Column, TableProps } from './components/Table';
 export { ThemeSwitch } from './components/ThemeSwitch';
 export { ToastProvider, useToast, TOAST_MS } from './components/Toast';
-export type { ToastInput } from './components/Toast';
+export type { ToastAction, ToastInput } from './components/Toast';
 export { TrustCard } from './components/TrustCard';
 export type { AppTrust, Placement } from './components/TrustCard';
 

@@ -687,9 +687,9 @@ it('does not look up a linked path outside the roots or prefixes the hub granted
 
 it('lists held downloads, asks release through Approvals and discards after confirming', async () => {
   const held = [
-    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
-    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
-    { id: 'dl_dddddddddddddddddddddddd', name: 'report.pdf', size: 10, sha256: 'w', verdict: 'unscanned', reason: 'No room in Files', received_at: '2026-11-20T12:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', display_name: 'setup.exe', message: 'setup.exe is a program from the web. OneMind does not run it. It is held.', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
+    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', display_name: 'photo.png', message: 'Files is full. photo.png waits until there is room.', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+    { id: 'dl_dddddddddddddddddddddddd', name: 'report.pdf', display_name: 'report.pdf', message: 'Files is full. report.pdf waits until there is room.', size: 10, sha256: 'w', verdict: 'unscanned', reason: 'No room in Files', received_at: '2026-11-20T12:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
   ];
   let rows = held;
   const calls = mount((c) => {
@@ -710,9 +710,9 @@ it('lists held downloads, asks release through Approvals and discards after conf
   const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/release'))!;
   expect(post.path).toBe('/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa/release');
   expect(post.headers.get('Idempotency-Key')).toBeTruthy();
-  await u.click(list.getByRole('button', { name: 'Discard setup.exe' }));
+  await u.click(list.getByRole('button', { name: 'Delete it: setup.exe' }));
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-  await u.click(await screen.findByRole('button', { name: 'Discard for good' }));
+  await u.click(await screen.findByRole('button', { name: 'Delete for good' }));
   await waitFor(() => expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa']));
   await waitFor(() => expect(screen.queryByText('setup.exe')).not.toBeInTheDocument());
 });
@@ -725,12 +725,12 @@ it('says nothing is held when the list is empty', async () => {
 });
 
 it('offers a non-owner no release button, only discard', async () => {
-  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', display_name: 'a.zip', message: 'a.zip is a packed file. OneMind cannot see whether a program is in it. It is held.', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
-  expect(await screen.findByText('An owner can release this.')).toBeInTheDocument();
+  expect(await screen.findByText('An owner can move it to your Files.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Ask to release/ })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Discard a.zip' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Delete it: a.zip' })).toBeInTheDocument();
 });
 
 it("shows the box's reading of a photo in the Files preview, and reads details only for photos and videos", async () => {

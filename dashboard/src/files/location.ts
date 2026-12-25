@@ -22,6 +22,10 @@ export function fileLocationPath({ root, path }: FileLocation): string {
   return `/files?${new URLSearchParams({ root, path })}`;
 }
 
+/** A held download's card on Files > Held downloads. */
+export const downloadCardPath = (id: string) => `/files?${new URLSearchParams({ download: id })}`;
+export const NO_LONGER_THERE = 'This file is no longer there.';
+
 export function fileLocationRoot(target: FileLocation, roots: FileRoot[]): FileRoot | undefined {
   return roots.filter(root => root.root === target.root
     && (root.path === '/' || root.path === target.path || target.path.startsWith(`${root.path}/`)))
