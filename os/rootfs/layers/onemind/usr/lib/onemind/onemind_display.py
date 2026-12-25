@@ -84,6 +84,17 @@ asks nothing. The keys do not change the number in Settings. So when the screen 
 saves screen settings, the saved number is set again; with none saved, the panel keeps the level the hardware has. No
 panel: nothing happens.
 
+WO-72, one sign-in screen (the desktop only; cage has no session lock, so the kiosk keeps its own). The lock-keeper's first
+window is the sign-in screen (onemind_sign_in.py); swaylock is its fallback. Where this file says swaylock or "the lock's
+window" above, the desktop shows the sign-in screen first, and every rule of WO-101 holds for it: the keeper starts it as
+its own child, writes it down, and only that process gets "unlock and exit". It fails closed:
+- it cannot start, or ends before the screen is locked: swaylock, at once;
+- it dies while the screen is locked: the compositor keeps the screen shut and the keeper starts it again. After RELOCKS
+  quick deaths swaylock shows, with its own RELOCKS new windows before the session ends;
+- swaylock cannot lock either: the session ends and greetd shows the safe screen. At start-up autostart does that, as
+  before; after idle time or an owner's lock from anywhere the keeper does it, so a lock that was asked for and cannot be
+  shown never leaves the desktop open.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
@@ -110,9 +121,15 @@ SWAYLOCK = [BIN["swaylock"], "-f", "-F", "-c", "0b0f14", "--indicator-idle-visib
             "--line-color", "0b0f14ff", "--separator-color", "00000000", "--text-color", "eaf5f3ff"]
 # WO-101: the lock-keeper runs the same command as its own child: without -f, which would hide the window's process number.
 WINDOW = [word for word in SWAYLOCK if word != "-f"]
+# WO-72: the sign-in screen, drawn by Debian's own GTK binding, so it runs on the system's Python, not the gateway's.
+SIGN_IN = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_sign_in.py"]
+LOCK_NAMES = ("swaylock", "onemind-sign-in")   # the process names of the lock's windows
+UNLOCKED = 10                     # the sign-in screen's one exit code that means "the screen is open"
+LOCK_HELD = 2                     # swaylock's exit code when another program holds the lock
 KEEPER = [sys.executable, "-I", os.path.abspath(__file__), "lock-keeper"]
 LOCK_NOTE = "onemind-lock.json"   # in the session's XDG_RUNTIME_DIR, 0600: the window and its keeper, [pid, start time]
 WINDOW_WAIT = 50.0                # how long swaylock may take to lock the screen (its caller waits 60 s)
+SIGN_IN_WAIT = 20.0               # the sign-in screen's part of that; swaylock has the rest when it is needed
 RELOCKS, RELOCK_PAUSE, STEADY = 3, 2.0, 60.0   # new windows in a row; before each; a window this old starts a new row
 LIFT_LOOKS, LIFT_PAUSE = 20, 0.5  # after "unlock and exit": how often to look whether a new window came up instead
 MAX_PASSWORD = 1024
@@ -417,12 +434,12 @@ def read_note(env):
         return json.load(f)
 
 
-def still_runs(entry, proc="/proc", name=None):
+def still_runs(entry, proc="/proc", names=None):
     """True while the process written down as [pid, start time] runs: this account's, and not a later one that got the
     same number."""
     pid, started = entry
     found = process(int(pid), proc)
-    return found is not None and found[1:] == (started, os.getuid()) and name in (None, found[0])
+    return found is not None and found[1:] == (started, os.getuid()) and (names is None or found[0] in names)
 
 
 NO_NOTE = (OSError, ValueError, KeyError, TypeError)   # no note, half a note, or something else in its place
@@ -430,12 +447,12 @@ NO_NOTE = (OSError, ValueError, KeyError, TypeError)   # no note, half a note, o
 
 def lock_window(env=None, proc="/proc", sleep=time.sleep):
     """[pid] of the lock's window, or [] when no lock of ours runs. Only the process the keeper wrote down counts: still
-    swaylock, still this account's, started at that time. While the keeper is putting up a new window, wait for it."""
+    swaylock or the sign-in screen, still this account's, started at that time. While the keeper is putting up a new window, wait for it."""
     env = os.environ if env is None else env
     while True:
         try:
             note = read_note(env)
-            if still_runs(note["window"], proc, "swaylock"):
+            if still_runs(note["window"], proc, LOCK_NAMES):
                 return [note["window"][0]]
             if not still_runs(note["keeper"], proc):
                 return []
@@ -504,12 +521,12 @@ def said(fd, word, child, seconds):
     return False
 
 
-def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT):
-    """Start swaylock and wait until it says that the screen is locked: (process, locked)."""
+def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT, command=None):
+    """Start swaylock, or `command`, and wait until it says that the screen is locked: (process, locked)."""
     r, w = os.pipe()
     try:
         try:
-            child = spawn([*WINDOW, "--ready-fd", str(w)], env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
+            child = spawn([*(command or WINDOW), "--ready-fd", str(w)], env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL)
         finally:
             os.close(w)
@@ -524,6 +541,25 @@ def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT):
     return child, locked
 
 
+def sign_in_env(env):
+    """The sign-in screen's whole environment: this session's display and fixed values. No folder of the screen's account
+    (its GTK settings could load a module), no session bus, no input method, no proxy."""
+    return {"XDG_RUNTIME_DIR": env.get("XDG_RUNTIME_DIR", ""), "WAYLAND_DISPLAY": env.get("WAYLAND_DISPLAY", ""),
+            "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent", "GDK_BACKEND": "wayland",
+            "GTK_IM_MODULE": "gtk-im-context-simple", "GSETTINGS_BACKEND": "memory", "NO_AT_BRIDGE": "1",
+            "DBUS_SESSION_BUS_ADDRESS": "disabled:"}
+
+
+def start_sign_in(env, start=start_window):
+    """Start the sign-in screen (WO-72) and wait until it says that the screen is locked: (process, locked)."""
+    return start(sign_in_env(env), seconds=SIGN_IN_WAIT, command=SIGN_IN)
+
+
+def start_fallback(env, start=start_window):
+    """swaylock after a sign-in screen that did not lock: together they stay within the time their caller waits."""
+    return start(env, seconds=WINDOW_WAIT - SIGN_IN_WAIT)
+
+
 def end_session(env, run=subprocess.run):
     """As autostart does when the lock cannot be shown: labwc ends, and greetd shows the safe screen."""
     if not env.get("LABWC_PID"):
@@ -535,17 +571,19 @@ def end_session(env, run=subprocess.run):
 
 
 def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_there, end=end_session,
-                other=another_keeper, sleep=time.sleep, now=time.monotonic):
-    """`onemind-display lock-keeper` (WO-101): keep this session's screen locked until swaylock itself opened it. say()
-    is called once, when the screen is locked. 0 when the screen is open, or when it is somebody else's to lock."""
+                other=another_keeper, sleep=time.sleep, now=time.monotonic, sign_in=None):
+    """`onemind-display lock-keeper` (WO-101): keep this session's screen locked until its window itself opened it. say()
+    is called once, when the screen is locked. 0 when the screen is open, or when it is somebody else's to lock.
+    sign_in (WO-72) starts the sign-in screen, which has the first turn; `start` starts swaylock, which takes over when
+    the sign-in screen cannot lock or died RELOCKS times in a row. It does not get another turn after that."""
     locked_once, row = False, 0
     while True:
-        began = now()
+        began, ours = now(), sign_in is not None    # ours: it is the sign-in screen's turn
         try:
-            child, locked = start(env)
+            child, locked = (sign_in or start)(env)
         except OSError as exc:
-            log(f"swaylock did not start: {exc}")
-            if not locked_once:
+            log(f"{'the sign-in screen' if ours else 'swaylock'} did not start: {exc}")
+            if not locked_once and not ours:
                 return 1
             code, locked = None, False
         else:
@@ -555,19 +593,26 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
                     locked_once = True
                     say()
             code = child.wait()
-            if locked and code == 0:
-                return 0                        # swaylock unlocked the screen: a password, or boot-open's signal
-            if not locked and code == 2:        # swaylock: another program has locked the screen
+            if locked and code == (UNLOCKED if ours else 0):
+                return 0                        # the window unlocked the screen: a password, or boot-open's signal
+            if not locked and code == LOCK_HELD and not ours:   # swaylock: another program has locked the screen
                 if not locked_once:
                     return 2
                 if other(env):
                     return 0                    # it has a keeper of its own; without one, nobody would be left: go on
-            if not locked_once and code > 0:
+            if not locked_once and code > 0 and not ours:
                 return code                     # it could not lock: nothing is shut yet, and the caller is told
         if not there(env):
             return 0 if locked_once else 1      # the session is over
+        if ours and not locked:
+            log(f"the sign-in screen did not lock the screen ({code}); swaylock is tried")
+            sign_in, row = None, 0
+            continue                            # at once: the screen may still be open
         row = row + 1 if not locked or now() - began < STEADY else 1
-        if row > RELOCKS:
+        if ours and row >= RELOCKS:
+            log(f"the sign-in screen ended {row} times in a row; swaylock takes over")
+            sign_in, row = None, 0
+        elif row > RELOCKS:
             log(f"the lock's window ended {row} times in a row; the session ends")
             end(env)
             return 1
@@ -575,6 +620,17 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
         sleep(RELOCK_PAUSE)
         if not there(env):
             return 0 if locked_once else 1
+
+
+def keep_locked(env, end=end_session, there=compositor_there):
+    """What `lock-keeper` runs. The desktop gets the sign-in screen first (WO-72), the kiosk only what it had. A lock that
+    was asked for and cannot be shown ends the session, whoever asked: the desktop is never left open for it."""
+    options = {} if is_kiosk(env) else {"start": start_fallback, "sign_in": start_sign_in}
+    code = lock_keeper(env, say_locked, **options)
+    if code not in (0, LOCK_HELD) and there(env):
+        log("nothing could lock the screen; the session ends")
+        end(env)
+    return code
 
 
 def say_locked(fd=1):
@@ -738,9 +794,10 @@ def boot_lock(env, run=start_lock, is_configured=configured):
     return 0
 
 
-def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
-    """The pids of this user's swaylock processes, the window and its password helper, or of the program `name`: is the
-    screen locked already? Never the processes to signal; lock_window knows the window."""
+def own_swaylocks(proc="/proc", uid=None, name=None):
+    """The pids of this user's processes that lock the screen (the sign-in screen, which takes its name once it has locked;
+    swaylock's window and its password helper), or of the program `name`: is the screen locked already? Never the
+    processes to signal; lock_window knows the window."""
     uid = os.getuid() if uid is None else uid
     pids = []
     try:
@@ -756,7 +813,7 @@ def own_swaylocks(proc="/proc", uid=None, name="swaylock"):
             owner = os.stat(os.path.join(proc, entry)).st_uid
         except OSError:
             continue
-        if comm == name and owner == uid:
+        if comm in ((name,) if name else LOCK_NAMES) and owner == uid:
             pids.append(int(entry))
     return pids
 
@@ -1139,7 +1196,7 @@ def main(argv):
         boot_open()
         return 0
     if argv == ["lock-keeper"]:
-        return lock_keeper(dict(os.environ), say_locked)
+        return keep_locked(dict(os.environ))
     if argv in (["brightness-up"], ["brightness-down"]):
         return brightness_key(argv == ["brightness-up"], dict(os.environ))
     if argv == ["session"]:

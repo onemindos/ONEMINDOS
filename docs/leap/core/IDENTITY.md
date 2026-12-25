@@ -117,3 +117,12 @@ POST /v1/actions/7f3c/approve
 
 - **A `429` never says anything about the password:** it was not checked. `Retry-After` (and `retry_after_s` in the body) is the real time left in seconds, rounded up.
 - Every wrong try is in the audit log (`auth.screen.unlock_failed`) with the person's id when one was named. A typed name that is nobody's is not written down, because people type their password into the wrong field.
+
+### The program on the screen
+
+`onemind_sign_in.py` (desktop only; the kiosk has no session lock and keeps what it had). It draws on the compositor's session lock (`ext-session-lock-v1`) through Debian's own binding, `gir1.2-gtksessionlock-0.1`, and is a window of the lock-keeper in `onemind_display.py`, as swaylock is.
+
+- **Only two things open it:** the hub's `200` to a password typed there, and `SIGUSR1` from `onemind-display`, which it sends on the hub's word that nobody has a password yet. The program ends with `10` then; any other end counts as "it died" and opens nothing.
+- **It fails closed.** It cannot lock: swaylock shows at once. It dies while the screen is locked: the compositor keeps the screen shut and the keeper starts it again; after three quick deaths swaylock takes over. swaylock cannot lock either: the session ends on greetd's safe screen, also for a lock after idle time or one an owner asked for from elsewhere.
+- **The password** goes from the field into one request to loopback, is never sent twice, and is wiped after 30 seconds without a key.
+- Proof on a booted machine: F81 to F86, F90 and F92 to F95 in `test/qemu/CRITERIA-FIRSTBOOT.md` (section 72).
