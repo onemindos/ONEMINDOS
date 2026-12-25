@@ -341,7 +341,7 @@ export function NotificationsSection({ data, now, onIntent, onRetry }: SectionPr
                         description={c.state === 'failing' ? `Last delivery ${ago(c.last_delivery_at, now)}. Check the channel, then send a test.` : `Last delivery ${ago(c.last_delivery_at, now)}`}
                         trailing={
                           <span className="om-set-actions">
-                            <label className="om-set-select">
+                            <label>
                               <span className="om-visually-hidden">What {c.label} receives</span>
                               <select
                                 value={c.minSeverity}
