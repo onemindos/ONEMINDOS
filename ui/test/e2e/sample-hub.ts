@@ -4,7 +4,7 @@
 // answers GET /v1/... with the samples below, so those pages show rows, buttons and long names, as on a real box.
 // All names and addresses are made up (addresses from the documentation ranges).
 import { expect, type Page } from '@playwright/test';
-import { FIXED_TIME } from './screens';
+import { DASH_TOKEN, FIXED_TIME } from './screens';
 
 const ago = (seconds: number) => new Date(FIXED_TIME.getTime() - seconds * 1000).toISOString();
 /** A long name of words, and one that has no place to break. */
@@ -138,6 +138,17 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn' }
       : { status: 200, json: sample, headers: { etag: '"1"' } });
   });
   return { switched: () => switched };
+}
+
+/** The names a browser keeps this person's settings under (dashboard/src/data/prefs.ts, personKey): in the demo, and on a hub. */
+const PERSON_KEYS = ['owner', `token-${Array.from(DASH_TOKEN).reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5).toString(16).padStart(8, '0')}`];
+
+/** Signs in with choices made in Settings, Appearance. Call it before page.goto(). */
+export async function signIn(page: Page, appearance: { wallpaper?: string; transparency?: 'off' } = {}): Promise<void> {
+  await page.addInitScript(([token, keys, saved]) => {
+    window.sessionStorage.setItem('onemind.token', token as string);
+    for (const key of keys as string[]) window.localStorage.setItem(`onemind.person.${key}:onemind.appearance.v1`, saved as string);
+  }, [DASH_TOKEN, PERSON_KEYS, JSON.stringify({ appearance })] as const);
 }
 
 export function expectLive(hub: { switched: () => number }): void {
