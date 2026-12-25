@@ -11,6 +11,10 @@ ActionService calls it twice for each request it files (`_create`, `file()`, `_f
 
 Every decision that lets a rule run is written to the audit log as `permission.decided` on the
 action, with the step and the reason, so the record says why no person was asked.
+
+Missing means stop. A fact nobody wired in, a lookup that raises and a lookup that answers nothing all
+give the strict answer: stopped, paused, locked out, floor settings off, no owner passkey, Always ask.
+So a part that is missing can hold a request back, and can never let one through.
 """
 
 from __future__ import annotations
@@ -36,32 +40,39 @@ ANY_RULE = "policy:*"  # the rule fact of filed(): whichever live rule the polic
 class PermissionEngine:
     def __init__(self, denies: DenyStore, clock_guard: ClockGuard, audit: AuditLog):
         self.denies, self.clock_guard, self.audit = denies, clock_guard, audit
-        # Each lookup fails closed when it raises (see _safe). Set by routers/permissions.py.
-        self.agents_stopped: Callable[[], bool] = lambda: False
-        self.motion_lockout: Callable[[], bool] = lambda: False
-        self.automation_paused: Callable[[], bool] = lambda: False
-        self.floor_settings_on: Callable[[], bool] = lambda: True
-        # PR 10 sets these from the mode table and the owner-passkey check (F-8). Without them every
-        # principal keeps the PR 8 behaviour: the owner's rules apply ("auto").
-        self.mode_of: Callable[[str, str], str] = lambda _name, _kind: "auto"
-        self.owner_passkey: Callable[[], bool] = lambda: True
+        # Every starting value is the strict one, so an engine that is not wired yet approves nothing.
+        # routers/permissions.py replaces each of them; a lookup that raises or answers nothing gives
+        # the same strict answer (see _safe).
+        self.agents_stopped: Callable[[], bool] = lambda: True
+        self.motion_lockout: Callable[[], bool] = lambda: True
+        self.automation_paused: Callable[[], bool] = lambda: True
+        self.floor_settings_on: Callable[[], bool] = lambda: False
+        # PR 10 sets these from the mode table and the owner-passkey check (F-8). Until then: Always ask.
+        self.mode_of: Callable[[str, str], str] = lambda _name, _kind: "ask"
+        self.owner_passkey: Callable[[], bool] = lambda: False
         # §3.5.1: the owner's own requests run directly and are exempt from modes (PR 10 wires it).
         self.is_owner: Callable[[dict], bool] = lambda _requested_by: False
         # (action_type, params, requested_by) -> "policy:<id>@<rev>" of a live rule that would cover it.
         self.rule_for: Callable[[str, dict, dict], str | None] = lambda _t, _p, _r: None
-        self.licence_green: Callable[[str, dict], bool] = lambda _t, _p: True
+        self.licence_green: Callable[[str, dict], bool] = lambda _t, _p: False
         # (action_type, params, requested_by) -> does a live rule with accept_injection_risk cover it (D-028)?
         self.risk_accepted: Callable[[str, dict, dict], bool] = lambda _t, _p, _r: False
-        self.taint: Any = None  # the ActionService's TaintLedger
+        self.taint: Any = None  # the ActionService's TaintLedger; None counts as "read outside text"
         self.modes: Any = None  # permissions.modes.ModeStore (PR 10)
 
     @staticmethod
     def _safe(fn: Callable[[], bool], closed: bool) -> bool:
+        """One yes/no fact, where `closed` is the strict answer. Only a plain True or False is an answer:
+        a lookup that raises, or gives None or anything else, counts as `closed`."""
         try:
-            return bool(fn())
+            answer = fn()
         except Exception:
             log.exception("permission fact lookup failed")
             return closed
+        if answer is True or answer is False:
+            return answer
+        log.error("permission fact lookup answered %s, not true or false: using the strict answer", type(answer).__name__)
+        return closed
 
     def facts(self, requested_by: dict, action_type: str, params: dict, risk: str | None, *,
               physical: bool = False, plan: dict | None = None, scope_ok: bool = True, lookahead: bool = True) -> Facts:
@@ -83,7 +94,8 @@ class PermissionEngine:
             except Exception:
                 log.exception("rule lookup failed")
                 rule = None
-        tainted = t is not None or note is not None
+        no_ledger = self.taint is None  # nobody can say what this requester read: assume the worst
+        tainted = no_ledger or t is not None or note is not None
         accepted = False
         if tainted:
             try:
@@ -98,7 +110,7 @@ class PermissionEngine:
         return Facts(
             principal=name, kind=kind, action_type=action_type, risk=risk,
             mode=mode, physical=physical,
-            tainted=tainted, exposed=t is not None and t.permanent, accepted=accepted,
+            tainted=tainted, exposed=no_ledger or (t is not None and t.permanent), accepted=accepted,
             network_paths=bool((plan or {}).get("network_paths")),
             sealed=action_type == "app.configure" and bool(params.get("sealed")),
             licence_green=self._safe(lambda: self.licence_green(action_type, params), False),

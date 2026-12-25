@@ -3140,11 +3140,12 @@ def f84(vm, work, owner):
         record("F84", False, str(exc))
 
 # Section 64, evidence only (never judged, never recorded as a test): does the screen's "OneMind is starting" page reach
-# the dashboard in the image's own Chromium, with the session's own managed policies? Run once after F36.
+# the dashboard in the image's own Chromium, with the session's own managed policies? Run once after F36. The marker is
+# in the path (section 66): the gateway's log holds no query.
 STARTING_PROBE = SCREEN_ENV + r"""
 lw=$(pgrep -u $u -x labwc | head -n1)
 n=$(date +%s%N | tail -c 10)
-page="file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26f8xprobe%3D$n"
+page="file:///usr/share/onemind/screen/starting.html?next=%2Ff8xprobe-$n%3Fkiosk%3D1"
 as_session() { nsenter --target "$lw" --mount setpriv --reuid=$u --regid=$u --clear-groups \
   env -i HOME=/home/$u XDG_RUNTIME_DIR="$rt" "$@"; }
 flags="--headless --no-first-run --no-default-browser-check --disable-gpu --password-store=basic"
@@ -3158,7 +3159,7 @@ echo "RUN_EXIT=$?"
 sleep 2
 log=$(journalctl -u onemind-gateway.service --since "$since" --no-pager -o cat 2>/dev/null)
 echo "HEALTHZ=$(printf '%s\n' "$log" | grep -c 'GET /healthz')"
-echo "NAVIGATED=$(printf '%s\n' "$log" | grep -c "f8xprobe=$n")"
+echo "NAVIGATED=$(printf '%s\n' "$log" | grep -c "GET /f8xprobe-$n ")"
 printf '%s\n' "$log" | grep -E 'GET /healthz|f8xprobe' | tail -n 8
 echo "-- chromium stderr (last 25 lines)"; tail -n 25 "$err"
 # 2. The DOM title at the end (Chromium dumps at load or after --timeout, whichever its headless mode does).
