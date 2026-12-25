@@ -114,7 +114,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         key = idem or "auto:" + secrets.token_hex(16)
         existing = gw.repo.get_by_idempotency_key(key)
         if existing is not None:
-            if (existing.type != CONFIG_APPLY or existing.requested_by["id"] != p.id
+            if (existing.type != CONFIG_APPLY or not existing.is_from(p)
                     or existing.params.get("revision") != body.revision or existing.params.get("source_sha256") != digest):
                 raise ApiError(409, "conflict", "idempotency key was used for a different request")
             action, created = gw.actions.request_feature(
