@@ -95,8 +95,12 @@ class Config(unittest.TestCase):
             self.assertIn(f"interface-name:{want}", un)
         # Every internal interface the host firewall trusts is one NetworkManager must not configure.
         nft = read("os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "host.nft")
-        for name in set(re.findall(r'iifname "([^"]+)"', nft)) - {"lo"}:
+        for name in set(re.findall(r'iifname "([^"]+)"', nft)) - {"lo", "om-relay"}:
             self.assertIn(f"interface-name:{name}", un, f"firewall trusts {name} but NetworkManager would manage it")
+        # om-relay is the one interface NetworkManager does manage (the relay link, onemind-relay-link-nm.service), and
+        # it is not trusted: its only rule sends it to the relay chain (gateway and mesh coordinator, nothing else).
+        self.assertNotIn("interface-name:om-relay", un)
+        self.assertEqual(re.findall(r'^\s*iifname "om-relay" (.*)$', nft, re.M), ["jump relay"])
 
     def test_dhcp_identity_does_not_depend_on_the_transient_machine_id(self):
         c = self.CONF["connection"]
