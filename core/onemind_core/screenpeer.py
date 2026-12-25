@@ -114,10 +114,12 @@ def from_box_screen(request) -> bool:
 
 
 def from_box_screen_program(request) -> bool:
-    """from_box_screen, and not a web page: only OneMind's own program on the box's screen (the brightness keys, WO-71).
-    The browser on that screen runs as the same account, so the socket's owner alone does not tell the two apart. A
-    browser marks what a page asks for with Origin or Sec-Fetch-Site, and OneMind's program sends neither. A page whose
-    own name was pointed at 127.0.0.1 (DNS rebinding) sends neither as well, but its Host is that name."""
+    """from_box_screen, and not a web page: only OneMind's own programs on the box's screen (the brightness keys, WO-71; the
+    sign-in screen, WO-72). The browser on that screen runs as the same account, so the socket's owner alone does not
+    tell the two apart. A browser marks what a page asks for with Origin or Sec-Fetch-Site, and OneMind's programs send
+    neither. A page whose own name was pointed at 127.0.0.1 (DNS rebinding) sends neither as well, but its Host is that
+    name. The limit of this check: any other program running as the screen's account can leave the headers out too. The
+    account is the boundary, the headers only keep web pages out."""
     if any(h in request.headers for h in BROWSER_HEADERS) or request.url.hostname not in LOOPBACK_NAMES:
         return False
     return from_box_screen(request)

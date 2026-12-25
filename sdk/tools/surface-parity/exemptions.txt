@@ -332,6 +332,9 @@ group screen-keys-at-box issue=#1232 WO-71: a press of a brightness key on the b
 dashboard system.screen_keys.press screen-keys-at-box
 cli system.screen_keys.press screen-keys-at-box
 
+group screen-people-at-box issue=#1232 WO-72: the names on the box's own sign-in screen go to programs of that screen's own account only (loopback, no web page). The route answers 404 to a dashboard tab on purpose, so no dashboard caller can exist.
+dashboard auth.screen.people screen-people-at-box
+
 # ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
 group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
 dashboard sync.reminders.changes sync-reminders-devices

@@ -28,4 +28,5 @@ POST /v1/auth/recovery  # 25e (D-028): a locked-out owner starts a recovery from
 POST /v1/legacy/invites/{invite_id}/accept  # 25f (D-028): a legacy contact's phone accepts a box-signed single-use invite, like a recovery contact's; the invite and a proof by the new key are the credential
 POST /v1/fabric/phone-pairings/claim  # the unexpired one-use phone pairing code authenticates
 POST /v1/auth/screen/lock  # worklist 60: the box screen's idle timer locks over loopback with no credential (locking only takes access away); elsewhere an owner only
+GET /v1/auth/screen/people  # WO-72: the box's own sign-in screen only: 404 unless a program of the screen's own account asks over loopback, never a web page (screenpeer.py); an id and a name of who can open the screen now
 POST /v1/auth/screen/unlock  # worklist 60: at the box only (loopback, no proxy); the password in the body is the credential; rate limited
