@@ -17,7 +17,6 @@
   border-color: var(--om-color-bad-border);
 }
 .stop-notice span[role='status'] { flex: 1 1 18rem; }
-.stop-notice a { color: inherit; }
 .stop-filters { display: flex; flex-wrap: wrap; gap: var(--om-space-2) var(--om-space-4); }
 .stop-filters label { display: inline-flex; align-items: center; gap: var(--om-space-2); }
 .stop-rows { list-style: none; padding: 0; margin-block: 0; }

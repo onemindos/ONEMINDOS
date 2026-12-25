@@ -21,7 +21,7 @@ function from<T>(source: PromiseSettledResult<T[]> | undefined, rows: (item: T) 
   return source?.status === 'fulfilled' && Array.isArray(source.value) ? source.value.map(rows) : [];
 }
 
-function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopControls>> }) {
+function StopPanel({ state, showHeader = true }: { state: NonNullable<ReturnType<typeof useStopControls>>; showHeader?: boolean }) {
   const { owner, agents, rules, kill, failed, pending, setConfirm } = state;
   const { token } = useSignedIn();
   const sdk = useGateway(token);
@@ -36,8 +36,6 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
   const [group, setGroup] = useState<Group | ''>('');
   const [place, setPlace] = useState('');
   const [legacy, setLegacy] = useState(false);
-  const [duration, setDuration] = useState('resume');
-  const timed = duration !== 'resume';
   const global = kill.error || pending === 'all' ? undefined : kill.data?.on;
   const [sites, machines, sessions, tokens, network] = inventory.data ?? [];
   const siteChoices = sites?.status === 'fulfilled' && Array.isArray(sites.value) ? sites.value : [];
@@ -83,15 +81,15 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
     : name === 'Apps' ? hub.apps.loading : owner && inventory.loading;
 
   return <div className="dash-stack">
-    <PageHeader title="Stop" lede="Review what the hub can pause or block and what it confirms." />
+    {showHeader && <PageHeader title="Stop" lede="Review what the hub can pause or block and what it confirms." />}
     <Card title="Agent kill switch">
-      <p>STOP EVERYTHING blocks AI agent requests and approvals. Already dispatched work may continue.</p>
+      <p>The kill switch blocks AI agent requests and approvals. Already dispatched work may continue.</p>
       <p>{pending === 'all' ? 'Waiting for confirmation…'
         : global === undefined ? (kill.loading ? 'Checking the hub…' : 'State unconfirmed')
         : global ? 'AI agent requests blocked · confirmed' : 'AI agent requests available · confirmed'}</p>
       {!owner && <p>Only the hub owner can stop or resume items.</p>}
       {owner && <div className="dash-actions">
-        <Button variant="danger" disabled={timed || global !== false || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>STOP EVERYTHING</Button>
+        <Button variant="danger" disabled={global !== false || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>Stop AI agent requests</Button>
         {global && <Button variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
         <Button variant="ghost" disabled={!!pending} onClick={() => { void kill.reload(); void agents.reload(); void rules.reload(); void inventory.reload(); }}>Check hub state</Button>
       </div>}
@@ -106,12 +104,8 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
       <label>Place <select value={place} onChange={event => setPlace(event.currentTarget.value)}>
         <option value="">All places</option>{siteChoices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
-      <label>Duration <select value={duration} onChange={event => setDuration(event.currentTarget.value)}>
-        <option value="15">15 minutes</option><option value="60">1 hour</option><option value="resume">Until resume</option>
-      </select></label>
       <label><input type="checkbox" checked={legacy} onChange={event => setLegacy(event.currentTarget.checked)} /> Started by Legacy</label>
     </div>
-    {timed && <p role="status">Timed stops are not available yet. Choose Until resume to use Stop.</p>}
     {/* TODO(spaces): Use hub-verified place and Legacy provenance once the gateway reports them for these resources. */}
     {legacy || place
       ? <p role="status">{legacy ? 'No items are confirmed as started by Legacy.' : 'No Stop items have a confirmed association with this place.'}</p>
@@ -123,7 +117,7 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
             <StatusPill dot={false} tone={item.stopped === true && pending !== item.key ? 'bad' : 'neutral'}
               label={pending === item.key ? 'Waiting for confirmation' : item.status ? `${item.status} · confirmed` : 'Unconfirmed'} />
             {owner && item.change
-              ? <Button size="sm" variant={item.change.stop ? 'danger' : 'secondary'} disabled={!!pending || (timed && item.change.stop)}
+              ? <Button size="sm" variant={item.change.stop ? 'danger' : 'secondary'} disabled={!!pending}
                 onClick={() => setConfirm(item.change)} aria-label={`${item.change.stop ? (item.change.kind === 'agent' ? 'Cancel' : 'Pause') : 'Resume'} ${item.title}`}>
                 {item.change.stop ? (item.change.kind === 'agent' ? 'Cancel agent' : 'Pause') : 'Resume'}
               </Button>
@@ -136,4 +130,9 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
 export function Stop() {
   const state = useStopControls();
   return state ? <StopPanel state={state} /> : <><PageHeader title="Stop" /><p role="status">Stop is not connected yet.</p></>;
+}
+
+export function StopReview() {
+  const state = useStopControls();
+  return state && <StopPanel state={state} showHeader={false} />;
 }

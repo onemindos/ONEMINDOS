@@ -20,11 +20,15 @@ export interface DialogProps {
   size?: 'sm' | 'md' | 'lg';
   /** Focus this control first when the dialog opens. */
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Focus this control on close if the opener was removed. */
+  fallbackFocus?: RefObject<HTMLElement | null>;
 }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const openDialogs: HTMLDivElement[] = [];
+let pageOverflow = '';
 
-export function Dialog({ open, onClose, title, description, children, actions, role = 'dialog', size = 'md', initialFocus }: DialogProps) {
+export function Dialog({ open, onClose, title, description, children, actions, role = 'dialog', size = 'md', initialFocus, fallbackFocus }: DialogProps) {
   const titleId = useId();
   const descId = useId();
   const panel = useRef<HTMLDivElement>(null);
@@ -34,18 +38,26 @@ export function Dialog({ open, onClose, title, description, children, actions, r
   useEffect(() => {
     if (!open) return;
     const opener = document.activeElement as HTMLElement | null;
+    const fallback = fallbackFocus?.current;
     const el = panel.current;
-    const first = el?.querySelector<HTMLElement>(FOCUSABLE);
-    (initialFocus?.current ?? first ?? el)?.focus();
+    if (!el) return;
+    if (!openDialogs.length) pageOverflow = document.body.style.overflow;
+    // A nested confirmation owns focus and Escape until it closes.
+    openDialogs.at(-1)?.setAttribute('inert', '');
+    openDialogs.push(el);
+    document.body.style.overflow = 'hidden';
+    const first = el.querySelector<HTMLElement>(FOCUSABLE);
+    (initialFocus?.current ?? first ?? el).focus();
     // The panel eases in; under reduced motion the shared helper turns this into a short fade only.
-    if (el) animate(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
+    animate(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'ease-out' });
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || openDialogs.at(-1) !== el) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onCloseRef.current();
         return;
       }
-      if (e.key !== 'Tab' || !el) return;
+      if (e.key !== 'Tab') return;
       const items = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE));
       if (items.length === 0) {
         e.preventDefault();
@@ -62,14 +74,19 @@ export function Dialog({ open, onClose, title, description, children, actions, r
       }
     };
     document.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-      opener?.focus?.();
+      const wasTop = openDialogs.at(-1) === el;
+      openDialogs.splice(openDialogs.indexOf(el), 1);
+      el.removeAttribute('inert');
+      if (!wasTop) return;
+      const top = openDialogs.at(-1);
+      if (top) top.removeAttribute('inert');
+      else document.body.style.overflow = pageOverflow;
+      (opener?.isConnected ? opener : fallback)?.focus();
+      if (top && !top.contains(document.activeElement)) top.focus();
     };
-  }, [open, initialFocus]);
+  }, [open, initialFocus, fallbackFocus]);
 
   if (!open) return null;
   return createPortal(
