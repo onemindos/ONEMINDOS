@@ -244,6 +244,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   }
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null);
+  const [messageSlot, setMessageSlot] = useState<HTMLElement | null>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, spacesOn ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesOn]);
@@ -323,6 +325,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             attention={props.knownAttention}
             canStop={props.canStop}
             onSearch={onSearch}
+            spaceSlot={setMenuSlot}
             front={front ? {
               id: front.id,
               title: identify(front.path).title,
@@ -382,6 +385,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         </>}
       </header>
       {current !== 'stop' && <StopNotice />}
+      {spacesOn && <div ref={setMessageSlot} />}
       </div>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
@@ -389,7 +393,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
