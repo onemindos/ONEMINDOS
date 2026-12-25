@@ -22,6 +22,7 @@ use std::io::{self, Read};
 use std::rc::Rc;
 
 pub const SECOND: i64 = 1_000_000_000;
+pub const HOUR: i64 = 3600 * SECOND;
 pub const BOX: &str = "box-1";
 pub type Shared = Rc<RefCell<World>>;
 
@@ -332,6 +333,10 @@ impl<'a> Play<'a> {
 
     pub fn round(&mut self, who: usize, plan: Option<(usize, Event)>) -> Told {
         let planned = plan.is_some();
+        // While the hub lists a file without a hash, the engine rightly waits with it. Such a round
+        // sends nothing about that file, and whoever sits there learns nothing about it.
+        let unhashed = |w: &World| w.hub.rows.values().any(|r| !r.hashed && !r.deleted);
+        let waits = unhashed(&self.world.borrow());
         let now = {
             let mut w = self.world.borrow_mut();
             (w.calls, w.changing, w.plan, w.instant) = (0, 0, plan, None);
@@ -353,7 +358,7 @@ impl<'a> Play<'a> {
             w.computers[who].dead = false;
             w.computers[who].disk.staged.clear();
             self.engines[who] = None;
-        } else if told.finished && quiet {
+        } else if told.finished && quiet && !waits {
             let now = w.now;
             w.notes.rounds.push((who, now));
         }
@@ -415,6 +420,8 @@ impl<'a> Play<'a> {
     pub fn settle(&mut self, answer: Answer) -> bool {
         {
             let mut w = self.world.borrow_mut();
+            // An engine asks for a full list once a day. That has its turn here too.
+            w.now += 25 * HOUR;
             w.identity = BOX.into();
             w.hub_full = false;
             for c in &mut w.computers {
@@ -441,7 +448,8 @@ impl<'a> Play<'a> {
             } else {
                 0
             };
-            if still == 2 {
+            // An answered list can take laps in which no file moves.
+            if still == 3 {
                 return true;
             }
         }

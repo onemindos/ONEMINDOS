@@ -44,8 +44,8 @@ pub struct Notes {
     pub saves: BTreeMap<Vec<u8>, bool>,
     pub puts: Vec<Note>,
     pub gone: Vec<Note>,
-    /// When a computer finished a round that nothing disturbed: from then on it knew what the
-    /// hub knew.
+    /// When a computer finished a round that nothing disturbed, with every file on the hub
+    /// hashed: from then on it knew what the hub knew.
     pub rounds: Vec<(usize, i64)>,
 }
 
