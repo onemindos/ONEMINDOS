@@ -1019,6 +1019,8 @@ POLICY |= {
     # #693 browser downloads in quarantine: people see their own (owners all); only an owner asks to release one.
     ("GET", "/v1/files/downloads"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/downloads"),
                                         f"{_FILES}: each person their own held downloads, an owner all; agents refused"),
+    ("GET", "/v1/files/downloads/{download_id}"): Row(grid(404, 404, 404, 404, 403), w.p_missing("/v1/files/downloads/{download}"),
+                                                      f"{_FILES}: where one is now: its person or an owner; others see 404"),
     ("POST", "/v1/files/downloads/{download_id}/release"): Row(OWNER_ONLY_404, w.p_missing("/v1/files/downloads/{download}/release"),
                                                               f"{_FILES}: only an owner asks; an owner approves the action"),
     ("DELETE", "/v1/files/downloads/{download_id}"): Row(grid(404, 404, 404, 404, 403), w.p_missing("/v1/files/downloads/{download}"),

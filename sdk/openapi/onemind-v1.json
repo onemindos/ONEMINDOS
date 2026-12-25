@@ -12069,6 +12069,99 @@
         "title": "DomainBody",
         "type": "object"
       },
+      "DownloadPlace": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file name it gets in Files (a name Files refuses was replaced)",
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its path in that space (in_files only)",
+            "title": "Path"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who downloaded it (owners only)",
+            "title": "Person Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_at": {
+            "title": "Received At",
+            "type": "string"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The space it is in (in_files only)",
+            "title": "Root"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "description": "gone = it was discarded, or the file was moved, renamed or deleted since",
+            "enum": [
+              "held",
+              "waiting_for_space",
+              "in_files",
+              "gone"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "sha256",
+          "verdict",
+          "reason",
+          "received_at",
+          "state"
+        ],
+        "title": "DownloadPlace",
+        "type": "object"
+      },
       "DryRunBody": {
         "additionalProperties": false,
         "properties": {
@@ -15914,7 +16007,7 @@
             "type": "string"
           },
           "verdict": {
-            "description": "Why it is held: infected | name | executable | archive | unscanned; clean = it passed and waits for room in Files",
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
             "title": "Verdict",
             "type": "string"
           }
@@ -63232,11 +63325,99 @@
         "tags": [
           "files"
         ]
+      },
+      "get": {
+        "description": "Where a download is now. A person asks about their own, an owner about any. The hub remembers a\ndownload that left quarantine for one day; after that, and for an unknown id, it answers 404.",
+        "operationId": "files.downloads.show",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPlace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Show Download",
+        "tags": [
+          "files"
+        ]
       }
     },
     "/v1/files/downloads/{download_id}/release": {
       "post": {
-        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it.",
+        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it. Refused (409)\nwhile that person has no Files of their own.",
         "operationId": "files.downloads.release",
         "parameters": [
           {
