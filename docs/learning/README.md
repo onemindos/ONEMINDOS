@@ -64,6 +64,8 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 
 Also from founder questions: [The lab live loop: dashboard dev server against the lab box, the gateway and daemon from a checkout without an image build, the phone app in dev mode](lab-live-loop.md) (2026-12-06).
 
+Also: [Closed away from home: why nobody in a hotel Wi-Fi reaches the box, and how it decides](closed-away-from-home.md) (WO-122, 2026-12-25).
+
 Also from founder questions: [The Mac NATS leaf, retired 2026-12-21: what ran, the lessons and how to rebuild it](mac-nats-leaf-retired.md) (feeds #2488).
 
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
