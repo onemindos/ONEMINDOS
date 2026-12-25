@@ -181,7 +181,18 @@ describe('the second step', () => {
     await tryPassword(no(401, 'unauthenticated', 'remote_factor_required'), no(401, 'unauthenticated'));
     await title('You are away from home');
     press('Use a passkey');
-    expect(await screen.findByRole('alert')).toHaveTextContent(/^That passkey does not open this box\. Use your name and password\.$/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^That passkey does not open this box\.$/);
+    expect(screen.getByRole('heading', { level: 1, name: 'You are away from home' })).toBeVisible();
+  });
+
+  it('a passkey prompt closed there does not send the person to the password', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    vi.spyOn(webauthn, 'getPasskey').mockRejectedValue(new DOMException('closed', 'NotAllowedError'));
+    hub.answers['/v1/auth/login/options'] = [Response.json({ challenge_id: 'c', expires_at: '2030-01-01T00:00:00Z', publicKey: {} })];
+    await tryPassword(no(401, 'unauthenticated', 'remote_factor_required'));
+    await title('You are away from home');
+    press('Use a passkey');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^No passkey was used\. Try again, or sign in at home\.$/);
     expect(screen.getByRole('heading', { level: 1, name: 'You are away from home' })).toBeVisible();
   });
 

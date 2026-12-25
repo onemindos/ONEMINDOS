@@ -267,8 +267,8 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
         const credential = await getPasskey(o.publicKey);
         await finish(await anon.loginPasskey(credential));
       },
-      (er) => (er.code === 'unauthenticated' ? t('signin.passkey.bad') : hubWords(er)),
-      t('signin.passkey.unused'),
+      (er) => (er.code !== 'unauthenticated' ? hubWords(er) : view === 'away' ? t('signin.away.passkey.bad') : t('signin.passkey.bad')),
+      view === 'away' ? t('signin.away.passkey.unused') : t('signin.passkey.unused'),
     );
   const onRescueCode = (e: FormEvent) => {
     e.preventDefault();

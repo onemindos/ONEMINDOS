@@ -72,6 +72,8 @@ export const en = {
   'signin.code.spare.bad': 'That recovery code is not right, or it was used already.',
   'signin.away.title': 'You are away from home',
   'signin.away.hint': 'Your password alone opens this box at home only. Use a passkey here, or sign in once at home and add an authenticator in Settings, under Account.',
+  'signin.away.passkey.bad': 'That passkey does not open this box.',
+  'signin.away.passkey.unused': 'No passkey was used. Try again, or sign in at home.',
   'signin.help': 'Need help?',
   'signin.help.forgot': 'I forgot my password',
   'signin.help.forgot.when': 'You can see the box’s screen and have your recovery kit.',
