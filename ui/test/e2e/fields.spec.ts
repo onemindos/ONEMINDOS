@@ -17,6 +17,15 @@ const ON_PURPOSE: Array<{ field: string; differs: Problem[]; why: string }> = [
   { field: '.oms-palette-input', differs: ['height', 'border'], why: 'the command bar: the whole top of the window is the field, with a line under it' },
 ];
 
+/** Buttons the demo only draws: pressing them does nothing. The list has to be right both ways, so one that is wired leaves it. */
+const ONLY_DRAWN: Record<string, string[]> = {
+  'ui-gallery': ['Set up backups'],
+  'ui-network-add': ['Add a device'],
+  'ui-nodes': ['Add a node'],
+  'ui-settings': ['Invite', 'New token', 'Set up…'],
+  'ui-shell-states': ['Add a node'],
+};
+
 /** Pages that surely have fields: reading none there means the test looked too early, or at the wrong place. */
 const SURELY = ['ask', 'feed', 'market', 'search on a hub', 'settings', 'settings/appearance', 'settings/desktop', 'files on a hub', 'network on a hub', 'settings/time on a hub', 'app notes on a hub', 'app clock on a hub', 'app contacts on a hub', 'ui-store', 'ui-system-network', 'ui-shell-onboarding-2', 'dash-signin'];
 
@@ -110,44 +119,114 @@ async function unfold(page: Page): Promise<void> {
   await page.evaluate(() => { for (const d of Array.from(document.querySelectorAll('details'))) d.open = true; });
 }
 
+/**
+ * Waits until the page has come to rest: nothing loads, and for 300 ms and five drawn frames nothing in it was added or
+ * changed and no window, dialog or field moved. A page in between two steps of its layout reads wrong.
+ */
+async function rest(page: Page, what: string): Promise<void> {
+  const pages = page.url().startsWith(DASH_URL); // the demo has screens that show "loading" for good, to draw it
+  do {
+    if (pages) await expect(loading(page), `${what}: still loading`).toHaveCount(0);
+    await settle(page);
+    const still = await page.evaluate(() => new Promise<boolean>((done) => {
+      const look = () => Array.from(document.querySelectorAll('.dsk-window, [role="dialog"], [role="alertdialog"], input, select, textarea'), (el) => { const b = el.getBoundingClientRect(); return `${b.x},${b.y},${b.width},${b.height},${getComputedStyle(el).opacity}`; }).join('|');
+      let last = look(), frames = 0, quiet = false, timer = 0;
+      const again = () => { frames = 0; quiet = false; window.clearTimeout(timer); timer = window.setTimeout(() => { quiet = true; }, 300); };
+      const changes = new MutationObserver(again);
+      changes.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+      const end = (ok: boolean) => { over = true; window.clearTimeout(timer); window.clearTimeout(limit); changes.disconnect(); done(ok); };
+      let over = false;
+      const limit = window.setTimeout(() => end(false), 15_000);
+      again();
+      const frame = () => {
+        if (over) return;
+        const now = look();
+        if (now === last) frames++; else { last = now; again(); }
+        if (quiet && frames >= 5) end(true); else requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }));
+    expect(still, `${what}: the page never comes to rest`).toBe(true);
+  } while (pages && await loading(page).count());
+}
+
+type Look = 'light' | 'dark' | 'phone';
+/** What was read so far, and what is wrong with it. */
+interface Reading { page: string; count: number; found: string[]; opened: string[]; answered: string[]; unopened: string[] }
+
+/** Reads every field that shows, once the page stands still. */
+async function read(page: Page, look: Look, into: Reading, where = ''): Promise<void> {
+  await unfold(page);
+  await rest(page, `${into.page}, ${look}${where}`);
+  await expect(page.getByText("Could not read the hub's response"), `${into.page}${where}: the page fell over, so its fields were not read`).toHaveCount(0);
+  const fields = await page.evaluate(readFields, { phone: look === 'phone', dark: look === 'dark', onPurpose: ON_PURPOSE });
+  into.count += fields.length;
+  for (const f of fields) for (const p of f.problems) into.found.push(`${into.page}, ${look}${where}: ${f.field} ${p.says}`);
+}
+
+/** Whether it comes true, within the time every check here has. */
+const comes = (it: () => Promise<boolean>): Promise<boolean> => expect.poll(it).toBe(true).then(() => true, () => false);
+
 /** Buttons that open a form. */
 const OPENS_A_FORM = /^(new|add|create|invite|edit|change|import|connect|schedule|set|write|type|choose|filter|search|ask)\b/i;
 
+/**
+ * Presses every button of the page that opens a form, one after the other on a page opened anew, and reads the form when
+ * it is there. A button that sends a form already on the page opens none. One that does its work at once has no form
+ * either, but the page then says so in words (`answered`). Whatever is left is named in `unopened`: it is not found
+ * again, or pressing it does nothing.
+ */
+async function readForms(page: Page, forms: string, reopen: () => Promise<void>, into: Reading): Promise<void> {
+  const buttons = page.locator(forms).getByRole('button', { name: OPENS_A_FORM });
+  // A button is known by its place among them and by its words. Two rows can both have an "Edit".
+  const words = () => buttons.evaluateAll((all) => (all as HTMLButtonElement[]).map((b) => {
+    if (b.tagName === 'INPUT' || (b.type === 'submit' && b.form) || b.disabled || !b.checkVisibility()) return null;
+    const by = (b.getAttribute('aria-labelledby') ?? '').split(/\s+/).map((id) => (id && document.getElementById(id)?.textContent) || '').join(' ');
+    return [b.getAttribute('aria-label'), by, b.textContent, b.title].map((t) => (t ?? '').replace(/\s+/g, ' ').trim()).find(Boolean) ?? b.outerHTML.slice(0, 80);
+  }));
+  let fresh = true;
+  for (const [n, name] of (await words()).entries()) {
+    if (name === null) continue;
+    const what = `${into.page}: button "${name}"`;
+    if (!fresh) {
+      await reopen();
+      await rest(page, what);
+      if (!await comes(async () => (await words())[n] === name)) { into.unopened.push(`${name} (not there when the page is opened again)`); continue; }
+    }
+    fresh = false;
+    const url = page.url();
+    const parts = 'input:not([type="hidden"]), select, textarea, [role="dialog"], [role="alertdialog"]';
+    const says = await page.evaluate((all) => { for (const el of Array.from(document.querySelectorAll(all))) if (el.checkVisibility()) el.setAttribute('data-was-there', ''); return document.body.innerText; }, parts);
+    await buttons.nth(n).evaluate((b) => (b as HTMLElement).click());
+    const opened = await comes(async () => page.url() !== url || await page.evaluate((all) => Array.from(document.querySelectorAll(all)).some((el) => !el.hasAttribute('data-was-there') && el.checkVisibility()), parts));
+    if (opened) into.opened.push(name);
+    else if (await page.evaluate(() => document.body.innerText) !== says) into.answered.push(name);
+    else into.unopened.push(name);
+    await read(page, 'phone', into, ` after "${name}"`);
+  }
+}
+
 /** Reads the fields of the open page in every look and in the forms its buttons open, and says what is wrong. */
-async function check(page: Page, info: TestInfo, page_: string, looks: Array<'light' | 'dark' | 'phone'>, forms?: string): Promise<void> {
-  const found: string[] = [];
-  let count = 0;
+async function check(page: Page, info: TestInfo, page_: string, looks: Look[], forms?: { in: string; reopen: () => Promise<void> }): Promise<void> {
+  const into: Reading = { page: page_, count: 0, found: [], opened: [], answered: [], unopened: [] };
   for (const look of looks) {
     const phone = look === 'phone';
     await page.emulateMedia({ colorScheme: look === 'dark' ? 'dark' : 'light' });
     await page.setViewportSize(phone ? PHONE : DESK);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(phone ? PHONE.width : DESK.width);
-    await settle(page); // a window follows the new width in steps
-    const read = async (where: string) => {
-      await unfold(page);
-      await expect(page.getByText("Could not read the hub's response"), `${page_}${where}: the page fell over, so its fields were not read`).toHaveCount(0);
-      const fields = await page.evaluate(readFields, { phone, dark: look === 'dark', onPurpose: ON_PURPOSE });
-      count += fields.length;
-      for (const f of fields) for (const p of f.problems) found.push(`${page_}, ${look}${where}: ${f.field} ${p.says}`);
-    };
-    await read('');
-    if (!phone || !forms) continue;
-    const names = await page.locator(forms).getByRole('button', { name: OPENS_A_FORM }).evaluateAll((all) => (all as HTMLButtonElement[]).filter((b) => !b.disabled && b.checkVisibility()).map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()));
-    for (const name of [...new Set(names)].slice(0, 12)) {
-      const button = page.locator(forms).getByRole('button', { name, exact: true }).first();
-      if (!(await button.isVisible()) || !(await button.isEnabled())) continue; // the form before this one hides it
-      await button.evaluate((b) => (b as HTMLElement).click());
-      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-      await read(` after "${name}"`);
-      await page.keyboard.press('Escape');
-    }
+    // A window follows in steps: first it is a wide screen's window on a phone's screen, then the phone's sheet, which nobody can move.
+    if (phone) await expect(page.locator('.wm-move')).toHaveCount(0);
+    await read(page, look, into);
+    if (phone && forms) await readForms(page, forms.in, forms.reopen, into);
   }
-  await info.attach('fields', { body: JSON.stringify({ page: page_, count, found }), contentType: 'application/json' });
-  expect.soft([...new Set(found)], `${page_}: ${count} fields read`).toEqual([]);
-  if (SURELY.includes(page_) && looks.length > 1) expect(count, `${page_}: fields read`).toBeGreaterThan(0);
+  await info.attach('fields', { body: JSON.stringify(into), contentType: 'application/json' });
+  expect.soft([...new Set(into.found)], `${page_}: ${into.count} fields read`).toEqual([]);
+  if (forms && looks.includes('phone')) expect.soft(into.unopened, `${page_}: buttons that open nothing`).toEqual(ONLY_DRAWN[page_] ?? []);
+  if (SURELY.includes(page_) && looks.length > 1) expect(into.count, `${page_}: fields read`).toBeGreaterThan(0);
 }
 
-const quiet = (page: Page): Locator => page.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking)\b/ });
+/** What stands there while a page loads: the grey bars while its script or data is on the way, or a line that says so. */
+const loading = (page: Page): Locator => page.locator('.oms-state-loading').or(page.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking)\b/ }));
 
 /** Where the page stands. */
 const place = (p: DashPage): string => p.path === '/' ? '.dsk-desktop' : p.path.startsWith('/display/') ? '.dash-display-panel' : '.dsk-window:not([hidden]) > .dsk-window-body:not([inert])';
@@ -155,8 +234,9 @@ const place = (p: DashPage): string => p.path === '/' ? '.dsk-desktop' : p.path.
 async function openDash(page: Page, p: DashPage): Promise<void> {
   await page.goto(new URL(p.path, DASH_URL).href);
   await expect(page.locator(`${place(p)} > *`).first()).toBeAttached();
-  await expect(quiet(page)).toHaveCount(0);
+  await expect(loading(page)).toHaveCount(0);
   await page.waitForLoadState('networkidle');
+  await expect(loading(page)).toHaveCount(0); // its data can bring the bars back
   await settle(page);
 }
 
@@ -172,6 +252,21 @@ test('no screen is missing: every route of the demo and every page of the dashbo
   expect(new Set(names).size).toBe(names.length);
   expect(names.length).toBeGreaterThan(90);
   expect(ON_PURPOSE.length).toBeLessThanOrEqual(10);
+});
+
+test('a page is read when it is there, also when its script comes late', async ({ page, browserName }) => {
+  let late = 0;
+  // Every script but the first one. They hold the pages.
+  await page.route(/\/assets\/(?!index-)[^/]+\.js$/, async (route) => { late++; await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+  await page.setViewportSize(DESK);
+  await page.clock.setFixedTime(FIXED_TIME);
+  await signIn(page, browserName === 'webkit' ? { transparency: 'off' } : {}); // as for every page below
+  const market = dashPages().find((p) => p.name === 'market')!;
+  await openDash(page, market);
+  // Counted at once, without waiting: this is what the check would read.
+  expect(late, 'scripts that came late').toBeGreaterThan(0);
+  expect(await page.locator('.oms-state-loading').count(), 'still loading').toBe(0);
+  expect(await page.locator(place(market)).locator('input, select, textarea').count(), 'fields of the page').toBeGreaterThan(0);
 });
 
 test('the check notices a raw field, a wrong one, and one that sticks out', async ({ page }) => {
@@ -194,6 +289,55 @@ test('the check notices a raw field, a wrong one, and one that sticks out', asyn
   expect(await wrongs('<label>Name <input style="width:340px;max-width:none"></label>')).toEqual(['column']);
   expect(await wrongs('<label>Name <input aria-invalid="true"></label>')).toEqual(['words']);
   expect(await wrongs('<label>Name <input style="color-scheme:dark"></label>')).toEqual(['theme']);
+});
+
+test('every form is waited for and read, and a button that opens nothing fails by its name', async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const into = (): Reading => ({ page: 'a page', count: 0, found: [], opened: [], answered: [], unopened: [] });
+  /** Opens a page with these buttons; each puts what it opens there after so many ms. */
+  const opens = (buttons: Array<{ name: string; after: number; form: string }>) => async () => {
+    await page.reload();
+    await open(page, UI_SCREENS.find((s) => s.name === 'ui-backup-kit')!, 'light');
+    await page.evaluate((all) => {
+      const at = document.body.insertAdjacentElement('afterbegin', document.createElement('div'))!;
+      at.id = 't';
+      for (const { name, after, form } of all) {
+        const b = at.appendChild(document.createElement('button'));
+        b.textContent = name;
+        b.onclick = () => { if (form) b.remove(); window.setTimeout(() => at.insertAdjacentHTML('beforeend', form), after); };
+      }
+    }, buttons);
+  };
+  const raw = '<label>Name <input style="all:revert"></label>';
+  // The first one opens inside the page, not in a dialog, and takes its button away. The others still have their turn.
+  let reopen = opens([{ name: 'Add at once', after: 0, form: '<label>Name <input></label>' }, { name: 'Add late', after: 500, form: raw }, { name: 'Add late', after: 1500, form: `<div role="dialog">${raw}</div>` }]);
+  await reopen();
+  const all = into();
+  await readForms(page, '#t', reopen, all);
+  expect(all).toMatchObject({ opened: ['Add at once', 'Add late', 'Add late'], answered: [], unopened: [] });
+  expect(all.count).toBeGreaterThanOrEqual(3);
+  expect(all.found.filter((f) => f.includes('"Add at once"'))).toEqual([]);
+  expect(all.found.filter((f) => f.includes('after "Add late"') && f.includes('has letters of')).length, 'the raw field of both late forms').toBe(2);
+
+  reopen = opens([{ name: 'Add nothing', after: 0, form: '' }]);
+  await reopen();
+  const none = into();
+  await readForms(page, '#t', reopen, none);
+  expect(none.unopened).toEqual(['Add nothing']);
+
+  // A field that is too wide for a moment is not a fault; one that stays too wide is.
+  const wide = async (stays: boolean) => {
+    await opens([])();
+    await page.evaluate((s) => {
+      document.getElementById('t')!.innerHTML = '<div style="width:300px"><label>Name <input style="width:374px;max-width:none"></label></div>';
+      if (!s) window.setTimeout(() => { document.querySelector<HTMLElement>('#t input')!.style.cssText = ''; }, 200);
+    }, stays);
+    const one = into();
+    await read(page, 'phone', one);
+    return one.found.filter((f) => f.includes('sticks out of its column by'));
+  };
+  expect(await wide(false)).toEqual([]);
+  expect(await wide(true)).toHaveLength(1);
 });
 
 test('a person can tell the states of a field apart, light and dark', async ({ page }) => {
@@ -238,7 +382,7 @@ test.describe('fields', { tag: '@fields' }, () => {
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await open(page, s, theme);
-        await check(page, info, s.name, theme === 'light' ? ['light', 'phone'] : ['dark'], '#om-main');
+        await check(page, info, s.name, theme === 'light' ? ['light', 'phone'] : ['dark'], { in: '#om-main', reopen: async () => { await page.reload(); await open(page, s, theme); } });
       }
     });
   }
@@ -261,9 +405,10 @@ test.describe('fields', { tag: '@fields' }, () => {
       await signIn(page, browserName === 'webkit' ? { transparency: 'off' } : {});
       if (p.spaces) await page.addInitScript(() => window.localStorage.setItem('onemind.person.owner:desktop.spaces-preview', 'on'));
       const live = hub && await liveHub(page, { spaces: p.spaces, lists: true, more: { '/v1/system/time': { available: true, zone: 'America/New_York' }, '/v1/builtin-apps': p.app ? [hubApp(p.app)] : [], [`/v1/builtin-apps/${p.app}/records`]: [] } });
-      await openDash(page, hub ? { ...p, path: p.path.replace('uptime-kuma', 'paperwork') } : p); // the app the sample hub has
+      const opened = hub ? { ...p, path: p.path.replace('uptime-kuma', 'paperwork') } : p; // the app the sample hub has
+      await openDash(page, opened);
       if (live) expectLive(live);
-      await check(page, info, name, ['light', 'dark', 'phone'], place(p));
+      await check(page, info, name, ['light', 'dark', 'phone'], { in: place(p), reopen: () => openDash(page, opened) });
     });
   }
 });
