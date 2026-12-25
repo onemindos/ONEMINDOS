@@ -219,7 +219,7 @@ export function DesktopShell(props: DesktopShellProps) {
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
-  const { boxName, status, bell, nav, current, pinned = [], apps = [], now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
@@ -227,7 +227,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
-  const { identify } = useWindowNames();
+  const { identify, marketRefused } = useWindowNames();
+  const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
   const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the

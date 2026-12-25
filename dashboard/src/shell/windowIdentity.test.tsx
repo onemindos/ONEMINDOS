@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // WO-78: a window, its menu, its dock tile and its buttons carry the name and icon of the app inside.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { CatalogApp } from '../api/types';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { App } from '../App';
+import { DEMO_TOKENS } from '../api/fixtures';
+import { MockApi } from '../api/mock';
+import { ApiError, type CatalogApp } from '../api/types';
 import type { BuiltinApp } from '../apps/registry';
 import { personStorage } from '../data/prefs';
+import { SessionProvider, useSession } from '../session';
 import { openScreen, renderApp, seriousViolations } from '../test/helpers';
 import { identifyWindow } from './windowIdentity';
 
@@ -31,20 +36,24 @@ beforeEach(() => {
   } });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   if (original) Object.defineProperty(window, 'localStorage', original);
   else delete (window as { localStorage?: Storage }).localStorage;
 });
 
 /** A hub with these built-in apps. `list` may answer late. Market apps come from the shared fixtures (Jellyfin and so on). */
-function hub(list: () => BuiltinApp[] | Promise<BuiltinApp[]> = () => BUILTINS, spaces = true) {
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinApp[]> = () => BUILTINS, spaces = true) {
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const path = new URL(input).pathname;
     if (path === '/v1/me/spaces' && spaces) return Response.json({
       version: 1, classic_desktop: false, active_space_id: 'overview',
       spaces: [{ id: 'overview', name: 'Overview', kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }],
     }, { headers: { etag: '"s1"' } });
-    if (path === '/v1/builtin-apps') return Response.json(await list());
+    if (path === '/v1/builtin-apps') {
+      const answer = await list(new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '');
+      return answer instanceof Response ? answer : Response.json(answer);
+    }
     if (path === '/v1/builtin-apps/notes/records') return Response.json([NOTE]);
     if (path === `/v1/builtin-apps/notes/records/${NOTE.id}`) return Response.json(NOTE);
     if (path.endsWith('/records')) return Response.json([]);
@@ -204,4 +213,102 @@ it('says which app it closed to make room', async () => {
   await screen.findByRole('region', { name: 'Calendar' });
   await openScreen(user, /Market/);
   expect(await screen.findByText('Closed Calendar to make room')).toBeInTheDocument();
+});
+
+it('asks for the built-in list on the classic desktop only while an app window is open', async () => {
+  hub(undefined, false);
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/builtin-apps').length;
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/approvals', mock: false });
+  await screen.findByRole('region', { name: 'Approvals' });
+  await openScreen(user, /Market/);
+  await screen.findByRole('region', { name: 'Market' });
+  expect(asked()).toBe(0);
+  const link = document.createElement('a');
+  link.href = '/apps/calendar';
+  screen.getByRole('main').append(link);
+  fireEvent.click(link);
+  expect(await screen.findByRole('region', { name: 'Calendar' })).toBeInTheDocument();
+  expect(asked()).toBeGreaterThan(0);
+});
+
+/** Nothing around the page names this app: not in the bar, a title bar, a button, the dock or a label. What the page itself keeps is not the window's to say. */
+function neverNamed(name: string) {
+  for (const node of document.querySelectorAll('.dsk-preview-bar, .wm-title, [aria-label="Main"]')) expect(node).not.toHaveTextContent(name);
+  for (const attribute of ['title', 'aria-label']) {
+    const labelled = [...document.querySelectorAll(`[${attribute}*="${name}"]`)].filter((node) => !node.closest('.dsk-window-body'));
+    expect(labelled).toEqual([]);
+  }
+  expect(screen.queryByRole('region', { name })).toBeNull();
+}
+
+type Answer = 'list' | 'shorter' | 403 | 500 | 'disconnected';
+/** The hub answers the first read with the whole list, then each refresh with the next of `answers`. Which names show is checked after each. */
+const REFRESHES: [string, [Answer, 'named' | 'gone'][]][] = [
+  ['a shorter list', [['shorter', 'gone']]],
+  ['a refusal, then a fault, a lost connection and the list again', [[403, 'gone'], [500, 'gone'], ['disconnected', 'gone'], ['list', 'named']]],
+  ['a refusal, then a lost connection and a fault', [[403, 'gone'], ['disconnected', 'gone'], [500, 'gone']]],
+  ['a fault or a lost connection with no refusal before it', [[500, 'named'], ['disconnected', 'named']]],
+];
+const failure = (answer: Answer) => answer === 'disconnected' ? new TypeError('Failed to fetch')
+  : new ApiError(answer as number, answer === 403 ? 'permission_denied' : 'unknown', 'No.');
+
+describe.each([
+  ['a built-in app', '/apps/calendar', 'Calendar'],
+  ['a Market app', '/apps/uptime-kuma', 'Uptime Kuma'],
+])('the name of %s in its open window', (_, route, name) => {
+  it.each(REFRESHES)('follows %s', async (_, answers) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const market = name !== 'Calendar';
+    let answer: Answer = 'list';
+    hub(() => {
+      if (market || answer === 'list') return BUILTINS;
+      if (answer === 'shorter') return [NOTES];
+      if (answer === 'disconnected') throw failure(answer);
+      return Response.json({ error: answer === 403 ? 'permission_denied' : 'internal', message: 'No.' }, { status: answer });
+    });
+    const { getApi } = renderApp({ token: 'owner-demo', route, mock: false });
+    await screen.findByRole('region', { name });
+    expect(dock().getByRole('link', { name })).toBeInTheDocument();
+    const whole = await getApi().apps();
+    if (market) getApi().apps = async () => {
+      if (answer === 'list') return whole;
+      if (answer === 'shorter') return whole.filter((app) => app.name !== name);
+      throw failure(answer);
+    };
+    for (const [next, shown] of answers) {
+      answer = next;
+      await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+      if (shown === 'gone') await waitFor(() => neverNamed(name));
+      else {
+        await screen.findByRole('region', { name });
+        expect(screen.getByRole('button', { name: `${name} window menu` })).toBeInTheDocument();
+        expect(dock().getByRole('link', { name })).toBeInTheDocument();
+      }
+      neverApp();
+    }
+  });
+});
+
+it('keeps nothing of the last person when someone else signs in on the same address', async () => {
+  // The window and the page inside it each ask.
+  const waiting: ((apps: BuiltinApp[]) => void)[] = [];
+  hub((token) => (token === 'owner-demo' ? BUILTINS : new Promise((resolve) => { waiting.push(resolve); })));
+  let signIn: (token: string) => Promise<void> = async () => undefined;
+  const Probe = () => { signIn = useSession().signIn; return null; };
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  render(<MemoryRouter initialEntries={['/apps/calendar']}>
+    <SessionProvider deps={{ mock: false, makeApi: (token) => new MockApi(token), knownPrincipal: (token) => DEMO_TOKENS[token] }}>
+      <Probe /><App mock={false} />
+    </SessionProvider>
+  </MemoryRouter>);
+  await screen.findByRole('region', { name: 'Calendar' });
+  await act(() => signIn('child-demo'));
+  // Before the hub has answered for the new person, and after.
+  const win = await appWindow();
+  await waitFor(() => expect(within(win).getByRole('button', { name: 'Close window' })).toBeInTheDocument());
+  neverNamed('Calendar');
+  await act(async () => waiting.forEach((resolve) => resolve([NOTES])));
+  await screen.findByRole('region', { name: 'App not found' });
+  neverNamed('Calendar');
 });
