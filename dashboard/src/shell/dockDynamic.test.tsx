@@ -61,7 +61,7 @@ it('opens real Notes, restores the same note from the pin, and opens the owner T
   await user.click(await screen.findByRole('link', { name: note.title }));
   expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();
   expect(notes).toHaveAttribute('aria-current', 'page');
-  await user.click(screen.getByRole('button', { name: 'Minimise App' }));
+  await user.click(screen.getByRole('button', { name: 'Minimise Notes' }));
   expect(notes).toHaveAttribute('href', `/apps/notes/records/${note.id}`);
   await user.click(notes);
   expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();

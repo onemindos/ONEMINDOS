@@ -98,6 +98,15 @@ or a path is claimed twice, or a folder name differs from its id. Pages load laz
 Routes: `/`, `/market`, `/market/<app>`, `/installed`, `/installed/<app>`, `/approvals?highlight=<id>`,
 `/activity`, `/nodes`, `/settings/<section>`.
 
+## What a window is called
+Every app opens at `/apps/<id>`, and to the router that is one screen, titled "App". So a window never uses the
+screen's title directly: `src/shell/windowIdentity.tsx` has one function, `identifyWindow`, that turns an address into
+a name and an icon. The title bar, the window menu, the dock, the "Closed ... to make room" message and a panel that is
+taken out into a window all ask it. For an app it looks in the two lists the hub already filters for this person
+(built-in apps, then Market apps), in the same order as the app page. The classic desktop asks for the
+built-in list only while an app window is open. Until the names are loaded the name is empty; an app
+that is in neither reads "App not found", so the name of an app someone may not see is never shown.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.

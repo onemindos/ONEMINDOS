@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { nextCursor, type OneMind, type components, type operations } from '@onemind/sdk';
 import { useGateway, viaSdk } from '../lib/gateway';
-import { usePoll } from '../lib/hooks';
+import { usePoll, type Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
 
 export type BuiltinApp = operations['builtinapps.list']['responses'][200]['content']['application/json'][number];
@@ -15,14 +15,19 @@ export function useBuiltinClient() {
   return useGateway(useSignedIn().token);
 }
 
-/** Registry for the Apps space, dock, launcher and panel picker. The gateway filters by account. */
-export function useBuiltinApps() {
+/**
+ * Registry for the Apps space, dock, launcher and panel picker. The gateway filters by account.
+ * With `wanted` false nothing is asked and `data` stays undefined.
+ */
+export function useBuiltinApps(wanted = true): Polled<BuiltinApp[]> {
   const { mock } = useSignedIn();
   const client = useBuiltinClient();
-  return usePoll<BuiltinApp[]>(
-    () => mock ? Promise.resolve([]) : viaSdk(() => client.call<BuiltinApp[]>({ method: 'GET', path: '/v1/builtin-apps' })),
-    mock ? 0 : 30_000,
+  const { data, error, loading, fetchedAt, reload } = usePoll<BuiltinApp[] | undefined>(
+    () => mock ? Promise.resolve([]) : !wanted ? Promise.resolve(undefined)
+      : viaSdk(() => client.call<BuiltinApp[]>({ method: 'GET', path: '/v1/builtin-apps' })),
+    mock || !wanted ? 0 : 30_000,
   );
+  return { data, error, loading, fetchedAt, reload };
 }
 
 export interface RecordFilters { place?: string; tag?: string }
