@@ -94,6 +94,14 @@ class ApiError(Exception):
         self.retry_after_s = retry_after_s
 
 
+class PlaceRefused(ApiError):
+    """A 401 for a sign-in that is valid, but not from this place: no failed guess, so the guard does not count it."""
+
+
+# ASGI scope key set when a PlaceRefused is the answer to a request. The guard reads it, never the answer's text.
+PLACE_REFUSED_KEY = "onemind.place_refused"
+
+
 def error_response(
     status: int, error: str, message: str, *,
     reason: str | None = None, details: list[dict] | None = None, retry_after_s: int | None = None,
@@ -142,7 +150,10 @@ def install_handlers(app: FastAPI) -> None:
         return await call_next(request)
 
     @app.exception_handler(ApiError)
-    async def _api_error(_: Request, exc: ApiError):
+    async def _api_error(request: Request, exc: ApiError):
+        # Marked here and not where it is raised: a route may catch this refusal and answer with another 401.
+        if isinstance(exc, PlaceRefused):
+            request.scope[PLACE_REFUSED_KEY] = True
         # A 422 the handler raised on purpose (a value only the server can judge) always names a reason.
         reason = exc.reason or ("invalid_request" if exc.status == 422 else None)
         return error_response(

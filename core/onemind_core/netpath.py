@@ -50,6 +50,8 @@ from .ca import MESH_NETS
 NetPath = Literal["lan", "mesh", "tor", "public", "pod", "unknown"]
 PATH_HEADER = "x-onemind-path"
 SCOPE_PATH_KEY = "onemind.path"  # ASGI scope key a listener sets to pin the path of its connections
+# ASGI scope key only the hub's own reads carry (legacy/context.py): whether the request they are made for is at home.
+SCOPE_INNER_HOME_KEY = "onemind.inner_home"
 EDGE_PATHS: frozenset[str] = frozenset({"lan", "mesh", "tor", "public"})
 
 TIER_PATHS: dict[str, frozenset[str]] = {
