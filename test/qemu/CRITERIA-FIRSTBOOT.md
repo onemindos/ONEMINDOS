@@ -966,3 +966,7 @@ The picture of the bar beside the output of `date` is evidence for the pull requ
 **Each part of "locked" is shown to be able to fail** by unit tests of the harness: no sign-in program; a second lock that is granted; and pictures with a window beside the form, a window behind it, one plain colour, and the form without the mark or the button.
 
 **What this does not show:** a real monitor, a laptop's panel, touch, two monitors, and sleep. Those are checked on the laptop.
+
+**Amendment to F94, conditions (b) and (d) (2026-12-25, before any run on an image).** The table above stays as registered; two conditions ask for more. (b) now also needs, in every round: **within 5 s of the picture that shows the window, neither the lock's window of that round nor its keeper runs any more.** Both are the processes that the session's `onemind-lock.json` named just before the lift, by process number and start time, whatever they call themselves by then. (d) needs the same after its lift, for `swaylock`'s window and the keeper. A round in which the note cannot be read before the lift fails.
+- **Why:** the gate ran the program with the real packages and found that after "unlock and exit" it opened the screen and never ended. `onemind-display lock` then took that process for a lock and came back with 0 while the desktop was open. All four conditions of F94 were true with that fault in.
+- **Unchanged:** the 30 rounds, the colours and their shares, the other limits, (a) and (c), and F91.
