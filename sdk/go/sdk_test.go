@@ -73,6 +73,9 @@ func TestNewRejectsBadURL(t *testing.T) {
 func TestGetRetriesThenTypedErrors(t *testing.T) {
 	var n atomic.Int32
 	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("OneMind-Errors"); got != "2" {
+			t.Errorf("OneMind-Errors = %q, want 2", got)
+		}
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			writeErr(w, 401, "unauthenticated", "missing bearer token")
 			return
@@ -105,6 +108,14 @@ func TestGetRetriesThenTypedErrors(t *testing.T) {
 	}
 	if _, err = c.Apps.List(context.Background()); Code(err) != "brand_new_code" || errors.Is(err, ErrConflict) {
 		t.Fatalf("unknown code: %v", err)
+	}
+	raw, err := c.Raw(context.Background(), http.MethodGet, "/v1/nodes/x", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.Body.Close()
+	if raw.StatusCode != http.StatusNotFound {
+		t.Fatalf("raw status %d, want 404", raw.StatusCode)
 	}
 }
 
@@ -358,6 +369,9 @@ func TestSubscribeParsesResumesAndStops(t *testing.T) {
 	var mu sync.Mutex
 	var lastIDs []string
 	c := newTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("OneMind-Errors"); got != "2" {
+			t.Errorf("OneMind-Errors = %q, want 2", got)
+		}
 		mu.Lock()
 		lastIDs = append(lastIDs, r.Header.Get("Last-Event-ID"))
 		conn := len(lastIDs)

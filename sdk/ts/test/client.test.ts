@@ -66,6 +66,7 @@ describe("transport", () => {
     expect(await om.nodes.list()).toEqual([{ node_id: "a" }]);
     expect(n).toBe(3);
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`);
+    expect(new Headers(calls[0]!.init.headers).get("OneMind-Errors")).toBe("2");
     await expect(om.nodes.get("x")).rejects.toBeInstanceOf(NotFoundError);
     await expect(om.instance.get()).rejects.toBeInstanceOf(UnexpectedResponseError);
     const e = await om.apps.list().catch((x) => x);
@@ -151,6 +152,7 @@ describe("events", () => {
     const seenLast: string[] = [];
     let conn = 0;
     const transport = async function* (_url: string, headers: Record<string, string>) {
+      expect(new Headers(headers).get("OneMind-Errors")).toBe("2");
       seenLast.push(headers["Last-Event-ID"] ?? "");
       conn++;
       if (conn === 1) {

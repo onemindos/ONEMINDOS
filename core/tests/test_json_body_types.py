@@ -170,10 +170,10 @@ def test_the_sweep_covers_the_routes_api_fuzz_found():
 @pytest.mark.parametrize("method,path,body,field", ROUTE_CASES)
 def test_wrong_json_type_is_refused_at_the_route(client, method, path, body, field):
     url = re.sub(r"\{[^}]+\}", "fuzz-x", path)
-    r = client.request(method, url, json=body, headers=OWNER)
+    r = client.request(method, url, json=body, headers={**OWNER, "OneMind-Errors": "2"})
     assert r.status_code == 422, (r.status_code, r.text)
     body = r.json()
-    assert body["error"] == "conflict" and body.get("reason") is None  # a schema violation, not a semantic refusal
+    assert body["error"] == "invalid_request" and body.get("reason") is None  # a schema violation, not a semantic refusal
     assert f"{field} should be a JSON " in body["message"], body["message"]
 
 

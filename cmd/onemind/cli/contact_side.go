@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"strings"
 
+	onemind "github.com/onemindos/onemindos/sdk/go"
 	"github.com/spf13/cobra"
 )
 
@@ -448,6 +449,7 @@ func contactDownload(cred *contactCred, out string, w io.Writer) error {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+cred.Token)
+	req.Header.Set(onemind.ErrorsHeader, "2")
 	resp, err := client.Do(req)
 	if err != nil {
 		return exitWith(ExitUnreachable, "network", "the download failed: "+err.Error())
