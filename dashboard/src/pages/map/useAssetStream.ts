@@ -11,7 +11,8 @@
 //
 // While the box's screen is locked the hub ends the feed and answers the next one 401 `screen_locked`. That is no word
 // about this person's permissions: the feed then rests, asks nothing, and is opened once more when the session has seen
-// the unlock (session.tsx). Every other 401, and a 403, is final.
+// the unlock (session.tsx). Every other 401, and a 403, is final: the values read before leave the map, and those still
+// waiting to be drawn are not drawn any more.
 import { useEffect, useRef, useState } from 'react';
 import { NetworkError, OneMindError, errorFor, type OneMind } from '@onemind/sdk';
 import { heardScreenLocked } from '../../lib/browserSession';
@@ -126,7 +127,12 @@ export function useAssetStream(sdk: OneMind, enabled: boolean, waiting?: Waiting
         resting.current = { complete };
         return heardScreenLocked();
       }
-      setFeed(status === 401 || status === 403 ? 'denied' : 'unavailable');
+      const denied = status === 401 || status === 403;
+      if (denied) {
+        window.clearTimeout(timer);
+        setValues(new Map());
+      }
+      setFeed(denied ? 'denied' : 'unavailable');
     });
     return () => {
       ctrl.abort();

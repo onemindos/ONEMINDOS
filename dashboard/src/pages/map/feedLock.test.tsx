@@ -22,6 +22,7 @@ function memoryHub() {
     down: false,
     refuseFeed: undefined as Refusal | undefined, // the feed only, whatever the lock says
     values: { air: 20, soil: 30 } as Record<string, number>,
+    retry: undefined as number | undefined,       // how soon the hub asks to be asked again after a feed ends (ms)
     feeds: [] as string[],                        // every request for the feed, by its answer
     open: new Set<ReadableStreamDefaultController<Uint8Array>>(),
     /** The hub ends the feeds, as it does when its check of the sign-in fails. */
@@ -38,6 +39,7 @@ function memoryHub() {
         else clearInterval(alive);
       }, 15_000);
       signal?.addEventListener('abort', () => { if (hub.open.delete(c)) c.error(new DOMException('aborted', 'AbortError')); });
+      if (hub.retry) c.enqueue(new TextEncoder().encode(`retry: ${hub.retry}\n\n`));
       const entries = Object.entries(hub.values);
       for (const [id, value] of entries) {
         c.enqueue(line({ type: 'asset.value', subject: { asset_class: 'sensor', asset_id: id, field: 'temp' },
@@ -78,6 +80,13 @@ const settle = async (ms: number) => {
   await act(() => vi.advanceTimersByTimeAsync(FLUSH_MS + 50));
 };
 const warned = () => screen.queryAllByText(/may not read asset values/).length > 0;
+/** Every asset reading in the page's text, for example "air · 20 °C". */
+const readings = () => [...new Set(document.body.textContent?.match(/(air|soil) · [\d.]+ °C/g))].sort();
+/** Time passes in small steps until something is so: the moment itself, not some time after it. */
+const until = async (so: () => boolean) => {
+  for (let ms = 0; !so() && ms < 10_000; ms += 10) await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(so()).toBe(true);
+};
 const shows = (text: RegExp) => screen.queryAllByText(text).length > 0;
 
 let hub: ReturnType<typeof memoryHub>;
@@ -203,6 +212,7 @@ describe('any other refusal stays a refusal', () => {
     hub.locked = false;
     await settle(MIN);
     expect(warned()).toBe(true);
+    expect(readings()).toEqual([]);
     expect(hub.feeds).toHaveLength(2);
     expect(hub.open.size).toBe(0);
   });
@@ -214,18 +224,48 @@ describe('any other refusal stays a refusal', () => {
     hub.endFeeds();
     await settle(MIN);
     expect(warned()).toBe(true);
+    expect(readings()).toEqual([]);
     expect(screen.queryByText(/waiting:/)).toBeNull();
     expect(hub.feeds).toEqual(['200', '401 screen_locked']);
   });
 
-  it('a hub that refuses the feed after the unlock is believed', async () => {
-    await liveMap();
+  // The SDK waits at least half of `retry` (1 s without one) before it asks again, longer than FLUSH_MS. Only a hub that
+  // asks for less can refuse while values are still waiting to be drawn.
+  it.each([
+    ['at once', false],
+    ['while its first values wait to be drawn', true],
+  ])('a hub that refuses the feed after the unlock is believed, %s, and no reading stays on the map', async (_, pending) => {
+    const { map } = await liveMap();
+    expect(readings()).toEqual(['air · 20 °C', 'soil · 30 °C']);
     await lock();
     await settle(MIN);
-    hub.refuseFeed = { status: 403 };
-    hub.locked = false;
+    const before = ['200', '401 screen_locked'];
+    expect(hub.feeds).toEqual(before);
+    if (pending) {
+      hub.values = { air: 26, soil: 31 };
+      hub.retry = 100;
+      hub.locked = false;
+      await until(() => hub.feeds.length === 3);
+      before.push('200');
+      const read = Date.now();
+      hub.refuseFeed = { status: 403 };
+      hub.endFeeds();
+      await until(warned);
+      expect(Date.now() - read).toBeLessThan(FLUSH_MS - 10); // so the flush of 26 and 31 is still to come
+    } else {
+      hub.refuseFeed = { status: 403 };
+      hub.locked = false;
+      await until(warned);
+    }
+    expect(screen.queryByText(/waiting:/)).toBeNull();
+    const atOnce = readings();
+    await settle(FLUSH_MS);
+    const drawn = readings();
     await settle(MIN);
+    expect({ atOnce, drawn, later: readings() }).toEqual({ atOnce: [], drawn: [], later: [] });
     expect(warned()).toBe(true);
-    expect(hub.feeds).toEqual(['200', '401 screen_locked', '403']);
+    expect(screen.getByTestId('work').firstElementChild).toBe(map); // never mounted again
+    expect(hub.feeds).toEqual([...before, '403']);
+    expect(hub.open.size).toBe(0);
   });
 });
