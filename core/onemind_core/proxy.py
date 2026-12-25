@@ -33,6 +33,8 @@ What it refuses (no open proxy):
   app on its mesh name) are 404, as if they did not exist. The tier is also enforced by the network
   path the request came by (netpath.py), not only the Host header, so a LAN-only app cannot be
   reached from the internet by sending its LAN name; an unknown path is refused;
+- a browser sign-in that ends (signed out, revoked, disabled, password changed, no longer shared) closes what it
+  already opened too: open WebSockets and running answers are checked again every SIGN_IN_CHECK_S;
 - an unauthenticated request gets 401 whether or not the app exists, so installed apps cannot be
   listed without signing in;
 - an app may declare `spec.web.ownAuth.paths` (read-only GET/HEAD paths, `*` = one segment) that
@@ -78,6 +80,7 @@ from websockets.asyncio.client import connect as ws_connect
 from starlette.requests import Request
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
+from .appsession import COOKIE, SealedSession
 from .auth import Principal, TokenStore
 from .browsers import BrowserProfiles, BrowserSpec, browser_spec, split_host_label
 from .catalog import APP_ID_RE, Catalog
@@ -92,9 +95,10 @@ Scope = MutableMapping[str, Any]
 Receive = Callable[[], Awaitable[dict]]
 Send = Callable[[dict], Awaitable[None]]
 
-SESSION_COOKIE = "onemind_session"
+SESSION_COOKIE = COOKIE
+SIGN_IN_CHECK_S = 1.0  # how often a connection a browser sign-in opened is checked again while it lasts
 # Identity's cookies are __Host-onemind_session and __Host-onemind_csrf; the gateway's own is
-# onemind_session. Apps never receive or set any cookie in the onemind namespace (hardening H-34).
+# onemind_session (appsession.py). Apps never receive or set any cookie in the onemind namespace (hardening H-34).
 IDENTITY_COOKIE_PREFIXES = ("onemind_", "__host-onemind_")
 
 
@@ -154,16 +158,23 @@ SessionResolver = Callable[[dict[str, str], dict[str, str]], Principal | None]
 PathSessionResolver = Callable[[dict[str, str], dict[str, str], NetPath], Principal | None]
 SharingCheck = Callable[[Principal, str, dict[str, str]], bool]
 PathSharingCheck = Callable[[Principal, str, dict[str, str], NetPath], bool]
+OpenSession = Callable[[Request, SealedSession], Principal | None]
+"""IdentityService.app_session: the one place that says whether a browser session still opens apps."""
+SignInWatch = Callable[[Principal, str, dict[str, str], NetPath], Callable[[], bool] | None]
+"""For a connection just allowed: what to ask while it lasts (False closes it), or None: nothing to watch."""
 
 ServiceResolver = Callable[[str, int], str | None]
 """(namespace, port) -> the address of the Service in that namespace exposing that port."""
 
 
-def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: str, app_sessions=None) -> str:
+def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: str,
+                      app_sessions=None) -> str | SealedSession:
     """The OneMind credential of an app request: a bearer header (scripts, the CLI), else the app-session cookie.
 
     With `app_sessions` (appsession.py, the gateway) the cookie must be an `om_app_` credential the box sealed; the
-    sign-in credential it stands for is returned, and a raw token in the cookie is refused."""
+    sign-in it stands for is returned (a token, or a browser session by id), and a raw token in the cookie is
+    refused. A SealedSession is only ever made here from such a credential, so a session id a client sends stays a
+    plain string and signs nobody in."""
     scheme, _, token = headers.get("authorization", "").partition(" ")
     token = token.strip() if scheme.lower() == "bearer" else ""
     if token:
@@ -188,8 +199,10 @@ def token_session_resolver(tokens: TokenStore, cookie: str = SESSION_COOKIE) -> 
     return resolve
 
 
-def _probe(token: str, authenticators: list, path: NetPath) -> tuple[Request, Principal | None]:
-    """The gateway's own authenticators asked about a household session token (`om_ses_`, §12.6).
+def _probe(token: str | SealedSession, authenticators: list, path: NetPath,
+           open_session: OpenSession | None = None) -> tuple[Request, Principal | None]:
+    """The gateway's own authenticators asked about a household session token (`om_ses_`, §12.6), or
+    `open_session` about a browser session a sealed credential names.
 
     Only sessions open apps. An API token is scoped to routes (`instance:read`, `apps:read`...),
     while an app host is whole-app interactive access, so a scoped token must not open one; it is
@@ -201,7 +214,13 @@ def _probe(token: str, authenticators: list, path: NetPath) -> tuple[Request, Pr
                        "raw_path": b"/v1/auth/app-session",
                        "query_string": b"", "scheme": "https", "client": None, "server": None,
                        SCOPE_PATH_KEY: path,
-                       "headers": [(b"authorization", f"Bearer {token}".encode("latin-1"))]})
+                       "headers": [] if isinstance(token, SealedSession) else
+                       [(b"authorization", f"Bearer {token}".encode("latin-1"))]})
+    if isinstance(token, SealedSession):
+        try:
+            return request, open_session(request, token) if open_session is not None else None
+        except ApiError:  # a locked box screen, another network path, setup not finished: not signed in for an app
+            return request, None
     if not token.startswith("om_ses_"):
         return request, None
     for authenticate in authenticators:
@@ -215,7 +234,7 @@ def _probe(token: str, authenticators: list, path: NetPath) -> tuple[Request, Pr
 
 
 def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: str = SESSION_COOKIE,
-                             app_sessions=None) -> PathSessionResolver:
+                             app_sessions=None, open_session: OpenSession | None = None) -> PathSessionResolver:
     """token_session_resolver plus the gateway's authenticators, so a household member's session
     token (the one the dashboard sends to POST /v1/auth/app-session) opens apps too. With
     `app_sessions` the cookie is the sealed app-session credential (appsession.py), never a raw token."""
@@ -224,12 +243,14 @@ def gateway_session_resolver(tokens: TokenStore, authenticators: list, cookie: s
         token = _bearer_or_cookie(headers, cookies, cookie, app_sessions)
         if not token:
             return None
-        return tokens.lookup(token) or _probe(token, authenticators, path)[1]
+        known = tokens.lookup(token) if isinstance(token, str) else None
+        return known or _probe(token, authenticators, path, open_session)[1]
 
     return resolve
 
 
-def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE, app_sessions=None) -> PathSharingCheck:
+def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COOKIE, app_sessions=None,
+                  open_session: OpenSession | None = None) -> PathSharingCheck:
     """AppProxy(shared=...): the gateway's `app_filters` (per-app sharing, §12.6) for this request.
 
     Both lists are the gateway's live ones, so a feature that registers later still counts.
@@ -237,12 +258,38 @@ def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COO
 
     def shared(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath = "unknown") -> bool:
         token = _bearer_or_cookie(headers, parse_cookies(headers.get("cookie", "")), cookie, app_sessions)
-        request, resolved = _probe(token, authenticators, path)
-        if token.startswith("om_ses_") and (resolved is None or resolved.id != principal.id):
+        request, resolved = _probe(token, authenticators, path, open_session)
+        household = isinstance(token, SealedSession) or token.startswith("om_ses_")
+        if household and (resolved is None or resolved.id != principal.id):
             return False
         return all(f(request, principal, app_id) for f in list(filters))
 
     return shared
+
+
+def sign_in_watch(filters: list, app_sessions, open_session: OpenSession, cookie: str = SESSION_COOKIE) -> SignInWatch:
+    """AppProxy(watch=...): keeps asking about the browser sign-in that opened a connection, so signing out closes a
+    WebSocket or a running answer at once instead of leaving it open. A token sign-in has nothing to watch here: its
+    connections last as they always did.
+
+    The credential's hour does not cut a connection off while its person is still signed in; once the page has locked
+    itself, it does (IdentityService.app_session reads `hour_over`)."""
+
+    def watch(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath) -> Callable[[], bool] | None:
+        value = parse_cookies(headers.get("cookie", "")).get(cookie, "").strip()
+        if not isinstance(_bearer_or_cookie(headers, {cookie: value}, cookie, app_sessions), SealedSession):
+            return None
+
+        def still_open() -> bool:
+            sealed = app_sessions.credential(value, past_hour=True)
+            if not isinstance(sealed, SealedSession):
+                return False  # its credential was cleared
+            request, now = _probe(sealed, [], path, open_session)
+            return now == principal and all(f(request, principal, app_id) for f in list(filters))
+
+        return still_open
+
+    return watch
 
 
 class KubectlServiceResolver:
@@ -373,6 +420,7 @@ class AppProxy:
         classify: PathClassifier | None = None,
         path_aware_sessions: bool = False,
         browsers: BrowserProfiles | None = None,
+        watch: SignInWatch | None = None,
     ):
         """app_status(app_id) returns the ledger status ("installed", ...) or None.
 
@@ -389,6 +437,7 @@ class AppProxy:
         to LAN and mesh, and a path that cannot be told is refused (fails closed). None: host only.
         path_aware_sessions: pass this same trusted path to the gateway session and sharing resolvers.
         browsers: the per-person browser Services (browsers.py). None: browser hosts answer 404.
+        watch: what to ask about a sign-in while a connection it opened lasts (sign_in_watch). None: nothing.
         """
         self.catalog = catalog
         self.app_status = app_status
@@ -407,6 +456,7 @@ class AppProxy:
         self.classify = classify
         self.path_aware_sessions = path_aware_sessions
         self.browsers = browsers
+        self.watch = watch
         self.public_domains: DomainService | None = None
         self._routes: dict[str, tuple[float, AppRoute | None]] = {}
         self._lock = threading.Lock()
@@ -536,6 +586,21 @@ class AppProxy:
         if principal is not None:
             return Session(principal, bare, None if self.onemind_credential(given) else given)
         return Session(self._resolve_session(headers, cookies, path), headers)
+
+    def watched(self, session: Session, app_id: str, path: NetPath) -> Callable[[], Awaitable[bool]] | None:
+        """Whether the sign-in behind an open connection still holds, to ask while it lasts; None: nothing to ask."""
+        check = self.watch(session.principal, app_id, session.headers, path) if self.watch and session.principal else None
+        if check is None:
+            return None
+
+        async def holds() -> bool:
+            try:
+                return await asyncio.to_thread(check)
+            except Exception:  # no answer is not a yes
+                log.exception("could not check the sign-in behind an open connection")
+                return False
+
+        return holds
 
     def onemind_credential(self, authorization: str) -> bool:
         """True for an Authorization value that carries a OneMind token, valid or not: never forwarded."""
@@ -770,7 +835,7 @@ class AppProxyMiddleware:
         status, session, route = self.proxy.decide_session(headers, app_id, path)
         principal = session.principal
         if scope["type"] == "websocket":
-            return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers)
+            return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers, path)
         if principal is None:
             own = self.proxy.own_auth_route(app_id, headers.get("host", ""), scope.get("method", "GET"),
                                             scope.get("path", "")[len(prefix):], path)
@@ -796,11 +861,13 @@ class AppProxyMiddleware:
             loc = (prefix + "/").encode() + (b"?" + qs if qs else b"")
             return await _plain(send, 308, "Moved", [(b"location", loc)])
         assert principal is not None and route is not None
-        await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization)
+        await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization,
+                         self.proxy.watched(session, route.app_id, path))
 
     # ---- HTTP --------------------------------------------------------------------------------------
     async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,
-                    route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None) -> None:
+                    route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None,
+                    holds: Callable[[], Awaitable[bool]] | None = None) -> None:
         p, t = self.proxy, self.proxy.timeouts
         name = route.name or route.app_id
         try:
@@ -836,7 +903,9 @@ class AppProxyMiddleware:
                     break
             writer.write(conn.send(h11.EndOfMessage()))
             await writer.drain()
-            # Response, streamed back as it arrives.
+            # Response, streamed back as it arrives. One that goes on (a live feed, a long download) stops once
+            # the browser sign-in that asked for it has ended.
+            checked = time.monotonic()
             while True:
                 event = conn.next_event()
                 if event is h11.NEED_DATA:
@@ -851,6 +920,10 @@ class AppProxyMiddleware:
                     await send({"type": "http.response.start", "status": event.status_code, "headers": out})
                     started = True
                 elif isinstance(event, h11.Data):
+                    if holds is not None and time.monotonic() - checked >= SIGN_IN_CHECK_S:
+                        if not await holds():
+                            return  # an unfinished answer: the server closes the connection
+                        checked = time.monotonic()
                     await send({"type": "http.response.body", "body": bytes(event.data), "more_body": True})
                 elif isinstance(event, (h11.EndOfMessage, h11.ConnectionClosed)):
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
@@ -871,7 +944,7 @@ class AppProxyMiddleware:
     # ---- WebSocket ---------------------------------------------------------------------------------
     async def _websocket(self, scope: Scope, receive: Receive, send: Send, app_id: str, status: int,
                          session: Session, route: AppRoute | None, prefix: str,
-                         headers: dict[str, str]) -> None:
+                         headers: dict[str, str], path: NetPath) -> None:
         principal = session.principal
         msg = await receive()
         if msg["type"] != "websocket.connect":
@@ -924,7 +997,14 @@ class AppProxyMiddleware:
                 await asyncio.sleep(1)
             await send({"type": "websocket.close", "code": 1008})
 
+        async def watch_sign_in(holds: Callable[[], Awaitable[bool]]) -> None:
+            while await holds():
+                await asyncio.sleep(SIGN_IN_CHECK_S)
+            await send({"type": "websocket.close", "code": 1008})
+
         tasks = [asyncio.ensure_future(client_to_app()), asyncio.ensure_future(app_to_client())]
+        if (holds := p.watched(session, route.app_id, path)) is not None:
+            tasks.append(asyncio.ensure_future(watch_sign_in(holds)))
         if name := scope.get(SCOPE_DOMAIN_KEY):
             tasks.append(asyncio.ensure_future(watch_public_host(name)))
         try:

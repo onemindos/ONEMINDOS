@@ -60,8 +60,8 @@ MAX_STREAMS_PER_PRINCIPAL = 5
 # {reason: credential_revoked} and ends the stream.
 RECHECK_S = KEEPALIVE_S
 RECHECK_ON = frozenset({
-    "agents.stopped", "agent.cancelled", "auth.logout", "auth.session.revoked", "auth.token.revoked",
-    "auth.password.changed", "auth.password.reset_at_box", "user.disabled", "user.updated",
+    "agents.stopped", "agent.cancelled", "auth.logout", "auth.session.revoked", "auth.session.locked",
+    "auth.token.revoked", "auth.password.changed", "auth.password.reset_at_box", "user.disabled", "user.updated",
 })
 # Person roles whose §12.6 defaults include nodes:read (agents have it in every grant bundle).
 NODE_READERS = {"owner", "adult", "guest"}

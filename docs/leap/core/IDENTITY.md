@@ -39,6 +39,19 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`).
 - A minimal page at `/signin` covers setup, enrolment, sign-in and adding a passkey until the new UI ships its own screens.
 
+### Installed apps, and a page that locks itself
+
+> **Explain it like I am the founder**
+> An installed app lives at its own address, so it cannot see how you signed in. Before an app opens, the page asks the box for a **pass** for it. The pass is sealed: only this box can read it, it works for apps only, and it lasts one hour.
+> When you signed in with a browser, the pass holds nothing but the number of your sign-in. Every time it is used, the box looks up that number and asks again: is this person still signed in? Sign out, and the apps close with it.
+> A page can also **lock itself**, for when you walk away. The box then refuses that sign-in everywhere until you sign in again.
+
+- **The pass** (`POST /v1/auth/app-session`): a token sign-in is sealed as its token, a browser sign-in as its session id, never as its cookie, the cookie's hash or its CSRF value. A session id that did not come out of a sealed pass signs nobody in. A browser sends `OneMind-CSRF`, as on every change.
+- **Asked again at every use** by one function, `IdentityService.app_session`: not signed out or revoked, inside the 72 hours and the 30 days, account active, credentials unchanged, setup finished, the home-network rule for the way the app request came, and the lock of the box's screen. The sign-in, the per-app sharing check and connections that are already open all use it. An open WebSocket or a running answer closes within about a second.
+- **App traffic is not use.** It never moves `last_seen_at`, or an app that asks every few seconds would keep a forgotten sign-in alive for 30 days.
+- **The lock** (`POST /v1/auth/session/lock`, browser sessions only): every route but signing out and the locks answers `401`, reason `session_locked`. The box screen's own lock says `screen_locked`. There is no unlock route: signing in again opens the page, with the ordinary rate limit and audit, and when it is the same person in the same browser the hub ends the locked session. Apps opened before the lock go on until their hour is over; on the box's own screen they close with the page.
+- Without TLS (development) the app cookie is called `onemind_app_session`, because there the browser's own cookie is already `onemind_session`.
+
 ## 3. Approvals with a passkey (F-2)
 
 ```http
@@ -91,6 +104,6 @@ POST /v1/actions/7f3c/approve
 - Passwords: stdlib scrypt, N=2^15, r=8, p=1, parameters stored per hash. TOTP: RFC 6238 SHA-1, 6 digits, ±1 step, replay-protected. TOTP secrets are stored readable (protected by the data-disk encryption of H-11).
 - WebAuthn: `webauthn` 3.0.1 (BSD-3-Clause), with user verification required and attestation `none`.
 - Static-file tokens keep v0 behaviour: no role scopes and no sharing filter.
-- Audit lines (through `publish_event`): `auth.setup.*`, `auth.login.{succeeded,failed}`, `auth.enrol.*`, `auth.session.{revoked,refreshed}`, `auth.logout`, `auth.passkey.*`, `auth.totp.*`, `auth.password.*`, `auth.token.{created,rotated,revoked}`, `auth.step_up.{succeeded,failed,required}`, `auth.approval.token`, `authz.denied`, `user.{created,updated,disabled}`, `app.access.updated`. No line carries a password, token, cookie or code. Successful token use is recorded as `last_used_at` (at most once a minute), not as an audit line per request.
+- Audit lines (through `publish_event`): `auth.setup.*`, `auth.login.{succeeded,failed}`, `auth.enrol.*`, `auth.session.{revoked,refreshed,locked}`, `auth.logout`, `auth.passkey.*`, `auth.totp.*`, `auth.password.*`, `auth.token.{created,rotated,revoked}`, `auth.step_up.{succeeded,failed,required}`, `auth.approval.token`, `authz.denied`, `user.{created,updated,disabled}`, `app.access.updated`. No line carries a password, token, cookie or code. Successful token use is recorded as `last_used_at` (at most once a minute), not as an audit line per request.
 
 **Not in this branch (follow-ups):** `onemind tokens` CLI (DEV-CLI-9); break-glass rotation of the static owner token after first use; the `approval` field and `approved_via` on the action (DEV-API-7); adults requesting actions (the §3 action rules still allow only owners and agents); the `:own`/`:<type>` narrowing filters; `POST /v1/agents/{id}/suspend` (CORE-SEC-6); Kanidm/OIDC (CORE-SEC-10); dashboard screens (UI stream).

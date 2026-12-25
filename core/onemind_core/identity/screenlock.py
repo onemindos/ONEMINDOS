@@ -19,6 +19,13 @@ unlocked with the password of the person it belongs to or of an owner: swaylock 
 onemind-screen-unlock, which posts the typed password to POST /v1/auth/screen/unlock over loopback. That route is
 loopback only, rate limited like sign-in, and audited either way. One unlock opens the screen and its sessions.
 Nothing here ever creates a session; it only locks and unlocks ones that exist.
+
+**The page's own lock.** Any browser session, wherever it is, can also lock itself: the signed-in page calls
+POST /v1/auth/session/lock (its cookie and its OneMind-CSRF header). It is refused on the same routes, with its own
+reason (401 session_locked), so a page can tell it from the box screen's lock. There is no unlock for it: the person
+signs in again, by the ordinary route with its rate limit and audit, and the hub ends the locked session
+(IdentityService.start_session). Installed apps opened before go on until their own hour is over; on the box's own
+screen they close with the page (IdentityService.app_session).
 """
 
 from __future__ import annotations
@@ -39,8 +46,9 @@ from .models import SessionRow, UserRow, iso, utc
 if TYPE_CHECKING:
     from .service import IdentityService
 
-# Routes a locked screen session may still call: signing out, and the lock itself.
-OPEN_WHEN_LOCKED = {("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock")}
+# Routes a locked session may still call: signing out, and the locks themselves.
+OPEN_WHEN_LOCKED = {("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock"),
+                    ("POST", "/v1/auth/session/lock")}
 LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows swaylock when it changes
 LIMIT_KEY = "screen-unlock"
 
@@ -75,6 +83,11 @@ class ScreenLock:
                           self.svc.principal_for(user))
         raise ApiError(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your password, "
                        "or sign in again", reason="screen_locked")
+
+    @staticmethod
+    def refuse_if_page_locked(request: Request, s: SessionRow) -> None:
+        if s.page_locked_at is not None and (request.method, request.url.path) not in OPEN_WHEN_LOCKED:
+            raise ApiError(401, "unauthenticated", "this page is locked: sign in again to go on", reason="session_locked")
 
     # ---- lock and unlock ------------------------------------------------------------------------------
     def can_unlock(self) -> bool:

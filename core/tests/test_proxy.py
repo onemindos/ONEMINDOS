@@ -54,6 +54,15 @@ async def stream(_: Request):
     return StreamingResponse(gen(), media_type="text/plain")
 
 
+async def feed(_: Request):
+    """An answer that goes on for about two seconds."""
+    async def gen():
+        for i in range(40):
+            yield f"line{i}\n".encode()
+            await asyncio.sleep(0.05)
+    return StreamingResponse(gen(), media_type="text/plain")
+
+
 async def slow(_: Request):
     await asyncio.sleep(2)
     return JSONResponse({"late": True})
@@ -87,7 +96,8 @@ async def set_cookies(_: Request):
 
 
 UPSTREAM = Starlette(routes=[
-    Route("/set-cookies", set_cookies), Route("/stream", stream), Route("/slow", slow), WebSocketRoute("/ws", ws_echo),
+    Route("/set-cookies", set_cookies), Route("/stream", stream), Route("/slow", slow), Route("/feed", feed),
+    WebSocketRoute("/ws", ws_echo),
     Route("/{path:path}", echo, methods=["GET", "POST", "PUT", "DELETE", "HEAD"]),
 ])
 
@@ -563,7 +573,8 @@ def test_actual_password_session_opens_lan_app_and_stays_off_mesh(settings, cloc
         login = lan.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
         assert login.status_code == 200, login.text
         # The app-host cookie as POST /v1/auth/app-session seals it around this session (appsession.py).
-        cookie = f"onemind_session={app.state.app_sessions.mint(login.json()['access_token'], None)[0]}"
+        sessions = app.state.app_sessions
+        cookie = f"{sessions.cookie}={sessions.mint(login.json()['access_token'], None)[0]}"
         proxy = next(m.kwargs["proxy"] for m in app.user_middleware if m.cls is AppProxyMiddleware)
         proxy.route_for = lambda _: AppRoute(app_id="uptime-kuma", host="upstream", port=80,
                                              access="adults", name="Test app")
