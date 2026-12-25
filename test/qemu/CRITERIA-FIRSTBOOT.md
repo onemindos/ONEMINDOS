@@ -887,6 +887,17 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 
 **What F86 does not show:** that a panel gets brighter. The virtual machine has no backlight, so the command finds no panel and changes nothing; (g) checks that it also logs no error. Whether a real laptop's keyboard sends these two key codes, and whether its panel follows, is checked on the laptop.
 
+## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
+
+**Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F18, adds to section 13's F18 | The zone's name follows the change | Every condition of section 13 holds, and: before the change `/etc/timezone` holds the one line `UTC`; after the operation has succeeded and `Mars/Olympus` has been refused it holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the file is missing, holds more than one line, or names another zone |
+| F19, adds to section 13's F19 | The start writes the name again from the link | F18 ends by deleting `/data/state/timezone`, as on a box set up before this change. Every condition of section 13 holds after the F3 reboot, and `/etc/timezone` holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the name is missing or another zone |
+
+The picture of the bar beside the output of `date` is evidence for the pull request, taken by hand on a virtual machine with a screen. It is not judged by the harness.
+
 ## 71. Amendment (2026-12-25): F90 and F91, a box with no owner yet never stays black or locked (WO-101)
 
 **Status:** PRE-REGISTERED in its own commit, before the harness code and before any run. Sections 1-65 are unchanged as text, and F36 stays exactly as it is. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Numbering:** sections 66-70 and F86-F89 are taken by open work (WO-15, WO-71, WO-72, WO-86), so this is section 71 with F90 and F91; if a merge needs another number, only the number changes. **Serves:** #2330, #2453, #2384.

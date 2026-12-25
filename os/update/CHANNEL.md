@@ -38,12 +38,12 @@ OS updates still pass through the gateway's approval rules (REC-DEC-13). `auto` 
 
   | Role | Expires after | Re-signed |
   |---|---|---|
-  | `timestamp` | 1 day | every 6 hours |
+  | `timestamp` | 1 day | every 3 hours, best effort |
   | `snapshot` | 7 days | when 3 days or fewer remain |
   | `targets` | 30 days | when 10 days or fewer remain |
   | `root` | 1 year | at an offline ceremony (a new `<N+1>.root.json`, signed by the old and the new root keys) |
 
-  The CI job `security-nightly.yml` → `timestamp` does the 6-hourly re-signing.
+  The CI job `security-nightly.yml` → `timestamp` renews the timestamp every 3 hours, best effort. GitHub can delay or miss a scheduled run.
 
   Brief 30 B4.3 proposed 7, 30 and 180 days plus an offline-grace setting. This file follows the shorter values that the pipeline and updater streams were given. The founder owns the choice (§7).
 
