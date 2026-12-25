@@ -5,7 +5,7 @@ No VM: a fake `vm.run` returns what the booted image prints, so these tests pin 
 F0 must take the NATS version from os/versions.lock.yaml (the pin the image build downloads), not a
 hard-coded string, and F10 must accept the rescue console started at runtime but not enabled.
 """
-import contextlib, importlib.util, io, os, unittest
+import contextlib, importlib.util, io, os, subprocess, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -733,6 +733,76 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertLess(f85.index("os.replace(seed, aside)"), f85.index("vm.start()"))
         self.assertIn("finally:", f85)
         self.assertGreater(f85.index("os.replace(aside, seed)"), f85.index("finally:"))
+
+
+class F90AndF91(unittest.TestCase):
+    """CRITERIA-FIRSTBOOT.md section 71 (WO-101): a box with no owner yet never stays black or locked."""
+    GOOD90 = {"A": "0:locked", "B": "2:503:200", "C": "200:247", "D": "0:12"}
+
+    def setUp(self):
+        self.fb = load_firstboot()
+        spec = importlib.util.spec_from_file_location("lock_rounds", os.path.join(self.fb.HERE, "lock_rounds.py"))
+        self.lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.lr)
+
+    def test_f90_needs_every_step_of_the_slow_hub(self):
+        self.assertTrue(all(self.fb.f90_judge(self.GOOD90, (0.02, False)).values()))
+        for key, value in (("A", "1:"), ("A", "0:open"), ("A", ""), ("B", "0:503:200"), ("B", "2:200:200"), ("B", "2:503:90"),
+                           ("B", "2:503:241"), ("B", ""), ("C", "503:420"), ("C", "200:30"), ("C", "200:421"), ("C", ""),
+                           ("D", "2:60"), ("D", "1:60"), ("D", "")):
+            self.assertFalse(all(self.fb.f90_judge({**self.GOOD90, key: value}, (0.02, False)).values()), (key, value))
+        for shot in (None, (1.0, True), (0.02, True), (0.99, False)):
+            self.assertFalse(all(self.fb.f90_judge(self.GOOD90, shot).values()), shot)
+
+    def test_f90_runs_autostarts_two_commands_behind_a_hub_that_sleeps_first(self):
+        probe = self.fb.F90_SLOW_HUB
+        self.assertEqual((self.fb.F90_SLOW, self.fb.F90_LOOK), (240, 200))
+        self.assertLess(probe.index("systemctl restart --no-block onemind-gateway.service"), probe.index("onemind-display boot-lock"))
+        self.assertLess(probe.index("onemind-display boot-lock"), probe.index("onemind-display boot-open"))
+        self.assertGreater(probe.rindex("rm -f $drop/90-f90.conf"), probe.index("ok D"))
+        self.assertEqual(subprocess.run(["bash", "-n"], input=probe, text=True, capture_output=True).stderr, "")
+
+    def test_f90_and_f91_run_while_nobody_has_a_password(self):
+        import inspect
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        order = [src.index(call) for call in ("f36(vm, args.work)", "f68(vm)", "f90(vm, args.work)", "f91(vm)", "f81_to_f83(")]
+        self.assertEqual(order, sorted(order))
+
+    def test_f82_signals_the_window_and_never_its_helper(self):
+        head = self.fb.F82_IDLE.split("ok PRE")[0]
+        self.assertNotIn("pkill", head)
+        self.assertIn('/comm 2>/dev/null)" = swaylock ] || kill -USR1 $p', head)
+        self.assertEqual(subprocess.run(["bash", "-n"], input=self.fb.F82_IDLE, text=True, capture_output=True).stderr, "")
+
+    def test_f91_one_black_picture_fails_it(self):
+        good = {"locked": "locked", "lifted": True, "then": "open"}
+        result = {"rounds": 100, "bad": [], "problem": None, "window": good, "helper": good}
+        self.assertTrue(all(self.lr.judge(result, 100).values()))
+        for bad in ({"rounds": 99}, {"bad": [{"round": 3, "then": "black"}]}, {"problem": "no picture"},
+                    {"window": {**good, "locked": "black"}}, {"window": {**good, "then": "locked"}}, {"helper": None},
+                    {"helper": {**good, "lifted": False}}):
+            self.assertFalse(all(self.lr.judge({**result, **bad}, 100).values()), bad)
+        self.assertFalse(any(self.lr.judge({}, 100).values()))
+        self.assertEqual(self.fb.f91_result("x\nLOCK_ROUNDS={\"rounds\": 100}\n"), {"rounds": 100})
+        self.assertEqual(self.fb.f91_result("LOCK_ROUNDS={half}\n"), {})
+        self.assertEqual(self.fb.f91_result("python3 lock-rounds.py; echo LOCK_ROUNDS=\n"), {})
+
+    def test_f91_tells_locked_open_and_black_apart(self):
+        def picture(*areas):
+            return b"P6\n10 10\n255\n" + b"".join(bytes(rgb) * count for rgb, count in areas)
+        locked, opened, black = (11, 15, 20), (32, 192, 160), (0, 0, 0)
+        self.assertEqual(self.lr.shows(picture((locked, 98), (opened, 2))), "locked")
+        self.assertEqual(self.lr.shows(picture((locked, 97), (black, 3))), "black")
+        self.assertEqual(self.lr.shows(picture((opened, 60), (black, 40))), "open")
+        self.assertEqual(self.lr.shows(picture((black, 100))), "black")
+        for broken in (b"P6\n10 10\n255\n" + b"x" * 9, b"P5\n1 1\n255\nxxx"):
+            with self.assertRaises(ValueError):
+                self.lr.shows(broken)
+        spec = importlib.util.spec_from_file_location("onemind_display", os.path.join(
+            os.path.dirname(os.path.dirname(self.fb.HERE)), "os/rootfs/layers/onemind/usr/lib/onemind/onemind_display.py"))
+        disp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(disp)
+        self.assertEqual("".join(f"{c:02x}" for c in self.lr.LOCKED), disp.SWAYLOCK[disp.SWAYLOCK.index("-c") + 1])
 
 
 class F6SecretsEncryption(unittest.TestCase):

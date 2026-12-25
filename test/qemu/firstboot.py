@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2835,7 +2835,10 @@ ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-ga
 """
 
 F82_IDLE = SCREEN_ENV + r"""
-pkill -USR1 -u $u -x swaylock
+# Section 71: to the lock's window only. Its password helper is its child and has the same name.
+for p in $(pgrep -u $u -x swaylock); do
+  [ "$(cat /proc/$(ps -o ppid= -p $p | tr -d ' ')/comm 2>/dev/null)" = swaylock ] || kill -USR1 $p
+done
 s=$SECONDS; while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - s)) -lt 10 ]; do sleep 1; done
 ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
 ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
@@ -3241,6 +3244,88 @@ def f85(vm, work):
             os.replace(aside, seed)
 
 
+# F90 and F91 (section 71, WO-101): a box with a role and no owner never stays black or locked. After F68 and before
+# F81 makes the first owner. The hub's slow start is a runtime drop-in, gone again before F91.
+F90_SLOW, F90_LOOK = 240, 200
+F90_SLOW_HUB = SCREEN_ENV + r"""
+slow=$1 look=$2
+health() { curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/healthz; }
+drop=/run/systemd/system/onemind-gateway.service.d
+mkdir -p $drop
+printf '[Service]\nTimeoutStartSec=900\nExecStartPre=+/usr/bin/sleep %s\n' "$slow" > $drop/90-f90.conf
+systemctl daemon-reload
+systemctl restart --no-block onemind-gateway.service
+t=$SECONDS
+until [ "$(health)" != 200 ] || [ $((SECONDS - t)) -ge 30 ]; do sleep 1; done
+lw=$(pgrep -u $u -x labwc | head -n1)
+ready=$rt/f90-screen-ready
+in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/onemind-display boot-lock
+ok A "$?:$(cat "$ready" 2>/dev/null)"
+in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/onemind-display boot-open >/dev/null 2>&1 &
+left=$((look - (SECONDS - t))); [ "$left" -le 0 ] || sleep "$left"
+ok B "$(pgrep -u $u -x swaylock | wc -l):$(health):$((SECONDS - t))"
+until [ "$(health)" = 200 ] || [ $((SECONDS - t)) -ge 420 ]; do sleep 1; done
+ok C "$(health):$((SECONDS - t))"
+l=$SECONDS
+while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - l)) -lt 60 ]; do sleep 1; done
+ok D "$(pgrep -u $u -x swaylock | wc -l):$((SECONDS - l))"
+rm -f $drop/90-f90.conf "$ready"
+systemctl daemon-reload
+"""
+
+
+def f90_judge(got, shot):
+    """F90's checks (a pure function: test/unit tests it)."""
+    def numbers(key, count):
+        parts = got.get(key, "").split(":")
+        return [int(p) for p in parts] if len(parts) == count and all(p.isdigit() for p in parts) else [-1] * count
+    locks, health, looked = numbers("B", 3)
+    answered, after = numbers("C", 2)
+    left, _ = numbers("D", 2)
+    return {"a_locked_at_the_start": got.get("A") == "0:locked",
+            "b_still_locked_while_the_hub_starts": locks > 0 and health != 200 and F90_LOOK <= looked < F90_SLOW,
+            "c_the_hub_took_four_minutes": answered == 200 and F90_SLOW <= after <= 420,
+            "d_then_the_lock_opened": left == 0,
+            "e_the_desktop_shows": shot is not None and not shot[1] and shot[0] < 0.5}
+
+
+def f90(vm, work):
+    vm.mark("F90 the start-up lock waits for a hub that needs four minutes for its first answer (WO-101)")
+    try:
+        got = probe_facts(run_probe(vm, F90_SLOW_HUB, args=f"{F90_SLOW} {F90_LOOK}", timeout=660), ("A", "B", "C", "D"))
+        time.sleep(5)
+        shot = f8x_shot(work, "f90-after-a-slow-hub")
+        checks = f90_judge(got, shot)
+        record("F90", all(checks.values()), f"checks={checks} facts={got} shot={shot}")
+    except Exception as exc:  # noqa: BLE001
+        record("F90", False, str(exc))
+
+
+def f91_result(out):
+    """lock_rounds.py's last line, or {} (a pure function: test/unit tests it)."""
+    found = re.findall(r"^LOCK_ROUNDS=(\{.*\})\s*$", out, re.M)
+    try:
+        return json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+
+
+def f91(vm):
+    vm.mark("F91 100 lifts of the lock on a busy machine, with the image's labwc and swaylock (WO-101)")
+    try:
+        with open(os.path.join(HERE, "lock_rounds.py"), encoding="utf-8") as f:
+            send_file(vm, "/run/f91-lock-rounds.py", f.read())
+        out = run_probe(vm, SCREEN_ENV + "cd /; as_screen env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "
+                        "/run/f91-lock-rounds.py 2>/run/f91.err; tail -n 20 /run/f91.err; "
+                        "rm -f /run/f91-lock-rounds.py /run/f91.err", timeout=2400)
+        got = f91_result(out)
+        checks = got.get("checks") or {}
+        record("F91", len(checks) == 3 and all(v is True for v in checks.values()) and got.get("rounds") == 100,
+               f"{got or out[-600:]}")
+    except Exception as exc:  # noqa: BLE001
+        record("F91", False, str(exc))
+
+
 def desktop_firstboot(vm, args, env):
     f85(vm, args.work)   # section 57: first, on a boot without the seed; F36 then configures the box from it
     try:
@@ -3260,6 +3345,8 @@ def desktop_firstboot(vm, args, env):
         f68(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
+    f90(vm, args.work)   # section 71: nobody has a password yet; F81 makes the first owner
+    f91(vm)
     try:
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
@@ -3885,7 +3972,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F81-F84)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
