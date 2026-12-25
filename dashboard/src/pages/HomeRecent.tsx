@@ -2,6 +2,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { Card } from '@onemind/ui';
+import { onBox } from '../data/adapters';
 import { useHub } from '../data/hub';
 import { RECENT_UPDATED } from '../data/homeRecent';
 import { usePoll } from '../lib/hooks';
@@ -30,7 +31,7 @@ export function HomeRecent() {
       return screen ? [{ id, label: screen.title, path: screen.path }] : [];
     }
     const app = kind === 'app' && hub.apps.data?.find((a) => a.id === key);
-    return app ? [{ id, label: app.name ?? app.id, path: app.installed ? href.manage(app.id) : href.app(app.id) }] : [];
+    return app ? [{ id, label: app.name ?? app.id, path: onBox(app) ? href.manage(app.id) : href.app(app.id) }] : [];
   });
   return (
     <Card title="Recent" level={2} className="dash-recent">

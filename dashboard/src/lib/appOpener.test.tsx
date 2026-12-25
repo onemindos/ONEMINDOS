@@ -141,7 +141,10 @@ describe.each(ADDRESSES)('OneMind opened at %s', (_label, at, want) => {
   it("the app's own page says the same", async () => {
     show(at, <AppManagement appId="cyberchef" />);
     await known();
-    if (want.reason) expect(await screen.findByText(want.reason)).toBeVisible();
+    if (want.reason) {
+      expect(await screen.findByText(want.reason)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Open' })).toHaveAccessibleDescription(want.reason);
+    }
     await userEvent.click(screen.getByRole('button', { name: 'Open' }));
     await expectAnswer(want);
     noRawPort();

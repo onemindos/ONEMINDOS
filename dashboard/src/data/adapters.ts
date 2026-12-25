@@ -438,8 +438,10 @@ export function toPaletteApp(a: CatalogApp): PaletteApp {
     name: nameOf(a),
     category: categorySlug(a.category) ?? a.category ?? '',
     tagline: a.description ?? undefined,
-    installed: a.installed,
-    status: s === 'installed' || s === 'starting' || s === 'unhealthy' ? s : undefined,
+    installed: onBox(a),
+    status: s === 'installed' || s === 'starting' || s === 'stopped' || s === 'unhealthy' ? s : undefined,
+    // What the hub takes app.restart for (core/onemind_core/lifecycle.py); it refuses the rest.
+    canRestart: a.installed || a.status === 'failed' || a.status === 'unknown',
     deployClass: deployClass(a.tier),
   };
 }

@@ -12,6 +12,7 @@ afterEach(() => vi.unstubAllGlobals());
 const state = vi.hoisted(() => ({ token: 'adult', apps: [
   { id: 'firefox', name: 'Firefox', category: 'developer', browser: true, installed: true, web_port: 8080 },
   { id: 'chromium', name: 'Chromium', category: 'developer', browser: true, installed: true, web_port: 8080 },
+  { id: 'code-server', name: 'Code Server', category: 'developer', installed: true, web_port: 8443 },
   { id: 'removed', name: 'Removed', category: 'developer', browser: true, installed: false, web_port: 8080 },
 ] }));
 vi.mock('../../session', () => ({
@@ -66,4 +67,13 @@ it('saves a personal default, opens it from Installed apps, and prompts another 
     expect(await screen.findByText('firefox browser window')).toBeInTheDocument();
     expect(put).toHaveBeenCalledTimes(1);
   } finally { state.token = 'adult'; }
+});
+
+it('says why the chosen app does not open from here, on the page and with the button', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ version: 3, layout: 'classic', default_apps: { developer: 'code-server' } }, { headers: { ETag: '"first"' } })));
+  mount(false);
+  // The tests run on localhost, like the box's own screen.
+  const button = await screen.findByRole('button', { name: 'Open with Code Server' });
+  expect(button).toHaveAccessibleDescription("This app cannot be opened on the box's own screen yet.");
+  expect(screen.getByText('Not on this screen yet')).toBeVisible();
 });
