@@ -171,11 +171,14 @@ class BoxScans:
             return False
         if now - datetime.fromisoformat(scan["scanned_at"]) <= MAX_AGE:
             return False
+        preloaded = self.store.gw.actions.preloaded
+        idx = preloaded.index() if preloaded else None
+        if idx is None or app.id not in idx.apps:
+            return True  # no release scan to fall back to, so its manifests need not be read on every poll
         problems, images = static_scan(app)
         if problems or not images:
             return False
-        preloaded = self.store.gw.actions.preloaded
-        facts = preloaded.facts(app.id, images, now) if preloaded else None
+        facts = preloaded.facts(app.id, images, now)
         return not (facts and facts.get("installs_offline"))
 
     def ensure(self, action_type: str, app: AppEntry, phase: str, arch: str | None = None) -> None:

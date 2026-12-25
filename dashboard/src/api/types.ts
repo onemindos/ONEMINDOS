@@ -112,8 +112,8 @@ export interface CatalogApp {
   status: string;
   links: AppLinks;
   tier: AppTier | null;
-  /** Last scan, or null when the app has never been scanned (or its record is unreadable). */
   rescan_on_request?: components['schemas']['CatalogApp']['rescan_on_request'];
+  /** Last scan, or null when the app has never been scanned (or its record is unreadable). */
   scan: ScanSummary | null;
 }
 
