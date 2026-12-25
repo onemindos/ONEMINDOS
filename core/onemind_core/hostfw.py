@@ -32,6 +32,8 @@ NAME_RE = re.compile(r"^[A-Za-z0-9_.@*:-]{1,40}$")
 VERDICTS = ("accept", "drop", "reject", "jump", "goto", "return", "none")
 PROTOS = ("tcp", "udp", "icmp", "ipv6-icmp")
 CT_STATES = ("established", "related", "new", "invalid", "untracked")
+HOME_CARDS = "home_cards"  # the one set of network cards (host-away.nft, WO-122); every other set holds addresses
+CARD_RE = re.compile(r"^[A-Za-z0-9_.@-]{1,15}$")
 PORT_RE = re.compile(r"^(\d{1,5})(-(\d{1,5}))?$")
 MAX_CHAINS = 64
 MAX_RULES = 400
@@ -201,6 +203,12 @@ def _saddr(v: Any) -> str | None:
     return str(ipaddress.ip_network(v, strict=False)) if "/" in v else str(ipaddress.ip_address(v))
 
 
+def _card(v: Any) -> str:
+    if not isinstance(v, str) or not CARD_RE.match(v):
+        raise ValueError("bad network card")
+    return v
+
+
 def _element(v: Any) -> str:
     if not isinstance(v, str) or "%" in v:
         raise ValueError("bad element")
@@ -214,11 +222,13 @@ class _Raw(BaseModel):
     verdict: str
     target: str | None
     iif: str | None
+    oif: str | None
     proto: str | None
     sport: list[str]
     dport: list[str]
     saddr: str | None
     ct: list[str]
+    ct_dir: str | None
     understood: bool
 
 
@@ -238,10 +248,17 @@ def _raw_rule(chain: str, d: dict) -> _Raw:
     iif = d.get("iif") or None
     if iif is not None:
         _name(iif)
+    oif = d.get("oif") or None
+    if oif is not None:
+        _name(oif)
+    ct_dir = d.get("ct_dir") or None
+    if ct_dir not in (None, "reply", "original"):
+        raise ValueError("bad connection direction")
     if not isinstance(d.get("understood"), bool):
         raise ValueError("bad understood flag")
-    return _Raw(chain=chain, verdict=verdict, target=target, iif=iif, proto=proto, sport=_ports(d.get("sport")),
-                dport=_ports(d.get("dport")), saddr=_saddr(d.get("saddr")), ct=ct, understood=d["understood"])
+    return _Raw(chain=chain, verdict=verdict, target=target, iif=iif, oif=oif, proto=proto, sport=_ports(d.get("sport")),
+                dport=_ports(d.get("dport")), saddr=_saddr(d.get("saddr")), ct=ct, ct_dir=ct_dir,
+                understood=d["understood"])
 
 
 # ---- who a rule lets in --------------------------------------------------------------------------------
@@ -308,7 +325,7 @@ def _is_replies_only(r: _Raw) -> bool:
     "replies". Any other state (new, invalid, untracked), or a state rule that also names a port, protocol, source or
     connection, lets new traffic in and is classified by what it opens."""
     return (bool(r.ct) and set(r.ct) <= {"established", "related"} and not r.dport and not r.sport and r.proto is None
-            and r.saddr is None and r.iif is None)
+            and r.saddr is None and r.iif is None and r.ct_dir != "original")
 
 
 def _classify(r: _Raw, audience: str) -> tuple[str, str]:
@@ -345,6 +362,22 @@ def _classify(r: _Raw, audience: str) -> tuple[str, str]:
     if r.ct:
         return "other", "Every new connection is allowed in, from any address."
     return "other", "Everything is allowed in, from any address."
+
+
+def _away_words(chain: str, r: _Raw) -> tuple[str, str] | None:
+    """The two lists of host-away.nft (WO-122). They run besides `input` and only take away, so an accept there lets
+    nobody in: it says where the closing does not apply."""
+    if not r.understood or r.verdict not in ("accept", "drop"):
+        return None
+    if chain == "away":
+        if r.verdict == "drop":
+            return "block", "On a network that is not home, everything else is refused, for the box and for the apps on it."
+        return "hand_off", "Not stopped by the away-from-home list. The 'input' list decides next."
+    if chain == "away_quiet":
+        if r.verdict == "drop":
+            return "block", f"On a network that is not home, the box does not announce its name or services ({_port_phrase(r.proto, r.dport)})."
+        return "other", "The box may announce its name and services here."
+    return None
 
 
 CHECKED = " This checks what arrives at the box; traffic passed on to apps on the box (for example cluster node ports) is not checked here."
@@ -443,7 +476,7 @@ def _parse_view(body: Any) -> FirewallView:
         return FirewallView(available=True, at=at, exposure="no_firewall", headline=_headline("no_firewall", None, []),
                             other_tables=others, dropped=dropped + (0 if host is None else 1))
 
-    raw_sets, d = _items(host.get("sets"), lambda e: (_name(e.get("name")), _elements(e.get("elements"))), 32)
+    raw_sets, d = _items(host.get("sets"), lambda e: (_name(e.get("name")), _elements(e.get("elements"), e.get("name"))), 32)
     dropped += d
     host_dropped += d
     sets = [FirewallSet(name=n, elements=el) for n, el in raw_sets]
@@ -510,7 +543,7 @@ def _parse_view(body: Any) -> FirewallView:
         reached = head["hook"] == "input" or (head["hook"] is None and head["name"] in chain_aud)
         for i, r in enumerate(rules, 1):
             aud = _own_audience(r, set_audience) or inherited or "any_network"
-            kind, summary = _classify(r, aud)
+            kind, summary = _away_words(head["name"], r) or _classify(r, aud)
             rules_out.append(FirewallRule(chain=head["name"], position=i, action=r.verdict, kind=kind, audience=aud, proto=r.proto,
                                           ports=r.dport, summary=summary, understood=r.understood))
             if not reached or aud not in ("any_network", "one_interface"):
@@ -547,10 +580,10 @@ def _count(v: Any) -> int:
     return v
 
 
-def _elements(v: Any) -> list[str]:
+def _elements(v: Any, name: Any = None) -> list[str]:
     if not isinstance(v, list) or len(v) > 64:
         raise ValueError("bad elements")
-    return [_element(e) for e in v]
+    return [_card(e) if name == HOME_CARDS else _element(e) for e in v]
 
 
 def _chain_head(c: dict) -> dict:

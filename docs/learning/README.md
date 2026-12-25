@@ -71,3 +71,5 @@ Also from founder questions: [First Android build: the app live on a real phone,
 Also from founder questions: [umbrelOS screens and OneMind: what we have, what is built, what is missing](umbrelos-screen-gaps.md) (2026-11-20).
 
 The "On `main`?" column was checked on 2026-11-12. The leap's live state is in [`docs/leap/STATUS.md`](../leap/STATUS.md).
+
+Also: [Closed away from home: why nobody in a hotel Wi-Fi reaches the box, and how it decides](closed-away-from-home.md) (WO-122, 2026-12-25).

@@ -22286,6 +22286,22 @@
             "title": "Addresses",
             "type": "array"
           },
+          "doors": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "closed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether other machines on this card's network can reach the box's ports. closed: only the mesh's own port and network basics such as ping. Null when this box closes no card.",
+            "title": "Doors"
+          },
           "kind": {
             "enum": [
               "ethernet",
@@ -22316,6 +22332,18 @@
             "title": "Name",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain words when zone and doors do not match, or when the mark could not be read.",
+            "title": "Note"
+          },
           "state": {
             "description": "The kernel's operstate: up, down, unknown, ...",
             "title": "State",
@@ -22330,6 +22358,22 @@
                 "type": "null"
               }
             ]
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "away"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the connected network is home. A network without a mark is home; a mark that cannot be read counts as away. Null when nothing is connected on this card, or when this box does not use NetworkManager.",
+            "title": "Zone"
           }
         },
         "required": [

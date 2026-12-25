@@ -76,6 +76,8 @@ test/unit/test_kvm_runner_policy.py	(10\.0\.0\.0|10\.10\.0\.0|172\.16\.0\.0|192\
 scripts/hygiene-allow.tsv	(10\.0\.0\.0|10\.10\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.0\.0)	B-FP-12
 # B-FP-13: net-2vm harness private link, not a real network.
 test/net/*	172\.31\.250\.[0-9]+(/24)?	B-FP-13
+# B-FP-13 (same reason): the "hotel" pair of the away-from-home phase, made in a network namespace of the test (WO-122).
+test/net/host_firewall_scan.py	172\.31\.251\.[12]	B-FP-13
 # B-FP-15: CI-15 DigitalOcean runner kit (scripts/ci-runner-do/): the container firewall blocks whole ranges by their network address (RFC 1918, RFC 6598 CGNAT), the ranges being denied and not any real network; /home/runner is the job container's own user home, not a host path.
 scripts/ci-runner-do/*	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.0\.0|/home/runner)	B-FP-15
 test/unit/test_do_runner_policy.py	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|100\.64\.0\.0)	B-FP-15
@@ -92,6 +94,10 @@ os/rootfs/layers/onemind/usr/lib/onemind/host.nft	(10\.0\.0\.0|172\.16\.0\.0|192
 # B-FP-17: firewall QEMU tests: the QEMU user-networking gateway (fixed by QEMU) and the private link addresses 192.168.77.x the harness gives its own two throwaway VMs; neither is a real network.
 test/qemu/firewall.py	192\.168\.77\.[0-9]+	B-FP-17
 test/qemu/CRITERIA-FIREWALL.md	192\.168\.77\.[0-9]+	B-FP-17
+# B-FP-17 (same reason): the away link of AW1-AW10 between the same two throwaway VMs (WO-122).
+test/qemu/CRITERIA-FIREWALL.md	192\.168\.78\.[12]	B-FP-17
+test/qemu/awaycheck.py	192\.168\.(78\.[12]|77\.1[12])	B-FP-17
+test/unit/test_qemu_awaycheck.py	192\.168\.77\.1	B-FP-17
 test/qemu/overlay/etc/onemind/host.d/*	10\.0\.2\.2	B-FP-17
 test/unit/test_host_firewall.py	10\.0\.2\.2	B-FP-17
 # B-FP-browser: Neko browser apps (apps/firefox, apps/chromium): /home/neko is the container image's own user home, not a host path.

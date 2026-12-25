@@ -27,3 +27,7 @@
 - The owner approving the join and the worker's k3s agent coming up (covered by the fabric tests, not the wizard).
 - Leaf role through the wizard (same helper path as worker; covered by the unit tests).
 - IPv6, real hardware, and a box screen (kiosk) other than loopback `curl`.
+
+## Amendment (2026-12-25): the link between the two VMs goes through NetworkManager (WO-122)
+
+**Status:** PRE-REGISTERED before the harness was changed, in a commit of its own, together with section 6 of `CRITERIA-FIREWALL.md`, which says why. On NetworkManager images a network card is closed until NetworkManager brings up a connection on it that has the home mark or no mark. On such an image the harness now sets the same LAN address through a NetworkManager connection without a mark; on a networkd image as before. The ports, WZ1 to WZ5, their pass conditions and the time limits stay word for word.

@@ -1,0 +1,168 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Which network cards are home (WO-122). The firewall (host-away.nft) closes every card that is not in its list
+# home_cards; this script is the only thing that changes that list. The mark is NetworkManager's connection.zone:
+# "away" is not home, "home" or no mark is home. What cannot be read counts as away, and the system log says so.
+#
+#   <card> <event>   called by NetworkManager's dispatcher (links in dispatcher.d, pre-up.d and pre-down.d)
+#   --sync           make the list match what is connected now (onemind-away.service: after the start, after a
+#                    firewall restart, and when a saved connection changes, because a new mark sends no event)
+#   --check          for the health gate: exit 1 and say why when a connected home card is still closed
+set -u
+export LC_ALL=C
+TABLE="inet onemind_host"
+LOCK=/run/onemind-away.lock
+MARKER=/run/onemind-away.stamp
+PROFILES="/etc/NetworkManager/system-connections /run/NetworkManager/system-connections"
+
+say() { echo "onemind-away: $*" >&2; }
+
+# Only names that can be written into an nft command as they are.
+valid() {
+  case $1 in ''|*[!A-Za-z0-9_.@-]*) return 1 ;; esac
+  [ "${#1}" -le 15 ]
+}
+
+# home or away for one connection (by UUID). In doubt: away, and exit 1.
+mark() {
+  if ! z=$(timeout 5 nmcli -g connection.zone connection show uuid "$1" 2>/dev/null); then
+    say "the mark of connection $1 cannot be read: it counts as away"
+    echo away
+    return 1
+  fi
+  case $z in
+    ''|home) echo home ;;
+    away) echo away ;;
+    *) say "connection $1 has the unknown mark '$z': it counts as away"; echo away ;;
+  esac
+}
+
+# The open cards, one name per line.
+listed() {
+  l=$(nft list set "$TABLE" home_cards 2>/dev/null) || return 1
+  printf '%s\n' "$l" | grep -o '"[^"]*"' | tr -d '"'
+  return 0
+}
+has() { printf '%s\n' "$1" | grep -Fqx -- "$2"; }
+
+open_card() {
+  if nft "add element $TABLE home_cards { \"$1\" }" 2>/dev/null; then return 0; fi
+  say "$1 is home, but the firewall did not take it: its doors stay closed"
+  return 1
+}
+
+# Never leave a card open that must be closed: close it, else close all, else take it off the network.
+close_card() {
+  nft "destroy element $TABLE home_cards { \"$1\" }" 2>/dev/null && return 0
+  if nft "flush set $TABLE home_cards" 2>/dev/null; then
+    say "$1 could not be closed on its own: every card is closed now"
+    return 0
+  fi
+  say "the doors of $1 cannot be closed (is the firewall loaded?): the card is taken off the network"
+  timeout 5 nmcli --wait 0 device disconnect "$1" >/dev/null 2>&1
+  return 1
+}
+
+# One change at a time. (A failing "exec 9>" would end the shell, so the file is tried with touch first.)
+lock() { touch "$LOCK" 2>/dev/null && exec 9>"$LOCK" && flock -w 20 9; }
+
+devices() { timeout 10 nmcli -t -f DEVICE,STATE,CON-UUID device status 2>/dev/null; }
+
+sync_once() {
+  lock || say "no lock on $LOCK: going on without it"
+  if ! now=$(devices); then exec 9>&-; return 2; fi
+  if ! before=$(listed); then
+    say "the firewall's list of home cards cannot be read"
+    exec 9>&-
+    return 1
+  fi
+  want="" rc=0
+  while IFS=: read -r dev state uuid; do
+    valid "$dev" && [ -n "$uuid" ] || continue
+    case $state in
+      connected) [ "$(mark "$uuid")" = home ] && want="$want$dev
+" ;;
+      # On its way up: "pre-up" decides. A card it has already opened stays open while its mark says home.
+      connecting*) has "$before" "$dev" && [ "$(mark "$uuid")" = home ] && want="$want$dev
+" ;;
+    esac
+  done <<END
+$now
+END
+  for dev in $before; do
+    has "$want" "$dev" && continue
+    say "$dev is not home: closing its doors"
+    close_card "$dev" || rc=1
+  done
+  for dev in $want; do
+    has "$before" "$dev" && continue
+    say "$dev is home but was closed: opening its doors"
+    open_card "$dev" || rc=1
+  done
+  exec 9>&-
+  return $rc
+}
+
+sync_cards() {
+  tries=0
+  while :; do
+    # systemd does not watch the folders while this runs: go round again if a connection was saved meanwhile.
+    touch "$MARKER"
+    sync_once
+    rc=$?
+    if [ $rc = 2 ]; then
+      tries=$((tries + 1))
+      if [ $tries -ge 15 ]; then
+        say "NetworkManager does not answer: no mark can be read, every card counts as away"
+        nft "flush set $TABLE home_cards" || say "the list of home cards could not be emptied"
+        return 1
+      fi
+      sleep 1
+      continue
+    fi
+    # shellcheck disable=SC2086 # two folders, no spaces in them
+    [ -n "$(find $PROFILES -newer "$MARKER" 2>/dev/null)" ] || return $rc
+  done
+}
+
+check() {
+  if ! now=$(devices); then echo "NetworkManager does not answer, so no card can be opened"; return 1; fi
+  if ! open=$(listed); then echo "the firewall's list of home cards cannot be read"; return 1; fi
+  while IFS=: read -r dev state uuid; do
+    [ "$state" = connected ] && [ -n "$uuid" ] || continue
+    if ! m=$(mark "$uuid"); then echo "the mark of the network on $dev cannot be read, so its doors are closed"; return 1; fi
+    if [ "$m" = home ] && ! has "$open" "$dev"; then echo "$dev is connected at home but its doors are closed"; return 1; fi
+  done <<END
+$now
+END
+  return 0
+}
+
+case ${1:-} in
+  --sync) sync_cards; exit $? ;;
+  --check) check; exit $? ;;
+esac
+
+card=${1:-} event=${2:-}
+case $event in
+  pre-up|up|reapply|pre-down|down) ;;
+  *) exit 0 ;;
+esac
+[ "$card" = lo ] && exit 0
+valid "$card" || { [ -z "$card" ] || say "'$card' is not a card name this script can open: it stays closed"; exit 0; }
+locked=1
+lock || locked=0
+case $event in
+  pre-down|down) close_card "$card"; exit 0 ;;
+esac
+# A card somebody set up by hand is only watched by NetworkManager: there is no connection, so nothing says it is home.
+if [ "${CONNECTION_EXTERNAL:-}" = 1 ]; then
+  say "$card was not connected by NetworkManager: its doors stay closed"
+  close_card "$card"
+elif [ "$(mark "${CONNECTION_UUID:-none}")" = home ]; then
+  if [ $locked = 1 ]; then open_card "$card"; else say "no lock on $LOCK: the doors of $card stay closed"; fi
+else
+  say "$card is connected to a network that is not home: its doors are closed"
+  close_card "$card"
+fi
+exit 0

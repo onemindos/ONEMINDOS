@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# A changed home mark takes effect on a connected card (WO-122): NetworkManager saves the connection, but tells its
+# dispatcher nothing. Both folders: saved connections, and those that only last until the next start.
+[Unit]
+Description=OneMind: watch for a changed home mark
+RequiresMountsFor=/etc/NetworkManager/system-connections
+
+[Path]
+PathChanged=/etc/NetworkManager/system-connections
+PathChanged=/run/NetworkManager/system-connections
+Unit=onemind-away.service
+
+[Install]
+WantedBy=multi-user.target
