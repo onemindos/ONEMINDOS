@@ -1625,8 +1625,8 @@ POLICY |= {
     ("GET", "/v1/instance/screen"): Row(cells(404), w.p_static("/v1/instance/screen"),
                                         f"{_SCREEN}: OneMind's page on the box's own screen only; 404 to every caller elsewhere"),
     # At the screen it also needs a person's own unlocked session there, and an owner for the terminal
-    # (test_screen_programs.py); from anywhere else every principal gets the same 404 before any of that is looked at.
-    ("POST", "/v1/instance/screen/open"): Row(cells(404), lambda world: w.Req("/v1/instance/screen/open", json={"program": "terminal"}),
+    # (test_screen_programs.py); from anywhere else a caller with no live credential gets 401, everyone else the same 404.
+    ("POST", "/v1/instance/screen/open"): Row(cells(404, **GONE), lambda world: w.Req("/v1/instance/screen/open", json={"program": "terminal"}),
                                               f"{_SCREEN}: 404 to every caller away from the box's screen, owners too"),
 }
 

@@ -163,10 +163,10 @@ def test_opening_is_refused_to_everyone_but_onemind_at_the_box(box, monkeypatch,
 
 @pytest.mark.parametrize("body", [b"{", b"[]", b'{"program": "shell"}', b""])
 def test_a_body_that_does_not_fit_tells_nobody_elsewhere_anything(box, body):
-    json_body = {"content": body, "headers": {"Content-Type": "application/json"}}
-    r = box.lan.post(OPEN, **json_body)
-    assert r.status_code == 404 and r.json() == {"error": "not_found", "message": "not found"}
     c = signed_in(box)
+    away = page(box.app, box.lan, LOCAL_PEER)  # an owner, signed in from the home network
+    r = away.post(OPEN, content=body, headers={"Content-Type": "application/json", **away.proof})
+    assert r.status_code == 404 and r.json() == {"error": "not_found", "message": "not found"}
     assert c.post(OPEN, content=body, headers={"Content-Type": "application/json", **c.proof}).status_code == 422
 
 
@@ -257,8 +257,9 @@ def test_a_program_that_was_open_came_forward(box):
     assert press(signed_in(box)).json() == {"program": "browser", "came_forward": True}
 
 
-def test_opening_needs_a_session(box):
-    r = box.page().post(OPEN, json={"program": "browser"})
+@pytest.mark.parametrize("peer", [AT_BOX, LOCAL_PEER])
+def test_opening_needs_a_session(box, peer):
+    r = page(box.app, peer=peer).post(OPEN, json={"program": "browser"})
     assert r.status_code == 401 and box.session.lines == []
 
 

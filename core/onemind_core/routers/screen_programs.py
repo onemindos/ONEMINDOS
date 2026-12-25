@@ -7,8 +7,9 @@ POST /v1/instance/screen/open   {program}: opens the box's browser, terminal or 
 Both answer OneMind's own page on the box's own screen and nothing else (screenprograms.own_page): the network, a
 proxy, another account on the box and another web page in the box's browser all get the same 404. Opening also needs a
 person signed in with their own session on that screen, unlocked, and an owner for the terminal, which is a shell on
-the box. It needs no approval: the same person opens the same programs from the box's own bar with one press. Every
-opening is in the audit log with the person. How the request reaches the screen: screenprograms.py.
+the box; a caller with no credential gets 401 first, as on every route. It needs no approval: the same person opens the
+same programs from the box's own bar with one press. Every opening is in the audit log with the person. How the
+request reaches the screen: screenprograms.py.
 """
 
 from __future__ import annotations
@@ -109,7 +110,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.post(OPEN_PATH, tags=["instance"], operation_id="instance.screen.open",
               response_model=ProgramOpened, responses=error_responses(401, 403, 404, 409, 422, 429, 503),
-              dependencies=[Depends(at_the_screen)], openapi_extra={"security": [{"bearer": ["*"]}]})
+              # Who asks comes first (401), like on every route; then whether it is this page on this screen (404).
+              dependencies=[Depends(gw.principal), Depends(at_the_screen)], openapi_extra={"security": [{"bearer": ["*"]}]})
     def open_program(body: ProgramOpen, request: Request, p: Principal = Depends(gw.principal)):
         """Open one of the box's own programs on the box's screen, or bring it to the front when it is open already.
         Answers within five seconds, also when it did not open."""
