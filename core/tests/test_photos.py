@@ -23,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from onemind_core.app import create_app
+from onemind_core.backups.jobs import AgentError
 from onemind_core.ledger import Base
 from onemind_core.photos import PhotosSettings
 from onemind_core.photos.files import person_folder, safe_file_name, source_folder
@@ -31,7 +32,7 @@ from onemind_core.sections import load_section
 from onemind_core.store import registered_schemas
 
 from conftest import ADULT, AGENT, GUEST, OWNER
-from test_backups import FakeAgent
+from test_backups import FakeAgent, approve
 
 INTEROP = {"Upload-Draft-Interop-Version": "7"}
 
@@ -186,9 +187,15 @@ class PhotoAgent(FakeAgent):
     def job(self, kind, params, **kw):
         if kind == "backup.verify" and params["mode"] == "check" and kind not in self.fail:
             return [{"id": "chk_1", "unit": "repository", "kind": "check", "verdict": "passed"}]  # restores no snapshot
-        if kind == "backup.run" and self.while_copying:
-            self.while_copying()
+        if kind == "backup.run":
+            place = self.target(params.get("target_id"))  # picked before the copy starts, and named in the result
+            if place is None:
+                raise AgentError(kind, f'no target "{params.get("target_id", "")}"', reason="failed")
+            if self.while_copying:
+                self.while_copying()
         out = super().job(kind, params, **kw)
+        if kind == "backup.run":
+            out["target_id"] = place
         if kind == "backup.run" and self.incomplete:
             for u in out["units"]:
                 if u["unit"] in self.incomplete:
@@ -202,15 +209,38 @@ class PhotoAgent(FakeAgent):
 
 
 def backups_on(c: TestClient, clock, *units: str) -> PhotoAgent:
-    """Switch the box's backups on. `units` are what its agent copies; by default the photo folder has its own."""
+    """Switch the box's backups on, with one place to back up to. `units` are what its agent copies; by default
+    the photo folder has its own."""
     svc = c.app.state.backups
     svc.agent, svc.worker.inline = PhotoAgent(clock, list(units or ("system", "photos"))), True
+    add_place(c, "USB disk")
     return svc.agent
 
 
-def back_up(c: TestClient) -> dict:
-    """One backup of the whole box, as the hourly schedule starts it. Returns the run as recorded."""
-    return c.app.state.backups.run_backup("scheduled", "box", None, None)
+def add_place(c: TestClient, label: str) -> str:
+    """The owner adds a backup place (a destination) and approves it. Returns its id."""
+    r = c.post("/v1/backups/destinations", headers=OWNER,
+               json={"kind": "usb", "label": label, "config": {"usb_uuid": "1234-ABCD"}})
+    assert r.status_code == 202, r.text
+    assert approve(c, r.json()["id"])["state"] == "succeeded"
+    return next(d["id"] for d in places(c) if d["label"] == label)
+
+
+def remove_place(c: TestClient, place: str) -> None:
+    r = c.delete(f"/v1/backups/destinations/{place}", headers=OWNER)
+    assert r.status_code == 202, r.text
+    assert approve(c, r.json()["id"])["state"] == "succeeded"
+    assert place not in [d["id"] for d in places(c)]
+
+
+def places(c: TestClient) -> list[dict]:
+    return c.get("/v1/backups/destinations", headers=OWNER).json()
+
+
+def back_up(c: TestClient, place: str | None = None) -> dict:
+    """One backup of the whole box, as the hourly schedule starts it (to the primary place, unless one is
+    named). Returns the run as recorded."""
+    return c.app.state.backups.run_backup("scheduled", "box", place, None)
 
 
 def restore_check(c: TestClient, **body) -> str:

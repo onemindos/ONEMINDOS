@@ -63,6 +63,10 @@ class FakeAgent:
         self.verification_health: list[dict] = []
         self.box_units = ["system"]  # the box's own units, copied beside one unit per app
 
+    def target(self, named: str | None) -> str | None:
+        """The place a run goes to: the one it names, else the primary (internal/backup/agent.go target)."""
+        return next((t["id"] for t in self.targets if (t["id"] == named if named else t["primary"])), None)
+
     def job(self, kind, params, *, action_id=None, timeout=None):
         canonical(params)  # what is sent must be signable
         self.jobs.append((kind, params, action_id))
@@ -80,7 +84,8 @@ class FakeAgent:
                                    "node_id": "n1", "taken_at": self.clock().isoformat(), "reason": params["reason"],
                                    "run_id": params["run_id"], "tags": tags, "paths": [f"/var/lib/rancher/k3s/storage/pvc-1_app-notes_data"]})
                 out.append({"unit": u, "state": "succeeded", "snapshot_id": sid})
-            return {"id": params["run_id"], "state": self.run_state, "units": out, "bytes_added": 42, "target_id": "dst_x"}
+            return {"id": params["run_id"], "state": self.run_state, "units": out, "bytes_added": 42,
+                    "target_id": self.target(params.get("target_id")) or "dst_x"}  # dst_x: a test that added no place
         if kind == "backup.snapshots":
             if params.get("box_id") and params.get("recovery_key") != getattr(self, "recovery_key", None):
                 # the repository is sealed with the old box's device key: only the recovery key opens it

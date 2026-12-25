@@ -447,9 +447,15 @@ class PhotosService:
         return done
 
     # ---- coverage and receipt levels ---------------------------------------------------------
+    def _snapshot_cuts(self) -> tuple[datetime | None, datetime | None]:
+        """Only backup places the box still has count. Asked when a level is read, not on
+        backup.destination.removed: a run that was still copying when its place was removed is recorded after
+        that event, and would count for good."""
+        return self.repo.snapshot_cuts(d.id for d in self.backup_runs.destinations())
+
     def coverage(self, p: Principal, source_id: str) -> dict:
         src = self._source(self.person(p), source_id)
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         total, b, v = self.repo.coverage(src.id, backed, verified)
         # Until Trash exists (UMB-PHOTO-5) every receipt's photo is on the box.
         return {"total": total, "on_box": total, "backed_up": b, "verified": v, "as_of": iso(self.clock())}
@@ -458,7 +464,7 @@ class PhotosService:
         src = self._source(self.person(p), source_id)
         if cursor is not None and not KEY_RE.match(cursor):
             raise PhotosError(422, "conflict", "cursor must be a next_cursor value from this list")
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         rows = self.repo.receipts_page(src.id, cursor, limit + 1)
         items = []
         for key, h, received_at, asset_at in rows[:limit]:
@@ -482,7 +488,7 @@ class PhotosService:
                 after = (_EPOCH + timedelta(microseconds=int(m.group(1))), m.group(2))
             except (OverflowError, OSError, ValueError):
                 raise PhotosError(422, "conflict", "cursor must be a next_cursor value from this list") from None
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         rows = self.repo.library_page(owner, after, limit + 1)
         items = []
         for aid, name, shown, size, stored in rows[:limit]:

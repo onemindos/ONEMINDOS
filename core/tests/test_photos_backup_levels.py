@@ -23,7 +23,8 @@ from onemind_core.app import create_app
 from onemind_core.backups.settings import BackupsSettings
 from onemind_core.photos import PhotosSettings
 from onemind_core.sections import load_section
-from test_photos import Phone, back_up, backups_on, blob, photos_settings, restore_check
+from test_photos import (Phone, add_place, back_up, backups_on, blob, photos_settings, places, remove_place,
+                         restore_check)
 
 
 class Box:
@@ -41,8 +42,8 @@ class Box:
         self.phone.upload(key, blob(len(self.names), 900), name=name)
         self.clock.advance(60)
 
-    def back_up(self) -> dict:
-        run = back_up(self.c)
+    def back_up(self, place: str | None = None) -> dict:
+        run = back_up(self.c, place)
         self.clock.advance(60)
         return run
 
@@ -148,6 +149,60 @@ def test_a_run_that_could_not_record_its_folders_changes_nothing(image_box, monk
     assert run["state"] == "partial" and {"system", "k3s"} == {u["unit"] for u in run["units"] if u["state"] == "succeeded"}
     image_box.check()
     assert image_box.levels() == {"a": "on_box"}
+
+
+# ---- a backup place that was removed ------------------------------------------------------------
+
+def test_a_removed_place_stops_counting(box):
+    """The owner removes the only place, for example to swap the disk. The box then says it has no backup place,
+    and Photos must not call a photo safe. The new disk counts once a backup to it has run."""
+    box.store("a")
+    box.back_up()
+    box.check()
+    assert box.levels() == {"a": "in_verified_backup"}
+    (only,) = places(box.c)
+    remove_place(box.c, only["id"])
+    assert box.levels() == {"a": "on_box"}  # levels() also compares the phone's coverage: 0 and 0
+    assert add_place(box.c, "New disk") != only["id"]
+    assert box.levels() == {"a": "on_box"}
+    box.back_up()
+    assert box.levels() == {"a": "in_backup"}
+
+
+@pytest.mark.parametrize("removed", ["first", "second"])
+def test_with_two_places_exactly_what_the_other_one_holds_still_counts(box, removed):
+    (first,) = [d["id"] for d in places(box.c)]
+    second = add_place(box.c, "Second disk")
+    box.store("early")
+    assert box.back_up(first)["destination_id"] == first
+    box.check()
+    box.store("late")
+    assert box.back_up(second)["destination_id"] == second  # holds both photos, not checked yet
+    assert box.levels() == {"early": "in_verified_backup", "late": "in_backup"}
+    if removed == "first":
+        remove_place(box.c, first)
+        assert box.levels() == {"early": "in_backup", "late": "in_backup"}
+        box.check()
+        assert box.levels() == {"early": "in_verified_backup", "late": "in_verified_backup"}
+    else:
+        remove_place(box.c, second)
+        assert box.levels() == {"early": "in_verified_backup", "late": "on_box"}
+
+
+@pytest.mark.parametrize("other", [False, True], ids=["only-place", "two-places"])
+def test_a_place_removed_while_its_backup_runs_counts_for_nothing(box, other):
+    """The removal is announced before the run is recorded, so hearing about it is not enough."""
+    (first,) = [d["id"] for d in places(box.c)]
+    box.store("early")
+    if other:
+        box.back_up(add_place(box.c, "Second disk"))
+    box.store("late")
+    box.agent.while_copying = lambda: remove_place(box.c, first)
+    run = box.back_up(first)
+    assert (run["state"], run["destination_id"]) == ("succeeded", first)
+    assert box.levels() == {"early": "in_backup" if other else "on_box", "late": "on_box"}
+    box.check()  # reads back the removed place's snapshot, the newest one the stand-in knows
+    assert box.levels() == {"early": "in_backup" if other else "on_box", "late": "on_box"}
 
 
 # ---- what must change nothing -------------------------------------------------------------------
