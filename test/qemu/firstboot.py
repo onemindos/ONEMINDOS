@@ -118,6 +118,15 @@ def diagnose(vm, why):
             vm.mark(f"DIAGNOSE failed: {e}")
 
 
+def diagnose_and_go_on(vm, why):
+    """diagnose(), then back to the run's fail-fast setting: for a check whose gateway did not answer, where the run
+    goes on with the next check. F2 and F58 saw 127.0.0.1:8080 refuse connections right after F1 had a 200 (image
+    schedule runs 50321279744 and 49712404840) with no journal in the log; this puts it there. Verdicts unchanged."""
+    ff = vm.failfast
+    diagnose(vm, why)
+    vm.failfast = ff
+
+
 def nodes(vm, token, want_id, timeout=600):
     """Poll /v1/nodes until want_id is listed; returns [(node_id, role, status)] of the last answer."""
     script = (f"t0=$SECONDS; while :; do curl -s -H 'Authorization: Bearer {token}' {GW}/v1/nodes > /run/f-nodes.json; "
@@ -3450,6 +3459,8 @@ def f58(vm):
         detail = f"checks={checks} precondition_unclaimed={pre} facts={facts}"
         record("F58", pre and all(checks.values()) and "F58_DONE" in out,
                detail if pre else "harness precondition not met (setup is not unclaimed): " + detail)
+        if not pre:
+            diagnose_and_go_on(vm, f"F58 setup status={facts.get('d', {}).get('status')}")
     except Exception as exc:  # noqa: BLE001 - a harness failure is a FAIL with its reason, never a crash
         record("F58", False, str(exc))
 
@@ -3930,6 +3941,8 @@ def main():
         fil = (re.findall(r"^FILE=(\w+)", out, re.M) or [""])[-1]
         record("F2", body[1] == "200" and body[0] == fil and len(fil) == 64,
                f"code={body[1]} body_sha={body[0][:16]} index_sha={fil[:16]}")
+        if body[1] != "200":
+            diagnose_and_go_on(vm, f"F2 code={body[1] or 'none'}")
         f58(vm)   # right after F2, before any check that could create an account (section 45)
 
         vm.mark("FB1 recovery bundle crypto in the installed gateway venv"); fb1(vm)
