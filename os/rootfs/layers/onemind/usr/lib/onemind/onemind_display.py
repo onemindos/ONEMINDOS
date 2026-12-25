@@ -447,7 +447,8 @@ NO_NOTE = (OSError, ValueError, KeyError, TypeError)   # no note, half a note, o
 
 def lock_window(env=None, proc="/proc", sleep=time.sleep):
     """[pid] of the lock's window, or [] when no lock of ours runs. Only the process the keeper wrote down counts: still
-    swaylock or the sign-in screen, still this account's, started at that time. While the keeper is putting up a new window, wait for it."""
+    swaylock or the sign-in screen, still this account's, started at that time. While the keeper is putting up a new
+    window, wait for it."""
     env = os.environ if env is None else env
     while True:
         try:
