@@ -2,7 +2,7 @@
 
 // Package netview reads the box's network facts for the dashboard's Network screen (NET-UI-01,
 // #239): interfaces and their addresses, default gateways, DNS servers, Wi-Fi signal, and what is
-// listening. It is read-only: it opens files and asks the kernel, and changes nothing.
+// listening. It is read-only: it opens files, asks the kernel and (home.go) NetworkManager, and changes nothing.
 //
 // It runs inside `onemindd host serve` (GET /v1/network), on the host, because the gateway runs in
 // a container and cannot see the host's interfaces. Node heartbeats are not used: their contract
@@ -52,6 +52,11 @@ type Interface struct {
 	MTU       int      `json:"mtu"`
 	Addresses []string `json:"addresses"` // CIDR form, e.g. 192.0.2.10/24
 	Wifi      *Wifi    `json:"wifi,omitempty"`
+	// Zone is home or away for a card with a connection; empty when it has none or NetworkManager does not run.
+	Zone       string `json:"zone,omitempty"`
+	ZoneUnread bool   `json:"zone_unread,omitempty"` // the mark could not be read, so the card counts as away
+	// Doors is open or closed (host-away.nft); empty on an image that closes no card.
+	Doors string `json:"doors,omitempty"`
 }
 
 // Wifi is what /proc/net/wireless reports. The network name needs nl80211 (the iw tool), which the

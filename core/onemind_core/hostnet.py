@@ -50,6 +50,9 @@ class NetInterface(BaseModel):
     mtu: int
     addresses: list[str] = Field(description="CIDR form, e.g. 192.0.2.10/24")
     wifi: Wifi | None = None
+    zone: Literal["home", "away"] | None = Field(default=None, description="Whether the connected network is home. A network without a mark is home; a mark that cannot be read counts as away. Null when nothing is connected on this card, or when this box does not use NetworkManager.")
+    doors: Literal["open", "closed"] | None = Field(default=None, description="Whether other machines on this card's network can reach the box's ports. closed: only the mesh's own port and network basics such as ping. Null when this box closes no card.")
+    note: str | None = Field(default=None, description="Plain words when zone and doors do not match, or when the mark could not be read.")
 
 
 class NetGateway(BaseModel):
@@ -163,6 +166,17 @@ def _cidr(a: Any) -> str:
     return str(ipaddress.ip_interface(a))
 
 
+def _home_note(zone: str | None, unread: bool, doors: str | None) -> str | None:
+    if zone == "home" and doors == "closed":
+        return ("This network is home, but the box's doors are still closed here, so nothing on it can reach the box. "
+                "The box tries again by itself. If this stays, restart the box.")
+    if zone == "away" and doors == "open":
+        return "This network is not home, but the box's doors are not closed here yet. The box tries again by itself."
+    if unread:
+        return "The home mark of this network could not be read, so it counts as away."
+    return None
+
+
 def _interface(d: dict) -> NetInterface:
     if d.get("kind") not in KINDS:
         raise ValueError("bad kind")
@@ -183,8 +197,12 @@ def _interface(d: dict) -> NetInterface:
         sig = d["wifi"].get("signal_dbm")
         ok = sig is None or (isinstance(sig, int) and not isinstance(sig, bool) and -200 < sig < 0)
         wifi = Wifi(signal_dbm=sig if ok else None)
+    zone, doors, unread = d.get("zone") or None, d.get("doors") or None, d.get("zone_unread", False)
+    if zone not in (None, "home", "away") or doors not in (None, "open", "closed") or not isinstance(unread, bool):
+        raise ValueError("bad zone or doors")
     return NetInterface(name=_name(d.get("name")), kind=d["kind"], state=state, mac=mac, mtu=mtu,
-                        addresses=[_cidr(a) for a in addrs], wifi=wifi)
+                        addresses=[_cidr(a) for a in addrs], wifi=wifi, zone=zone, doors=doors,
+                        note=_home_note(zone, unread, doors))
 
 
 def _gateway(d: dict) -> NetGateway:

@@ -150,3 +150,26 @@ def test_wifi_signal_out_of_range_is_not_believed():
 def test_openapi_describes_the_route(client):
     spec = client.get("/openapi.json").json()
     assert spec["paths"]["/v1/network"]["get"]["operationId"] == "network.view"
+
+
+def test_each_connection_says_whether_it_is_home_or_away_and_whether_its_doors_are_open():
+    """WO-122: the mark comes from NetworkManager, the doors from the firewall; when they do not match, plain words."""
+    def one(**kw):
+        return parse_view({**GOOD, "interfaces": [{**GOOD["interfaces"][0], **kw}]}).interfaces[0]
+
+    home = one(zone="home", doors="open")
+    assert (home.zone, home.doors, home.note) == ("home", "open", None)
+    away = one(zone="away", doors="closed")
+    assert (away.zone, away.doors, away.note) == ("away", "closed", None)
+    shut = one(zone="home", doors="closed")
+    assert "is home" in shut.note and "still closed" in shut.note and "tries again" in shut.note
+    assert "not closed here yet" in one(zone="away", doors="open").note
+    assert "could not be read" in one(zone="away", zone_unread=True, doors="closed").note
+    before = one()  # a networkd image, or a card with nothing connected
+    assert (before.zone, before.doors, before.note) == (None, None, None)
+
+
+@pytest.mark.parametrize("bad", [{"zone": "public"}, {"zone": ["home"]}, {"doors": "ajar"}, {"zone": "away", "zone_unread": "yes"}])
+def test_a_mark_the_gateway_does_not_know_never_reaches_the_screen(bad):
+    v = parse_view({**GOOD, "interfaces": [{**GOOD["interfaces"][0], **bad}, GOOD["interfaces"][1]]})
+    assert [i.name for i in v.interfaces] == ["wlan0"] and v.dropped == 1

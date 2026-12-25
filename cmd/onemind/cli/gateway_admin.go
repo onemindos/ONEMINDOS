@@ -76,6 +76,9 @@ type netView struct {
 		Wifi      *struct {
 			SignalDBM *int `json:"signal_dbm"`
 		} `json:"wifi"`
+		Zone  *string `json:"zone"`  // home or away
+		Doors *string `json:"doors"` // open or closed
+		Note  *string `json:"note"`
 	} `json:"interfaces"`
 	Gateways []struct {
 		Interface string `json:"interface"`
@@ -459,10 +462,15 @@ func networkShowCmd(a *App) *cobra.Command {
 				if i.Wifi != nil && i.Wifi.SignalDBM != nil {
 					sig = strconv.Itoa(*i.Wifi.SignalDBM) + " dBm"
 				}
-				rows = append(rows, []string{sanitize(i.Name), i.Kind, i.State, dash(strings.Join(i.Addresses, ", ")), sig})
+				rows = append(rows, []string{sanitize(i.Name), i.Kind, i.State, dash(strings.Join(i.Addresses, ", ")), sig, dash(sanitize(deref(i.Zone))), dash(sanitize(deref(i.Doors)))})
 			}
-			if err := table(a.Stdout, "INTERFACE\tKIND\tSTATE\tADDRESSES\tWI-FI", rows); err != nil {
+			if err := table(a.Stdout, "INTERFACE\tKIND\tSTATE\tADDRESSES\tWI-FI\tPLACE\tDOORS", rows); err != nil {
 				return err
+			}
+			for _, i := range v.Interfaces {
+				if i.Note != nil {
+					fmt.Fprintf(a.Stdout, "%s: %s\n", sanitize(i.Name), sanitize(*i.Note))
+				}
 			}
 			for _, gw := range v.Gateways {
 				fmt.Fprintf(a.Stdout, "gateway (%s): %s via %s\n", gw.Family, sanitize(gw.Via), sanitize(gw.Interface))

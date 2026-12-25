@@ -81,7 +81,9 @@ func adminHub(t *testing.T, got *[]string) []byte {
 			jsonOut(w, 202, map[string]any{"id": "frq_revoke", "state": "awaiting_approval"})
 		case r.URL.Path == "/v1/network":
 			jsonOut(w, 200, map[string]any{"available": true, "interfaces": []map[string]any{{"name": "eth0", "kind": "ethernet", "state": "up",
-				"mac": nil, "mtu": 1500, "addresses": []string{"192.0.2.10/24"}, "wifi": nil}},
+				"mac": nil, "mtu": 1500, "addresses": []string{"192.0.2.10/24"}, "wifi": nil, "zone": "home", "doors": "open", "note": nil},
+				{"name": "wlan0", "kind": "wifi", "state": "up", "mac": nil, "mtu": 1500, "addresses": []string{"198.51.100.10/24"}, "wifi": nil,
+					"zone": "away", "doors": "closed", "note": "The home mark of this network could not be read, so it counts as away."}},
 				"gateways": []map[string]any{{"interface": "eth0", "via": "192.0.2.1", "family": "ipv4"}}, "dns": []string{"192.0.2.1"},
 				"ports": []map[string]any{{"proto": "tcp", "addr": "0.0.0.0", "port": 443, "scope": "any"}}, "dropped": 0})
 		default:
@@ -209,7 +211,8 @@ func TestNetworkShow(t *testing.T) {
 	var got []string
 	adminHub(t, &got)
 	r := run(t, "", false, "network", "show")
-	for _, want := range []string{"eth0", "192.0.2.10/24", "gateway (ipv4): 192.0.2.1 via eth0", "dns: 192.0.2.1", "443"} {
+	for _, want := range []string{"eth0", "192.0.2.10/24", "gateway (ipv4): 192.0.2.1 via eth0", "dns: 192.0.2.1", "443",
+		"PLACE", "DOORS", "home", "away", "closed", "wlan0: The home mark of this network could not be read"} {
 		if r.code != 0 || !strings.Contains(r.out, want) {
 			t.Fatalf("missing %q: %+v", want, r)
 		}
