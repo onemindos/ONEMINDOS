@@ -665,7 +665,7 @@ class ActionService:
         self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
         self.agent_key_leave: Callable[[str], None] | None = None
         # Gateway permissions PR 8: decide() on every filing path (permissions/engine.py), set by
-        # routers/permissions.py. Without it the older checks below still hold on their own.
+        # routers/permissions.py. Without it no rule approves anything: every request waits for a person.
         self.permissions: Any = None
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
@@ -1277,17 +1277,17 @@ class ActionService:
         """
         if not self.standing_approvals or _never_by_policy(a):
             return None
-        if self.permissions is not None:
-            try:
-                decision = self.permissions.filed(a)
-            except Exception:  # a broken engine never approves
-                log.exception("permission decision failed")
-                return None
-            if decision.outcome != "approve":
-                return None
-            step = {"permission": {"step": decision.step, "reason": decision.reason}}
-        else:
-            step = {}
+        if self.permissions is None:  # a missing engine never approves either
+            log.error("no permission engine is attached: action %s waits for a person", a.id)
+            return None
+        try:
+            decision = self.permissions.filed(a)
+        except Exception:  # a broken engine never approves
+            log.exception("permission decision failed")
+            return None
+        if decision.outcome != "approve":
+            return None
+        step = {"permission": {"step": decision.step, "reason": decision.reason}}
         tainted = plan_taint(a.plan) is not None
         # AIG-04: a requester that read third-party text waits for a person, unless the owner accepted the
         # injection risk for exactly this type on a live rule (D-028; taint.ACCEPTABLE_RISK_TYPES, checked again below).
@@ -1331,6 +1331,7 @@ class ActionService:
     def _gate(self, requested_by: dict, action_type: str, params: dict, risk: str | None, *,
               physical: bool = False, plan: dict | None = None) -> None:
         """Gateway permissions PR 8: refuse before anything is filed when decide() says so (deny first).
+        Without an engine nothing is refused here; the request is filed and waits for a person (_standing_approve).
 
         scope_ok is left at its default (True): the route's scope check already ran before this
         handler, so decide() step 4 cannot fire from here (see Facts.scope_ok)."""
