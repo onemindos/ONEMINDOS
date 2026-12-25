@@ -19,6 +19,7 @@ function fromRoles(r: Roles) {
     subtle: r['text-subtle'],
     border: r.border,
     borderStrong: r['border-strong'],
+    controlBorder: r['control-border'],
     action: r.action,
     actionText: r['action-text'],
     actionHover: r['action-hover'],
