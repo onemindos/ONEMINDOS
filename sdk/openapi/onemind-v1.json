@@ -35804,6 +35804,123 @@
         "title": "SyncCommitted",
         "type": "object"
       },
+      "SyncDeleteDir": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "dir",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type"
+        ],
+        "title": "SyncDeleteDir",
+        "type": "object"
+      },
+      "SyncDeleteFile": {
+        "additionalProperties": false,
+        "properties": {
+          "base_hash": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Base Hash",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type",
+          "base_hash"
+        ],
+        "title": "SyncDeleteFile",
+        "type": "object"
+      },
+      "SyncDeleted": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "trash_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Id"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "id",
+          "revision",
+          "trash_id"
+        ],
+        "title": "SyncDeleted",
+        "type": "object"
+      },
       "SyncLock": {
         "properties": {
           "created_at": {
@@ -44774,6 +44891,16 @@
               }
             },
             "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
           },
           "422": {
             "content": {
@@ -87317,6 +87444,140 @@
           }
         ],
         "summary": "Make a file from chunks, if it is still at the base revision",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
+    "/v1/sync/delete": {
+      "post": {
+        "description": "Requires write access to the whole root. A file must match both base_revision and base_hash. A folder must match base_revision and be empty (409 not_empty). Returns the root revision and the Trash id, null for a folder.",
+        "operationId": "sync.delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "dir": "#/components/schemas/SyncDeleteDir",
+                    "file": "#/components/schemas/SyncDeleteFile"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteFile"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteDir"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed for this principal (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such file, folder, request or upload (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflict, stale_precondition or expired; `reason` says which case"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition (stale_base): the file is not at base_revision; details[0] carries current_revision and current_hash, ETag the revision"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Trash the file the client saw or remove an empty folder",
         "tags": [
           "sync"
         ]

@@ -316,7 +316,7 @@ class BoxBundles:
             raise ApiError(422, "conflict", f"choose sections from {sorted(box_config.SAFE_SECTIONS)}")
         existing = self.gw.repo.get_by_idempotency_key(idempotency_key)
         if existing is not None:
-            if (existing.type != IMPORT or existing.requested_by["id"] != principal.id
+            if (existing.type != IMPORT or not existing.is_from(principal)
                     or existing.params.get("bundle_sha256") != opened.sha256 or existing.params.get("sections") != chosen):
                 raise ApiError(409, "conflict", "idempotency key was used for a different request")
             return self.gw.actions.request_feature(principal, IMPORT, existing.params, idempotency_key=idempotency_key,

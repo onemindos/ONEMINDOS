@@ -3,10 +3,16 @@ package detect
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/onemindos/onemindos/internal/heartbeat"
 )
@@ -16,13 +22,21 @@ import (
 // imageKubeconfig is where the image's k3s.service writes the admin kubeconfig (relative to root).
 const imageKubeconfig = "run/k3s/k3s.yaml"
 
+// imageAgentConfig switches an image worker to the k3s agent. agentEngineSocket answers "ok" when that
+// agent's container engine does (onemind-agent-engine.socket): onemindd itself may not touch the engine.
+const (
+	imageAgentConfig  = "data/onemind/etc/k3s-agent.yaml"
+	agentEngineSocket = "run/onemind/agent-engine.sock"
+)
+
 // K3s reports whether k3s is installed, its role and readiness.
 //   - present: the k3s binary or /etc/rancher/k3s exists.
 //   - role: "server" if the server data dir or the admin kubeconfig exists,
 //     otherwise "agent".
 //   - ready (live only): a server runs `k3s kubectl get --raw /readyz` and
 //     expects "ok"; an agent has no kubeconfig, so it uses
-//     `systemctl is-active k3s-agent` (a weaker signal; see README).
+//     `systemctl is-active k3s-agent` (a weaker signal; see README). On an
+//     image worker the local container engine must answer as well.
 func (c *Collector) K3s(ctx context.Context) heartbeat.K3s {
 	present := c.exists("usr/local/bin/k3s") || c.exists("usr/bin/k3s") || c.exists("etc/rancher/k3s")
 	if !present {
@@ -47,9 +61,34 @@ func (c *Collector) K3s(ctx context.Context) heartbeat.K3s {
 		out.Ready = err == nil && strings.TrimSpace(string(b)) == "ok"
 	} else if role == "agent" && c.has("systemctl") {
 		_, err := c.run(ctx, "systemctl", "is-active", "--quiet", "k3s-agent")
-		out.Ready = err == nil
+		out.Ready = err == nil && (!c.imageAgent() || c.agentEngineAnswers(ctx))
 	}
 	return out
+}
+
+// imageAgent: only a file that is certainly absent means "not an image worker"; any doubt asks the engine too.
+func (c *Collector) imageAgent() bool {
+	_, err := os.Stat(c.path(imageAgentConfig))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+func (c *Collector) agentEngineAnswers(ctx context.Context) bool {
+	t := c.Timeout
+	if t <= 0 {
+		t = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, t)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.path(agentEngineSocket))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if d, ok := ctx.Deadline(); ok {
+		_ = conn.SetReadDeadline(d)
+	}
+	b, err := io.ReadAll(io.LimitReader(conn, 16))
+	return err == nil && strings.TrimSpace(string(b)) == "ok"
 }
 
 // ---- RAUC ----------------------------------------------------------------------

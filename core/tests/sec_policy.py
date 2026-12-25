@@ -967,6 +967,9 @@ POLICY |= {
         "root": "shared", "path": "/no-such-folder/probe", "size": 0,
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "chunks": []}),
         f"{_FILES}: chunked commits are owner-scoped for sessions and need write access; the probe folder is missing"),
+    ("POST", "/v1/sync/delete"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/sync/delete", json={
+        "root": "shared", "path": "/no-such-folder/probe", "type": "dir", "base_revision": 1}),
+        f"{_FILES}: a conditional delete needs exactly what a commit needs; the probe folder is missing"),
     ("POST", "/v1/sync/locks"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/sync/locks", json={"root": "shared", "path": "/no-such-file"}),
                                    f"{_FILES}: an advisory lock (#699) is a write intent; the probe's file is missing (404)"),
     ("GET", "/v1/sync/locks"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/sync/locks?root=shared"),
