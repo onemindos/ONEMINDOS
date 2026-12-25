@@ -57,9 +57,15 @@ One pretend box and two pretend computers. People save, change, delete and move 
 
 A path may stay different only where the design parks it: names this disk sees as one, the engine's own folder, a file against a folder, or a clash with no free name.
 
-**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
+**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake; two copies that go together vouch for each other), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
 
 **To plug in an engine,** implement `support::Engine` for it and pass it on: `must_hold(&story, &|| Box::new(MyEngine::new()))`. A failure prints the shortest story that shows it.
+
+**The named accidents** (`support/accidents.rs`) are fixed stories that take any engine: `for (name, accident) in accidents::ALL { accident(&make) }`. The rough engine passes 20 of the 22, which shows that they raise no false alarm. **No engine has passed these two yet:** "the engine's own folder in capitals" and "an older backup, ahead". The real engine has to pass all of them.
+
+**The contract** (`support/contract.rs`) is one list of checks for each interface. The pretend box, folder and memory pass it here. The real ones must pass the same list; that is how we know the pretend world tells the truth.
+
+**Every night** `ci-sync-core` plays 20,000 random stories on Linux. A story that fails is kept as the download `proptest-regressions`.
 
 ## Crates and licences
 

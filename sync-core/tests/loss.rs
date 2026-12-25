@@ -11,10 +11,11 @@ use proptest::strategy::ValueTree;
 use support::folder::FolderLink;
 use support::hub::HubLink;
 use support::judge::{judge, What};
+use support::memory::MemoryLink;
 use support::people::{stories, Do};
 use support::rough::Rough;
 use support::{
-    hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story,
+    accidents, contract, hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story,
     Who, World,
 };
 
@@ -293,6 +294,100 @@ fn random_stories_catch_faults() {
         println!("{fault:?}: story {caught:?}");
         assert!(caught.is_some(), "{fault:?}");
     }
+}
+
+// ---- the contract, on the pretend world ----
+
+#[test]
+fn the_pretend_world_keeps_the_contract() {
+    let make = || Box::new(Rough::default()) as Box<dyn support::Engine>;
+    let world = Play::new(true, &make).world;
+    let mut outside = |path: &str, bytes: &[u8]| {
+        let body = Body::File(bytes.to_vec());
+        world.borrow_mut().hub.put(path, body, true);
+    };
+    contract::hub(&mut HubLink::new(&world, 0), hash, &mut outside);
+    contract::memory(&mut || Box::new(MemoryLink::new(&world, 0)));
+
+    struct Person(support::Shared, usize);
+    impl contract::Hands for Person {
+        fn save(&mut self, path: &str, bytes: &[u8]) {
+            let mut w = self.0.borrow_mut();
+            let at = w.time(Who::Computer(self.1));
+            let disk = &mut w.computers[self.1].disk;
+            match disk.get(path) {
+                Some(_) => disk.save(path, bytes.to_vec(), at, false),
+                None => disk.add(path, Body::File(bytes.to_vec()), at),
+            }
+        }
+        fn wait(&mut self) {
+            self.0.borrow_mut().now += 3 * support::SECOND;
+        }
+        fn kept(&mut self, bytes: &[u8]) -> bool {
+            let w = self.0.borrow();
+            let mut kept = w.computers[self.1].disk.kept.iter();
+            kept.any(|(_, old)| old == bytes)
+        }
+    }
+    for who in 0..2 {
+        let mut link = FolderLink::new(&world, who);
+        contract::folder(&mut link, &mut Person(world.clone(), who));
+    }
+}
+
+// ---- the accidents ----
+
+/// What the rough engine survives shows that these stories raise no false alarm.
+fn survives(some: impl Fn(&str) -> bool) {
+    for (name, accident) in accidents::ALL.iter().filter(|a| some(a.0)) {
+        println!("{name}");
+        accident(&|| Box::new(Rough::default()));
+    }
+}
+
+const SLOW: [&str; 2] = [
+    "an edit at every call and in the last instant",
+    "10,000 files renamed",
+];
+/// The rough engine knows neither. The judge has to say so, and WO-34 has to pass them.
+const BEYOND: [&str; 2] = [
+    "the engine's own folder in capitals",
+    "an older backup, ahead",
+];
+
+#[test]
+fn accidents_raise_no_false_alarm() {
+    survives(|name| !SLOW.contains(&name) && !BEYOND.contains(&name));
+}
+
+#[test]
+fn edits_at_every_call_raise_no_false_alarm() {
+    survives(|name| name == SLOW[0]);
+}
+
+#[test]
+fn a_big_move_raises_no_false_alarm() {
+    survives(|name| name == SLOW[1]);
+}
+
+#[test]
+fn accidents_beyond_the_rough_engine_are_caught() {
+    for name in BEYOND {
+        let (_, accident) = accidents::ALL.iter().find(|a| a.0 == name).unwrap();
+        let result = std::panic::catch_unwind(|| accident(&|| Box::new(Rough::default())));
+        assert!(result.is_err(), "{name}: the rough engine passes it now");
+    }
+}
+
+#[test]
+fn twins_that_vouch_for_each_other_are_caught() {
+    let fault = Rough {
+        twins_vouch: true,
+        ..Rough::default()
+    };
+    let result = std::panic::catch_unwind(|| accidents::hub_emptied_twins(&|| Box::new(fault)));
+    let why = *result.unwrap_err().downcast::<String>().unwrap();
+    assert!(why.contains("Lost"), "{why}");
 }
 
 #[test]
