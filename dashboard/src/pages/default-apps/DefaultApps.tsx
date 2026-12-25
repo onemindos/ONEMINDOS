@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
 import { OneMindError } from '@onemind/sdk';
 import { Button, Card, CATEGORIES } from '@onemind/ui';
 import type { CatalogApp } from '../../api/types';
-import { openUrl } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { usePoll } from '../../lib/hooks';
-import { openAppOrSay } from '../../lib/openApp';
+import { OpenNote, useOpenApp } from '../../lib/appOpener';
 import { useSignedIn } from '../../session';
-import { href } from '../../shell/routes';
 import { useGateway } from '../../lib/gateway';
 
 function purposes(apps: CatalogApp[]) {
@@ -25,9 +22,9 @@ function purposes(apps: CatalogApp[]) {
 }
 
 function Choices({ settings }: { settings: boolean }) {
-  const { token, api } = useSignedIn();
+  const { token } = useSignedIn();
   const { apps } = useHub();
-  const navigate = useNavigate();
+  const { opening, open } = useOpenApp();
   const client = useGateway(token);
   const current = usePoll(() => client.me.home.get(), 30_000);
   const [picks, setPicks] = useState<Record<string, string>>({});
@@ -55,14 +52,6 @@ function Choices({ settings }: { settings: boolean }) {
     }
   }
 
-  function launch(app: CatalogApp) {
-    if (app.browser) navigate(href.browser(app.id));
-    else {
-      const url = openUrl(app);
-      if (url) openAppOrSay(api, app.name || app.id, url);
-    }
-  }
-
   return <Card title={settings ? 'Default apps' : 'Open with'}>
     {error && <p role="alert">{error}</p>}
     {apps.error || current.error
@@ -74,7 +63,8 @@ function Choices({ settings }: { settings: boolean }) {
         const saved = current.data?.home.default_apps?.[purpose] ?? '';
         const selected = (settings ? saved : picks[purpose] ?? saved);
         const app = options.find((a) => a.id === selected);
-        const canOpen = app && (app.browser || openUrl(app));
+        const how = app && opening(app);
+        const note = how && 'reason' in how ? `open-with-${purpose}` : undefined;
         return <div key={purpose}>
           <label>{label}{' '}
             <select value={app?.id ?? ''} disabled={saving} onChange={(e) => {
@@ -86,8 +76,8 @@ function Choices({ settings }: { settings: boolean }) {
               {options.map((a) => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
             </select>
           </label>{' '}
-          {!settings && <Button disabled={!canOpen} onClick={() => app && launch(app)}>{app ? `Open with ${app.name || app.id}` : 'Open'}</Button>}
-          {!settings && app && !canOpen && <p>Open the dashboard from the box’s local domain to launch this app.</p>}
+          {!settings && <Button disabled={!app} aria-describedby={note} onClick={() => app && open(app)}>{app ? `Open with ${app.name || app.id}` : 'Open'}</Button>}
+          {!settings && how && note && <> <OpenNote id={note} opening={how} /></>}
         </div>;
       })}
   </Card>;

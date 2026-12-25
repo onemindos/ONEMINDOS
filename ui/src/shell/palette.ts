@@ -178,7 +178,10 @@ export interface PaletteApp {
   name: string;
   category: string;
   tagline?: string;
+  /** On this box, running or not: such an app is never offered for install. */
   installed: boolean;
+  /** False when the hub would refuse a restart now (the app starts, updates, ...). A stopped app never gets one. */
+  canRestart?: boolean;
   status?: 'running' | 'installed' | 'starting' | 'stopped' | 'unhealthy';
   deployClass?: DeployClass;
   plugin?: boolean;
@@ -262,7 +265,7 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
         equivalent: `onemind apps info ${app.id}`,
         pill: st,
       });
-      out.push({
+      if (app.status !== 'stopped' && app.canRestart !== false) out.push({
         id: `req:restart:${app.id}`,
         group: 'Requests',
         title: `Request restart of ${app.name}`,
