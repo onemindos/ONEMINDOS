@@ -37,6 +37,11 @@
 :where(input[type='date'], input[type='time'], input[type='datetime-local'], input[type='month'], input[type='week']) {
   width: auto;
 }
+/* Safari puts the focus on the day or the hour inside such a field, so the field itself gets no ring there. */
+:where(input[type='date'], input[type='time'], input[type='datetime-local'], input[type='month'], input[type='week']):where(:focus, :focus-within) {
+  outline: 2px solid var(--om-color-focus);
+  outline-offset: 2px;
+}
 :where(input[type='number'], input[inputmode='numeric']:not([autocomplete='one-time-code'])) {
   width: 8rem;
 }

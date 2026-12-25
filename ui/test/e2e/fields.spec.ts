@@ -4,7 +4,7 @@
 // class for this: ui/src/styles/fields.css gives every plain <input>, <select> and <textarea> the look.
 // The pages come from the source (dashPages in screens.ts), so a new page is tested without doing anything.
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { liveHub, signIn } from './sample-hub';
+import { expectLive, liveHub, signIn } from './sample-hub';
 import { DASH_SCREENS, DASH_URL, dashPages, FIXED_TIME, missingUiRoutes, open, settle, UI_SCREENS, type DashPage } from './screens';
 
 const DESK = { width: 1280, height: 860 };
@@ -122,7 +122,7 @@ async function check(page: Page, info: TestInfo, page_: string, looks: Array<'li
     await page.emulateMedia({ colorScheme: look === 'dark' ? 'dark' : 'light' });
     await page.setViewportSize(phone ? PHONE : DESK);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(phone ? PHONE.width : DESK.width);
-    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await settle(page); // a window follows the new width in steps
     const read = async (where: string) => {
       await unfold(page);
       await expect(page.getByText("Could not read the hub's response"), `${page_}${where}: the page fell over, so its fields were not read`).toHaveCount(0);
@@ -147,7 +147,7 @@ async function check(page: Page, info: TestInfo, page_: string, looks: Array<'li
   if (SURELY.includes(page_) && looks.length > 1) expect(count, `${page_}: fields read`).toBeGreaterThan(0);
 }
 
-const quiet = (page: Page): Locator => page.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking) / });
+const quiet = (page: Page): Locator => page.getByRole('status').filter({ hasText: /^(Loading|Opening|Checking)\b/ });
 
 /** Where the page stands. */
 const place = (p: DashPage): string => p.path === '/' ? '.dsk-desktop' : p.path.startsWith('/display/') ? '.dash-display-panel' : '.dsk-window:not([hidden]) > .dsk-window-body:not([inert])';
@@ -250,21 +250,20 @@ test.describe('fields', { tag: '@fields' }, () => {
     });
   }
 
-  for (const p of dashPages()) {
-    test(`${p.name} (dashboard)`, async ({ page, browserName }, info) => {
+  // Each page twice: as the demo, and with a hub that answers, because some forms show only in one of them. Two tests, so each
+  // has a browser of its own: WebKit keeps the demo's script in memory and would show the demo again.
+  for (const p of dashPages()) for (const hub of p.app || p.path.startsWith('/display/') ? [true] : [false, true]) {
+    const name = hub ? `${p.name} on a hub` : p.name;
+    test(`${name} (dashboard)`, async ({ page, browserName }, info) => {
       await page.setViewportSize(DESK);
       await page.clock.setFixedTime(FIXED_TIME);
       // WebKit here paints the blur behind the cards without a graphics card: solid cards, as in pages-fit.spec.ts.
       await signIn(page, browserName === 'webkit' ? { transparency: 'off' } : {});
       if (p.spaces) await page.addInitScript(() => window.localStorage.setItem('onemind.person.owner:desktop.spaces-preview', 'on'));
-      // Twice: as the demo, and with a hub that answers, because some forms show only in one of them.
-      if (!p.app && !p.path.startsWith('/display/')) {
-        await openDash(page, p);
-        await check(page, info, p.name, ['light', 'dark', 'phone'], place(p));
-      }
-      await liveHub(page, { spaces: p.spaces, lists: true, more: { '/v1/system/time': { available: true, zone: 'America/New_York' }, '/v1/builtin-apps': p.app ? [hubApp(p.app)] : [], [`/v1/builtin-apps/${p.app}/records`]: [] } });
-      await openDash(page, { ...p, path: p.path.replace('uptime-kuma', 'paperwork') }); // the app the sample hub has
-      await check(page, info, `${p.name} on a hub`, ['light', 'dark', 'phone'], place(p));
+      const live = hub && await liveHub(page, { spaces: p.spaces, lists: true, more: { '/v1/system/time': { available: true, zone: 'America/New_York' }, '/v1/builtin-apps': p.app ? [hubApp(p.app)] : [], [`/v1/builtin-apps/${p.app}/records`]: [] } });
+      await openDash(page, hub ? { ...p, path: p.path.replace('uptime-kuma', 'paperwork') } : p); // the app the sample hub has
+      if (live) expectLive(live);
+      await check(page, info, name, ['light', 'dark', 'phone'], place(p));
     });
   }
 });
