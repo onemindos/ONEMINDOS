@@ -141,7 +141,8 @@ it('puts the password form first and explains the outside-network factor require
   await user.type(screen.getByLabelText('Name'), 'bea');
   await user.type(screen.getByLabelText('Password'), 'a long passphrase');
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Away from home, use an authenticator or passkey.');
+  expect(await screen.findByText(/^Your password alone opens this box at home only\./)).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(submit.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea', password: 'a long passphrase' });
 });
 
