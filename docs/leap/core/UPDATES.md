@@ -77,6 +77,28 @@ st, _ := om.OS.Status(ctx)                                                      
 ### 3.3 Rollback you can trust (OSU-B3)
 After a rollback the alert names the failed gate check (`G4 core pod onemind-core not Ready since boot`) and the verdict (`image-bad` is final; `environment-bad` is re-offered at most 3 times, REC-DEC-45).
 
+**Which check judges a machine.** The gate (`os/gate/onemind-health-gate`) picks one on every round, because a machine may get its role while the gate runs. All of them accept only signals from this boot.
+
+| Machine | Check | What it needs |
+|---|---|---|
+| Hub, or a worker with its own server | `onemind-k3s-check` | its own API, itself Ready, its core pods |
+| Edge (role `leaf`) | `onemind-leaf-check` | `onemindd`, no hub service, the bus link |
+| Worker that runs the hub's agent (role `worker` and `/data/onemind/etc/k3s-agent.yaml`) | `onemind-agent-check` | the local part and the cluster part below |
+
+**A worker that runs the hub's agent** has no cluster of its own, so it is judged in two parts:
+- **On the machine, always:** `onemindd` from this boot, no hub service and no k3s server, the agent up or waiting (not falling over again and again), the bus link's own process, `/data` writable, the local API.
+- **With the hub:** the local app engine answers, and the hub's cluster, read with the machine's own login, shows it Ready with a report newer than this boot. If this part fails, the check asks the hub's `/ping` at its mesh address. Only an answer under the cluster certificate the machine already has counts as the hub.
+
+| What the gate sees | What it does |
+|---|---|
+| Both parts fine, 3 rounds | Keeps the update |
+| The local part fails | Goes back at the limit (15 minutes), `image-bad` |
+| The hub answers, the cluster part still fails | The same, `image-bad` |
+| The local part is fine, the hub is silent | Waits. The round adds no pass and takes none away. If that is still so at the limit: goes back, `environment-bad`, offered again at most 3 times |
+| The machine was approved but never reached the cluster | Judged by the local part alone, and the log line says so |
+
+*Why a silent hub never keeps an update:* from the machine, "the hub is off" and "this update broke my network" look the same, and keeping the new version could cut it off for good. Only the last full round decides between the two verdicts, so failures from a slow start do not condemn a good image. The other side of that rule: a hub that comes back in the last minutes and does not leave the app engine enough time counts as "the hub answers", so that release is not offered to this machine again.
+
 ### 3.4 App updates (CORE-UPDATE-5, CORE-UPDATE-6)
 - Renovate opens digest/tag bump PRs; `app-gate` re-runs; `verified` apps with `automerge: patch` merge when green (contract §10.2). Daily rescan blocks and alerts on a new critical or malware hit.
 - On the box: the catalog update arrives; each installed app shows "update available". `app.update` is an action; a standing approval may cover patch updates of verified apps (founder decision F-6).
