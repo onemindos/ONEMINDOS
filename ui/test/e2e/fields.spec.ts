@@ -5,7 +5,7 @@
 // The pages come from the source (dashPages in screens.ts), so a new page is tested without doing anything.
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { expectLive, liveHub, signIn } from './sample-hub';
-import { DASH_SCREENS, DASH_URL, dashPages, FIXED_TIME, missingUiRoutes, open, settle, UI_SCREENS, type DashPage } from './screens';
+import { DASH_SCREENS, DASH_URL, dashPages, FIXED_TIME, missingUiRoutes, open, UI_SCREENS, urlFor, type DashPage, type Screen } from './screens';
 
 const DESK = { width: 1280, height: 860 };
 const PHONE = { width: 390, height: 844 };
@@ -17,8 +17,28 @@ const ON_PURPOSE: Array<{ field: string; differs: Problem[]; why: string }> = [
   { field: '.oms-palette-input', differs: ['height', 'border'], why: 'the command bar: the whole top of the window is the field, with a line under it' },
 ];
 
-/** Buttons the demo only draws: pressing them does nothing. The list has to be right both ways, so one that is wired leaves it. */
-const ONLY_DRAWN: Record<string, string[]> = {
+/** Buttons that sound like a form and bring no field a person can see, page by page. Any other one fails, and so does one of these once it brings a field. */
+const EDITS_HOME = ['Edit Home', 'Edit Home and dock', 'Add widget']; // the widgets themselves can be moved, or one is picked
+const NO_FORM: Record<string, string[]> = {
+  ...Object.fromEntries(['ui-home', 'ui-home-edit', 'ui-home-errors', 'ui-home-fresh', 'ui-home-loading', 'ui-home-offline', 'ui-home-desktop', 'home', 'home on a hub'].map((p) => [p, EDITS_HOME])),
+  // They ask for it at once, and it waits in Approvals.
+  alerts: ['Ask to fix: Vaultwarden is not answering its health check'],
+  'backups on a hub': ['Ask for a check'],
+  'settings/standing-approvals on a hub': ['Create standing approval'], // its fields are on the page already
+  'ui-system-account': ['Add a passkey', 'New token'],
+  'ui-system-users': ['Invite'],
+  'ui-system-backups': ['Add', 'Change…'],
+  'ui-system-backups-empty': ['Add', 'Change…'],
+  'ui-system-updates': ['Change…'],
+  'ui-system-notifications': ['Add'],
+  // The browser asks for the key, not the page.
+  'settings/account': ['Add a passkey'],
+  'settings/account on a hub': ['Add a passkey'],
+  'settings/sign-in-keys on a hub': ['Add a key'],
+  // A question with yes or no; and another page that opens.
+  'files /files/trash on a hub': ['Ask to empty this trash'],
+  'ui-network': ['Add a device'],
+  // The demo only draws them: pressing them does nothing.
   'ui-gallery': ['Set up backups'],
   'ui-network-add': ['Add a device'],
   'ui-nodes': ['Add a node'],
@@ -120,39 +140,47 @@ async function unfold(page: Page): Promise<void> {
 }
 
 /**
- * Waits until the page has come to rest: nothing loads, and for 300 ms and five drawn frames nothing in it was added or
- * changed and no window, dialog or field moved. A page in between two steps of its layout reads wrong.
+ * Waits until the page has come to rest: nothing loads, and for 300 ms nothing in it was added or changed and no window,
+ * dialog or field moved. A page in between two steps of its layout reads wrong. Movements are brought to their end first.
+ * It looks at the clock and not at drawn frames: WebKit on the Linux runner sometimes draws none on Home (WK-1,
+ * docs/testing/CI-MATRIX.md 1.5), and asking for a place works out the layout all the same.
  */
 async function rest(page: Page, what: string): Promise<void> {
   const pages = page.url().startsWith(DASH_URL); // the demo has screens that show "loading" for good, to draw it
   do {
     if (pages) await expect(loading(page), `${what}: still loading`).toHaveCount(0);
-    await settle(page);
-    const still = await page.evaluate(() => new Promise<boolean>((done) => {
-      const look = () => Array.from(document.querySelectorAll('.dsk-window, [role="dialog"], [role="alertdialog"], input, select, textarea'), (el) => { const b = el.getBoundingClientRect(); return `${b.x},${b.y},${b.width},${b.height},${getComputedStyle(el).opacity}`; }).join('|');
-      let last = look(), frames = 0, quiet = false, timer = 0;
-      const again = () => { frames = 0; quiet = false; window.clearTimeout(timer); timer = window.setTimeout(() => { quiet = true; }, 300); };
-      const changes = new MutationObserver(again);
-      changes.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
-      const end = (ok: boolean) => { over = true; window.clearTimeout(timer); window.clearTimeout(limit); changes.disconnect(); done(ok); };
-      let over = false;
-      const limit = window.setTimeout(() => end(false), 15_000);
-      again();
-      const frame = () => {
-        if (over) return;
-        const now = look();
-        if (now === last) frames++; else { last = now; again(); }
-        if (quiet && frames >= 5) end(true); else requestAnimationFrame(frame);
+    const still = await page.evaluate(async () => {
+      if (!document.getElementById('at-rest')) {
+        const style = document.head.appendChild(document.createElement('style'));
+        style.id = 'at-rest';
+        style.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }';
+      }
+      await document.fonts.ready;
+      const look = () => {
+        for (const a of document.getAnimations()) if (a.effect?.getComputedTiming().endTime !== Infinity) a.finish();
+        return Array.from(document.querySelectorAll('.dsk-window, [role="dialog"], [role="alertdialog"], input, select, textarea'), (el) => { const b = el.getBoundingClientRect(); return `${b.x},${b.y},${b.width},${b.height},${getComputedStyle(el).opacity}`; }).join('|');
       };
-      requestAnimationFrame(frame);
-    }));
+      return new Promise<boolean>((done) => {
+        let last = look(), same = 0, looks = 0;
+        const changes = new MutationObserver(() => { same = 0; });
+        changes.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+        const every = window.setInterval(() => {
+          const now = look();
+          if (now === last) same++; else { last = now; same = 0; }
+          if (same < 6 && ++looks < 300) return; // six looks, 50 ms apart
+          window.clearInterval(every);
+          changes.disconnect();
+          done(same >= 6);
+        }, 50);
+      });
+    });
     expect(still, `${what}: the page never comes to rest`).toBe(true);
   } while (pages && await loading(page).count());
 }
 
 type Look = 'light' | 'dark' | 'phone';
 /** What was read so far, and what is wrong with it. */
-interface Reading { page: string; count: number; found: string[]; opened: string[]; answered: string[]; unopened: string[] }
+interface Reading { page: string; count: number; found: string[]; forms: string[]; without: string[] }
 
 /** Reads every field that shows, once the page stands still. */
 async function read(page: Page, look: Look, into: Reading, where = ''): Promise<void> {
@@ -164,6 +192,18 @@ async function read(page: Page, look: Look, into: Reading, where = ''): Promise<
   for (const f of fields) for (const p of f.problems) into.found.push(`${into.page}, ${look}${where}: ${f.field} ${p.says}`);
 }
 
+/** How many fields a person can see that were not there the last time this looked. Runs in the browser. */
+function newFields(): number {
+  let fresh = 0;
+  for (const el of Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea'))) {
+    const b = el.getBoundingClientRect();
+    if (el.hasAttribute('data-was-there') || b.width < 2 || b.height < 2 || el.closest('[inert], .om-visually-hidden') || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+    el.setAttribute('data-was-there', '');
+    fresh++;
+  }
+  return fresh;
+}
+
 /** Whether it comes true, within the time every check here has. */
 const comes = (it: () => Promise<boolean>): Promise<boolean> => expect.poll(it).toBe(true).then(() => true, () => false);
 
@@ -171,10 +211,10 @@ const comes = (it: () => Promise<boolean>): Promise<boolean> => expect.poll(it).
 const OPENS_A_FORM = /^(new|add|create|invite|edit|change|import|connect|schedule|set|write|type|choose|filter|search|ask)\b/i;
 
 /**
- * Presses every button of the page that opens a form, one after the other on a page opened anew, and reads the form when
- * it is there. A button that sends a form already on the page opens none. One that does its work at once has no form
- * either, but the page then says so in words (`answered`). Whatever is left is named in `unopened`: it is not found
- * again, or pressing it does nothing.
+ * Presses every button of the page that opens a form, one after the other on a page opened anew, waits until a field shows
+ * that was not there before, and reads the form. A dialog alone is not enough: its fields can come later. A button that sends
+ * a form already on the page opens none. Every other button without a new field is named in `without`, also one that is not
+ * found again, and that fails the test unless NO_FORM knows it.
  */
 async function readForms(page: Page, forms: string, reopen: () => Promise<void>, into: Reading): Promise<void> {
   const buttons = page.locator(forms).getByRole('button', { name: OPENS_A_FORM });
@@ -191,24 +231,20 @@ async function readForms(page: Page, forms: string, reopen: () => Promise<void>,
     if (!fresh) {
       await reopen();
       await rest(page, what);
-      if (!await comes(async () => (await words())[n] === name)) { into.unopened.push(`${name} (not there when the page is opened again)`); continue; }
+      if (!await comes(async () => (await words())[n] === name)) { into.without.push(`${name} (not there when the page is opened again)`); continue; }
     }
     fresh = false;
-    const url = page.url();
-    const parts = 'input:not([type="hidden"]), select, textarea, [role="dialog"], [role="alertdialog"]';
-    const says = await page.evaluate((all) => { for (const el of Array.from(document.querySelectorAll(all))) if (el.checkVisibility()) el.setAttribute('data-was-there', ''); return document.body.innerText; }, parts);
+    await page.evaluate(newFields);
     await buttons.nth(n).evaluate((b) => (b as HTMLElement).click());
-    const opened = await comes(async () => page.url() !== url || await page.evaluate((all) => Array.from(document.querySelectorAll(all)).some((el) => !el.hasAttribute('data-was-there') && el.checkVisibility()), parts));
-    if (opened) into.opened.push(name);
-    else if (await page.evaluate(() => document.body.innerText) !== says) into.answered.push(name);
-    else into.unopened.push(name);
+    const form = await comes(async () => (await page.evaluate(newFields)) > 0);
+    (form ? into.forms : into.without).push(name);
     await read(page, 'phone', into, ` after "${name}"`);
   }
 }
 
 /** Reads the fields of the open page in every look and in the forms its buttons open, and says what is wrong. */
 async function check(page: Page, info: TestInfo, page_: string, looks: Look[], forms?: { in: string; reopen: () => Promise<void> }): Promise<void> {
-  const into: Reading = { page: page_, count: 0, found: [], opened: [], answered: [], unopened: [] };
+  const into: Reading = { page: page_, count: 0, found: [], forms: [], without: [] };
   for (const look of looks) {
     const phone = look === 'phone';
     await page.emulateMedia({ colorScheme: look === 'dark' ? 'dark' : 'light' });
@@ -221,8 +257,20 @@ async function check(page: Page, info: TestInfo, page_: string, looks: Look[], f
   }
   await info.attach('fields', { body: JSON.stringify(into), contentType: 'application/json' });
   expect.soft([...new Set(into.found)], `${page_}: ${into.count} fields read`).toEqual([]);
-  if (forms && looks.includes('phone')) expect.soft(into.unopened, `${page_}: buttons that open nothing`).toEqual(ONLY_DRAWN[page_] ?? []);
+  const known = NO_FORM[page_] ?? [];
+  expect.soft(into.without.filter((b) => !known.includes(b)), `${page_}: buttons after which no field came`).toEqual([]);
+  expect.soft(into.forms.filter((b) => known.includes(b)), `${page_}: buttons that bring a field now, so they leave NO_FORM`).toEqual([]);
   if (SURELY.includes(page_) && looks.length > 1) expect(into.count, `${page_}: fields read`).toBeGreaterThan(0);
+}
+
+/** Opens a screen of the demo as if for the first time. It waits for no drawn frame, as `open` does (WK-1); `rest` follows. */
+async function openDemo(page: Page, s: Screen, theme: 'light' | 'dark'): Promise<void> {
+  await page.clock.setFixedTime(FIXED_TIME);
+  const url = urlFor(s, theme);
+  const same = page.url().split('#')[0] === url.split('#')[0];
+  await page.goto(url);
+  if (same) await page.reload(); // another part after the # alone would leave the screen as it is
+  await expect(page.locator('#om-main')).toBeVisible();
 }
 
 /** What stands there while a page loads: the grey bars while its script or data is on the way, or a line that says so. */
@@ -234,10 +282,7 @@ const place = (p: DashPage): string => p.path === '/' ? '.dsk-desktop' : p.path.
 async function openDash(page: Page, p: DashPage): Promise<void> {
   await page.goto(new URL(p.path, DASH_URL).href);
   await expect(page.locator(`${place(p)} > *`).first()).toBeAttached();
-  await expect(loading(page)).toHaveCount(0);
-  await page.waitForLoadState('networkidle');
-  await expect(loading(page)).toHaveCount(0); // its data can bring the bars back
-  await settle(page);
+  await rest(page, p.name);
 }
 
 /** What the hub says about an app the dashboard draws itself. */
@@ -291,48 +336,55 @@ test('the check notices a raw field, a wrong one, and one that sticks out', asyn
   expect(await wrongs('<label>Name <input style="color-scheme:dark"></label>')).toEqual(['theme']);
 });
 
-test('every form is waited for and read, and a button that opens nothing fails by its name', async ({ page }) => {
+/** Opens a light screen of the demo with these buttons on it. Each puts there what it opens, one part after the other, after so many ms. */
+const opens = (page: Page, buttons: Array<{ name: string; parts: Array<{ after: number; html: string; in?: string }> }>) => async () => {
   await page.setViewportSize(PHONE);
-  const into = (): Reading => ({ page: 'a page', count: 0, found: [], opened: [], answered: [], unopened: [] });
-  /** Opens a page with these buttons; each puts what it opens there after so many ms. */
-  const opens = (buttons: Array<{ name: string; after: number; form: string }>) => async () => {
-    await page.reload();
-    await open(page, UI_SCREENS.find((s) => s.name === 'ui-backup-kit')!, 'light');
-    await page.evaluate((all) => {
-      const at = document.body.insertAdjacentElement('afterbegin', document.createElement('div'))!;
-      at.id = 't';
-      for (const { name, after, form } of all) {
-        const b = at.appendChild(document.createElement('button'));
-        b.textContent = name;
-        b.onclick = () => { if (form) b.remove(); window.setTimeout(() => at.insertAdjacentHTML('beforeend', form), after); };
-      }
-    }, buttons);
-  };
-  const raw = '<label>Name <input style="all:revert"></label>';
+  await open(page, UI_SCREENS.find((s) => s.name === 'ui-backup-kit')!, 'light');
+  await page.evaluate((all) => {
+    document.getElementById('t')?.remove();
+    const at = document.body.insertAdjacentElement('afterbegin', document.createElement('div'))!;
+    at.id = 't';
+    for (const { name, parts } of all) {
+      const b = at.appendChild(document.createElement('button'));
+      b.textContent = name;
+      b.onclick = () => { if (parts.length) b.remove(); for (const p of parts) window.setTimeout(() => (p.in ? document.querySelector(p.in)! : at).insertAdjacentHTML('beforeend', p.html), p.after); };
+    }
+  }, buttons);
+};
+const RAW = '<label>Name <input style="all:revert"></label>';
+
+test('every form is waited for and read: in the page, late, and in a dialog that is there before its field', async ({ page }) => {
+  const into: Reading = { page: 'a page', count: 0, found: [], forms: [], without: [] };
   // The first one opens inside the page, not in a dialog, and takes its button away. The others still have their turn.
-  let reopen = opens([{ name: 'Add at once', after: 0, form: '<label>Name <input></label>' }, { name: 'Add late', after: 500, form: raw }, { name: 'Add late', after: 1500, form: `<div role="dialog">${raw}</div>` }]);
+  const reopen = opens(page, [
+    { name: 'Add at once', parts: [{ after: 0, html: '<label>Name <input></label>' }] },
+    { name: 'Add late', parts: [{ after: 500, html: RAW }] },
+    { name: 'Add late', parts: [{ after: 1500, html: `<div role="dialog">${RAW}</div>` }] },
+    { name: 'Add slowly', parts: [{ after: 0, html: '<div role="dialog"><h2>Add</h2></div>' }, { after: 1500, html: RAW, in: '#t [role="dialog"]' }] },
+  ]);
   await reopen();
-  const all = into();
-  await readForms(page, '#t', reopen, all);
-  expect(all).toMatchObject({ opened: ['Add at once', 'Add late', 'Add late'], answered: [], unopened: [] });
-  expect(all.count).toBeGreaterThanOrEqual(3);
-  expect(all.found.filter((f) => f.includes('"Add at once"'))).toEqual([]);
-  expect(all.found.filter((f) => f.includes('after "Add late"') && f.includes('has letters of')).length, 'the raw field of both late forms').toBe(2);
+  await readForms(page, '#t', reopen, into);
+  expect(into).toMatchObject({ forms: ['Add at once', 'Add late', 'Add late', 'Add slowly'], without: [] });
+  const low = into.found.filter((f) => /after "Add [^"]*": input .* px high, not/.test(f)).map((f) => /after "([^"]*)"/.exec(f)![1]);
+  expect(low, 'the raw field of each late form').toEqual(['Add late', 'Add late', 'Add slowly']);
+});
 
-  reopen = opens([{ name: 'Add nothing', after: 0, form: '' }]);
+test('a button after which no field comes is named: it does nothing, or its dialog stays empty', async ({ page }) => {
+  const into: Reading = { page: 'a page', count: 0, found: [], forms: [], without: [] };
+  const reopen = opens(page, [{ name: 'Add nothing', parts: [] }, { name: 'Add a dialog', parts: [{ after: 0, html: '<div role="dialog"><h2>Add</h2></div>' }] }]);
   await reopen();
-  const none = into();
-  await readForms(page, '#t', reopen, none);
-  expect(none.unopened).toEqual(['Add nothing']);
+  await readForms(page, '#t', reopen, into);
+  expect(into).toMatchObject({ forms: [], without: ['Add nothing', 'Add a dialog'] });
+});
 
-  // A field that is too wide for a moment is not a fault; one that stays too wide is.
+test('a field that is too wide for a moment is no fault, and one that stays too wide is', async ({ page }) => {
   const wide = async (stays: boolean) => {
-    await opens([])();
+    await opens(page, [])();
     await page.evaluate((s) => {
       document.getElementById('t')!.innerHTML = '<div style="width:300px"><label>Name <input style="width:374px;max-width:none"></label></div>';
       if (!s) window.setTimeout(() => { document.querySelector<HTMLElement>('#t input')!.style.cssText = ''; }, 200);
     }, stays);
-    const one = into();
+    const one: Reading = { page: 'a page', count: 0, found: [], forms: [], without: [] };
     await read(page, 'phone', one);
     return one.found.filter((f) => f.includes('sticks out of its column by'));
   };
@@ -381,8 +433,8 @@ test.describe('fields', { tag: '@fields' }, () => {
     test(`${s.name} (demo of the design system)`, async ({ page }, info) => {
       for (const theme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: theme });
-        await open(page, s, theme);
-        await check(page, info, s.name, theme === 'light' ? ['light', 'phone'] : ['dark'], { in: '#om-main', reopen: async () => { await page.reload(); await open(page, s, theme); } });
+        await openDemo(page, s, theme);
+        await check(page, info, s.name, theme === 'light' ? ['light', 'phone'] : ['dark'], { in: '#om-main', reopen: () => openDemo(page, s, theme) });
       }
     });
   }
