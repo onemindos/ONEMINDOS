@@ -443,6 +443,9 @@ class Source(unittest.TestCase):
         self.assertIn('return e, styled(Gtk.Label(label=what, halign=Gtk.Align.START), "label")', self.run_)
         for part, line in (("self.name_part, name_label", "self.name"), ("password_part, password_label", "row")):
             self.assertIn(f"({part}, {line})", self.run_)
+        self.assertRegex(self.run_, r"part\.pack_start\(label, .*\n\s+part\.pack_start\(line, ")          # the label above its field
+        for part in ("self.name_part", "password_part"):
+            self.assertIn(f"fields.pack_start({part}, ", self.run_)
         self.assertNotIn("name.set_visible(", self.run_)                # the label comes and goes with its field
         self.assertIn(".label {", si.css(1.0))
 
