@@ -38,7 +38,33 @@ const (
 	DefaultNetworkDir = "/run/systemd/network"
 	FreshHandshake    = 3 * time.Minute // WireGuard rekeys every 2 min while traffic or keepalives flow
 	linkFileBase      = "90-onemind-relay"
+
+	// RelayLinkNet is the link's own network: the hub is HubLinkAddr, the relay RelaySideAddr. A range from RFC 2544
+	// (198.18.0.0/15): never routed on the internet, not a home range, not the mesh. The gateway reads a peer in it as
+	// the internet (core/onemind_core/netpath.py RELAY_LINK_NETS), because the relay passes the internet on from there.
+	RelayLinkNet  = "198.18.255.252/30"
+	HubLinkAddr   = "198.18.255.254/30"
+	RelaySideAddr = "198.18.255.253/30"
 )
+
+// notLinkNets are ranges a link address may never use. The relay passes internet connections on from its link
+// address, so a link address in a home range would be read as the home network (password-only sign-in, the
+// box's code) and one in the mesh or pod ranges as a joined machine or an app.
+var notLinkNets = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"), netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("fc00::/7"), netip.MustParsePrefix("fe80::/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48"),
+	netip.MustParsePrefix("::1/128"),
+}
+
+func homeOrMesh(p netip.Prefix) bool {
+	for _, n := range notLinkNets {
+		if n.Overlaps(p) {
+			return true
+		}
+	}
+	return false
+}
 
 // Link is one side of the fixed link. Exactly one side dials (Endpoint set, with keepalive); a side
 // that only listens sets ListenPort and leaves Endpoint empty.
@@ -50,6 +76,7 @@ type Link struct {
 	AllowedIPs []string `json:"allowed_ips"`           // what may come from the peer, CIDR
 	Keepalive  int      `json:"keepalive,omitempty"`   // seconds; 25 on the dialing side
 	KeyFile    string   `json:"key_file"`
+	URL        string   `json:"url,omitempty"` // hub side: where the apps dial the relay (from its pairing text); not rendered
 }
 
 var keyB64Len = base64.StdEncoding.EncodedLen(32)
@@ -61,8 +88,12 @@ func validKey(k string) bool {
 
 // Validate refuses a link that networkd would reject or that could carry more than the peer's addresses.
 func (l *Link) Validate() error {
-	if _, err := netip.ParsePrefix(l.Address); err != nil {
+	addr, err := netip.ParsePrefix(l.Address)
+	if err != nil {
 		return fmt.Errorf("address must be CIDR (x.y.z.w/n), got %q", l.Address)
+	}
+	if homeOrMesh(netip.PrefixFrom(addr.Addr(), addr.Addr().BitLen())) {
+		return fmt.Errorf("address %s is in a home, mesh or loopback range: the box would take the internet that comes through the relay for your home network; use %s (hub) or %s (relay)", l.Address, HubLinkAddr, RelaySideAddr)
 	}
 	if !validKey(l.PeerKey) {
 		return errors.New("peer key must be a WireGuard public key (44 base64 characters)")
@@ -89,6 +120,12 @@ func (l *Link) Validate() error {
 		if p.Bits() == 0 {
 			return fmt.Errorf("allowed IP %q would route everything through the relay", a)
 		}
+		if homeOrMesh(p) {
+			return fmt.Errorf("allowed IP %q is in a home, mesh or loopback range: the peer could pass itself off as a home device", a)
+		}
+	}
+	if strings.ContainsAny(l.URL, "\n\r\x00 ") {
+		return errors.New("url must be one https address with no spaces or line breaks")
 	}
 	if !filepath.IsAbs(l.KeyFile) || strings.ContainsAny(l.KeyFile, "\n\r\x00 ") {
 		return fmt.Errorf("key file must be an absolute path with no spaces or line breaks, got %q", l.KeyFile)

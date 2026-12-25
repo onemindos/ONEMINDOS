@@ -39,6 +39,7 @@ const fwView = {
   ],
   other_tables: [{ family: 'ip', name: 'kube-proxy', chains: 3, rules: 12 }],
 };
+const reachView = { mode: 'off', away: {}, params: {}, updated_at: null, status: { state: 'off', detail: 'Remote access is off.', last_handshake: null, last_check_passed: null } };
 const meshView = { settings: { enabled: false, provider: null, control_url: '', saved: false }, setup: { state: 'not_set_up', reason: 'no_provider', next_step: 'Choose a mesh provider.', detail: 'No mesh provider is chosen.' } };
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
 
@@ -46,10 +47,11 @@ function mount(answer: () => Response, token = 'owner-demo', firewall: () => Res
   const fetch = vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/me/spaces') return response({}, 404);
-    expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices', '/v1/mesh']).toContain(path); // the screen reads only these routes
+    expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices', '/v1/mesh', '/v1/mesh/reach']).toContain(path); // the screen reads only these routes
     if (path === '/v1/domains') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] });
     if (path === '/v1/mesh/devices') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] });
     if (path === '/v1/mesh') return response(meshView); // MeshSettingsCard
+    if (path === '/v1/mesh/reach') return response(reachView); // RemoteAccessCard
     return path === '/v1/network/firewall' ? firewall() : answer();
   });
   vi.stubGlobal('fetch', fetch);
@@ -172,6 +174,7 @@ function mountWithWrites(fw: unknown, write: (path: string, method: string, body
     if (path === '/v1/domains' && method === 'GET') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] }); // DomainsCard (release/next)
     if (path === '/v1/mesh/devices' && method === 'GET') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] }); // MeshDevicesCard
     if (path === '/v1/mesh' && method === 'GET') return response(meshView); // MeshSettingsCard
+    if (path === '/v1/mesh/reach' && method === 'GET') return response(reachView); // RemoteAccessCard
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     calls.push({ path, method, body });
     return write(path, method, body);
