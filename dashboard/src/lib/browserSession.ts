@@ -148,12 +148,15 @@ export function readLastUse(): number | null {
 }
 export function writeLastUse(at: number) { write(LAST_USE, String(at)); }
 
-/** True when the page may open without asking again: used less than `minutes` ago (0 = this person has no idle lock).
- *  No time, or one from the future, proves nothing, so the page locks. */
+/** A page that opens asks again after this long without use when the person has no lock time (0: never set, or off). */
+export const REOPEN_MINUTES = 15;
+
+/** True when a page may open without asking again: used less than the person's lock time ago. Without a lock time it is
+ *  REOPEN_MINUTES, for opening only, so nobody stays signed in for days after closing the browser; a page that stays
+ *  open still never locks by itself then. No time, or one from the future, proves nothing, so the page locks. */
 export function usedWithin(minutes: number, now = Date.now()): boolean {
-  if (!minutes) return true;
   const at = readLastUse();
-  return at !== null && at <= now + 60_000 && now - at < minutes * 60_000;
+  return at !== null && at <= now + 60_000 && now - at < (minutes || REOPEN_MINUTES) * 60_000;
 }
 
 // ---- installed apps ------------------------------------------------------------------------------------------------

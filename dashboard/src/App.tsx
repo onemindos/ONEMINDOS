@@ -79,9 +79,12 @@ function WaitingScreen({ waiting }: { waiting: Waiting }) {
     document.body.dataset.waiting = waiting; // open dialogs sit beside the app in the page: app.css hides them too
     return () => { delete document.body.dataset.waiting; };
   }, [waiting]);
+  const [title, hint] = waiting === 'screen_locked' ? [t('waiting.screenLocked'), t('waiting.screenLocked.hint')]
+    : waiting === 'unreachable' ? [t('waiting.unreachable'), t('waiting.unreachable.hint')]
+      : [t('waiting.asking'), t('waiting.asking.hint')];
   return <SignInCard locked={waiting === 'screen_locked'}>
-    <h1>{t(waiting === 'screen_locked' ? 'waiting.screenLocked' : waiting === 'unreachable' ? 'waiting.unreachable' : 'waiting.asking')}</h1>
-    <p role="status" className="om-hint">{t(waiting === 'screen_locked' ? 'waiting.screenLocked.hint' : waiting === 'unreachable' ? 'waiting.unreachable.hint' : 'waiting.asking.hint')}</p>
+    <h1>{title}</h1>
+    <p role="status" className="om-hint">{hint}</p>
   </SignInCard>;
 }
 

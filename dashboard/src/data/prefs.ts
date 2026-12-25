@@ -11,7 +11,7 @@ import {
   type HomeLayoutStore,
   type PreferencesStore,
 } from '@onemind/ui';
-import { withBrowserSession } from '../lib/browserSession';
+import { gatewayFetch } from '../lib/gateway';
 
 /** PROPOSED feature name (not in §12) for a gateway that stores preferences per person. */
 export const PREFERENCES_FEATURE = 'me.preferences';
@@ -55,7 +55,7 @@ export function personStorage(personId: string, base: Storage | null = storage()
 
 export function preferenceStores(personId: string, opts: { features?: string[]; token: string }): { store: PreferencesStore; cache?: PreferencesStore } {
   const local = new LocalPreferencesStore({ storage: personStorage(personId) });
-  if (opts.features?.includes(PREFERENCES_FEATURE)) return { store: new ApiPreferencesStore({ token: () => opts.token, fetch: withBrowserSession((input: string, init?: RequestInit) => fetch(input, init)) as typeof fetch }), cache: local };
+  if (opts.features?.includes(PREFERENCES_FEATURE)) return { store: new ApiPreferencesStore({ token: () => opts.token, fetch: gatewayFetch }), cache: local };
   return { store: local };
 }
 

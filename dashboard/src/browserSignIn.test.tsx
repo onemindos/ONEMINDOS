@@ -2,7 +2,7 @@
 // WO-79: a person's sign-in is the browser's. A small hub in memory keeps the rules of core/onemind_core/identity: the
 // cookie names the session, every change must repeat its CSRF value, a locked session answers 401 session_locked, the
 // box's locked screen 401 screen_locked. The page is the real SessionProvider with the real HttpApi.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,14 +15,14 @@ import { usePoll } from './lib/hooks';
 import { SignIn } from './pages/SignIn';
 import { SessionProvider, useSession, useSignedIn, type Session } from './session';
 import { LockScreen } from './shell/lock/LockScreen';
-import { saveIdleLock, useIdleLock } from './shell/lock/state';
+import { readIdleLock, saveIdleLock, useIdleLock } from './shell/lock/state';
 
 const MIN = 60_000;
 interface Sent { method: string; path: string; csrf: string | null; auth: string | null; body: unknown }
 
 function memoryHub() {
   const hub = {
-    down: false, screenLocked: false, claimed: true, sent: [] as Sent[], refusedCsrf: 0, apps: 0, n: 0,
+    down: false, silent: '', role: 'owner', screenLocked: false, claimed: true, sent: [] as Sent[], refusedCsrf: 0, apps: 0, n: 0,
     session: null as null | { csrf: string; person: string; locked: boolean },
     signIn(person = 'u-owner') {
       hub.session = { csrf: `csrf-${++hub.n}`, person, locked: false };
@@ -61,13 +61,14 @@ function memoryHub() {
     if (always || path === '/v1/auth/app-session') return new Response(null, { status: 204 });
     return path === '/v1/me' ? Response.json(me(s.person)) : Response.json({ ok: true });
   };
-  const me = (id: string) => ({ principal: { id, kind: 'person', role: 'owner', display_name: 'Sam Rivera' }, token: null, session: null, passkeys: 0, scopes: ['*'], capabilities: ['can_approve'], step_up: {} });
+  const me = (id: string) => ({ principal: { id, kind: 'person', role: hub.role, display_name: 'Sam Rivera' }, token: null, session: null, passkeys: 0, scopes: ['*'], capabilities: ['can_approve'], step_up: {} });
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const path = new URL(String(input), window.location.origin).pathname;
     const headers = new Headers(init?.headers);
     const method = init?.method ?? 'GET';
     hub.sent.push({ method, path, csrf: headers.get('OneMind-CSRF'), auth: headers.get('Authorization'), body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body });
     if (hub.down) throw new TypeError('Failed to fetch');
+    if (hub.silent === path) return new Promise<Response>(() => {}); // no answer, for ever
     return answer(method, path, headers);
   }));
   return hub;
@@ -75,9 +76,11 @@ function memoryHub() {
 
 let ctx: ReturnType<typeof useSession>;
 let current: Session | null;
+let desktops = 0; // how often anything private was drawn, even for a moment
 function Desktop() {
-  const { token, lock, signOut } = useSignedIn();
-  useIdleLock(15, () => lock({ boxName: 'Home Hub', waiting: 2, person: 'Sam Rivera' }), !token);
+  desktops++;
+  const { token, person, principal, lock, signOut } = useSignedIn();
+  useIdleLock(readIdleLock(person, principal?.role === 'owner'), () => lock({ boxName: 'Home Hub', waiting: 2, person: 'Sam Rivera' }), !token);
   return <>
     <p>Private window title</p>
     <button onClick={() => lock({ boxName: 'Home Hub', waiting: 2, person: 'Sam Rivera' })}>Lock now</button>
@@ -322,6 +325,7 @@ describe('the box\'s screen lock', () => {
   it('any other refusal still ends at the sign-in page', async () => {
     await signedIn();
     render(<SessionProvider deps={deps}><Inside><Reader /></Inside></SessionProvider>);
+    await settle();
     hub.session = null; // revoked from another device
     await settle(10_000);
     expect(readRecord()).toMatchObject({ state: 'out' });
@@ -446,6 +450,56 @@ describe('after the browser was closed', () => {
     expect(work()).toBeVisible();
   });
 
+  const withoutLockTime: Array<[string, () => void]> = [
+    ['a member who never set one', () => { hub.role = 'adult'; }],
+    ['a person who chose Off', () => { saveIdleLock('u-owner', 0); }],
+  ];
+  it.each(withoutLockTime.flatMap(([who, set]) => [[who, 14, set], [who, 16, set]] as const))('%s: opened again after %i minutes', async (_, minutes, set) => {
+    set();
+    const before = localStorage.getItem('onemind.person.u-owner:idle-lock-minutes');
+    const view = await signedIn();
+    fireEvent.keyDown(window, { key: 'a' });
+    view.unmount(); // the browser is closed
+    await settle(minutes * MIN);
+    desktops = 0;
+    page();
+    await settle();
+    expect(work() !== null).toBe(minutes < 15);
+    expect(hub.session!.locked).toBe(minutes >= 15);
+    if (minutes >= 15) {
+      expect(desktops).toBe(0);
+      expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+    }
+    expect(localStorage.getItem('onemind.person.u-owner:idle-lock-minutes')).toBe(before);
+  });
+
+  it.each(withoutLockTime)('%s: a page that stays open never locks by itself', async (_, set) => {
+    set();
+    await signedIn();
+    await settle(16 * MIN);
+    expect(work()).toBeVisible();
+    expect(hub.session!.locked).toBe(false);
+  });
+
+  it.each([['old', () => writeLastUse(Date.now() - 16 * MIN)], ['missing', () => localStorage.removeItem('onemind.last-use')]])(
+    'with an %s time of the last use nothing private is drawn, also while the hub has not answered', async (_, set) => {
+      hub.signIn();
+      set();
+      desktops = 0;
+      hub.silent = '/v1/me';
+      const waiting = page();
+      await settle(5_000);
+      expect(work()).toBeNull();
+      waiting.unmount();
+      hub.silent = '/v1/auth/session/lock';
+      page();
+      await settle(60_000);
+      expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+      expect(hub.of('/v1/auth/session/lock').length).toBeGreaterThan(0);
+      expect(hub.session!.locked).toBe(false); // it has not heard yet, and still nothing shows
+      expect(desktops).toBe(0);
+    });
+
   it('a touch in another tab counts; a computer that slept locks at the first touch', async () => {
     await signedIn();
     await settle(14 * MIN);
@@ -536,7 +590,7 @@ describe('installed apps', () => {
   it('an app\'s own traffic is not a use of this page', async () => {
     await signedIn();
     await act(() => current!.api.openAppSession!());
-    await waitFor(() => expect(hub.apps).toBe(1));
+    expect(hub.apps).toBe(1);
     await settle(15 * MIN);
     expect(work()).toBeNull();
     expect(hub.session!.locked).toBe(true);
