@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
-import { writeLastUse } from '../lib/browserSession';
+import { writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
@@ -165,12 +165,24 @@ describe('the second step', () => {
     vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
     await tryPassword(no(401, 'unauthenticated', 'remote_factor_required', 'Away from home, use an authenticator or passkey.'));
     await title('You are away from home');
-    expect(screen.getByRole('alert')).toHaveTextContent(/^Away from home, use an authenticator or passkey\.$/);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/^Your password alone opens this box at home only\./)).toBeVisible();
     expect(document.querySelectorAll('input')).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
     expect(await violations()).toEqual([]);
     press('Back to sign in');
     expect(await screen.findByLabelText('Password')).toHaveValue('');
+  });
+
+  it('a passkey the hub refuses there still says so', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    vi.spyOn(webauthn, 'getPasskey').mockResolvedValue({} as Awaited<ReturnType<typeof webauthn.getPasskey>>);
+    hub.answers['/v1/auth/login/options'] = [Response.json({ challenge_id: 'c', expires_at: '2030-01-01T00:00:00Z', publicKey: {} })];
+    await tryPassword(no(401, 'unauthenticated', 'remote_factor_required'), no(401, 'unauthenticated'));
+    await title('You are away from home');
+    press('Use a passkey');
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^That passkey does not open this box\. Use your name and password\.$/);
+    expect(screen.getByRole('heading', { level: 1, name: 'You are away from home' })).toBeVisible();
   });
 
   it('offers no passkey there in a browser that has none', async () => {
@@ -332,6 +344,16 @@ describe('Need help?', () => {
     press('Need help?');
     press('Back to sign in');
     expect(await screen.findByLabelText('Password')).toHaveValue('');
+  });
+
+  it('on a locked page the only other way in is an access token', async () => {
+    writeRecord({ state: 'locked', at: Date.now(), told: true, summary: { boxName: 'Home Hub', waiting: 0 } });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Unlock' }));
+    await title('Unlock Home Hub');
+    press('Need help?');
+    await title('Need help?');
+    expect(rows()).toEqual(['Sign in with an access token']);
   });
 
   it('offers first setup only while nobody owns the box, and no reset where there is no screen', async () => {

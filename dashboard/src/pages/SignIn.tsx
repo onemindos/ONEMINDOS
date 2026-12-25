@@ -237,10 +237,11 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
       return spare ? t('signin.code.spare.bad') : t('signin.code.bad');
     }
     // The password was right, and no code can help: this account has no authenticator (core identity/service.py,
-    // login_password). So this step has no field, and the page forgets the password at once.
+    // login_password). So this step has no field, and the page forgets the password at once. Nothing went wrong, so no
+    // alert either: the step itself says what works here.
     if (er.reason === 'remote_factor_required') {
       go('away');
-      return hubWords(er);
+      return undefined;
     }
     const words = er.code === 'unauthenticated' ? t('signin.account.bad') : hubWords(er);
     if (!second) return words;
