@@ -123,6 +123,17 @@ first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` 
 - **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
   their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
 
+## On the box's own screen
+
+At the screen of the box itself the dock has a Browser and the box's own Terminal, the Apps list a group "On this
+computer", and the bar the network and the battery. `src/shell/boxScreen.tsx` asks the hub whether this page is on that
+screen (`GET /v1/instance/screen`) and opens the programs; `useBoxScreen()` is undefined everywhere else and until the
+hub has answered, so nothing else may decide it, least of all the address. How a press reaches the screen:
+[docs/learning/box-screen-programs.md](../docs/learning/box-screen-programs.md).
+
+A pin that is added to the dock after people have arranged theirs goes into `LATER_PINS` (`src/shell/dockPrefs.ts`):
+it appears at the end of an arranged dock and stays away once the person has removed it.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.

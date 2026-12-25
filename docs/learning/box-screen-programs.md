@@ -31,7 +31,20 @@ An app an owner approved (`desktop.app.launch`) does not use any of this. It kee
 
 Every window tells the desktop which program it belongs to (its *app id*): `chromium`, `foot`, `thunar`. Chromium names OneMind's own window after its address (`chrome-<host>__-Default`), so it is never taken for the browser. The small Debian program `wlrctl` asks the desktop for a window with that name. If there is one, it comes to the front, also when it was minimised. If not, the program is started. Two presses give one window, also while the program is still starting: the session remembers a start for up to 30 seconds, until its window is there, and a second press waits for it.
 
+## What a person sees of it
+
+Only at the box's own screen, and only after the hub has said that the page is there. A `?kiosk=1` in the address changes nothing.
+
+- **The dock** has a tile "Browser", also for a person who arranged their dock earlier. They can take it out; the page remembers that. The tile "Terminal" opens the box's terminal there, and OneMind's Terminal page everywhere else.
+- **The Apps list** starts with "On this computer": Browser, Terminal and "Files on this computer" (USB sticks and the folders of the machine). OneMind's own Files is something else and keeps its name.
+- **The bar** shows the network as an icon and the battery as an icon with its percentage, where "Online" stands on other devices. Below 15 percent the battery turns red and says "Battery low, plug in". A PC without a battery shows none. When the hub stops answering, the bar says so there too.
+- **When a program does not open**, one sentence says so within five seconds, for example "The browser did not open."
+
+The page asks every 15 seconds while it is visible. On any other device it gets "not found" and asks only every five minutes. The code is `dashboard/src/shell/boxScreen.tsx`.
+
 ## When something does not work
+
+- The tiles and the battery are missing at the box's screen: the page got "not found" or no answer. It shows them only after a real answer.
 
 - Every press is refused with `not_signed_in_here`: the person's sign-in does not count as one on this screen. OneMind's page has to sign in as a browser, not as an app; that comes with WO-79.
 - `onemind-desktop-program.path` and `.service` are *user* units of the account `onemind-kiosk`: look with `systemctl --user -M onemind-kiosk@ status onemind-desktop-program.path`.
