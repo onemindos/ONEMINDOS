@@ -98,6 +98,16 @@ or a path is claimed twice, or a folder name differs from its id. Pages load laz
 Routes: `/`, `/market`, `/market/<app>`, `/installed`, `/installed/<app>`, `/approvals?highlight=<id>`,
 `/activity`, `/nodes`, `/settings/<section>`.
 
+## Roles in the UI
+
+- **owner**: can request installs and approve or deny.
+- **agent**: can request, but approve/deny buttons are disabled (the gateway also returns 403).
+- **adult / guest**: can look; request and approve buttons are disabled.
+
+Against a real gateway the UI cannot know your role in advance (see gaps). It leaves the buttons
+on, the gateway enforces owner-only, and after a `403 permission_denied` the buttons switch off.
+The gateway is the security boundary; the UI only avoids offering what will be refused.
+
 ## How opening an app works
 
 An installed app opens at its own name below the box's name, `<app>.<box>.local`, behind the OneMind sign-in, never at a raw port.
@@ -114,16 +124,6 @@ An IP address or a public name has no names below it, so from there the app cann
 
 A new list of installed apps filters with `onBox` (stopped apps count as installed) and opens with `useOpenApp().open(app)`.
 Do not call `openUrl` in a screen: it returns nothing for half of the cases above.
-
-## Roles in the UI
-
-- **owner**: can request installs and approve or deny.
-- **agent**: can request, but approve/deny buttons are disabled (the gateway also returns 403).
-- **adult / guest**: can look; request and approve buttons are disabled.
-
-Against a real gateway the UI cannot know your role in advance (see gaps). It leaves the buttons
-on, the gateway enforces owner-only, and after a `403 permission_denied` the buttons switch off.
-The gateway is the security boundary; the UI only avoids offering what will be refused.
 
 ## v0 shortcuts (from the contract, listed as required)
 
