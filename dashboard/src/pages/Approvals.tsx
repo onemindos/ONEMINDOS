@@ -2,7 +2,7 @@
 // Approvals: the queue of requests and the recent decisions. Approving is one loop (contract §12.4):
 // the gateway's plan is shown as plain effects, an app that needs install secrets asks for them in a
 // form sealed in this browser, a passkey signs the exact plan, and the gateway checks all of it.
-import { useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ApprovalsBoard, Card, PageHeader, Button, Dialog, HoldToApprove, SecretsForm, actionTitle, sealValues, useToast, type ActionPlan, type ActionSummary, type AppSecrets, type SecretsSubmission, type SettingsLoadable, type VerificationLevel } from '@onemind/ui';
 import { ApiError } from '../api/types';
@@ -22,6 +22,7 @@ import { useSignedIn } from '../session';
 import { decideState } from '../shell/roles';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
+import { WindowActivity } from '../shell/wm/WindowActivity';
 import { InviteDialog } from './InviteDialog';
 import { RememberSheet } from './permissions/RememberSheet';
 
@@ -42,6 +43,7 @@ export function Approvals() {
   const hub = useHub();
   const { api, mock } = useSignedIn();
   const { role } = useShell();
+  const active = useContext(WindowActivity);
   // The role decides, not the token's scopes: an adult is refused by the gateway, so is never offered the buttons.
   const canDecide = decideState(role, hub.canDecide);
   const toast = useToast();
@@ -91,12 +93,32 @@ export function Approvals() {
   // The gateway wants a passkey (a password sign-in cannot approve this). Ask for it with a button, which
   // also gives the browser the tap it needs to open the passkey prompt.
   const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; acceptScan?: string; hold?: ApproveOpts['hold']; busy: boolean }>();
+  const decisions = useRef(new Map<string, AbortController>());
+  const retryScope = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const scope = new AbortController();
+    retryScope.current = scope;
+    return () => {
+      retryScope.current = null;
+      scope.abort();
+    };
+  }, [active, api]);
+  useEffect(() => {
+    const open = decisions.current;
+    return () => {
+      for (const decision of open.values()) decision.abort();
+      open.clear();
+    };
+  }, [api]);
 
   const fail = (how: string, e: unknown) => {
     const { code, message } = errorText(e);
     toast.show({ tone: 'bad', title: `Could not ${how}`, body: `${message} (${code})` });
   };
   const decide = (a: ActionSummary, how: 'approve' | 'deny', sealed?: ApproveOpts['sealed'], acceptLicence?: string, hold?: ApproveOpts['hold'], forcePasskey = false, acceptScan?: string): Promise<boolean> => {
+    const retry = retryScope.current;
+    if (!retry || decisions.current.has(a.id) || hub.busy.has(a.id)) return Promise.resolve(false);
     const opts: ApproveOpts = { passkey: passkey || forcePasskey, sealed, acceptLicence, acceptScan, hold };
     if (how === 'approve' && a.type === 'config.apply') {
       const plan = plans[a.id];
@@ -106,8 +128,23 @@ export function Approvals() {
       }
       opts.planSha256 = plan.data.plan_hash;
     }
+    const decision = new AbortController();
+    let waitingToast: number | undefined;
+    decisions.current.set(a.id, decision);
+    if (how === 'approve') {
+      opts.retryOnPace = {
+        signal: retry.signal,
+        onWait: (seconds) => {
+          waitingToast = toast.show({
+            tone: 'neutral', title: 'Approval waiting',
+            body: `The hub is busy. Retrying your approval in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`,
+          });
+        },
+      };
+    }
     return hub.decide(a.id, how, opts).then(
       async (result) => {
+        if (decision.signal.aborted) return false;
         setLicence(undefined);
         setStepUp(undefined);
         setForm(undefined);
@@ -123,6 +160,16 @@ export function Approvals() {
         return true;
       },
       async (e: unknown) => {
+        if (decision.signal.aborted) return false;
+        if (retry.signal.aborted && e === retry.signal.reason) {
+          setStepUp(undefined);
+          return false;
+        }
+        if (how === 'approve' && e instanceof ApiError && e.status === 429) {
+          setStepUp(undefined);
+          toast.show({ tone: 'bad', title: 'Approval paused', body: 'The hub is receiving too many requests. Wait and approve again.' });
+          return false;
+        }
         if (how === 'approve' && e instanceof ApiError && e.reason === 'licence_unconfirmed' && typeof a.params.app_id === 'string') {
           setStepUp(undefined);
           setForm(undefined);
@@ -167,7 +214,10 @@ export function Approvals() {
         fail(how, e);
         return false;
       },
-    );
+    ).finally(() => {
+      if (retry.signal.aborted && waitingToast !== undefined) toast.dismiss(waitingToast);
+      if (decisions.current.get(a.id) === decision) decisions.current.delete(a.id);
+    });
   };
 
   const approve = async (a: ActionSummary, elapsedMs?: number) => {
@@ -239,6 +289,7 @@ export function Approvals() {
       calls={['GET /v1/actions', 'POST /v1/actions/{id}/approve-options', 'POST /v1/actions/{id}/approve', 'POST /v1/actions/{id}/deny']}
       decided={decided}
       now={hub.now}
+      busy={hub.busy}
       canDecide={canDecide === 'yes' ? { allowed: true } : canDecide === 'unknown'
         ? { allowed: false, reason: 'Checking who you are…' }
         : { allowed: false, reason: 'Only the owner can approve or deny. Agents can ask and only a person can approve.' }}
@@ -303,10 +354,10 @@ export function Approvals() {
         description={licence.kind === 'scan'
           ? `${licence.message}. Its images came with this OS, so it installs with no internet, but its security scan is older than the 7 days an install normally needs, and the box cannot scan it again now. Type the app id (${licence.appId}) to install it with that scan.`
           : `${licence.message}. This app's licence is not one the Market marks as safe to install without asking. Read it, then type the app id (${licence.appId}) to accept it.`}
-        onClose={() => setLicence(undefined)}
+        onClose={() => { if (!hub.busy.has(licence.action.id)) setLicence(undefined); }}
         actions={<>
-          <Button onClick={() => setLicence(undefined)}>Cancel</Button>
-          <Button variant="primary" disabled={licence.typed !== licence.appId} onClick={() => void (licence.kind === 'scan'
+          <Button disabled={hub.busy.has(licence.action.id)} onClick={() => setLicence(undefined)}>Cancel</Button>
+          <Button variant="primary" disabled={hub.busy.has(licence.action.id) || licence.typed !== licence.appId} onClick={() => void (licence.kind === 'scan'
             ? decide(licence.action, 'approve', licence.sealed, licence.acceptLicence, undefined, false, licence.appId)
             : decide(licence.action, 'approve', licence.sealed, licence.appId))}>{licence.kind === 'scan' ? t('approvals.scan.accept') : t('approvals.licence.accept')}</Button>
         </>}

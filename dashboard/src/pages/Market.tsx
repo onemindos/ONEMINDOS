@@ -143,7 +143,7 @@ export function Market() {
           manageHref={href.manage}
           onRequestInstall={(a) => request('app.install', a.id)}
           onOpen={(a) => open(a.id)}
-          onRetry={hub.reloadAll}
+          onRetry={hub.apps.reload}
           requestBlocked={blockedForYou ?? (waiting ? `An ${waiting.type === 'app.update' ? 'update' : 'install'} request for this app is already waiting for approval.` : undefined)}
         />
         {appJob && appJob !== waiting && <ActionStatus action={appJob} label="App request progress" now={hub.now} />}
@@ -175,7 +175,7 @@ export function Market() {
         onOpen={(a) => open(a.id)}
         onRequestRemove={(a) => request('app.remove', a.id)}
         onRequestInstall={(a) => request('app.install', a.id)}
-        onRetry={hub.reloadAll}
+        onRetry={hub.apps.reload}
         requestBlocked={blockedForYou}
       />
       {canRequestOwn && <BringYourOwn />}
