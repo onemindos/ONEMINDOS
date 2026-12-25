@@ -34,7 +34,7 @@ export function FilesDownloads({ api, run, owner }: { api: FilesApi; run: Return
               <li key={d.id}>
                 <strong>{d.name}</strong> · {human(d.size)} · received {when(d.received_at)}
                 {owner && d.person_id ? ` · from ${d.person_id}` : ''}
-                <br />{d.state === 'waiting_for_space' ? 'Checked and clean; waiting for room in Files. ' : ''}{d.reason}
+                <br />{d.state === 'waiting_for_space' ? `${d.verdict === 'clean' ? 'Checked and clean' : 'Not checked for viruses'}; waiting for room in Files. ` : ''}{d.reason}
                 <br />
                 {asked[d.id]
                   ? <span role="status">Release requested. <Link to={href.approval(asked[d.id]!)}>Decide it in Approvals</Link>.</span>
