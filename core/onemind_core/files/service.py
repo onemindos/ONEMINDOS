@@ -47,6 +47,11 @@ REQUEST_TTL = timedelta(hours=24)
 REQUEST_TTL_MAX = timedelta(days=7)
 GRANT_SUBJECTS = ("app", "agent")
 
+# One writer at a time in the Files folders, whichever part of the gateway made its FilesService: the Files app,
+# sync, WebDAV, the office editor and Nearby Share. Everyone who saves waits while it is held, so read and copy
+# whole files before taking it. The same thread may take it twice (WebDAV calls `trash` while it holds it).
+_WRITE_LOCK = threading.RLock()
+
 
 def _ensure_dir(parent_fd: int, name: str, mode: int = 0o750) -> int:
     try:
@@ -86,7 +91,7 @@ class FilesService:
         self.settings = settings or gw.settings.section(FilesSettings)
         self.repo = repo or FilesRepository(gw.db)
         self.clock: Callable[[], datetime] = gw.clock
-        self._lock = threading.RLock()
+        self._lock = _WRITE_LOCK
         self._restore_reserved_bytes = 0
         self.index = FileIndex(self.repo.db, self.clock)
         self.versions = Versions(self)

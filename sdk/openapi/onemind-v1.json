@@ -8121,6 +8121,12 @@
           }
         ],
         "properties": {
+          "base_hash": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Base Hash",
+            "type": "string"
+          },
           "base_revision": {
             "anyOf": [
               {
@@ -87319,7 +87325,7 @@
     },
     "/v1/sync/commit": {
       "post": {
-        "description": "409 (chunks_missing): details list the chunks to send first. 412 (stale_base): another device changed the file; details carry its revision. 413 (quota_exceeded). The replaced content stays as a version.",
+        "description": "409 (chunks_missing): details list the chunks to send first. 412 (stale_base): another device changed the file, or its content is not the base_hash sent; details carry its revision. 413 (quota_exceeded). The replaced content stays as a version.",
         "operationId": "sync.commit",
         "parameters": [
           {
@@ -87403,7 +87409,7 @@
                 }
               }
             },
-            "description": "stale_precondition (stale_base): the file is not at base_revision; details[0] carries current_revision and current_hash, ETag the revision"
+            "description": "stale_precondition (stale_base): the file is not at base_revision, or not the content of base_hash; details[0] carries current_revision and current_hash, ETag the revision"
           },
           "413": {
             "content": {
@@ -87537,7 +87543,7 @@
                 }
               }
             },
-            "description": "stale_precondition (stale_base): the file is not at base_revision; details[0] carries current_revision and current_hash, ETag the revision"
+            "description": "stale_precondition (stale_base): the file is not at base_revision, or not the content of base_hash; details[0] carries current_revision and current_hash, ETag the revision"
           },
           "413": {
             "content": {

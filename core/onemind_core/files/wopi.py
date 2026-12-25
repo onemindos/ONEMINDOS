@@ -308,6 +308,9 @@ class WopiHost:
     def lock(self, g: Grant, lock_id: str | None, old_lock: str | None = None) -> str:
         lock_id = self._lock_id(lock_id)
         now = self.clock()
+        # Reading the whole document comes before the Files lock, which everybody who saves waits for. A save that
+        # lands in between only makes this version old: put_file then refuses to replace it.
+        seen = self._version(g.target) if old_lock is None and self.repo.lock(g.file_id, now) is None else None
         with self.files._lock:
             current = self.repo.lock(g.file_id, now)
             if old_lock is not None:  # UnlockAndRelock
@@ -317,7 +320,7 @@ class WopiHost:
             elif current is not None and current.lock_id != lock_id:
                 raise lock_conflict(current.lock_id, "the file is locked by another editing session", "locked")
             if current is None:  # a new lock starts from the bytes on disk now
-                version, st = self._version(g.target)
+                version, st = seen or self._version(g.target)
                 size = st.st_size
             else:  # the same lock again (a refresh) or a relock: keep the version its holder saw
                 version, size = current.base_version, current.size
@@ -351,26 +354,35 @@ class WopiHost:
                                                         "file_id": g.file_id, "version": version})
         return version
 
+    def _held(self, g: Grant, lock_id: str | None, now: datetime) -> WopiLockRow:
+        current = self.repo.lock(g.file_id, now)
+        if current is None:
+            raise lock_conflict("", "lock the file before saving it", "not_locked")
+        if lock_id != current.lock_id:
+            raise lock_conflict(current.lock_id, "the file is locked by another editing session", "lock_mismatch")
+        return current
+
     # ---- PutFile ------------------------------------------------------------------------------
     def put_file(self, g: Grant, lock_id: str | None, data: bytes) -> str:
-        """Replace the file's bytes in one rename. Needs the current lock and an unchanged file (409 otherwise)."""
+        """Replace the file's bytes in one rename. Needs the current lock and an unchanged file (409 otherwise).
+        The old document is read and the new one written before the Files lock; under it only looks and the rename."""
         now = self.clock()
         t = g.target
-        with self.files._lock:
-            current = self.repo.lock(g.file_id, now)
-            if current is None:
-                raise lock_conflict("", "lock the file before saving it", "not_locked")
-            if lock_id != current.lock_id:
-                raise lock_conflict(current.lock_id, "the file is locked by another editing session", "lock_mismatch")
-            on_disk, st = self._version(t)
-            if on_disk != current.base_version:
-                raise FilesError(409, "stale_precondition", "the file changed since it was opened; reopen it to save",
-                                 reason="stale_version", headers={"X-WOPI-Lock": current.lock_id})
-            self.files.check_space(t.root, len(data) - st.st_size)
-            version = hashlib.sha256(data).hexdigest()
-            tmp = f"wopi-{secrets.token_hex(8)}.part"
-            with self.files._system("wopi") as work:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=work)
+
+        def stale() -> FilesError:
+            return FilesError(409, "stale_precondition", "the file changed since it was opened; reopen it to save",
+                              reason="stale_version", headers={"X-WOPI-Lock": lock_id})
+
+        self._held(g, lock_id, now)
+        on_disk, st = self._version(t)
+        if on_disk != self._held(g, lock_id, now).base_version:
+            raise stale()
+        self.files.check_space(t.root, len(data) - st.st_size)
+        version = hashlib.sha256(data).hexdigest()
+        tmp = f"wopi-{secrets.token_hex(8)}.part"
+        with self.files._system("wopi") as work:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=work)
+            try:
                 try:
                     view = memoryview(data)
                     while view:
@@ -378,20 +390,24 @@ class WopiHost:
                     os.fsync(fd)
                 finally:
                     os.close(fd)
-                try:
+                with self.files._lock:
+                    current = self._held(g, lock_id, now)
                     with self.files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
-                        if not stat_mod.S_ISREG(paths.lstat_at(d, t.parts[-1]).st_mode):
+                        there = paths.lstat_at(d, t.parts[-1])
+                        if not stat_mod.S_ISREG(there.st_mode):
                             raise not_found("the file is gone")
+                        if current.base_version != on_disk or not paths.untouched(there, st):
+                            raise stale()
                         os.rename(tmp, t.parts[-1], src_dir_fd=work, dst_dir_fd=d)
                         os.fsync(d)
-                except BaseException:
-                    try:
-                        os.unlink(tmp, dir_fd=work)
-                    except FileNotFoundError:
-                        pass
-                    raise
-            current.base_version, current.size, current.updated_at = version, len(data), now
-            self.repo.put_lock(current)
+                    current.base_version, current.size, current.updated_at = version, len(data), now
+                    self.repo.put_lock(current)
+            except BaseException:
+                try:
+                    os.unlink(tmp, dir_fd=work)
+                except FileNotFoundError:
+                    pass
+                raise
         self.files.reindex(t.root, t.parts, depth=0, known_hash="sha256:" + version)
         self.files.event("wopi.saved", g.principal, {"root": t.root.id, "path": t.path, "file_id": g.file_id,
                                                      "size": len(data), "sha256": version, "previous": on_disk})
