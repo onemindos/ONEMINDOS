@@ -103,6 +103,15 @@ func zoneState(t *testing.T, z *Timezone) string {
 	return filepath.Base(target) + "|" + name
 }
 
+// noLeftovers fails when Set left one of its temporary files (.new, .old) beside the link and the name.
+func noLeftovers(t *testing.T, z *Timezone) {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(z.Link), "*.*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary files left behind: %v %v", left, err)
+	}
+}
+
 func TestSetWritesTheNameAndTheLink(t *testing.T) {
 	z := zoneBox(t)
 	for _, bad := range []string{"Mars/Olympus", "zone.tab", "", "Europe/Berlin\nUTC"} {
@@ -113,6 +122,8 @@ func TestSetWritesTheNameAndTheLink(t *testing.T) {
 	if err := z.Set(context.Background(), "Pacific/Auckland"); err != nil || zoneState(t, z) != "Auckland|Pacific/Auckland\n" {
 		t.Fatalf("err %v, state %q", err, zoneState(t, z))
 	}
+	// This change had an old name to keep (timezone.old); the one below starts without a name and makes none.
+	noLeftovers(t, z)
 	if fi, err := os.Stat(z.NameFile); err != nil || fi.Mode().Perm() != 0o644 {
 		t.Fatalf("every program must be able to read the name: %v %v", fi, err)
 	}
@@ -123,10 +134,7 @@ func TestSetWritesTheNameAndTheLink(t *testing.T) {
 	if err := z.Set(context.Background(), "Europe/Berlin"); err != nil || zoneState(t, z) != "Berlin|Europe/Berlin\n" {
 		t.Fatalf("err %v, state %q", err, zoneState(t, z))
 	}
-	left, err := filepath.Glob(filepath.Join(filepath.Dir(z.Link), "*.*"))
-	if err != nil || len(left) != 0 {
-		t.Fatalf("temporary files left behind: %v %v", left, err)
-	}
+	noLeftovers(t, z)
 }
 
 // blockRename makes path a folder that is not empty, so nothing can be renamed over it.

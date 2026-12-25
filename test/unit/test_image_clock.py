@@ -156,7 +156,10 @@ class F18OnASlowGuest(unittest.TestCase):
     def run_f18(self, out, before=None, after=None):
         calls, probes = [], iter([before or self.UTC, after or self.NZ])
 
+        self.sent = []      # every command F18 sent, in order
+
         def run(cmd, timeout=180):
+            self.sent.append(cmd)
             if cmd.startswith("echo LINK="):
                 return 0, next(probes)
             if cmd.startswith("rm -f /data/state/timezone"):
@@ -190,12 +193,46 @@ class F18OnASlowGuest(unittest.TestCase):
                 self.assertIn("name_auckland=False", detail)
         self.assertFalse(self.run_f18(self.GOOD, before=self.UTC.replace("NAME=UTC|", "NAME="))[1])
 
+    def test_the_last_step_deletes_the_name_so_f19_proves_the_start_wrote_it(self):
+        # Section 69: without this step the name would still be there from the change, and F19 would pass on a box whose
+        # start writes nothing.
+        self.run_f18(self.GOOD)
+        self.assertEqual(self.sent[-1], "rm -f /data/state/timezone")
+        self.assertEqual(sum(c.startswith("echo LINK=") for c in self.sent[:-1]), 2)     # both readings came before it
+
     def test_a_post_curl_gave_up_on_still_fails_and_says_so(self):
         _, ok, detail = self.run_f18(self.GOOD.replace("POST=202", "POST=000").replace("STATE=succeeded", "STATE=running"))
         self.assertFalse(ok)
         self.assertIn("accepted=False", detail)
         self.assertIn("post='000'", detail)
         self.assertIn("state='running'", detail)
+
+
+class F19AfterTheRestart(unittest.TestCase):
+    """F19 judges the zone's name after the start, next to section 13's three checks (section 69)."""
+    setUp = F18OnASlowGuest.setUp
+    NZ = F18OnASlowGuest.NZ
+
+    def run_f19(self, name):
+        out = self.NZ.replace("NAME=Pacific/Auckland|", "NAME=" + name)
+        with mock.patch.object(self.q, "record") as rec:
+            self.q.f19(mock.Mock(run=lambda cmd, timeout=180: (0, out)))
+        (tid, ok, detail), = [c.args for c in rec.call_args_list]
+        self.assertEqual(tid, "F19")
+        return ok, detail
+
+    def test_passes_with_the_right_name(self):
+        ok, detail = self.run_f19("Pacific/Auckland|")
+        self.assertTrue(ok, detail)
+        self.assertIn("name_auckland=True", detail)
+
+    def test_a_missing_wrong_or_second_name_fails(self):
+        for name in ("", "UTC|", "Pacific/Auckland|UTC|"):
+            with self.subTest(name=name):
+                ok, detail = self.run_f19(name)
+                self.assertFalse(ok)
+                self.assertIn("name_auckland=False", detail)
+                self.assertIn("link_auckland=True offset_plus_1300=True host_reports_zone=True", detail)
 
 
 class ResolvedLeavesNamesToAvahi(unittest.TestCase):
