@@ -59,10 +59,23 @@ when the screen session starts and within one poll of each save:
 A level that cannot be set is one line in the system log with the command's exit code, and is not tried again until the
 next save or the next session start. A box with no built-in panel has nothing to set.
 
+WO-71, the brightness keys (the desktop only; cage has no key bindings). labwc's rc.xml binds the two keys, also at the
+lock screen, to `onemind-display brightness-up` and `brightness-down`. Each press moves the panel to the next multiple of
+KEY_STEP percent through logind, as above, never under 5 percent and never over 100; a held key repeats.
+A press asks the gateway first (POST /v1/system/screen-keys, loopback, no sign-in): which of the two keys, and the percent
+it leads to. The gateway answers only this program on the box's own screen, checks both and logs one line for one hold.
+Yes: the panel is set. Any other answer, also one that cannot be read, is a no: nothing happens. Only when there is no
+gateway to ask does the key work without it, so that a person can read the screen that says what is wrong: nobody answers
+within KEY_WAIT, the gateway says that it is unavailable (503), or the box is not set up yet (the setup page has the
+gateway's port then, so it is not asked). Each such press is one line in the system log. A press that would change nothing
+asks nothing. The keys do not change the number in Settings. So when the screen session starts, and whenever the owner
+saves screen settings, the saved number is set again; with none saved, the panel keeps the level the hardware has. No
+panel: nothing happens.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, json, os, re, signal, subprocess, sys, syslog, time, urllib.error, urllib.request
+import glob, http.client, json, os, re, signal, subprocess, sys, syslog, threading, time, urllib.error, urllib.request
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -151,9 +164,95 @@ def panels(read=_read):
     return next((found[kind] for kind in BACKLIGHT_KINDS if kind in found), [])
 
 
+def level_for(pct, top):
+    return max(1, (top * pct + 50) // 100)
+
+
 def logind_level(pct):
     """The commands that set the panel to pct percent from inside a screen session, through logind (WO-70)."""
-    return [[*SET_BRIGHTNESS, name, str(max(1, (top * pct + 50) // 100))] for name, top in panels()]
+    return [[*SET_BRIGHTNESS, name, str(level_for(pct, top))] for name, top in panels()]
+
+
+KEY_STEP, KEY_FLOOR = 5, 5   # percent; the floor is the one Settings has (core/onemind_core/display.py)
+
+
+def next_level(raw, top, up):
+    """The level one key press leads to from raw (of top): the next multiple of KEY_STEP percent, and at least one level
+    on a panel with few of them. A level already under the floor is not lowered further; up brings it to the floor."""
+    floor = -(-top * KEY_FLOOR // 100)          # rounded up, so never under 5 percent
+    pct = (200 * raw + top) // (2 * top)        # to the nearest percent
+    if up:
+        return min(top, max(floor, raw + 1, level_for((pct // KEY_STEP + 1) * KEY_STEP, top)))
+    return max(floor, min(raw - 1, level_for((-(-pct // KEY_STEP) - 1) * KEY_STEP, top))) if raw > floor else raw
+
+
+KEY_ASK, KEY_WAIT = "/v1/system/screen-keys", 1.0   # seconds; the longest a press waits for the gateway
+
+
+def ask_about_key(body, wait, opener=urllib.request.urlopen):
+    """The gateway's answer to one press: (status, parsed body, or None when it is not JSON). (0, None) only when nobody
+    answered. Not post(): that calls an answer it cannot read "no answer", and here only a missing one may count so."""
+    req = urllib.request.Request(GATEWAY + KEY_ASK, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        r = opener(req, timeout=wait)
+    except urllib.error.HTTPError as e:
+        r = e
+    except OSError:                       # refused, reset, closed without a word, or too late
+        return 0, None
+    except http.client.HTTPException:     # something answered, but not in HTTP
+        return -1, None
+    with r:
+        if r.status not in (200, 503):
+            return r.status, None         # a refusal, whatever its text
+        try:
+            return r.status, json.loads(r.read())
+        except TimeoutError:
+            return 0, None
+        except (OSError, ValueError, http.client.HTTPException):
+            return r.status, None
+
+
+def key_allowed(up, pct, ask=ask_about_key, is_configured=None, wait=KEY_WAIT):
+    """May this press set the panel to pct percent? The gateway's answer; True, with a log line, when there is none."""
+    if not (is_configured or configured)():
+        log("brightness key: the box is not set up yet; set without asking the gateway")
+        return True
+    answers = []                    # in a thread: urllib's timeout is per read, so a slow answer could take longer
+    body = {"key": "brighter" if up else "dimmer", "level": pct}
+    asking = threading.Thread(target=lambda: answers.append(ask(body, wait)), daemon=True)
+    asking.start()
+    asking.join(wait)
+    if answers:
+        status, said = answers[0]
+    else:
+        status, said = 0 if asking.is_alive() else -1, None   # still waiting: too late. Ended without an answer: a no
+    said = said if isinstance(said, dict) else {}
+    if status == 0:
+        log("brightness key: no answer from the gateway; set without it")
+        return True
+    if status == 503 and said.get("error") == "unavailable":
+        log("brightness key: the gateway is not ready (503); set without it")
+        return True
+    return status == 200 and said.get("allowed") is True
+
+
+def brightness_key(up, env, run=None, read=_read, allowed=key_allowed):
+    """`onemind-display brightness-up|brightness-down` (WO-71): one press of a brightness key. Always 0."""
+    moves = []
+    for name, top in panels():
+        try:
+            raw = int(read(f"{BACKLIGHT}/{name}/brightness"))
+        except (OSError, ValueError) as exc:
+            log(f"brightness key: the level of {name} cannot be read: {exc}")
+            continue
+        level = next_level(raw, top, up)
+        if level != raw:
+            moves.append((name, level, top))
+    if moves and allowed(up, min(100, max(KEY_FLOOR, (200 * moves[0][1] + moves[0][2]) // (2 * moves[0][2])))):
+        for name, level, _ in moves:
+            set_level([*SET_BRIGHTNESS, name, str(level)], env, run or captured)
+    return 0
 
 
 def log(line):
@@ -765,13 +864,15 @@ def main(argv):
     if argv == ["boot-open"]:
         boot_open()
         return 0
+    if argv in (["brightness-up"], ["brightness-down"]):
+        return brightness_key(argv == ["brightness-up"], dict(os.environ))
     if argv == ["session"]:
         for sig in (signal.SIGTERM, signal.SIGHUP):   # the session ends: serve()'s finally stops the children
             signal.signal(sig, lambda *_: sys.exit(0))
         return session(dict(os.environ))
     if argv:
-        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session]",
-              file=sys.stderr)
+        print("usage: onemind-display [shot PATH | lock | lock-catch-up ours|theirs | unlock | arrange | boot-lock | boot-open | session"
+              " | brightness-up | brightness-down]", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd stop: serve()'s finally stops the children
     serve(idle_default=DEFAULT_IDLE)
