@@ -2,6 +2,7 @@
 """Browser downloads held in quarantine (#693; files/downloads.py has the model).
 
 - GET    /v1/files/downloads                     held downloads: a person sees their own, an owner all
+- GET    /v1/files/downloads/{id}                where one download is now: held, in Files with its place, or gone
 - POST   /v1/files/downloads/{id}/release        an owner files files.download.release; the file moves
                                                  to the person's Files only after an owner approves it
 - DELETE /v1/files/downloads/{id}                discard a held download (the person who downloaded it, or an owner)
@@ -12,7 +13,8 @@ The quarantine worker starts with the gateway. Runs after routers/files.py, whos
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header
@@ -26,10 +28,12 @@ from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..files.downloads import RELEASE_ACTION, DownloadSettings, Downloads
 from ..identity.scopes import register_route_scope
+from ..identity.screenpeople import people_at
 
 ORDER = 301  # after files (300): it reads app.state.files_service
 # Listing and discarding use the Files scope. Requesting release is owner-scoped.
 register_route_scope("GET,HEAD", r"/v1/files/downloads", ("files:use",))  # a person sees their own held downloads (#1232)
+register_route_scope("GET,HEAD", r"/v1/files/downloads/[^/]+", ("files:use",))
 register_route_scope("POST", r"/v1/files/downloads/[^/]+/release", ("*",))
 register_route_scope("DELETE", r"/v1/files/downloads/[^/]+", ("files:use",))
 RELEASE_TTL = timedelta(days=7)
@@ -50,7 +54,9 @@ class HeldDownload(BaseModel):
     size: int
     sha256: str
     verdict: str = Field(description="Why it is held: infected | name | executable | archive | unscanned; "
-                                     "clean = it passed and waits for room in Files")
+                                     "clean = it passed and waits for room in Files. unscanned with the state "
+                                     "waiting_for_space = nobody checked it for viruses (this box has no scanner) "
+                                     "and it waits for room")
     reason: str
     received_at: str
     state: Literal["held", "waiting_for_space"]
@@ -61,13 +67,21 @@ class HeldDownloads(BaseModel):
     items: list[HeldDownload]
 
 
+class DownloadPlace(HeldDownload):
+    state: Literal["held", "waiting_for_space", "in_files", "gone"] = Field(
+        description="gone = it was discarded, or the file was moved, renamed or deleted since")
+    root: str | None = Field(default=None, description="The space it is in (in_files only)")
+    path: str | None = Field(default=None, description="Its path in that space (in_files only)")
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     downloads = Downloads(app.state.files_service, gw.settings.section(DownloadSettings))
     app.state.downloads = downloads
 
-    def screen_person() -> str | None:  # worklist 60: the box screen's downloads go to whoever is signed in there
+    def screen_person() -> Callable[[datetime], list[str]] | None:
+        """The box screen's downloads go to whoever was signed in there when the file was finished (worklist 60, WO-98)."""
         identity = getattr(app.state, "identity", None)
-        return identity.screen.person_id() if identity is not None else None
+        return (lambda when: people_at(identity, when)) if identity is not None else None
 
     downloads.screen_person = screen_person
     gw.actions.register_type(RELEASE_ACTION, FeatureAction(
@@ -90,6 +104,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if p.kind != "person":
             raise refuse(p, "list held downloads", "only a person lists held downloads")
         return {"items": downloads.list(p)}
+
+    @app.get("/v1/files/downloads/{download_id}", operation_id="files.downloads.show", tags=TAG,
+             response_model=DownloadPlace, responses=error_responses(401, 403, 404, 503),
+             openapi_extra={"security": [{"bearer": ["files:use"]}]})
+    def show_download(download_id: str, p: Principal = Depends(principal)):
+        """Where a download is now. A person asks about their own, an owner about any. The hub remembers a
+        download that left quarantine for one day; after that, and for an unknown id, it answers 404."""
+        if p.kind != "person":
+            raise refuse(p, "look up a download", "only a person looks up a download")
+        return downloads.where(p, download_id)
 
     @app.post("/v1/files/downloads/{download_id}/release", operation_id="files.downloads.release", tags=TAG,
               status_code=202, response_model=Action, responses=error_responses(401, 403, 404, 409))

@@ -689,6 +689,7 @@ it('lists held downloads, asks release through Approvals and discards after conf
   const held = [
     { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
     { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+    { id: 'dl_dddddddddddddddddddddddd', name: 'report.pdf', size: 10, sha256: 'w', verdict: 'unscanned', reason: 'No room in Files', received_at: '2026-11-20T12:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
   ];
   let rows = held;
   const calls = mount((c) => {
@@ -701,7 +702,8 @@ it('lists held downloads, asks release through Approvals and discards after conf
   await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
   const list = within(await screen.findByRole('list', { name: 'Held downloads' }));
   expect(list.getByText('setup.exe')).toBeInTheDocument();
-  expect(list.getByText(/waiting for room in Files/)).toBeInTheDocument();
+  expect(list.getByText(/Checked and clean; waiting for room in Files/)).toHaveTextContent('photo.png');
+  expect(list.getByText(/Not checked for viruses; waiting for room in Files/)).toHaveTextContent('report.pdf'); // never called clean
   await u.click(list.getByRole('button', { name: 'Ask to release setup.exe' }));
   const link = await screen.findByRole('link', { name: 'Decide it in Approvals' });
   expect(link).toHaveAttribute('href', '/approvals?highlight=act_1');

@@ -338,3 +338,6 @@ dashboard geo.set_position asset-position-cli
 group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
 dashboard tak.bridge.enroll tak-link-dashboard
 dashboard tak.markers.list tak-link-dashboard
+group download-place-screens issue=#693 WO-98 is split as its order asks: this is the hub's half, with `onemind files downloads show`. The callers are its second half: the box screen's download message ("Open", "Show", "What now?"), the card on Held downloads and the Inbox line that leads to the file on every device. Delete these lines there.
+dashboard files.downloads.show download-place-screens
+mobile files.downloads.show download-place-screens

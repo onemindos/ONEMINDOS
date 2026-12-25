@@ -14,16 +14,23 @@ it and no app reads it. The worker here, once the file has stopped changing:
    existing file) and the person gets an Inbox item; anything else stays held and the owners get an
    alert in their Inbox (notify/catalogue.py `files.download.quarantined`).
 
+A box without a scanner (WO-98) does not hold a document: a file that is neither a program nor a packed file, and
+whose name Files takes, goes on to Files. Its verdict stays "unscanned", never "clean", and the audit chain and the
+person's Inbox say "Not checked for viruses." A scanner that is there and fails still holds the file.
+
 The box's own screen (worklist 60) has one more intake folder outside Files, `screen_intake`
 (/data/onemind/screen-downloads): its regular browser saves there (Chromium policy onemind-downloads.json), as the
-screen's Unix account, and the folder is group-readable by the gateway. Each finished file is taken in the same way and
-belongs to the person signed in on the screen (identity/screenlock.py person_id: the most recently used screen
-session, else the first owner), so it lands in their Downloads or waits in their quarantine.
+screen's Unix account, and the folder is group-readable by the gateway. The hub looks there about once a second. Each
+finished file is taken in the same way and belongs to the person whose session was open on the screen when the file
+was finished (identity/screenpeople.py), so it lands in their Downloads or waits in their quarantine. When no session
+was open then, or more than one, nobody gets it: it stays where it is, unread, and the audit chain says so once.
+
+A download that left quarantine is remembered for a day (`left/`), so a message can lead to where the file is now.
 
 A held file leaves quarantine only through `files.download.release`, an action an owner requests
 (the alert's fix, or POST /v1/files/downloads/{id}/release) and an owner approves. Releasing an
 infected file is a destructive-risk approval. A scanner that is missing or fails is never a clean
-scan: the file is held. Nothing here opens or runs a downloaded file. Every move is an event, so it
+scan. Nothing here opens or runs a downloaded file. Every move is an event, so it
 is in the audit chain.
 """
 
@@ -35,6 +42,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import stat as stat_mod
 import subprocess
 import threading
@@ -42,6 +50,7 @@ import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ..auth import Principal
@@ -55,13 +64,17 @@ from .service import SYSTEM_DIR, FilesService, _ensure_dir
 
 log = logging.getLogger("onemind.files.downloads")
 
-DOWNLOADS, INCOMING, HELD = "downloads", "incoming", "held"
+DOWNLOADS, INCOMING, HELD, LEFT = "downloads", "incoming", "held", "left"
 DEST = "Downloads"                # the folder in the person's Home
 RELEASE_ACTION = "files.download.release"
 ID_RE = re.compile(r"^dl_[0-9a-f]{24}$")
 VERDICTS = ("clean", "infected", "name", "executable", "archive", "unscanned")
 PARTIAL = (".part", ".crdownload", ".download", ".partial", ".tmp")  # Firefox, Chromium, Safari, others
 READ_CHUNK = 1024 * 1024
+# The screen's folder: Chromium gives a file its real name only when it is complete, so a short rest is enough there.
+SCREEN_LOOK_S, SCREEN_REST_S = 1.0, 1.0
+REMEMBER = timedelta(days=1)      # how long the hub knows where a download that left quarantine went
+NOT_CHECKED = "Not checked for viruses."
 
 EXECUTABLE_EXT = frozenset({
     "exe", "dll", "msi", "msix", "com", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "wsf", "hta", "lnk", "jar",
@@ -82,7 +95,7 @@ _ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"\x1f\x8b", b"BZ
 @dataclass(frozen=True)
 class DownloadSettings:
     worker: bool = True               # ONEMIND_DOWNLOADS_WORKER: run the quarantine worker thread
-    poll_s: float = 10.0              # ONEMIND_DOWNLOADS_POLL_S: a clean file reaches Files well within a minute
+    poll_s: float = 10.0              # ONEMIND_DOWNLOADS_POLL_S: people's intake folders (the screen's: SCREEN_LOOK_S)
     settle_s: float = 3.0             # ONEMIND_DOWNLOADS_SETTLE_S: unchanged this long = the download finished
     scanner: str = "clamdscan"        # ONEMIND_DOWNLOADS_SCANNER: clamdscan (clamd) or clamscan, by path or name
     scan_timeout_s: float = 300.0     # ONEMIND_DOWNLOADS_SCAN_TIMEOUT_S
@@ -119,6 +132,7 @@ def type_problem(name: str, head: bytes, fd: int) -> str | None:
 class ScanResult:
     result: str      # clean | infected | unscanned
     detail: str = ""
+    missing: bool = False  # there is no scanner on this box (not: it is there and failed)
 
 
 def scan(scanner: str, path: Path, timeout_s: float, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> ScanResult:
@@ -127,7 +141,10 @@ def scan(scanner: str, path: Path, timeout_s: float, runner: Callable[..., subpr
     try:
         cp = runner(args, capture_output=True, text=True, timeout=timeout_s, check=False)
     except FileNotFoundError:
-        return ScanResult("unscanned", "The virus scanner (ClamAV) is not installed on this box, so the file was not scanned.")
+        if shutil.which(scanner) is not None:  # it is there, but what it needs to start is not: a scanner that fails
+            return ScanResult("unscanned", "The virus scanner could not start, so the file was not scanned.")
+        return ScanResult("unscanned", "The virus scanner (ClamAV) is not installed on this box, so the file was not scanned.",
+                          missing=True)
     except (OSError, subprocess.SubprocessError) as exc:
         return ScanResult("unscanned", f"The virus scanner did not finish ({exc.__class__.__name__}).")
     if cp.returncode == 0:
@@ -148,11 +165,24 @@ class Held:
     verdict: str
     reason: str
     received_at: str
+    waits: bool = False  # not scanned (no scanner here) but let through: only room in Files is missing
+
+    @property
+    def waiting(self) -> bool:
+        return self.waits or self.verdict == "clean"
 
     def public(self, owner: bool) -> dict:
-        out = {k: v for k, v in asdict(self).items() if k != "person_id" or owner}
-        out["state"] = "waiting_for_space" if self.verdict == "clean" else "held"
+        out = {k: v for k, v in asdict(self).items() if k != "waits" and (k != "person_id" or owner)}
+        out["state"] = "waiting_for_space" if self.waiting else "held"
         return out
+
+
+@dataclass
+class Left(Held):
+    """A download that left quarantine: where it went in the person's Files, or no path when it was discarded."""
+    left_at: str = ""
+    path: str | None = None
+    file_id: str | None = None  # the Files index's stable id, so another file in the same place is not taken for it
 
 
 def _reason(verdict: str, detail: str) -> str:
@@ -177,8 +207,10 @@ class Downloads:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        # Who the box screen's downloads belong to now (routers/downloads.py wires identity's screen lock in).
-        self.screen_person: Callable[[], str | None] = lambda: None
+        # Who the box screen's downloads belong to: a function from the moment a file was finished to the people signed
+        # in there then (routers/downloads.py wires identity/screenpeople.py in), or one person for every file, or None.
+        self.screen_person: Callable[[], str | Callable[[datetime], list[str]] | None] = lambda: None
+        self._unclaimed: set[tuple[str, int]] = set()  # files nobody could be given, already in the audit chain
 
     # ---- the worker ----------------------------------------------------------------------------
     async def start(self) -> None:
@@ -193,12 +225,16 @@ class Downloads:
             self._thread.join(10)
 
     def _loop(self) -> None:
+        people_due = time.monotonic()
         while not self._stop.is_set():
             try:
-                self.sweep()
+                if time.monotonic() >= people_due:
+                    people_due = time.monotonic() + self.cfg.poll_s
+                    self._sweep_people()
+                self._sweep_screen()
             except Exception:
                 log.exception("download quarantine pass failed")
-            self._stop.wait(self.cfg.poll_s)
+            self._stop.wait(min(self.cfg.poll_s, SCREEN_LOOK_S))
 
     def intake_dir(self, person_id: str) -> Path:
         """Create (as the gateway's user) and return a person's intake folder: where their browser saves."""
@@ -218,22 +254,25 @@ class Downloads:
         return [(pid, d) for pid, d in spaces.items() if d in present]
 
     def sweep(self) -> int:
-        """One pass over every person's intake folder; returns the files taken in or delivered."""
+        """One pass over every intake folder, the screen's too; returns the files taken in or delivered."""
+        return self._sweep_people() + self._sweep_screen()
+
+    def _sweep_people(self) -> int:
         done = 0
         for person_id, dir_name in self._people_dirs():
             with self._lock, self.files._system(DOWNLOADS, dir_name) as top:
                 held = _ensure_dir(top, HELD, 0o700)
                 try:
-                    done += self._take_in(person_id, top, held)
-                    for rec in self._records(held):  # clean files that waited for space in Files
-                        if rec.verdict == "clean" and self._deliver(rec, held, via="scan", quiet=True):
+                    done += self._take_in(person_id, top)
+                    for rec in self._records(held):  # files that waited for space in Files
+                        if rec.waiting and self._deliver(rec, held, via="scan", quiet=True):
                             done += 1
                 finally:
                     os.close(held)
-        return done + self._sweep_screen()
+        return done
 
     def _sweep_screen(self) -> int:
-        """The box screen's intake: every finished file goes to the person signed in on the screen (worklist 60)."""
+        """The box screen's intake: each file goes to the person signed in there when it was finished (worklist 60, WO-98)."""
         folder = self.cfg.screen_intake
         if folder is None:
             return 0
@@ -242,33 +281,32 @@ class Downloads:
         except OSError:
             return 0  # no screen on this box, or the folder is not made yet
         try:
-            if not os.listdir(inc):
-                return 0
-            person_id = self.screen_person()
-            if person_id is None:
-                return 0  # nobody to give it to yet (before setup): it waits, unread
-            self.intake_dir(person_id)
-            with self._lock, self.files._system(DOWNLOADS, self.files.space_dir_name(person_id)) as top:
-                held = _ensure_dir(top, HELD, 0o700)
-                try:
-                    return self._take_in_dir(person_id, inc, held, source="screen")
-                finally:
-                    os.close(held)
+            with self._lock:
+                return self._take_in_dir(inc, self._screen_people, min(self.cfg.settle_s, SCREEN_REST_S), "screen")
         finally:
             os.close(inc)
 
-    def _take_in(self, person_id: str, top: int, held: int) -> int:
+    def _screen_people(self, st: os.stat_result) -> list[str]:
+        """The person of each session open on the screen when this file was finished. That moment is its ctime: the kernel sets it at
+        the last write and at Chromium's final rename, and no program can set it to another time."""
+        who = self.screen_person()
+        if callable(who):
+            return who(datetime.fromtimestamp(st.st_ctime_ns / 1e9, UTC))
+        return [who] if who else []
+
+    def _take_in(self, person_id: str, top: int) -> int:
         try:
             inc = os.open(INCOMING, paths.O_DIR, dir_fd=top)
         except OSError:
             return 0
         try:
-            return self._take_in_dir(person_id, inc, held)
+            return self._take_in_dir(inc, lambda _st: [person_id], self.cfg.settle_s, "browser")
         finally:
             os.close(inc)
 
-    def _take_in_dir(self, person_id: str, inc: int, held: int, source: str = "browser") -> int:
+    def _take_in_dir(self, inc: int, people_of: Callable[[os.stat_result], list[str]], settle_s: float, source: str) -> int:
         n = 0
+        unclaimed: set[tuple[str, int]] = set()
         try:
             names = os.listdir(inc)
             for name in names:
@@ -279,25 +317,56 @@ class Downloads:
                 except FileNotFoundError:
                     continue
                 if stat_mod.S_ISLNK(st.st_mode):  # never followed: removed, and the attempt is audited
+                    people = people_of(st)
                     os.unlink(name, dir_fd=inc)
-                    self._event("download.refused", {"person_id": person_id, "reason": "symlink", "source": source}, "warning")
+                    self._event("download.refused", {"person_id": people[0] if len(people) == 1 else None,
+                                                     "reason": "symlink", "source": source}, "warning")
                     continue
-                if not stat_mod.S_ISREG(st.st_mode) or time.time() - max(st.st_mtime, st.st_ctime) < self.cfg.settle_s:
+                if name.startswith("."):  # a browser's helper file, never a download
+                    continue
+                if not stat_mod.S_ISREG(st.st_mode) or time.time() - max(st.st_mtime, st.st_ctime) < settle_s:
                     continue
                 try:
-                    self._process(person_id, inc, held, name, source)
-                    n += 1
+                    people = people_of(st)
+                    if len(people) != 1:  # no single session proves whose it is: nobody gets it, and it stays unread
+                        unclaimed.add((name, st.st_ctime_ns))
+                        self._tell_unclaimed(name, st, people, source)
+                        continue
+                    n += self._process(people[0], inc, name, st, source)
                 except (OSError, FilesError):  # one unreadable file never stops the others
                     log.exception("could not take in a download")
         except OSError:
             log.exception("could not read a download intake folder")
+        if source == "screen":
+            self._unclaimed = unclaimed
         return n
 
-    def _process(self, person_id: str, inc: int, held: int, name: str, source: str = "browser") -> None:
+    def _tell_unclaimed(self, name: str, st: os.stat_result, people: list[str], source: str) -> None:
+        if (name, st.st_ctime_ns) in self._unclaimed:
+            return
+        try:
+            shown = paths.validate_name(name)
+        except FilesError:
+            shown = "?"
+        self._event("download.unclaimed", {
+            "name": shown, "size": st.st_size, "source": source,
+            "finished_at": iso(datetime.fromtimestamp(st.st_ctime_ns / 1e9, UTC)),
+            "reason": "several_sessions_open" if people else "no_session_open"}, "warning")
+
+    def _process(self, person_id: str, inc: int, name: str, seen: os.stat_result, source: str = "browser") -> bool:
         """Copy the file into a new one the gateway owns (mode 0640: never executable, never a link
-        to another file), then remove it from the intake folder; then check, scan and decide."""
+        to another file), then remove it from the intake folder; then check, scan and decide.
+        False when the file is no longer the one that was looked at: the next pass looks again."""
         did = "dl_" + secrets.token_hex(12)
-        src, _ = paths.open_file_at(inc, name)  # no symlink, no FIFO, a regular file only
+        src, st = paths.open_file_at(inc, name)  # no symlink, no FIFO, a regular file only
+        if (st.st_ino, st.st_ctime_ns) != (seen.st_ino, seen.st_ctime_ns):
+            os.close(src)
+            return False
+        with self.files._system(DOWNLOADS, self.files.space_dir_name(person_id), HELD) as held:
+            self._take(person_id, inc, held, name, src, did, source)
+        return True
+
+    def _take(self, person_id: str, inc: int, held: int, name: str, src: int, did: str, source: str) -> None:
         try:
             dst = os.open(did + ".bin", os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=held)
             try:
@@ -333,9 +402,10 @@ class Downloads:
         else:
             verdict = result.result
         rec = Held(id=did, person_id=person_id, name=safe or f"download-{did[3:11]}", size=size, sha256=h.hexdigest(),
-                   verdict=verdict, reason=_reason(verdict, result.detail), received_at=iso(self.files.clock()) or "")
+                   verdict=verdict, reason=_reason(verdict, result.detail), received_at=iso(self.files.clock()) or "",
+                   waits=verdict == "unscanned" and result.missing)
         self._save(held, rec)
-        if verdict == "clean":
+        if rec.waiting:
             self._deliver(rec, held, via="scan")
             return
         severity = "critical" if verdict == "infected" else "warning"
@@ -354,11 +424,11 @@ class Downloads:
         tmp = f".{rec.id}.{secrets.token_hex(4)}.tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=held)
         with os.fdopen(fd, "w") as f:
-            json.dump(asdict(rec), f)
+            json.dump({k: v for k, v in asdict(rec).items() if v is not False}, f)
         os.rename(tmp, f"{rec.id}.json", src_dir_fd=held, dst_dir_fd=held)
 
     @staticmethod
-    def _records(held: int) -> list[Held]:
+    def _records(held: int, cls: type[Held] = Held) -> list:
         out = []
         for name in sorted(os.listdir(held)):
             if not name.endswith(".json") or not ID_RE.match(name[:-5]):
@@ -366,19 +436,19 @@ class Downloads:
             try:
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=held)
                 with os.fdopen(fd) as f:
-                    out.append(Held(**json.load(f)))
+                    out.append(cls(**json.load(f)))
             except (OSError, ValueError, TypeError):
                 log.warning("unreadable quarantine record %s", name)
         return out
 
-    def _find(self, download_id: str) -> tuple[Held, str] | None:
+    def _find(self, download_id: str, folder: str = HELD, cls: type[Held] = Held) -> tuple[Held, str] | None:
         if not ID_RE.match(download_id or ""):
             return None
         for _pid, dir_name in self._people_dirs():
             with self.files._system(DOWNLOADS, dir_name) as top:
-                held = _ensure_dir(top, HELD, 0o700)
+                held = _ensure_dir(top, folder, 0o700)
                 try:
-                    hit = [r for r in self._records(held) if r.id == download_id]
+                    hit = [r for r in self._records(held, cls) if r.id == download_id]
                 finally:
                     os.close(held)
             if hit:
@@ -415,15 +485,37 @@ class Downloads:
                     os.fsync(dest)
                 finally:
                     os.close(dest)
-        os.unlink(f"{rec.id}.json", dir_fd=held)
         path = paths.join((DEST, final))
         self.files.reindex(root, (DEST, final), depth=0, known_hash="sha256:" + rec.sha256)
+        self._remember(rec, path)  # before the held record goes: the hub always knows one of the two
+        os.unlink(f"{rec.id}.json", dir_fd=held)
         self._event("download.delivered", {
             "download_id": rec.id, "person_id": rec.person_id, "name": final, "root": root.id, "path": path,
             "size": rec.size, "sha256": rec.sha256, "via": via, "verdict": rec.verdict,
+            "message": f"Saved to {path} in your Files." + (f" {NOT_CHECKED}" if rec.verdict == "unscanned" else ""),
             **({"action_id": action_id} if action_id else {}),
         })
         return path
+
+    def _remember(self, rec: Held, path: str | None) -> None:
+        """Keep where a download went for a day; older ones of this person are forgotten here. The file already moved, so
+        a failure is logged, not raised."""
+        now = self.files.clock()
+        try:
+            row = self.files.index.rows(Root("home", rec.person_id).id, [path]).get(path) if path else None
+            left_rec = Left(**{**asdict(rec), "waits": False, "name": path.rsplit("/", 1)[-1] if path else rec.name},
+                            left_at=now.isoformat(), path=path, file_id=row.file_id if row else None)
+            with self.files._system(DOWNLOADS, self.files.space_dir_name(rec.person_id), LEFT) as left:
+                for old in self._records(left, Left):
+                    if not self._remembered(old, now):
+                        os.unlink(f"{old.id}.json", dir_fd=left)
+                self._save(left, left_rec)
+        except Exception:
+            log.exception("could not remember where a download went")
+
+    @staticmethod
+    def _remembered(rec: Left, now: datetime) -> bool:
+        return now - datetime.fromisoformat(rec.left_at) < REMEMBER
 
     def _event(self, name: str, payload: dict, severity: str = "info") -> None:
         self.gw.events.publish_event("files", name, payload, severity=severity,
@@ -449,10 +541,41 @@ class Downloads:
             raise not_found("no such held download")
         return found[0]
 
+    def where(self, p: Principal, download_id: str) -> dict:
+        """Where a download is now: held, waiting for room, in Files with its place, or gone. For its person or an owner."""
+        found = self._find(download_id) or self._find(download_id, LEFT, Left)
+        if found is None or not (p.is_owner or found[0].person_id == p.id):
+            raise not_found("no such download")
+        rec = found[0]
+        out = {**rec.public(p.is_owner), "root": None, "path": None}
+        if isinstance(rec, Left):
+            if not self._remembered(rec, self.files.clock()):
+                raise not_found("no such download")
+            there = self._still_there(rec)
+            out.update(state="in_files" if there else "gone", path=rec.path if there else None,
+                       root=Root("home", rec.person_id).id if there else None)
+        return out
+
+    def _still_there(self, rec: Left) -> bool:
+        """The same file is still in the place it was put (moved, renamed, deleted or another file there: no)."""
+        if rec.path is None:
+            return False
+        root, parts = Root("home", rec.person_id), paths.split_path(rec.path)
+        self.files.reindex(root, parts, depth=0)
+        try:
+            with self.files._space(root) as space, paths.dir_at(space, parts[:-1]) as d:
+                if not stat_mod.S_ISREG(paths.lstat_at(d, parts[-1]).st_mode):
+                    return False
+        except FilesError:
+            return False
+        row = self.files.index.rows(root.id, [rec.path]).get(rec.path)
+        return rec.file_id is None or row is None or row.file_id == rec.file_id
+
     def discard(self, p: Principal, download_id: str) -> dict:
         """Delete a held file for good: its owner (the person who downloaded it) or an owner."""
         with self._lock:
             rec = self.get(p, download_id)
+            self._remember(rec, None)
             with self.files._system(DOWNLOADS, self.files.space_dir_name(rec.person_id), HELD) as held:
                 for suffix in (".bin", ".json"):
                     try:

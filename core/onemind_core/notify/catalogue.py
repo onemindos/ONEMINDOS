@@ -320,7 +320,7 @@ _SPECS = [
          "or discards it.", dedupe="download:{download_id}",
          fix=_fix("files.download.release", "download_id", "verdict")),
     Spec("files.download.delivered", "inbox", "storage", "info", "Downloaded: {name}",
-         "Saved to {path} in your Files.", audience=PERSON, link="/files",
+         "{message}", audience=PERSON, link="/files",  # where it was saved, and "Not checked for viruses." when nobody did
          resolves=("download:{download_id}",)),
     Spec("files.download.discarded", "resolve", "security", resolves=("download:{download_id}",)),
     # ---- the notifier itself -------------------------------------------------------------
