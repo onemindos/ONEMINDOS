@@ -872,3 +872,37 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 **Changes:**
 - **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
 - **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
+
+## 74. Amendment (2026-12-25): F96, the "OneMind is starting" page opens the dashboard; F36 and F44 (g) after a slow start (WO-135)
+
+**Status:** PRE-REGISTERED in its own commit, before the gateway change, the harness code and any run. Every other section is unchanged as text. The sha256 of this file with this section is added to `PREREGISTRATION.sha256`. **Numbering:** sections 67 and 69 to 73 and F86 to F95 belong to open work (WO-71, WO-86, WO-119, WO-101, WO-72, WO-134), so this is section 74 with F96; if a merge needs another number, only the number changes. **Serves:** #2347.
+
+**Why:** when the hub needs more than a minute to start, the desktop's browser is started with the page `starting.html` from the image. The page asks the hub's `/healthz` once a second and says that it opens the dashboard as soon as the box is ready. It never did (R530 desktop runs, 2026-12-25, three images): the hub answered 200 with `Cross-Origin-Resource-Policy: same-origin`, and a browser throws such an answer away for a page that is a file. No test asked for the move: section 64 is evidence only, and F36 and F44 (g) look only for a browser that was started with the dashboard's address, which is not there after a slow start, whether the page works or not.
+
+**The words used below:**
+- **The session's browser** is the main process of `/usr/lib/chromium/chromium` of `onemind-kiosk`: it has no `--type=` argument, and its parent is not such a process itself.
+- **Started with the starting page** means that one of its arguments is exactly `--app=file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1`, the address the image's own launcher gives it.
+- **The hub's log** is the journal of `onemind-gateway.service` of this boot, with the kernel's monotonic times. Only requests whose connection comes from `127.0.0.1` count.
+- **It reached the dashboard** means all of these: exactly one session's browser runs; it was started with the starting page; and after its start the hub's log shows `GET /` answered 200 and, at most **30 s** after that, a script of the dashboard (`GET /assets/….js`) answered 200. The starting page itself asks for nothing but `/healthz`, and a program that only fetches an address does not load the page's scripts. The probe of sections 64 and 66 asks for its own marked address, never for `/`.
+- **A screenshot shows the starting page** when the pixels within 3 per channel of `#24373b`, the page's ring, number **150 to 700** and lie in a rectangle whose width and height are each **70 to 100** pixels. (Measured on the repo's page at three moments of the turn: 335 to 341 pixels, 93 by 84 to 88.)
+
+**F36 and F44 (g).** A browser that was started with the dashboard's address is judged exactly as before. Only when there is none:
+
+| Test | From | To |
+|---|---|---|
+| F36, the browser | FAIL | after the wait of section 58 for the start-up lock, the harness looks for up to **60 s** more; PASS if the session's browser reached the dashboard, else FAIL |
+| F44 (g), the browser | FAIL | the policies are read from the session's browser that was started with the starting page, and must be `locked/open` as before; PASS only if it also reached the dashboard, else FAIL |
+
+A browser that stays on the starting page is a FAIL in both. No time limit, no other part and no other check of F36 and F44 changes.
+
+**New test,** on the desktop first-boot run (`--desktop`), the last one, on the boot F84 leaves. It starts the screen again, so nothing runs after it.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F96 | The starting page opens the dashboard when a slow hub answers | The harness holds the hub back: a runtime drop-in makes its start wait for a file, and the hub is restarted. Then it starts the screen again with the image's own `onemind-kiosk-apply.service`, so the image's own session starts the browser. (a) Before the hub is let go, exactly one session's browser runs, within **180 s**; it is younger than the hold and was started with the starting page; (b) a screenshot taken within **60 s** after that shows the starting page, and `GET /healthz` on loopback, asked just before it, does not answer 200. Then the harness makes the file. (c) The hub's log shows the first `GET /healthz` answered 200 within **300 s**, and within **60 s** after that answer `GET /` answered 200, asked over a connection that the kernel's own tables (`/proc/net/tcp`, `/proc/<pid>/fd`) give to the session's browser or a process below it; and a script of the dashboard at most **30 s** later; (d) at the end exactly one session's browser runs, and it is the one of (a), by process number and start time; (e) a screenshot taken **10 s** after (c) does not show the starting page, is not flat, and is not the locked colour of section 55, and no lock process runs just before it | Any of (a)-(e) not met, or any value unreadable. A browser that stays on the starting page fails (c) and (e) |
+
+**The lock during F96.** The session starts locked, as it must (F84 judges that; F96 does not). Before each of its screenshots the harness lifts the lock as F82 does, with `SIGUSR1`: to the lock processes of `onemind-kiosk` (`swaylock`, or the sign-in program of section 72 where the image has it) whose parent is not itself a `swaylock`. The owner's one-minute timer of F82 may lock once more in between; that is why it does so before every picture.
+
+**Evidence only, never judged:** when F96 fails, the session's browser, the last requests in the hub's log, and the last lines of the console the session writes its errors to.
+
+**What this does not show:** a hub that is slow on a real machine that is short of processor time, the kiosk's window (cage; it opens the same page), and a real monitor.
