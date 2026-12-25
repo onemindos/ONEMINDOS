@@ -12,7 +12,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from sqlalchemy import JSON, DateTime, Integer, String, create_engine, delete, event, select, update
 from sqlalchemy.engine import Engine, make_url
@@ -53,6 +53,13 @@ def iso(dt: datetime | None) -> str | None:
     return None if dt is None else utc(dt).isoformat().replace("+00:00", "Z")
 
 
+def same_requester(requested_by: dict, principal: Any) -> bool:
+    """Is `principal` the one named in a stored request's `requested_by`? Kind and id together: an agent and a
+    person may share an id. Every row has carried both since the first version of the ledger; a row without a
+    kind would match nobody."""
+    return (requested_by.get("kind"), requested_by.get("id")) == (principal.kind, principal.id)
+
+
 @dataclass
 class Action:
     id: str
@@ -74,6 +81,9 @@ class Action:
     progress: dict | None = None
     risk: str | None = None
     approved_by: str | None = None
+
+    def is_from(self, principal: Any) -> bool:
+        return same_requester(self.requested_by, principal)
 
     def approval_card(self) -> dict:
         card = self.plan.get("approval") if isinstance(self.plan, dict) else None
