@@ -141,6 +141,27 @@ class Rules(Case):
         self.assertNotDue(self.ask(run(name="release", event="workflow_dispatch", status="in_progress")),
                           "release run 7 is in_progress")
 
+    def test_4_several_unfinished_runs_together(self):
+        # The channel's queue holds many runs. One left over is enough, wherever it stands in the lists.
+        head = self.commit("os/a", "2")
+        unfinished = [run(id=1, status="in_progress"), run(id=2, status="pending"), run(id=3, status="pending"),
+                      run(id=4, name="release", event="workflow_dispatch", status="queued")]
+        finished = [run(id=5), run(id=6, event="workflow_dispatch", conclusion="failure"),
+                    run(id=7, event="pull_request", status="in_progress")]
+        self.assertNotDue(self.ask(*finished, *unfinished), "run 1 is in_progress")
+        for left in unfinished:
+            with self.subTest(left=left["id"]):
+                self.assertNotDue(self.ask(*finished, left), f"run {left['id']} is {left['status']}")
+        self.assertDue(self.ask(*finished))
+
+        # The same across files and pages, the way the workflow hands them over.
+        files = []
+        for n, pages in enumerate(([[]], [finished, []], [finished, unfinished[1:]])):
+            files.append(self.dir / f"runs-{n}.json")
+            files[-1].write_text(json.dumps([{"workflow_runs": page} for page in pages]))
+        self.assertNotDue(D.decide(self.repo, head, targets(V), D.read_runs(files)), "run 2 is pending")
+        self.assertDue(D.decide(self.repo, head, targets(V), D.read_runs(files[:2])))
+
     def test_4_pull_request_runs_do_not_count(self):
         self.commit("os/a", "2")
         self.assertDue(self.ask(run(event="pull_request", status="in_progress")))
