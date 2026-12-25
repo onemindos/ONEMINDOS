@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
 import { personStorage } from '../../data/prefs';
+import { parseSummary, readLastUse, writeLastUse, type LockSummary } from '../../lib/browserSession';
 
-export interface LockSummary {
-  boxName: string;
-  waiting: number;
-  /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
-  person?: string;
-}
+export type { LockSummary };
 
 const storedLock = 'onemind.locked';
 const idlePreference = 'idle-lock-minutes';
 export const idleOptions = [0, 5, 15, 60] as const;
 export type IdleMinutes = (typeof idleOptions)[number];
 
+/** The lock of a token sign-in, which is this tab's own. A browser sign-in's lock is every tab's (lib/browserSession.ts). */
 export function saveLock(summary: LockSummary | null) {
   try {
     if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify(summary));
@@ -23,12 +20,7 @@ export function saveLock(summary: LockSummary | null) {
 
 export function readLock(): LockSummary | null {
   try {
-    const value = window.sessionStorage.getItem(storedLock);
-    if (!value) return null;
-    const { boxName, waiting, person } = JSON.parse(value);
-    if (typeof boxName === 'string' && Number.isSafeInteger(waiting) && waiting >= 0) {
-      return typeof person === 'string' && person.trim() ? { boxName, waiting, person: person.trim().slice(0, 64) } : { boxName, waiting };
-    }
+    return parseSummary(JSON.parse(window.sessionStorage.getItem(storedLock) ?? 'null'));
   } catch { /* No usable snapshot. */ }
   return null;
 }
@@ -81,22 +73,41 @@ export function useIdleLockPreference(person: string | undefined, isOwner: boole
   return readIdleLock(person, isOwner);
 }
 
-export function useIdleLock(minutes: IdleMinutes, lock: () => void) {
+const NOTE_EVERY_MS = 5_000; // a moving pointer need not write to storage on every event
+
+/** Lock after `minutes` without a touch (0 = never). `everyTab`: the browser sign-in, which one lock ends in every tab,
+ *  so a touch in any tab counts, and the last one is kept for the next time the page opens. A computer that slept locks
+ *  when it wakes: the first touch after the limit finds the time already over. */
+export function useIdleLock(minutes: IdleMinutes, lock: () => void, everyTab = false) {
   const onLock = useRef(lock);
   onLock.current = lock;
   useEffect(() => {
-    if (!minutes) return;
-    let timer: number;
-    function activity() {
+    if (!minutes && !everyTab) return;
+    const limit = minutes ? minutes * 60_000 : Infinity;
+    let timer: number | undefined;
+    let noted = everyTab ? readLastUse() ?? 0 : 0;
+    let own = everyTab && noted ? Math.min(noted, Date.now()) : Date.now();
+    const idle = () => Date.now() - Math.max(own, everyTab ? Math.min(readLastUse() ?? 0, Date.now()) : 0);
+    function check() {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => onLock.current(), minutes * 60_000);
+      if (!minutes) return;
+      const left = limit - idle();
+      if (left <= 0) onLock.current();
+      else timer = window.setTimeout(check, left);
+    }
+    function activity() {
+      if (idle() >= limit) return check();
+      own = Date.now();
+      if (everyTab && Math.abs(own - noted) >= NOTE_EVERY_MS) writeLastUse((noted = own));
     }
     const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
     events.forEach((event) => window.addEventListener(event, activity, { passive: true }));
-    activity();
+    document.addEventListener('visibilitychange', check);
+    check();
     return () => {
       window.clearTimeout(timer);
       events.forEach((event) => window.removeEventListener(event, activity));
+      document.removeEventListener('visibilitychange', check);
     };
-  }, [minutes]);
+  }, [minutes, everyTab]);
 }

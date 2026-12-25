@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: Apache-2.0
+// WO-79: a person's sign-in is the browser's. A small hub in memory keeps the rules of core/onemind_core/identity: the
+// cookie names the session, every change must repeat its CSRF value, a locked session answers 401 session_locked, the
+// box's locked screen 401 screen_locked. The page is the real SessionProvider with the real HttpApi.
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { preferenceStores } from './data/prefs';
+import { FilesApi } from './files/api';
+import { csrfToken, readAppSession, readRecord, writeAppSession, writeLastUse } from './lib/browserSession';
+import { useGateway } from './lib/gateway';
+import { usePoll } from './lib/hooks';
+import { SignIn } from './pages/SignIn';
+import { SessionProvider, useSession, useSignedIn, type Session } from './session';
+import { LockScreen } from './shell/lock/LockScreen';
+import { saveIdleLock, useIdleLock } from './shell/lock/state';
+
+const MIN = 60_000;
+interface Sent { method: string; path: string; csrf: string | null; auth: string | null; body: unknown }
+
+function memoryHub() {
+  const hub = {
+    down: false, screenLocked: false, claimed: true, sent: [] as Sent[], refusedCsrf: 0, apps: 0, n: 0,
+    session: null as null | { csrf: string; person: string; locked: boolean },
+    signIn(person = 'u-owner') {
+      hub.session = { csrf: `csrf-${++hub.n}`, person, locked: false };
+      document.cookie = `onemind_csrf=${hub.session.csrf}; path=/`;
+    },
+    end() {
+      hub.session = null;
+      document.cookie = 'onemind_csrf=; path=/; max-age=0';
+    },
+    of: (path: string) => hub.sent.filter((s) => s.path === path),
+  };
+  const no = (status: number, error: string, reason?: string) => Response.json({ error, message: 'no', ...(reason ? { reason } : {}) }, { status });
+  const answer = (method: string, path: string, headers: Headers): Response => {
+    if (path === '/v1/instance/name') return Response.json({ name: 'Home Hub' });
+    if (path === '/v1/auth/setup/status') return Response.json({ state: hub.claimed ? 'ready' : 'unclaimed', screen: true });
+    if (path === '/v1/auth/setup/options') return Response.json({ challenge_id: 'c', expires_at: '2030-01-01T00:00:00Z' });
+    if (path === '/v1/auth/recovery/requests/rec_1') return Response.json({ id: 'rec_1', path: 'contact', state: 'waiting', not_before: '2020-01-01T00:00:00Z' });
+    if (/^\/v1\/auth\/(login|setup|enrol|recovery\/requests\/rec_1\/complete)$/.test(path)) {
+      hub.signIn();
+      return Response.json({ expires_at: '2030-01-01T00:00:00Z', csrf_token: hub.session!.csrf, principal: { id: 'u-owner', kind: 'person' }, session: { id: 's', expires_at: '2030-01-01T00:00:00Z' } });
+    }
+    const auth = headers.get('Authorization');
+    if (auth) return auth === 'Bearer owner-token' ? Response.json(path === '/v1/me' ? me('u-token') : {}) : no(401, 'unauthenticated');
+    const s = hub.session;
+    if (!s) return no(401, 'unauthenticated');
+    const always = path === '/v1/auth/logout' || path === '/v1/auth/session/lock';
+    if (hub.screenLocked && !always) return no(401, 'unauthenticated', 'screen_locked');
+    if (s.locked && !always) return no(401, 'unauthenticated', 'session_locked');
+    if (method !== 'GET' && method !== 'HEAD' && headers.get('OneMind-CSRF') !== s.csrf) {
+      hub.refusedCsrf++;
+      return no(403, 'permission_denied', 'csrf');
+    }
+    if (path === '/v1/auth/session/lock') s.locked = true;
+    if (path === '/v1/auth/logout') hub.end();
+    if (path === '/v1/auth/app-session') hub.apps++;
+    if (always || path === '/v1/auth/app-session') return new Response(null, { status: 204 });
+    return path === '/v1/me' ? Response.json(me(s.person)) : Response.json({ ok: true });
+  };
+  const me = (id: string) => ({ principal: { id, kind: 'person', role: 'owner', display_name: 'Sam Rivera' }, token: null, session: null, passkeys: 0, scopes: ['*'], capabilities: ['can_approve'], step_up: {} });
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(String(input), window.location.origin).pathname;
+    const headers = new Headers(init?.headers);
+    const method = init?.method ?? 'GET';
+    hub.sent.push({ method, path, csrf: headers.get('OneMind-CSRF'), auth: headers.get('Authorization'), body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body });
+    if (hub.down) throw new TypeError('Failed to fetch');
+    return answer(method, path, headers);
+  }));
+  return hub;
+}
+
+let ctx: ReturnType<typeof useSession>;
+let current: Session | null;
+function Desktop() {
+  const { token, lock, signOut } = useSignedIn();
+  useIdleLock(15, () => lock({ boxName: 'Home Hub', waiting: 2, person: 'Sam Rivera' }), !token);
+  return <>
+    <p>Private window title</p>
+    <button onClick={() => lock({ boxName: 'Home Hub', waiting: 2, person: 'Sam Rivera' })}>Lock now</button>
+    <button onClick={signOut}>Sign out here</button>
+  </>;
+}
+function View() {
+  ctx = useSession();
+  current = ctx.session;
+  return <>
+    {ctx.waiting && <p>waiting: {ctx.waiting}</p>}
+    {ctx.locked ? <LockScreen summary={ctx.locked} mock={false} onSignOut={ctx.leaveLock} /> : ctx.session ? <Desktop key={ctx.session.key} /> : !ctx.waiting && <p>sign-in page</p>}
+  </>;
+}
+const page = () => render(<SessionProvider deps={deps}><View /></SessionProvider>);
+const deps = { mock: false };
+const work = () => screen.queryByText('Private window title');
+const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+/** What another tab of this browser hears when this one writes: jsdom has one window, so the event is sent by hand. */
+const otherTabWrote = () => act(async () => {
+  window.dispatchEvent(new StorageEvent('storage', { key: 'onemind.sign-in', newValue: localStorage.getItem('onemind.sign-in') }));
+  await vi.advanceTimersByTimeAsync(0);
+});
+
+let hub: ReturnType<typeof memoryHub>;
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+  sessionStorage.clear();
+  document.cookie = 'onemind_csrf=; path=/; max-age=0';
+  hub = memoryHub();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  sessionStorage.clear();
+  document.cookie = 'onemind_csrf=; path=/; max-age=0';
+});
+
+async function signedIn() {
+  const view = page();
+  await settle();
+  await act(async () => { await ctx.signedIn(await ctx.anon.loginPassword({ username: 'owner', password: 'a long passphrase' })); });
+  expect(work()).toBeVisible();
+  return view;
+}
+
+describe('signing in', () => {
+  const ways: Array<[string, () => Promise<object>]> = [
+    ['a password', () => ctx.anon.loginPassword({ username: 'owner', password: 'p' })],
+    ['a passkey', () => ctx.anon.loginPasskey({ id: 'key' })],
+    ['first setup at the box', () => ctx.anon.setupAtBox!({ challenge_id: 'c', box_code: '012345', username: 'o', display_name: 'O', password: 'p' })],
+    ['first setup with the install token', () => ctx.anon.setup('install-token', { username: 'o', display_name: 'O', password: 'p' })],
+    ['an invite', () => ctx.anon.enrol({ code: 'c', password: 'p' })],
+  ];
+  it.each(ways)('with %s is a browser sign-in: nothing a script can use as a credential is kept', async (_, way) => {
+    page();
+    await settle();
+    expect(screen.getByText('sign-in page')).toBeVisible();
+    expect(hub.sent).toEqual([]); // no sign-in cookie, so there is nothing to ask the hub
+    await act(async () => { await ctx.signedIn(await way()); });
+    expect(work()).toBeVisible();
+    expect(hub.sent.find((s) => s.method === 'POST')!.body).toMatchObject({ client: 'browser' });
+    expect(current!.token).toBe('');
+    expect(sessionStorage.length).toBe(0);
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/csrf-|token/);
+    expect(hub.sent.filter((s) => s.path === '/v1/me').every((s) => s.auth === null)).toBe(true);
+  });
+
+  it('holds after a reload and in a second tab, long after an hour, without a password', async () => {
+    const view = await signedIn();
+    for (let i = 0; i < 12; i++) { // two hours of work, a touch every ten minutes
+      await settle(10 * MIN);
+      fireEvent.keyDown(window, { key: 'a' });
+    }
+    expect(work()).toBeVisible();
+    page();
+    await settle();
+    expect(screen.getAllByText('Private window title')).toHaveLength(2);
+    view.unmount();
+    expect(hub.of('/v1/auth/login')).toHaveLength(1);
+    expect(current).toMatchObject({ person: 'u-owner', canDecide: 'yes', principal: { role: 'owner' }, setupPending: false });
+  });
+
+  it('says so when the browser keeps no cookie, instead of blaming the password', async () => {
+    page();
+    await settle();
+    await act(async () => { await expect(ctx.signedIn({})).rejects.toThrow(/did not keep the sign-in/); });
+    expect(work()).toBeNull();
+  });
+
+  it('waits for a hub that does not answer, and opens by itself', async () => {
+    hub.signIn();
+    writeLastUse(Date.now());
+    hub.down = true;
+    page();
+    await settle();
+    expect(screen.getByText('waiting: unreachable')).toBeVisible();
+    hub.down = false;
+    await settle(2_000);
+    expect(work()).toBeVisible();
+  });
+
+  it('an access token stays this tab\'s own, and the browser\'s lock leaves it alone', async () => {
+    page();
+    await settle();
+    await act(() => ctx.signIn('owner-token'));
+    expect(sessionStorage.getItem('onemind.token')).toBe('owner-token');
+    localStorage.setItem('onemind.sign-in', JSON.stringify({ state: 'locked', at: 1, told: true, summary: { boxName: 'Home Hub', waiting: 0 } }));
+    await otherTabWrote();
+    expect(work()).toBeVisible();
+    fireEvent.click(screen.getByText('Lock now'));
+    expect(sessionStorage.getItem('onemind.token')).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem('onemind.locked')!)).toMatchObject({ boxName: 'Home Hub' });
+    expect(hub.of('/v1/auth/session/lock')).toEqual([]);
+    expect(hub.of('/v1/auth/logout')[0]!.auth).toBe('Bearer owner-token');
+  });
+});
+
+describe('through the real sign-in page', () => {
+  const real = () => render(<MemoryRouter><SessionProvider deps={deps}><View /><Door /></SessionProvider></MemoryRouter>);
+  function Door() {
+    const { session, locked, waiting } = useSession();
+    return session || locked || waiting ? null : <SignIn mock={false} />;
+  }
+  const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  /** Signed in, nothing kept that a script could use, and still signed in after a reload with no second sign-in. */
+  async function holds(view: ReturnType<typeof real>, path: string) {
+    expect(await screen.findByText('Private window title')).toBeVisible();
+    const post = hub.of(path);
+    expect(post).toHaveLength(1);
+    expect(post[0]!.body).toMatchObject({ client: 'browser' });
+    expect(current!.token).toBe('');
+    expect(sessionStorage.length).toBe(0);
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/csrf-|token|omr_/);
+    view.unmount();
+    real();
+    expect(await screen.findByText('Private window title')).toBeVisible();
+    expect(hub.of(path)).toHaveLength(1);
+  }
+  beforeEach(() => { vi.useRealTimers(); });
+
+  it('first setup at the box signs the owner in, and it holds after a reload', async () => {
+    hub.claimed = false;
+    const view = real();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
+    await screen.findByLabelText(/Code on the box/);
+    type(/Code on the box/, '012345');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    type('Your name', 'Sam Rivera');
+    type(/^Password/, 'a long passphrase');
+    fireEvent.click(screen.getByRole('button', { name: 'Create the owner' }));
+    await holds(view, '/v1/auth/setup');
+  });
+
+  it('a finished recovery signs the locked-out person in, and it holds after a reload', async () => {
+    localStorage.setItem('onemind.recovery', JSON.stringify({ id: 'rec_1', token: 'omr_secret', path: 'contact' }));
+    const view = real();
+    await screen.findByLabelText('Your current password');
+    type('Your current password', 'old password here');
+    type(/A new password/, 'a brand new passphrase');
+    type('The new password again', 'a brand new passphrase');
+    fireEvent.click(screen.getByRole('button', { name: 'Set the new password and sign in' }));
+    await holds(view, '/v1/auth/recovery/requests/rec_1/complete');
+    expect(hub.of('/v1/auth/recovery/requests/rec_1/complete')[0]!.auth).toBe('Bearer omr_secret');
+  });
+});
+
+describe('every change carries the header', () => {
+  it('from the shared client, the SDK, uploads and preferences; a read and a token request do not', async () => {
+    let sdk: ReturnType<typeof useGateway>;
+    let asOther: ReturnType<typeof useGateway>;
+    function Senders() {
+      sdk = useGateway(useSignedIn().token);
+      asOther = useGateway('owner-token');
+      return null;
+    }
+    await signedIn();
+    render(<SessionProvider deps={deps}><Inside><Senders /></Inside></SessionProvider>);
+    await settle();
+    hub.sent.length = 0;
+    await sdk!.call({ method: 'PUT', path: '/v1/instance/kiosk', body: { enabled: true } });
+    await sdk!.call({ method: 'DELETE', path: '/v1/domains/x' });
+    await current!.api.openAppSession!();
+    const files = new FilesApi('');
+    await files.cancelUpload('upl_1');
+    await files.upload(new File(['x'], 'x.txt'), 'home', '/', () => undefined).catch(() => undefined);
+    await preferenceStores('u-owner', { features: ['me.preferences'], token: '' }).store.saveWallpaperImage(null);
+    const changes = hub.sent.filter((s) => s.method !== 'GET');
+    expect(changes.length).toBeGreaterThanOrEqual(6);
+    expect(changes.every((s) => s.csrf === csrfToken() && s.auth === null)).toBe(true);
+    expect(hub.refusedCsrf).toBe(0);
+    await sdk!.call({ method: 'GET', path: '/v1/instance' });
+    await asOther!.call({ method: 'PUT', path: '/v1/instance/kiosk', body: { enabled: true } });
+    expect(hub.sent.slice(-2)).toMatchObject([{ method: 'GET', csrf: null }, { auth: 'Bearer owner-token', csrf: null }]);
+    // And the hub refuses the same change without it.
+    const bare = await fetch('/v1/instance/kiosk', { method: 'PUT' });
+    expect(bare.status).toBe(403);
+  });
+});
+function Inside({ children }: { children: React.ReactNode }) { return useSession().session ? children : null; }
+
+describe('the box\'s screen lock', () => {
+  it('is not a sign-out: the work stays open behind it and comes back by itself', async () => {
+    let mounts = 0;
+    function Poller() {
+      useEffect(() => { mounts++; }, []);
+      const { api } = useSignedIn();
+      usePoll(() => api.me(), 5_000);
+      return null;
+    }
+    await signedIn();
+    render(<SessionProvider deps={deps}><Inside><Poller /></Inside><Waits /></SessionProvider>);
+    await settle();
+    hub.screenLocked = true;
+    await settle(10_000);
+    expect(screen.getByText('over the work: screen_locked')).toBeVisible();
+    expect(mounts).toBe(1);
+    hub.screenLocked = false;
+    await settle(3_000);
+    expect(screen.queryByText('over the work: screen_locked')).toBeNull();
+    expect(mounts).toBe(1);
+    expect(hub.session).not.toBeNull();
+    expect(hub.of('/v1/auth/logout')).toEqual([]);
+  });
+
+  it('on opening the page, waits for the unlock; that unlock counts as a use', async () => {
+    hub.signIn();
+    hub.screenLocked = true;
+    writeLastUse(Date.now() - 60 * MIN);
+    page();
+    await settle(30_000);
+    expect(screen.getByText('waiting: screen_locked')).toBeVisible();
+    hub.screenLocked = false;
+    await settle(3_000);
+    expect(work()).toBeVisible();
+  });
+
+  it('any other refusal still ends at the sign-in page', async () => {
+    await signedIn();
+    render(<SessionProvider deps={deps}><Inside><Reader /></Inside></SessionProvider>);
+    hub.session = null; // revoked from another device
+    await settle(10_000);
+    expect(readRecord()).toMatchObject({ state: 'out' });
+  });
+});
+function Waits() { const { waiting } = useSession(); return waiting ? <p>over the work: {waiting}</p> : null; }
+function Reader() { const { api } = useSignedIn(); usePoll(() => api.me(), 5_000); return null; }
+
+describe('the page\'s own lock', () => {
+  it('closes the page and locks the session at the hub; only a new sign-in opens it', async () => {
+    const view = await signedIn();
+    fireEvent.click(screen.getByText('Lock now'));
+    expect(work()).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+    await settle();
+    expect(hub.session!.locked).toBe(true);
+    expect(readRecord()).toMatchObject({ state: 'locked', told: true });
+    view.unmount();
+    page();
+    await settle(60_000);
+    expect(work()).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+    await act(async () => { await ctx.signedIn(await ctx.anon.loginPassword({ username: 'owner', password: 'p' })); });
+    expect(work()).toBeVisible();
+  });
+
+  it('holds with a hub that does not answer, and keeps telling it until it has heard, also after a reload', async () => {
+    const view = await signedIn();
+    hub.down = true;
+    fireEvent.click(screen.getByText('Lock now'));
+    expect(work()).toBeNull();
+    await settle(20_000);
+    expect(hub.of('/v1/auth/session/lock').length).toBeGreaterThan(2);
+    expect(hub.session!.locked).toBe(false);
+    view.unmount();
+    page();
+    await settle();
+    expect(work()).toBeNull();
+    hub.down = false; // it answers again: the session is still good there, and the page does not open
+    await settle(30_000);
+    expect(hub.session!.locked).toBe(true);
+    expect(work()).toBeNull();
+    const told = hub.of('/v1/auth/session/lock').length;
+    await settle(10 * MIN);
+    expect(hub.of('/v1/auth/session/lock')).toHaveLength(told);
+  });
+
+  it('a late try never locks the sign-in that replaced the locked one', async () => {
+    await signedIn();
+    hub.down = true;
+    fireEvent.click(screen.getByText('Lock now'));
+    await settle(500);
+    hub.down = false;
+    hub.signIn(); // another tab signed in again before this one heard of it
+    await settle(60_000);
+    expect(hub.session!.locked).toBe(false);
+    expect(hub.of('/v1/auth/session/lock').every((s) => s.csrf === 'csrf-1')).toBe(true);
+  });
+
+  it('shows in every tab, and a sign-in in one opens the others', async () => {
+    await signedIn();
+    localStorage.setItem('onemind.sign-in', JSON.stringify({ state: 'locked', at: Date.now(), told: true, summary: { boxName: 'Home Hub', waiting: 0 } }));
+    await otherTabWrote();
+    expect(work()).toBeNull();
+    hub.signIn();
+    localStorage.setItem('onemind.sign-in', JSON.stringify({ state: 'in', at: Date.now() }));
+    await otherTabWrote();
+    expect(work()).toBeVisible();
+  });
+
+  it('a session the hub calls locked closes the page', async () => {
+    await signedIn();
+    hub.session!.locked = true;
+    await act(async () => { await current!.api.instance().catch(() => undefined); });
+    expect(work()).toBeNull();
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+    expect(screen.queryByText(/waiting for a decision/)).toBeNull(); // not known, so not said
+  });
+
+  it('can be left for the sign-in page, which ends the sign-in', async () => {
+    await signedIn();
+    fireEvent.click(screen.getByText('Lock now'));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+    await settle();
+    expect(screen.getByText('sign-in page')).toBeVisible();
+    expect(hub.session).toBeNull();
+  });
+});
+
+describe('after the browser was closed', () => {
+  it.each([['15 minutes and more', 15 * MIN, false], ['less than 15 minutes', 14 * MIN, true]])('unused for %s', async (_, ago, opens) => {
+    hub.signIn();
+    writeLastUse(Date.now() - ago);
+    page();
+    await settle();
+    expect(work() !== null).toBe(opens);
+    expect(hub.session!.locked).toBe(!opens);
+    if (!opens) expect(screen.getByRole('heading', { name: 'Welcome back, Sam Rivera' })).toBeVisible();
+  });
+
+  it('locks when the time of the last use is missing or in the future', async () => {
+    for (const set of [() => localStorage.removeItem('onemind.last-use'), () => writeLastUse(Date.now() + 60 * MIN)]) {
+      localStorage.clear();
+      hub.signIn();
+      set();
+      const view = page();
+      await settle();
+      expect(work()).toBeNull();
+      expect(hub.session!.locked).toBe(true);
+      view.unmount();
+    }
+  });
+
+  it('uses the person\'s own lock time', async () => {
+    saveIdleLock('u-owner', 60);
+    hub.signIn();
+    writeLastUse(Date.now() - 45 * MIN);
+    page();
+    await settle();
+    expect(work()).toBeVisible();
+  });
+
+  it('a touch in another tab counts; a computer that slept locks at the first touch', async () => {
+    await signedIn();
+    await settle(14 * MIN);
+    writeLastUse(Date.now()); // the other tab
+    await settle(14 * MIN);
+    expect(work()).toBeVisible();
+    vi.setSystemTime(Date.now() + 60 * MIN); // asleep: the clock moved, no timer ran
+    fireEvent.pointerMove(window);
+    await settle();
+    expect(work()).toBeNull();
+  });
+});
+
+describe('signing out', () => {
+  it('ends the session at the hub and clears every tab', async () => {
+    await signedIn();
+    writeAppSession({ person: 'u-owner', at: Date.now() });
+    fireEvent.click(screen.getByText('Sign out here'));
+    await settle();
+    expect(screen.getByText('sign-in page')).toBeVisible();
+    expect(hub.session).toBeNull();
+    expect(readAppSession()).toBeNull();
+    expect(readRecord()).toMatchObject({ state: 'out', told: true });
+  });
+
+  it('in another tab closes this one', async () => {
+    await signedIn();
+    hub.end();
+    localStorage.setItem('onemind.sign-in', JSON.stringify({ state: 'out', at: Date.now(), told: true }));
+    await otherTabWrote();
+    expect(screen.getByText('sign-in page')).toBeVisible();
+  });
+
+  it('with a hub that does not answer stays signed out after a reload, and is told later', async () => {
+    const view = await signedIn();
+    hub.down = true;
+    fireEvent.click(screen.getByText('Sign out here'));
+    await settle();
+    view.unmount();
+    hub.down = false;
+    page();
+    expect(work()).toBeNull();
+    await settle();
+    expect(hub.session).toBeNull();
+    expect(screen.getByText('sign-in page')).toBeVisible();
+  });
+});
+
+describe('installed apps', () => {
+  it('get a new credential before the hour while the page is open and in use', async () => {
+    await signedIn();
+    await act(() => current!.api.openAppSession!());
+    for (let i = 0; i < 12; i++) {
+      await settle(10 * MIN);
+      fireEvent.keyDown(window, { key: 'a' });
+      expect(Date.now() - readAppSession()!.at).toBeLessThan(60 * MIN);
+    }
+    expect(hub.apps).toBeGreaterThanOrEqual(3);
+    expect(readAppSession()!.at).toBeGreaterThan(Date.now() - 60 * MIN);
+  });
+
+  it('get none when nothing was opened, when the page is closed, or when it is locked', async () => {
+    const view = await signedIn();
+    await settle(14 * MIN);
+    expect(hub.apps).toBe(0);
+    await act(() => current!.api.openAppSession!());
+    fireEvent.click(screen.getByText('Lock now'));
+    await settle(120 * MIN);
+    expect(hub.apps).toBe(1);
+    view.unmount();
+    await settle(120 * MIN);
+    expect(hub.apps).toBe(1);
+  });
+
+  it('go on after the same person unlocks, and not for another person', async () => {
+    await signedIn();
+    await act(() => current!.api.openAppSession!());
+    fireEvent.click(screen.getByText('Lock now'));
+    await settle(5 * MIN);
+    await act(async () => { await ctx.signedIn(await ctx.anon.loginPassword({ username: 'owner', password: 'p' })); });
+    await settle();
+    expect(hub.apps).toBe(2);
+    writeAppSession({ person: 'u-somebody-else', at: Date.now() - 50 * MIN });
+    await settle(5 * MIN);
+    expect(hub.apps).toBe(2);
+  });
+
+  it('an app\'s own traffic is not a use of this page', async () => {
+    await signedIn();
+    await act(() => current!.api.openAppSession!());
+    await waitFor(() => expect(hub.apps).toBe(1));
+    await settle(15 * MIN);
+    expect(work()).toBeNull();
+    expect(hub.session!.locked).toBe(true);
+  });
+});

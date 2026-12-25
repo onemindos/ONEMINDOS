@@ -39,6 +39,20 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`).
 - A minimal page at `/signin` covers setup, enrolment, sign-in and adding a passkey until the new UI ships its own screens.
 
+### A sign-in that lasts
+
+> **Explain it like I am the founder**
+> When you sign in, the box gives your browser a key it keeps in a pocket that no web page can look into. The browser shows the key by itself on every visit, also in a new tab. So you sign in once, and it holds while you use it.
+> Walk away, and the page locks after your lock time. Close the browser and come back later than that, and it asks for your password first.
+
+- **Opening the page:** the dashboard asks the hub who is signed in (`GET /v1/me`) and shows nothing of a person before the answer. No person's token is stored in the browser. An access token under "Other ways to sign in" is still for that one tab.
+- **On every change** the page repeats the CSRF value in `OneMind-CSRF`. One wrapper does it for every request (`dashboard/src/lib/browserSession.ts`).
+- **The last use** is kept in the browser: a key, a click or a moving pointer on the page, in any tab. An app's own traffic never counts. When it is older than the person's lock time (15 minutes for an owner), missing, or in the future, the page locks before it shows anything.
+- **The page's lock** closes the page at once in every tab and then tells the hub, again and again until the hub has heard, also after a reload. The page opens only with a new sign-in.
+- **The lock of the box's screen** (`screen_locked`) is not a sign-out: the page waits and comes back by itself, with the open work as it was.
+- **Signing out** ends the session at the hub and closes the page in every tab. If the hub does not answer, the page stays signed out and tells it later.
+- **Installed apps:** while the page is open and not locked, it renews the pass after 45 minutes.
+
 ### Installed apps, and a page that locks itself
 
 > **Explain it like I am the founder**

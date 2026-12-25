@@ -132,6 +132,9 @@ export function staticToken(token: string): TokenProvider {
 export interface ClientOptions {
   baseUrl: string;
   token?: string | TokenProvider;
+  /** A browser sign-in has no token here: its cookie goes along by itself. This value, the same in every tab of that
+   *  one sign-in and different for the next, lets those tabs share one live feed. It is only hashed, never sent. */
+  feedKey?: string;
   /** Per-attempt timeout in ms (default 10 000). */
   timeoutMs?: number;
   /** Attempts for retryable calls (default 3). */
@@ -232,7 +235,7 @@ export class OneMind {
     this.verification = opts.stepUpVerification;
     this.boxCode = opts.boxCode;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
-    this.events = new EventsApi(this, typeof opts.token === "string" && opts.token.length > 0);
+    this.events = new EventsApi(this, typeof opts.token === "string" && opts.token ? `Bearer ${opts.token}` : opts.feedKey ? `browser ${opts.feedKey}` : undefined);
   }
 
   /** ONEMIND_HUB + ONEMIND_TOKEN, else ONEMIND_GATEWAY_URL + ONEMIND_AGENT_TOKEN (contract §11.2).
