@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from './api/types';
 import { preferenceStores } from './data/prefs';
 import { FilesApi } from './files/api';
 import { csrfToken, readAppSession, readRecord, writeAppSession, writeLastUse } from './lib/browserSession';
@@ -287,6 +288,8 @@ describe('the box\'s screen lock', () => {
       useEffect(() => { mounts++; }, []);
       const { api } = useSignedIn();
       usePoll(() => api.me(), 5_000);
+      // Some screens pass a refusal on without its reason: still not a sign-out.
+      usePoll(() => api.me().catch((e: ApiError) => { throw new ApiError(e.status, e.code, e.message); }), 5_000);
       return null;
     }
     await signedIn();

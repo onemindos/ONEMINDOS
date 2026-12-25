@@ -27,15 +27,18 @@ export function bearer(token: string): Record<string, string> {
 export type LockReason = 'screen_locked' | 'session_locked';
 const LOCK_REASONS: ReadonlySet<unknown> = new Set<LockReason>(['screen_locked', 'session_locked']);
 const listeners = new Set<(reason: LockReason) => void>();
+/** The hub's latest word on this browser's sign-in was "locked". */
+let lockedNow = false;
 
 export function onLockedAnswer(listener: (reason: LockReason) => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
 
-/** A refusal that means "locked", not "signed out": the session answers for the whole page (session.tsx). */
+/** A refusal that means "locked", not "signed out": the session answers for the whole page (session.tsx). Also true
+ *  when a screen passed the refusal on without its reason. */
 export function isLocked(e: { reason?: string } | null | undefined): boolean {
-  return LOCK_REASONS.has(e?.reason);
+  return LOCK_REASONS.has(e?.reason) || (lockedNow && !e?.reason);
 }
 
 function sameOrigin(input: string): boolean {
@@ -51,18 +54,24 @@ function sameOrigin(input: string): boolean {
 export function withBrowserSession<F extends FetchFn>(fetchFn: F): F {
   return (async (input: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
-    if (headers.has('Authorization') || !sameOrigin(input)) return fetchFn(input, init);
+    if (!sameOrigin(input)) return fetchFn(input, init);
+    if (headers.has('Authorization')) {
+      lockedNow = false; // a token's refusal is its own, whatever this browser's sign-in last heard
+      return fetchFn(input, init);
+    }
     const csrf = SAFE_METHODS.has((init?.method ?? 'GET').toUpperCase()) || headers.has(CSRF_HEADER) ? '' : csrfToken();
     // Keep a plain object when given one: callers and tests read init.headers as a record.
     const given = init?.headers;
     if (csrf && given instanceof Headers) headers.set(CSRF_HEADER, csrf);
     const res = await fetchFn(input, !csrf ? init
       : { ...init, headers: given instanceof Headers ? headers : { ...(given as Record<string, string> | undefined), [CSRF_HEADER]: csrf } });
-    if (res.status === 401 && listeners.size && typeof res.clone === 'function') {
+    if (res.status === 401 && typeof res.clone === 'function') {
       const body: unknown = await res.clone().json().catch(() => undefined);
       const reason = (body as { reason?: unknown } | undefined)?.reason;
-      if (LOCK_REASONS.has(reason)) listeners.forEach((l) => l(reason as LockReason));
+      lockedNow = LOCK_REASONS.has(reason);
+      if (lockedNow) listeners.forEach((l) => l(reason as LockReason));
     }
+    if (res.ok) lockedNow = false;
     return res;
   }) as F;
 }

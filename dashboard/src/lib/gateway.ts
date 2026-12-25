@@ -10,7 +10,7 @@ import { askVerification } from './verification';
 import { withProtocol } from './protocol';
 import { withRateLimitRetry } from './rateLimit';
 import { withReadCoalescing } from './coalesce';
-import { csrfToken, withBrowserSession } from './browserSession';
+import { csrfToken, isLocked, withBrowserSession } from './browserSession';
 
 // One wrapped transport for every screen: it declares this build's protocol (so a 'protocol too old' answer reaches
 // useUpdateNeeded) and resends a read refused only for pace. fetch is looked up per call so tests can replace it.
@@ -48,5 +48,5 @@ export async function viaSdk<T>(call: () => Promise<T>): Promise<T> {
  *  token), so a write signs out like every read does (usePoll). A 401 that names a reason (step_up_required,
  *  box_code_required, ...) is a check the screen explains instead. */
 export function sessionLapsed(e: unknown): boolean {
-  return (e instanceof OneMindError || e instanceof ApiError) && e.status === 401 && !e.reason;
+  return (e instanceof OneMindError || e instanceof ApiError) && e.status === 401 && !e.reason && !isLocked(e);
 }

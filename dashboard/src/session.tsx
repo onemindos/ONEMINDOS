@@ -379,8 +379,9 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       };
       screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
     });
+    const dropAnswers = () => { ++authEpoch.current; };
     return () => {
-      ++authEpoch.current;
+      dropAnswers();
       stopRecord();
       stopLocked();
       stopTelling.current();
