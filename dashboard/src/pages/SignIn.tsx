@@ -93,7 +93,7 @@ function hashCode(): string {
 export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnrolled }: {
   mock: boolean; lockedBox?: string; onReturnToLock?: () => void; switchPerson?: boolean; onEnrolled?: () => void;
 }) {
-  const { signIn, anon } = useSession();
+  const { signIn, signedIn, anon } = useSession();
   const setupStatus = useSetupStatus(anon, !lockedBox);
   const [view, setView] = useState<View>(() => lockedBox ? 'signin' : initialView());
   const [error, setError] = useState<string>();
@@ -167,7 +167,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
     }
   }
   // Whether the first-run wizard opens is the gateway's call (/v1/onboarding/state), not a browser flag.
-  const finish = (r: LoginResult) => signIn(r.access_token);
+  const finish = (r: LoginResult) => signedIn(r);
 
   const onToken = (e: FormEvent) => {
     e.preventDefault();
@@ -340,7 +340,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onEnroll
           </>
         )}
         {view === 'recovery' && <PasswordRecovery api={anon} onBack={() => go('signin')} />}
-        {view === 'recover' && <RecoverLockedOut onBack={() => go('signin')} onSession={signIn} />}
+        {view === 'recover' && <RecoverLockedOut onBack={() => go('signin')} onSession={(token) => signedIn({ access_token: token })} />}
     </SignInCard>
   );
 }

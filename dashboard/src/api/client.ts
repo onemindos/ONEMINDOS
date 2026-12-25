@@ -5,6 +5,7 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { withProtocol } from '../lib/protocol';
+import { bearer, CSRF_HEADER, csrfToken, withBrowserSession } from '../lib/browserSession';
 import { withRateLimitRetry } from '../lib/rateLimit';
 import { withReadCoalescing } from '../lib/coalesce';
 import { uuidv4 } from '../lib/uuid';
@@ -302,7 +303,7 @@ export class HttpApi implements OneMindApi {
     // Declares this build's protocol generation and watches the hub's range (lib/protocol.ts).
     // A read refused only for pace (429 with a short Retry-After) is sent again, at most twice (lib/rateLimit.ts);
     // the same read asked for by several screens at once is one request (lib/coalesce.ts; a write ends that sharing).
-    const transport = withProtocol(withReadCoalescing(withRateLimitRetry(opts.fetchFn ?? ((input, init) => fetch(input, init)))));
+    const transport = withProtocol(withReadCoalescing(withRateLimitRetry(withBrowserSession(opts.fetchFn ?? ((input, init) => fetch(input, init))))));
     // Age hub timestamps against the hub's clock, including responses through the SDK.
     const timed = async (input: string, init?: RequestInit) => {
       const res = await transport(input, init);
@@ -318,14 +319,14 @@ export class HttpApi implements OneMindApi {
       this.dropShared();
       return timed(input, init).finally(() => this.dropShared());
     };
-    this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
+    this.sdk = new OneMind({ baseUrl: new URL(this.base || '/', globalThis.location?.origin ?? 'http://localhost').href, token: opts.token, feedKey: opts.token ? undefined : csrfToken(), fetch: (input, init) => this.fetchFn(String(input), init), retries: 1, stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
 
   /**
    * `shape` is what a 2xx body must be. Anything else (an HTML page from a proxy
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
-  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string, csrf?: string): Promise<T> {
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -335,10 +336,11 @@ export class HttpApi implements OneMindApi {
         method,
         headers: {
           Accept: shape === 'text' ? 'text/plain' : 'application/json',
-          ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}),
+          ...bearer(this.token),
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
           ...(shape === 'text' ? await this.sdk.authHeader() : {}),
           ...(stepUpGrant ? { [STEP_UP_HEADER]: stepUpGrant } : {}),
+          ...(csrf ? { [CSRF_HEADER]: csrf } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
@@ -702,24 +704,24 @@ export class HttpApi implements OneMindApi {
     return this.sdkCall<W.WebAuthnOptions>('POST', '/v1/auth/login/options', {});
   }
   loginPassword(b: { username: string; password: string; totp?: string }) {
-    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { ...b, client: 'app', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { ...b, client: 'browser', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
   }
   loginPasskey(credential: Record<string, unknown>) {
-    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { passkey: credential, client: 'app', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/login', { passkey: credential, client: 'browser', client_name: 'dashboard' } satisfies components['schemas']['LoginBody']);
   }
   setup(setupToken: string, b: { username: string; display_name: string; password: string }) {
-    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...b, client: 'app' } satisfies components['schemas']['SetupBody'], false, { Authorization: `Bearer ${setupToken}` });
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...b, client: 'browser' } satisfies components['schemas']['SetupBody'], false, { Authorization: `Bearer ${setupToken}` });
   }
   setupStatus = () => this.sdkCall<components['schemas']['SetupStatus']>('GET', '/v1/auth/setup/status');
   setupOptions = () => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/setup/options', {});
-  setupAtBox = (body: Omit<components['schemas']['SetupBody'], 'client'>) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...body, client: 'app' });
+  setupAtBox = (body: Omit<components['schemas']['SetupBody'], 'client'>) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/setup', { ...body, client: 'browser' });
   kioskScreen = () => this.sdkCall<components['schemas']['KioskScreen']>('GET', '/v1/instance/kiosk/screen');
   setupKit = () => this.sdkCall<components['schemas']['SetupKit']>('POST', '/v1/auth/setup/kit', {});
   finishSetup = (body: components['schemas']['SetupFinishBody']) => this.sdkCall<void>('POST', '/v1/auth/setup/finish', body, 'empty');
   recoveryOptions = (body: components['schemas']['RecoveryOptionsBody']) => this.sdkCall<components['schemas']['BoxChallenge']>('POST', '/v1/auth/recovery/options', body);
   resetPasswordAtBox = (body: components['schemas']['RecoveryResetBody']) => this.sdkCall<components['schemas']['RecoveryReset']>('POST', '/v1/auth/recovery/reset', body);
   enrol(b: { code: string; username?: string; password: string }) {
-    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'app' } satisfies components['schemas']['EnrolBody']);
+    return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'browser' } satisfies components['schemas']['EnrolBody']);
   }
   me() {
     return this.sharedRead('me', 3000, () => this.sdkCall<W.Me>('GET', '/v1/me'));
@@ -736,8 +738,11 @@ export class HttpApi implements OneMindApi {
   newTotpRecoveryCodes = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<components['schemas']['TotpRecoveryCodes']>('POST', '/v1/auth/totp/recovery-codes', body);
   disableTotp = (body: components['schemas']['PasswordOnlyBody']) => this.sdkCall<void>('POST', '/v1/auth/totp/disable', body, 'empty');
   changePassword = (body: components['schemas']['PasswordBody']) => this.sdkCall<void>('POST', '/v1/auth/password', body, 'empty');
-  async logout() {
-    await this.req<void>('POST', '/v1/auth/logout', {});
+  async logout(csrf?: string) {
+    await this.req<void>('POST', '/v1/auth/logout', {}, 'object', undefined, csrf);
+  }
+  async lockSession(csrf?: string) {
+    await this.req<void>('POST', '/v1/auth/session/lock', undefined, 'object', undefined, csrf);
   }
   sessions() {
     return this.req<W.SessionInfo[]>('GET', '/v1/auth/sessions', undefined, 'array');
