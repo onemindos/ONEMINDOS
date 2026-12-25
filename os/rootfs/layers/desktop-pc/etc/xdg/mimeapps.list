@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# OneMind Desktop defaults (xdg-open, Chromium's "Show in folder", the GTK file chooser).
-# chromium.desktop and foot.desktop are OneMind's own entries (/usr/local/share/applications), which start
-# the apps through onemind-desktop.
+# OneMind Desktop defaults: which program opens which kind of file (a double-click in Thunar, xdg-open, Chromium's
+# "Show in folder", the GTK file chooser). How it works: docs/learning/opening-files-on-the-desktop.md.
+# The names are Debian's own type names (shared-mime-info 2.4; HEIC is image/heif, M4A audio/mp4, AVI video/vnd.avi).
+# The programs behind them are OneMind's own entries (/usr/local/share/applications), which hide the packages' and
+# start each program through onemind-desktop, in the session's user manager and only after the unlock.
 [Default Applications]
 inode/directory=thunar.desktop
 application/x-directory=thunar.desktop
@@ -10,3 +12,61 @@ x-scheme-handler/https=chromium.desktop
 text/html=chromium.desktop
 application/xhtml+xml=chromium.desktop
 x-scheme-handler/terminal=foot.desktop
+# PDF: the browser draws it in its own sandbox, searches it and prints it.
+application/pdf=chromium.desktop
+# Pictures
+image/png=org.xfce.ristretto.desktop
+image/jpeg=org.xfce.ristretto.desktop
+image/gif=org.xfce.ristretto.desktop
+image/webp=org.xfce.ristretto.desktop
+image/bmp=org.xfce.ristretto.desktop
+image/tiff=org.xfce.ristretto.desktop
+image/heif=org.xfce.ristretto.desktop
+image/avif=org.xfce.ristretto.desktop
+image/svg+xml=org.xfce.ristretto.desktop
+# Sound
+audio/mpeg=mpv.desktop
+audio/mp4=mpv.desktop
+audio/ogg=mpv.desktop
+audio/x-vorbis+ogg=mpv.desktop
+audio/x-opus+ogg=mpv.desktop
+audio/x-flac+ogg=mpv.desktop
+audio/flac=mpv.desktop
+audio/vnd.wave=mpv.desktop
+# Films
+video/mp4=mpv.desktop
+video/quicktime=mpv.desktop
+video/x-matroska=mpv.desktop
+video/webm=mpv.desktop
+video/vnd.avi=mpv.desktop
+# Text. Every type Debian counts as text falls back to text/plain, so one line covers them all; the ones a person meets
+# are named too, so an app added later cannot take them over silently. A script is a text: it opens, it never runs.
+text/plain=org.xfce.mousepad.desktop
+application/x-zerosize=org.xfce.mousepad.desktop
+text/csv=org.xfce.mousepad.desktop
+text/tab-separated-values=org.xfce.mousepad.desktop
+text/markdown=org.xfce.mousepad.desktop
+text/x-log=org.xfce.mousepad.desktop
+application/json=org.xfce.mousepad.desktop
+application/xml=org.xfce.mousepad.desktop
+application/yaml=org.xfce.mousepad.desktop
+application/toml=org.xfce.mousepad.desktop
+application/x-desktop=org.xfce.mousepad.desktop
+application/x-shellscript=org.xfce.mousepad.desktop
+application/x-perl=org.xfce.mousepad.desktop
+application/x-ruby=org.xfce.mousepad.desktop
+text/javascript=org.xfce.mousepad.desktop
+text/x-python=org.xfce.mousepad.desktop
+text/x-python3=org.xfce.mousepad.desktop
+# Office files: LibreOffice's own entries (Flathub's org.libreoffice.LibreOffice) once an owner added it. They are not on
+# the image. Until then onemind-no-office.desktop answers: it claims these types in its MimeType line and not here, so
+# another office program an owner adds comes before it.
+application/msword=org.libreoffice.LibreOffice.writer.desktop
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=org.libreoffice.LibreOffice.writer.desktop
+application/vnd.oasis.opendocument.text=org.libreoffice.LibreOffice.writer.desktop
+application/vnd.ms-excel=org.libreoffice.LibreOffice.calc.desktop
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=org.libreoffice.LibreOffice.calc.desktop
+application/vnd.oasis.opendocument.spreadsheet=org.libreoffice.LibreOffice.calc.desktop
+application/vnd.ms-powerpoint=org.libreoffice.LibreOffice.impress.desktop
+application/vnd.openxmlformats-officedocument.presentationml.presentation=org.libreoffice.LibreOffice.impress.desktop
+application/vnd.oasis.opendocument.presentation=org.libreoffice.LibreOffice.impress.desktop

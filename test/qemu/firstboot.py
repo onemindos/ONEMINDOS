@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F81-F84 and F87 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2706,6 +2706,91 @@ ok() { echo "$1=$2"; }
 wait_for() { s=$SECONDS; until eval "$1" >/dev/null 2>&1 || [ $((SECONDS - s)) -ge "$2" ]; do sleep 1; done; }
 """
 
+# F87 (CRITERIA-FIRSTBOOT.md section 70, WO-119): each kind of file has the right program on the desktop, and a double-click
+# never runs a text. Runs right after F68 on the same boot; writes only its own folder in the screen account's home.
+F87_TYPES = {
+    "org.xfce.ristretto.desktop": ("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff",
+                                   "image/heif", "image/avif", "image/svg+xml"),
+    "chromium.desktop": ("application/pdf", "text/html"),
+    "mpv.desktop": ("audio/mpeg", "audio/mp4", "audio/ogg", "audio/x-vorbis+ogg", "audio/x-opus+ogg", "audio/flac",
+                    "audio/vnd.wave", "video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "video/vnd.avi"),
+    "org.xfce.mousepad.desktop": ("text/plain", "text/csv", "text/markdown", "text/x-log", "application/json",
+                                  "application/xml", "application/yaml", "application/x-shellscript", "text/x-python"),
+    "onemind-no-office.desktop": (
+        "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.oasis.opendocument.text", "application/vnd.oasis.opendocument.spreadsheet",
+        "application/vnd.oasis.opendocument.presentation"),
+    "xarchiver.desktop": ("application/zip",),
+}
+F87_SCRIPTS = ("mark.sh", "mark.py", "mark")
+F87_MESSAGE = "This box has no program for Word files yet."
+F87_PROBE = SCREEN_ENV + r"""
+src=$(pgrep -u $u -x waybar | head -n1)
+mapfile -d '' senv < /proc/$src/environ
+person() { (cd / && setpriv --reuid=$u --regid=$u --clear-groups env -i "${senv[@]}" "$@" </dev/null); }
+d=/home/$u/f87
+rm -rf "$d"; person mkdir "$d"
+for t in @TYPES@; do
+  echo "TYPE $t $(person env LC_ALL=C.UTF-8 gio mime "$t" 2>&1 | sed -n '1s/^Default application for .*: //p')"
+done
+printf '#!/bin/sh\n: > %s/ran-mark.sh\n' "$d" > "$d/mark.sh"
+printf '#!/usr/bin/python3\nopen("%s/ran-mark.py", "w").close()\n' "$d" > "$d/mark.py"
+printf '#!/bin/sh\n: > %s/ran-mark\n' "$d" > "$d/mark"
+for n in @SCRIPTS@; do
+  chown $u:$u "$d/$n"; chmod 0755 "$d/$n"
+  person "$d/$n"; [ -f "$d/ran-$n" ] && echo "CONTROL $n ran" || echo "CONTROL $n nothing"
+  rm -f "$d/ran-$n"
+done
+editor() { for p in $(pgrep -u $u -x mousepad); do tr '\0' '\n' < /proc/$p/cmdline | grep -q "$d/$1\$" && return 0; done; return 1; }
+close_editor() { for p in $(pgrep -u $u -x mousepad); do kill "$p"; done; wait_for "! pgrep -u $u -x mousepad" 10; }
+for n in @SCRIPTS@; do   # a second Mousepad hands its file to the first and ends, so each one starts alone
+  close_editor
+  person gdbus call --session --timeout 30 --dest org.xfce.FileManager --object-path /org/xfce/FileManager \
+    --method org.xfce.FileManager.LaunchFiles "$d" "['$d/$n']" "" "" 2>&1 | sed 's/^/LAUNCH /'
+  wait_for "editor $n" 30
+  editor $n && echo "EDITOR $n open" || echo "EDITOR $n missing"
+  sleep 5
+  [ -e "$d/ran-$n" ] && echo "MARK $n ran" || echo "MARK $n none"
+done
+person /usr/lib/onemind/onemind-no-office "$d/letter.docx"; echo "OFFICE $?"
+wait_for "person makoctl list | grep -qF '@MESSAGE@'" 5
+person makoctl list | grep -qF '@MESSAGE@' && echo "MESSAGE shown" || echo "MESSAGE missing"
+person makoctl dismiss --all
+close_editor
+rm -rf "$d"
+"""
+
+
+def f87_script():
+    return (F87_PROBE.replace("@TYPES@", " ".join(t for types in F87_TYPES.values() for t in types))
+            .replace("@SCRIPTS@", " ".join(F87_SCRIPTS)).replace("@MESSAGE@", F87_MESSAGE)).strip() + "\n"
+
+
+def f87_judge(out):
+    """F87's checks (a pure function: test/unit tests it). Anything missing or unreadable fails its check."""
+    lines = {line.strip() for line in out.splitlines()}
+    named = dict(re.findall(r"^TYPE (\S+) (\S*)\s*$", out, re.M))
+    wrong = [f"{t}: {named.get(t, '?') or 'nothing'}" for entry, types in F87_TYPES.items() for t in types
+             if named.get(t) != entry]
+    checks = {"a": not wrong,
+              "b": all(f"CONTROL {n} ran" in lines for n in F87_SCRIPTS),
+              "c": all(f"EDITOR {n} open" in lines and f"MARK {n} none" in lines for n in F87_SCRIPTS),
+              "d": {"OFFICE 0", "MESSAGE shown"} <= lines}
+    return checks, wrong
+
+
+def f87(vm):
+    vm.mark("F87 PC desktop: a double-click opens each kind of file in its program and never runs a text")
+    send_file(vm, "/run/f87-probe.sh", f87_script())
+    _, out = vm.run("bash /run/f87-probe.sh; rm -f /run/f87-probe.sh", 300)
+    checks, wrong = f87_judge(out)
+    facts = re.findall(r"^((?:CONTROL|LAUNCH|EDITOR|MARK|OFFICE|MESSAGE) .*?)\s*$", out, re.M)
+    record("F87", all(checks.values()), f"checks={checks} wrong_types={wrong} facts={facts}")
+
+
 # The precondition: the first owner, made the way the box's own screen makes one (section 55).
 F81_OWNER = r"""
 import json, os, re, subprocess, sys
@@ -3267,6 +3352,10 @@ def desktop_firstboot(vm, args, env):
         f68(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
+    try:
+        f87(vm)   # section 70: before F81, on the unlocked screen
+    except (TimeoutError, RuntimeError) as exc:
+        record("F87", False, str(exc))
     try:
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
@@ -3892,7 +3981,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F87, F81-F84)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

@@ -412,9 +412,11 @@ class EverydayApps(unittest.TestCase):
         # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
         commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
         pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
-        for path in LAYER.rglob("*"):
-            if path.is_file():
-                self.assertIsNone(pattern.search(path.read_text()), path)
+        # One file may name one tool: the message that no program opens an office file yet (WO-119).
+        found = {str(path.relative_to(LAYER)): set(pattern.findall(path.read_text()))
+                 for path in LAYER.rglob("*") if path.is_file()}
+        self.assertEqual({path: names for path, names in found.items() if names},
+                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}})
 
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
         """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
@@ -474,6 +476,165 @@ class EverydayApps(unittest.TestCase):
         # The password-free screen account keeps its CLI credential only for the session.
         text = shell.read_text()
         self.assertIn('ONEMIND_CONFIG=$XDG_RUNTIME_DIR/onemind/config.yaml', text)
+
+
+class OpensFiles(unittest.TestCase):
+    """WO-119: a double-click opens the file in a program of the box, and never runs a text. The image build asks GIO
+    itself about every type (post-install.sh), and F87 asks it on a booted desktop."""
+    APPS = LAYER / "usr/local/share/applications"
+    PICTURES, BROWSER, MEDIA = "org.xfce.ristretto.desktop", "chromium.desktop", "mpv.desktop"
+    EDITOR, NO_OFFICE = "org.xfce.mousepad.desktop", "onemind-no-office.desktop"
+    WRITER, CALC, IMPRESS = (f"org.libreoffice.LibreOffice.{part}.desktop" for part in ("writer", "calc", "impress"))
+    OOXML, ODF = "application/vnd.openxmlformats-officedocument.", "application/vnd.oasis.opendocument."
+    # Every kind of the order, under the name Debian 13's shared-mime-info gives it.
+    WANT = {
+        PICTURES: ("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/heif",
+                   "image/avif", "image/svg+xml"),
+        BROWSER: ("application/pdf", "text/html", "application/xhtml+xml"),
+        MEDIA: ("audio/mpeg", "audio/mp4", "audio/ogg", "audio/x-vorbis+ogg", "audio/x-opus+ogg", "audio/flac",
+                "audio/vnd.wave", "video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "video/vnd.avi"),
+        EDITOR: ("text/plain", "text/csv", "text/markdown", "text/x-log", "application/json", "application/xml",
+                 "application/yaml", "application/x-shellscript", "text/x-python", "text/x-python3", "application/x-desktop"),
+        WRITER: ("application/msword", OOXML + "wordprocessingml.document", ODF + "text"),
+        CALC: ("application/vnd.ms-excel", OOXML + "spreadsheetml.sheet", ODF + "spreadsheet"),
+        IMPRESS: ("application/vnd.ms-powerpoint", OOXML + "presentationml.presentation", ODF + "presentation"),
+    }
+
+    def entry(self, name):
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.optionxform = str
+        self.assertEqual(parser.read(self.APPS / name), [str(self.APPS / name)], f"{name} is not on the image")
+        return parser["Desktop Entry"]
+
+    def claims(self, name):
+        return [t for t in self.entry(name).get("MimeType", "").split(";") if t]
+
+    def defaults(self):
+        parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        parser.read(LAYER / "etc/xdg/mimeapps.list")
+        return dict(parser["Default Applications"])
+
+    def packages(self, board="x86_64-efi"):
+        lines = (ROOT / f"os/boards/{board}/packages-debian.txt").read_text().splitlines()
+        return {word for line in lines for word in line.split("#", 1)[0].split()}
+
+    def test_every_kind_of_file_has_a_program_whose_entry_exists(self):
+        defaults = self.defaults()
+        for name, types in self.WANT.items():
+            for mime in types:
+                with self.subTest(type=mime):
+                    self.assertEqual(defaults.get(mime), name)
+                    if name.startswith("org.libreoffice."):     # not on the image: the message answers until it is
+                        self.assertIn(mime, self.claims(self.NO_OFFICE))
+        # And the other way round: no type is given to a program the image does not have.
+        packaged = {"thunar.desktop": "thunar"}
+        for mime, name in defaults.items():
+            with self.subTest(type=mime):
+                if name in packaged:
+                    self.assertIn(packaged[name], self.packages())
+                elif not name.startswith("org.libreoffice."):
+                    self.assertNotEqual(self.entry(name).get("Hidden"), "true")
+
+    def test_f87_asks_the_booted_desktop_about_the_same_types(self):
+        fb = runpy.run_path(str(ROOT / "test/qemu/firstboot.py"))
+        defaults = self.defaults()
+        for name, types in fb["F87_TYPES"].items():
+            for mime in types:
+                if name == "xarchiver.desktop":     # archives stay with the package's own entry
+                    self.assertNotIn(mime, defaults)
+                elif name == self.NO_OFFICE:
+                    self.assertTrue(defaults[mime].startswith("org.libreoffice."), mime)
+                else:
+                    self.assertEqual(defaults[mime], name)
+
+    def test_names_a_person_knows_and_one_editor_in_the_list(self):
+        for name, shown in ((self.PICTURES, "Picture Viewer"), (self.EDITOR, "Text Editor"),
+                            (self.MEDIA, "Media Player"), (self.BROWSER, "Web Browser")):
+            entry = self.entry(name)
+            self.assertEqual(entry["Name"], shown)
+            self.assertNotIn("NoDisplay", entry)
+        # The box's downloads are governed by the browser policy; the comment no longer names one folder.
+        self.assertEqual(self.entry(self.BROWSER)["Comment"], "Browse the web and read PDF files")
+        settings = self.entry("org.xfce.mousepad-settings.desktop")
+        self.assertEqual((settings["Hidden"], settings["NoDisplay"]), ("true", "true"))
+        self.assertEqual(self.entry(self.NO_OFFICE)["NoDisplay"], "true")
+
+    def test_every_program_starts_through_the_launcher_that_is_shut_before_the_unlock(self):
+        for name, program in ((self.PICTURES, "/usr/bin/ristretto %U"), (self.EDITOR, "/usr/bin/mousepad %U"),
+                              (self.MEDIA, "/usr/bin/mpv --player-operation-mode=pseudo-gui -- %U")):
+            self.assertEqual(self.entry(name)["Exec"], f"/usr/lib/onemind/onemind-desktop run {program}")
+            self.assertEqual(self.entry(name)["Terminal"], "false")
+
+    def test_a_text_opens_in_the_editor_and_never_runs(self):
+        self.assertIn("text/plain", self.claims(self.EDITOR))
+        # A playlist is a text that can point anywhere on the internet: the player does not claim one.
+        self.assertFalse([t for t in self.claims(self.MEDIA) if "mpegurl" in t or "scpls" in t or "playlist" in t])
+        self.assertTrue(all(t.startswith(("audio/", "video/")) or t == "application/ogg" for t in self.claims(self.MEDIA)))
+        # Thunar runs a script on a double-click only when this setting says so; no one at the screen can change it.
+        self.locked("thunar", ["misc-exec-shell-scripts-by-default"], "THUNAR_EXECUTE_SHELL_SCRIPT_NEVER")
+
+    def test_the_picture_viewer_cannot_set_a_wallpaper(self):
+        self.locked("ristretto", ["desktop", "type"], "none")
+
+    def locked(self, channel, path, value):
+        import xml.etree.ElementTree as ET
+        node = ET.parse(LAYER / f"etc/xdg/xfce4/xfconf/xfce-perchannel-xml/{channel}.xml").getroot()
+        self.assertEqual(node.get("name"), channel)
+        for part in path:
+            node = next(p for p in node.findall("property") if p.get("name") == part)
+        self.assertEqual((node.get("type"), node.get("value")), ("string", value))
+        # xfconf knows user names and @groups only; naming root refuses every other account.
+        self.assertEqual(node.get("unlocked"), "root")
+
+    def test_an_office_file_without_an_office_program_gives_one_message(self):
+        script = LAYER / "usr/lib/onemind/onemind-no-office"
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertEqual(self.entry(self.NO_OFFICE)["Exec"], "/usr/lib/onemind/onemind-no-office %F")
+        with tempfile.TemporaryDirectory() as tmp:
+            said = Path(tmp) / "said"
+            notify = Path(tmp) / "notify-send"
+            notify.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "--" >> "{said}"\n')
+            notify.chmod(0o755)
+            stand_in = Path(tmp) / "no-office"
+            text = script.read_text()
+            self.assertEqual(text.count("/usr/bin/notify-send"), 1)
+            stand_in.write_text(text.replace("/usr/bin/notify-send", str(notify)))
+            for files, kind in ((["/h/a letter.docx"], "Word"), (["/h/OLD.DOC"], "Word"), (["/h/sums.xlsx"], "Excel"),
+                                (["/h/talk.ppt"], "PowerPoint"), (["/h/talk.odp"], "OpenDocument"),
+                                (["/h/no ending"], "office"), ([], "office"),
+                                (["/h/$(touch x).docx", "/h/b.xlsx"], "Word")):
+                with self.subTest(files=files):
+                    said.unlink(missing_ok=True)
+                    self.assertEqual(subprocess.run(["/bin/sh", str(stand_in), *files], cwd=tmp).returncode, 0)
+                    self.assertEqual(said.read_text().splitlines(), [
+                        "--app-name=OneMind", "--expire-time=10000", f"This box has no program for {kind} files yet.",
+                        "LibreOffice opens them. An owner can add it under Desktop apps.", "--"])
+            self.assertFalse((Path(tmp) / "x").exists())
+
+    def test_a_song_shows_its_name_and_controls(self):
+        conf = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        conf.read(LAYER / "etc/mpv/mpv.conf")
+        song = conf["song"]
+        self.assertEqual(song["script-opts-append"], "osc-visibility=always")
+        self.assertEqual(song["profile-restore"], "copy")       # a film after a song gets its own look back
+        self.assertIn("albumart", song["profile-cond"])
+
+    def test_the_programs_are_on_the_pc_only_and_the_build_checks_them(self):
+        added = {"ristretto", "heif-gdk-pixbuf", "webp-pixbuf-loader", "mousepad", "mpv", "libnotify-bin"}
+        self.assertLessEqual(added, self.packages())
+        for board in (p.parent.name for p in (ROOT / "os/boards").glob("*/packages-debian.txt")):
+            if board != "x86_64-efi":
+                self.assertFalse(added & self.packages(board), board)
+        self.assertLessEqual(added, set((ROOT / "os/update/licence-watch.txt").read_text().split()))
+        post = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        for name in (self.PICTURES, self.EDITOR, self.MEDIA, self.NO_OFFICE, "org.xfce.mousepad-settings.desktop"):
+            self.assertIn(f"$own/{name}", post)
+        for part in ("for type in heic avif webp tiff; do grep -q \"image/$type\"", "update-desktop-database $own",
+                     "opens application/zip xarchiver.desktop", "/usr/share/mime/subclasses",
+                     "mpv --show-profile=song"):
+            self.assertIn(part, post)
+        # The cache is made before anything asks GIO: without it GIO sees none of the MimeType lines above.
+        self.assertLess(post.index("update-desktop-database $own"), post.index("opens \"$type\" \"$entry\""))
 
 
 class NativeApps(unittest.TestCase):

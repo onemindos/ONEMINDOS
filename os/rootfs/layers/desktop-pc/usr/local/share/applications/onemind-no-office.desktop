@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Answers a double-click on an office file while no office program is on the box, with one message instead of an archive
+# window. It is in no program list. An office program from Desktop apps comes before it: its folder is first on XDG_DATA_DIRS.
+[Desktop Entry]
+Type=Application
+Name=No office program yet
+Exec=/usr/lib/onemind/onemind-no-office %F
+Terminal=false
+NoDisplay=true
+MimeType=application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.wordprocessingml.template;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.text-template;application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.spreadsheetml.template;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.spreadsheet-template;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.openxmlformats-officedocument.presentationml.slideshow;application/vnd.openxmlformats-officedocument.presentationml.template;application/vnd.oasis.opendocument.presentation;application/vnd.oasis.opendocument.presentation-template;

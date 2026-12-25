@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind's entry for Ristretto (same id as the package's, which it hides): a name a person knows, started through the
+# session's user manager. HEIC, HEIF (image/heif) and AVIF are added: the package's entry does not name them.
+[Desktop Entry]
+Type=Application
+Name=Picture Viewer
+Comment=Look at your pictures
+Exec=/usr/lib/onemind/onemind-desktop run /usr/bin/ristretto %U
+Icon=org.xfce.ristretto
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=image;photo;picture;viewer;ristretto;
+StartupNotify=true
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/heif;image/avif;image/svg+xml;image/x-pixmap;image/x-xpixmap;
