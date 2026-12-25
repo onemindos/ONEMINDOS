@@ -63,6 +63,7 @@ from ..ledger import iso
 from ..sections import config_section
 from . import paths
 from .access import Root, no_home_reason
+from .displayname import display_name
 from .errors import FilesError, not_found
 from .service import SYSTEM_DIR, FilesService, _ensure_dir
 
@@ -79,6 +80,7 @@ READ_CHUNK = 1024 * 1024
 SCREEN_LOOK_S, SCREEN_REST_S = 1.0, 1.0
 REMEMBER = timedelta(days=1)      # how long the hub knows where a download that left quarantine went
 NOT_CHECKED = "Not checked for viruses."
+GONE = "This file is no longer there."
 NO_HOME = "no_home"               # the check let it through, but its person has no Files to put it in
 NO_RELEASE = "This person has no Files of their own, so the file cannot be moved there. It stays held."
 NOBODYS = "nobodys.json"          # the screen's files nobody could be given, and when the owners last heard of one
@@ -174,15 +176,31 @@ class Held:
     reason: str
     received_at: str
     waits: bool = False  # not scanned (no scanner here) but let through: only room in Files is missing
+    told_full: bool = False  # its person has had the one line that it waits for room
 
     @property
     def waiting(self) -> bool:
         return self.verdict != NO_HOME and (self.waits or self.verdict == "clean")
 
     def public(self, owner: bool) -> dict:
-        out = {k: v for k, v in asdict(self).items() if k != "waits" and (k != "person_id" or owner)}
+        out = {k: v for k, v in asdict(self).items() if k not in ("waits", "told_full") and (k != "person_id" or owner)}
         out["state"] = "waiting_for_space" if self.waiting else "held"
-        return out
+        return out | {"display_name": display_name(self.name), "message": self.message}
+
+    @property
+    def message(self) -> str:
+        """What its person reads: why it is held, or what it waits for."""
+        name = display_name(self.name)
+        if self.waiting:
+            return f"Files is full. {name} waits until there is room."
+        return {
+            "infected": f"{name} carries a virus. It is held.",
+            "name": "The name of this file is not allowed in Files. It is held.",
+            "executable": f"{name} is a program from the web. OneMind does not run it. It is held.",
+            "archive": f"{name} is a packed file. OneMind cannot see whether a program is in it. It is held.",
+            "unscanned": f"The virus check of {name} did not finish. It is held.",
+            NO_HOME: f"{name} is held. {self.reason}",
+        }.get(self.verdict, f"{name} is held. {self.reason}")
 
 
 @dataclass
@@ -480,9 +498,11 @@ class Downloads:
     def _tell_held(self, rec: Held, scanned: str) -> None:
         severity = "critical" if rec.verdict == "infected" else "warning"
         self._event("download.quarantined", {
-            "download_id": rec.id, "person_id": rec.person_id, "name": rec.name, "size": rec.size, "sha256": rec.sha256,
-            "verdict": rec.verdict, "reason": rec.reason, "scan": scanned, "severity": severity,
-        }, severity)
+            "download_id": rec.id, "person_id": rec.person_id, "name": rec.name, "display_name": display_name(rec.name),
+            "size": rec.size, "sha256": rec.sha256, "verdict": rec.verdict, "reason": rec.reason, "scan": scanned,
+            "severity": severity}, severity)
+        # Its person hears it too, after the owners' alert: an owner who got that alert gets no second line.
+        self._event("download.held", {"download_id": rec.id, "person_id": rec.person_id, "message": rec.message})
 
     def no_home(self, person_id: str) -> str | None:
         return no_home_reason(self.files.shares.current_role(person_id))
@@ -549,9 +569,12 @@ class Downloads:
             except FilesError as exc:
                 if not quiet and via == "approval":
                     raise
-                if rec.reason != exc.message:
-                    rec.reason = exc.message
-                    self._save(held, rec)
+                tell = not rec.told_full
+                if tell or rec.reason != exc.message:
+                    rec.reason, rec.told_full = exc.message, True
+                    self._save(held, rec)  # before the line: a restarted hub does not say it again
+                if tell:
+                    self._event("download.waiting", {"download_id": rec.id, "person_id": rec.person_id, "message": rec.message})
                 return None
             with self.files._space(root) as space:
                 dest = _ensure_dir(space, DEST)
@@ -573,9 +596,10 @@ class Downloads:
         self._remember(rec, path)  # before the held record goes: the hub always knows one of the two
         os.unlink(f"{rec.id}.json", dir_fd=held)
         self._event("download.delivered", {
-            "download_id": rec.id, "person_id": rec.person_id, "name": final, "root": root.id, "path": path,
+            "download_id": rec.id, "person_id": rec.person_id, "name": final, "display_name": display_name(final),
+            "root": root.id, "path": path,
             "size": rec.size, "sha256": rec.sha256, "via": via, "verdict": rec.verdict,
-            "message": f"Saved to {path} in your Files." + (f" {NOT_CHECKED}" if rec.verdict == "unscanned" else ""),
+            "message": f"Saved to {paths.join((DEST, display_name(final)))} in your Files." + (f" {NOT_CHECKED}" if rec.verdict == "unscanned" else ""),
             **({"action_id": action_id} if action_id else {}),
         })
         return path
@@ -586,7 +610,7 @@ class Downloads:
         now = self.files.clock()
         try:
             row = self.files.index.rows(Root("home", rec.person_id).id, [path]).get(path) if path else None
-            left_rec = Left(**{**asdict(rec), "waits": False, "name": path.rsplit("/", 1)[-1] if path else rec.name},
+            left_rec = Left(**{**asdict(rec), "waits": False, "told_full": False, "name": path.rsplit("/", 1)[-1] if path else rec.name},
                             left_at=now.isoformat(), path=path, file_id=row.file_id if row else None)
             with self.files._system(DOWNLOADS, self.files.space_dir_name(rec.person_id), LEFT) as left:
                 for old in self._records(left, Left):
@@ -635,8 +659,10 @@ class Downloads:
             if not self._remembered(rec, self.files.clock()):
                 raise not_found("no such download")
             there = self._still_there(rec)
+            whose = "your" if rec.person_id == p.id else "their"
             out.update(state="in_files" if there else "gone", path=rec.path if there else None,
-                       root=Root("home", rec.person_id).id if there else None)
+                       root=Root("home", rec.person_id).id if there else None,
+                       message=f"{display_name(rec.name)} is in {whose} Files, under {DEST}." if there else GONE)
         return out
 
     def _still_there(self, rec: Left) -> bool:

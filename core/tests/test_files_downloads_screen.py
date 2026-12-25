@@ -360,7 +360,7 @@ def test_the_hub_says_where_a_download_is(sc, settings, clock):
     did = events(settings, "delivered")[0]["download_id"]
     got = place(sc, did)
     assert (got["state"], got["root"], got["path"], got["verdict"]) == ("in_files", "home:adult", "/Downloads/report.pdf", "unscanned")
-    assert set(got) == {"id", "name", "size", "sha256", "verdict", "reason", "received_at", "state", "person_id", "root", "path"}
+    assert set(got) == {"id", "name", "size", "sha256", "verdict", "reason", "received_at", "display_name", "message", "state", "person_id", "root", "path"}
     assert place(sc, did, OWNER)["person_id"] == "adult"
     assert sc.get(f"/v1/files/downloads/{did}", headers=GUEST).status_code == 404
     assert sc.get(f"/v1/files/downloads/{did}", headers=AGENT).status_code == 403

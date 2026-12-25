@@ -99,7 +99,8 @@ def test_eicar_is_held_never_reaches_files_and_the_owner_gets_an_inbox_alert(dc,
     [a] = alerts(dc)
     assert a["severity"] == "critical" and a["title"] == "Download held: eicar.com.txt"
     assert a["fix"] == {"type": "files.download.release", "params": {"download_id": h["id"], "verdict": "infected"}}
-    assert "Download held: eicar.com.txt" in inbox(dc, OWNER) and inbox(dc, ADULT) == []
+    assert "Download held: eicar.com.txt" in inbox(dc, OWNER)
+    assert inbox(dc, ADULT) == ["eicar.com.txt carries a virus. It is held."]  # WO-98: its person is told as well
     names = [e["event"] for e in audit_events(settings)]
     assert "files.download.received" in names and "files.download.quarantined" in names
     assert "files.download.delivered" not in names

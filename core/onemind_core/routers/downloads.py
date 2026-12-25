@@ -62,6 +62,9 @@ class HeldDownload(BaseModel):
     received_at: str
     state: Literal["held", "waiting_for_space"]
     person_id: str | None = Field(default=None, description="Who downloaded it (owners only)")
+    display_name: str = Field(description="The name to show: marks that turn the reading direction as \"[mark]\", and a "
+                                          "long name shortened in the middle, so its ending always shows")
+    message: str = Field(description="In plain words: why it is held, what it waits for, or where it is")
 
 
 class HeldDownloads(BaseModel):

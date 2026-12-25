@@ -12071,8 +12071,18 @@
       },
       "DownloadPlace": {
         "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
             "type": "string"
           },
           "name": {
@@ -12157,7 +12167,9 @@
           "verdict",
           "reason",
           "received_at",
-          "state"
+          "state",
+          "display_name",
+          "message"
         ],
         "title": "DownloadPlace",
         "type": "object"
@@ -15961,8 +15973,18 @@
       },
       "HeldDownload": {
         "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
             "type": "string"
           },
           "name": {
@@ -16020,7 +16042,9 @@
           "verdict",
           "reason",
           "received_at",
-          "state"
+          "state",
+          "display_name",
+          "message"
         ],
         "title": "HeldDownload",
         "type": "object"
