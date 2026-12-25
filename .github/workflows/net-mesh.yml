@@ -10,7 +10,7 @@ on:
   # Pull requests run the same paths as pushes to main (issue #1648 step 6): every change to the mesh, its install
   # path or its image files runs M-5 and M-9, which fail on any packet to a Tailscale Inc address.
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
     paths:
       - 'test/net/**'
       - 'deploy/install.sh'
