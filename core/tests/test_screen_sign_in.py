@@ -16,6 +16,7 @@ from onemind_core import screenpeer
 from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
 from onemind_core.guard import GuardMiddleware, LimitSettings
+from onemind_core.identity import crypto
 from onemind_core.identity.crypto import hash_password
 from onemind_core.identity.models import UserRow
 from test_identity import LOCAL_PEER, PASSWORD, id_settings, setup_owner
@@ -176,6 +177,19 @@ def test_a_wrong_name_and_a_wrong_password_get_the_same_answer(box):
                box.unlock("not-a-real-passwordx", username="nora"),
                box.unlock("wrong", username="ana\x00"), box.unlock("wrong", person_id="usr_ana\x00")]
     assert {(r.status_code, r.text) for r in answers} == {(401, answers[0].text)}
+
+
+def test_a_name_nobody_has_costs_exactly_one_password_check_like_a_wrong_password(box, monkeypatch):
+    """So the time an answer takes does not tell who has an account here. Counted is the expensive step itself (scrypt)."""
+    box.unlock("wrong", username="nobody")   # the first such try in a process also makes the hash these are compared with
+    spent, scrypt = [], crypto.hashlib.scrypt
+    monkeypatch.setattr(crypto.hashlib, "scrypt", lambda *a, **kw: (spent.append((kw["n"], kw["r"], kw["p"])), scrypt(*a, **kw))[1])
+    costs = {}
+    for who in ({"username": "ana"}, {"person_id": box.ana}, {"username": "nobody"}, {"person_id": "usr_nobody"}):
+        spent.clear()
+        assert box.unlock("wrong", **who).status_code == 401
+        costs[str(who)] = list(spent)
+    assert set(map(tuple, costs.values())) == {((crypto.SCRYPT_N, crypto.SCRYPT_R, crypto.SCRYPT_P),)}, costs
 
 
 def test_a_right_password_of_someone_who_may_not_open_the_screen_says_so(box):
