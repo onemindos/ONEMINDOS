@@ -89,6 +89,16 @@ fn above(path: &str) -> impl Iterator<Item = &str> {
     ends.chain([path.len()]).map(|end| &path[..end])
 }
 
+/// Is this the name a clash at `path` gets? A person can rename a conflict copy back to the
+/// name it came from. If that clashes again, the engine rightly gives it the same name again.
+fn is_copy_of(copy: &str, path: &str) -> bool {
+    let name = path.rfind('/').map_or(0, |i| i + 1);
+    let dot = path[name..].rfind('.').filter(|i| *i > 0);
+    let (stem, ext) = path.split_at(dot.map_or(path.len(), |i| name + i));
+    let rest = copy.strip_prefix(stem).and_then(|r| r.strip_suffix(ext));
+    rest.is_some_and(|r| r.starts_with(" (conflict, ") && !r.contains('/'))
+}
+
 /// May this path differ between the box and this computer for good? Only when it is parked by
 /// the design: names this disk sees as one, its own folder, a file against a folder, or a clash
 /// that has no free name.
@@ -175,16 +185,19 @@ pub fn judge(w: &World, story: &Story, ended: bool) -> Vec<Finding> {
     }
 
     if !waits && !story.returns {
-        let mut puts: BTreeMap<&str, Vec<&Note>> = BTreeMap::new();
+        let mut puts: BTreeMap<&[u8], Vec<&Note>> = BTreeMap::new();
         for put in &w.notes.puts {
-            puts.entry(&put.path).or_default().push(put);
+            puts.entry(&put.bytes).or_default().push(put);
         }
         for gone in &w.notes.gone {
             let again = trees
                 .iter()
                 .any(|t| t.get(&gone.path) == Some(&Body::File(gone.bytes.clone())));
-            let mut puts = puts.get(gone.path.as_str()).into_iter().flatten();
-            let put_back = puts.any(|p| p.bytes == gone.bytes && !w.notes.heard_of(p, gone));
+            let mut puts = puts.get(gone.bytes.as_slice()).into_iter().flatten();
+            let put_back = puts.any(|p| {
+                let newer = p.at >= gone.at || !w.notes.heard_of(p, gone);
+                newer && (p.path == gone.path || is_copy_of(&gone.path, &p.path))
+            });
             if again && !put_back {
                 let detail = format!("{:?} with {:?}", gone.path, show(&gone.bytes));
                 find(What::Returned, detail);
