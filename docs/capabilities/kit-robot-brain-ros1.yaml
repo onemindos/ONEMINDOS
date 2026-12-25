@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-robot-brain-ros1
+summary: "ROS 1 base, URDF, path planning, arm maths, collision and physics libraries. Robotics build work is parked."
+lives: kits/robot-brain-ros1.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/robot-brain-ros1.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include BSD-3-Clause, LGPL-2.1-or-later, LGPL-3.0, Apache-2.0, Zlib"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/robot-brain-ros1.yaml

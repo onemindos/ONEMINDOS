@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: field-bus
+version: "1.0.0"
+name: "Field Bus (CAN, 1-Wire, KNX, IIO, serial servers)"
+description: "Wiring beyond the base tools: Python CAN, SPI, Modbus library, 1-Wire, KNX, industrial I/O, CoAP."
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: python3-can, section: main, description_contains: "Controller Area Network (CAN) interface module"}
+  - {name: libsocketcan2, section: main, description_contains: "library to control some basic functions in SocketCAN from userspace"}
+  - {name: python3-smbus2, section: main, description_contains: "another pure Python implementation of the python-smbus package"}
+  - {name: python3-spidev, section: main, description_contains: "Python bindings for Linux SPI access through spidev"}
+  - {name: libmodbus5, section: main, description_contains: "library for the Modbus protocol"}
+  - {name: owfs, section: main, description_contains: "Dallas 1-wire support"}
+  - {name: owfs-fuse, section: main, description_contains: "1-Wire filesystem"}
+  - {name: libiio-utils, section: main, description_contains: "Miscellaneous libiio utilities"}
+  - {name: iiod, section: main, description_contains: "Daemon to share IIO devices on the network"}
+  - {name: ser2net, section: main, description_contains: "Serial port to network proxy"}
+  - {name: knxd, section: main, description_contains: "daemon to access the KNX bus"}
+  - {name: libcoap3-bin, section: main, description_contains: "C-Implementation of CoAP - example binaries API version 3"}
+licences: ["LGPL-3.0", "GPL-2.0", "LGPL-2.1-or-later", "GPL-2.0-or-later", "BSD-2-Clause"]
+hardware:
+  arch: [amd64, arm64]
+  needs: ["CAN, 1-Wire, KNX or USB-serial adapter"]
+tier: tool-pack
+tests:
+  - run: "python3 -c 'import can'"
+  - run: "command -v iio_info"
+removes: clean

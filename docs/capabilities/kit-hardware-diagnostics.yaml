@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-hardware-diagnostics
+summary: "USB hub and LTE modem diagnostics, HDMI-CEC utilities, stress and memory tests, performance counters."
+lives: kits/hardware-diagnostics.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/hardware-diagnostics.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include GPL-2.0, GPL-2.0-or-later, LGPL-2.1-or-later"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/hardware-diagnostics.yaml

@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: ai-local-core
+version: "1.0.0"
+name: "Local AI Core"
+description: "Talk to a local model, search by meaning, small machine learning; also the gateway's Python AI layer."
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: python3-numpy, section: main, description_contains: "Python library for numerical computations (Python 3)"}
+  - {name: python3-onnxruntime, section: main, description_contains: "cross-platform inference and training ML accelerator (Python bindings)"}
+  - {name: libonnxruntime1.21, section: main, description_contains: "cross-platform inference and training ML accelerator (shared lib)"}
+  - {name: python3-safetensors, section: main, description_contains: "Simple, safe way to store and distribute tensors"}
+  - {name: python3-sentencepiece, section: main, description_contains: "SentencePiece binding for Python3"}
+  - {name: libsentencepiece0, section: main, description_contains: "Library files of SentencePiece"}
+  - {name: python3-tiktoken, section: main, description_contains: "fast BPE tokeniser for use with OpenAI's models"}
+  - {name: python3-ollama, section: main, description_contains: "Library for interacting with the Ollama server and its AI models"}
+  - {name: python3-openai, section: main, description_contains: "OpenAI Python API library", needs_internet: true}
+  - {name: python3-httpx, section: main, description_contains: "next generation HTTP client"}
+  - {name: python3-pydantic, section: main, description_contains: "Data validation and settings management using Python type hinting"}
+  - {name: python3-hnswlib, section: main, description_contains: "Python bindings for hnswlib: fast approximate nearest neighbor search"}
+  - {name: python3-faiss, section: main, description_contains: "Python 3 module for efficient similarity search and clustering of dense vectors"}
+  - {name: python3-sklearn, section: main, description_contains: "Python modules for machine learning and data mining - Python 3"}
+  - {name: python3-sklearn-lib, section: main, description_contains: "low-level implementations and bindings for scikit-learn - Python 3"}
+already_in_image: [sqlite3]
+licences: ["BSD-3-Clause", "Apache-2.0", "MIT", "PostgreSQL"]
+hardware:
+  arch: [amd64, arm64]
+tier: tool-pack
+tests:
+  - run: "python3 -c 'import numpy, onnxruntime'"
+removes: clean

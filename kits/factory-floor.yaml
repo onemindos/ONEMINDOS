@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: factory-floor
+version: "1.0.0"
+name: "Factory Floor (PLC + real-time)"
+description: "OPC UA, Siemens S7, IEC 60870 tools, real-time test tools. RT kernel stays the x86_64-efi-rt board image; LinuxCNC offline pack only."
+status: parked
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: libopen62541-1.4-tools, section: main, description_contains: "implementation of OPC UA (IEC 62541) - tools and nodeset-compiler"}
+  - {name: libsnap7-1, section: main, description_contains: "Siemens S7 PLCs communications library"}
+  - {name: liblib60870-2, section: main, description_contains: "library for IEC 60870-5 based protocols in C"}
+  - {name: rt-tests, section: main, description_contains: "Test programs for rt kernels"}
+  - {name: rtkit, section: main, description_contains: "Realtime Policy and Watchdog Daemon"}
+licences: ["MPL-2.0", "LGPL-3.0-or-later", "GPL-3.0", "GPL-2.0"]
+hardware:
+  arch: [amd64, arm64]
+  needs: ["Industrial network"]
+tier: tool-pack
+tests:
+  - run: "command -v cyclictest"
+removes: clean

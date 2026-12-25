@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: gpu-compute
+version: "1.0.0"
+name: "GPU Compute (open drivers)"
+description: "Vulkan and OpenCL for AMD and Intel GPUs, GPU health tools; no closed code."
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: mesa-vulkan-drivers, section: main, description_contains: "Mesa Vulkan graphics drivers"}
+  - {name: pocl-opencl-icd, section: main, description_contains: "PoCL ICD"}
+  - {name: rocm-opencl-icd, section: main, description_contains: "ROCm implementation of OpenCL API - ICD runtime"}
+  - {name: rocminfo, section: main, description_contains: "ROCm Application for Reporting System Info"}
+  - {name: amd-smi, section: main, description_contains: "AMD System Management Interface - executable"}
+  - {name: intel-gpu-tools, section: main, description_contains: "tools for debugging the Intel graphics driver"}
+  - {name: radeontop, section: main, description_contains: "Utility to show Radeon GPU utilization"}
+  - {name: mesa-opencl-icd, section: main, description_contains: "free implementation of the OpenCL API -- ICD runtime"}
+  - {name: mesa-utils-bin, section: main, description_contains: "Miscellaneous Mesa utilities -- native applications"}
+  - {name: vdpauinfo, section: main, description_contains: "Video Decode and Presentation API for Unix (vdpauinfo utility)"}
+licences: ["MIT", "Apache-2.0", "GPL-2.0", "GPL-3.0"]
+hardware:
+  arch: [amd64]
+  needs: ["AMD or Intel GPU", "ROCm and amd-smi require AMD"]
+tier: tool-pack
+tests:
+  - run: "command -v rocminfo"
+  - run: "command -v radeontop"
+removes: clean

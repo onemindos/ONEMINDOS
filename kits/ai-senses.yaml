@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: ai-senses
+version: "1.0.0"
+name: "Ears, Eyes and Voice"
+description: "Offline speech tools, camera vision libraries, and the Tesseract OCR library."
+delivery: offline-pack
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: libtesseract5, section: main, description_contains: "Tesseract OCR library"}
+  - {name: python3-opencv, section: main, description_contains: "Python 3 bindings for the computer vision library"}
+  - {name: python3-pil, section: main, description_contains: "Python Imaging Library (Python3)"}
+  - {name: facedetect, section: main, description_contains: "simple face detector for batch processing"}
+  - {name: flite, section: main, description_contains: "Small run-time speech synthesis engine"}
+  - {name: pocketsphinx, section: main, description_contains: "Speech recognition tool"}
+  - {name: pocketsphinx-en-us, section: main, description_contains: "Speech recognition tool - US English language model"}
+  - {name: sox, section: main, description_contains: "Swiss army knife of sound processing"}
+  - {name: espeak-ng, section: main, description_contains: "Multi-lingual software speech synthesizer"}
+licences: ["Apache-2.0", "BSD-3-Clause", "GPL-3.0-or-later", "GPL-2.0-or-later", "MPL-2.0"]
+hardware:
+  arch: [amd64, arm64]
+tier: tool-pack
+tests:
+  - run: "python3 -c 'import cv2, PIL'"
+  - run: "command -v flite"
+removes: clean

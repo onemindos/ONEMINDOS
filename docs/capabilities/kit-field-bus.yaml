@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-field-bus
+summary: "Wiring beyond the base tools: Python CAN, SPI, Modbus library, 1-Wire, KNX, industrial I/O, CoAP."
+lives: kits/field-bus.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/field-bus.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include LGPL-3.0, GPL-2.0, LGPL-2.1-or-later, GPL-2.0-or-later, BSD-2-Clause"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/field-bus.yaml
