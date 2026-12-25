@@ -401,18 +401,56 @@ class Source(unittest.TestCase):
     run_ = inspect.getsource(si.run)
 
     def test_it_locks_before_it_draws(self):
-        order = ["GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, unlock)", "lock.lock_lock()", "form = Form()",
+        order = ["GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, unlock)", "lock.lock_lock()", "form = Form()",
                  "Gtk.main()"]
         at = [self.run_.rindex(x) for x in order]
         self.assertEqual(at, sorted(at))
 
     def test_the_only_ways_to_open(self):
         self.assertEqual((self.run_.count("unlock_and_destroy"), self.run_.count("os._exit(UNLOCKED)")), (1, 1))
-        self.assertRegex(self.run_, r'if state\["locked"\]:\n\s+lock\.unlock_and_destroy\(\)')
+        opens = self.run_.split("def unlock(*_):")[1].split("return True")[0]
+        self.assertRegex(opens, r'^\n\s+if state\["locked"\]:\n')              # everything it does stands under this one question
+        self.assertLess(opens.index('state["locked"]'), opens.index("lock.unlock_and_destroy()"))
         # Its callers: the hub's "open", and the signal.
         self.assertEqual(re.findall(r"(?<!def )\bunlock\(\)", self.run_), ["unlock()"])
         self.assertRegex(self.run_, r"if self\.door\.answered\(answer\):\n\s+unlock\(\)")
         self.assertEqual(self.run_.count("SIGUSR1, unlock)"), 1)
+
+    def test_it_never_stays_behind_an_open_screen(self):
+        """The gate, with the real programs: opened by the signal, it never ended, and the next idle lock took it for a lock
+        and did nothing. A callback above GDK's own priority (GDK_PRIORITY_EVENTS, the default one) waits for itself there."""
+        signals = re.findall(r"unix_signal_add\((.*?),", self.run_)
+        self.assertEqual(signals, ["GLib.PRIORITY_DEFAULT"])
+        self.assertNotIn("PRIORITY_HIGH", self.run_)
+        # Should the compositor not answer for another reason, it ends all the same, and not as "open".
+        opens = self.run_.split("def unlock(*_):")[1].split("return True")[0]
+        order = [opens.index(x) for x in ("threading.Timer(UNLOCK_WAIT, os._exit, (BROKEN,))", "late.daemon = True", "late.start()",
+                                          "lock.unlock_and_destroy()", "display.sync()", "os._exit(UNLOCKED)")]
+        self.assertEqual(order, sorted(order))
+        self.assertNotEqual(si.BROKEN, si.UNLOCKED)
+        # The keeper's new window comes up while whoever sent the signal still looks for one (lift_lock).
+        self.assertLess(si.UNLOCK_WAIT + disp.RELOCK_PAUSE + 2, disp.LIFT_LOOKS * disp.LIFT_PAUSE)
+
+    def test_a_password_can_be_typed_at_once(self):
+        """At the start the cursor is in the name field. The names hide it, GTK drops the cursor, and what is typed is lost."""
+        people = self.run_.split("def show_people(self):")[1].split("def choose(")[0]
+        self.assertRegex(people, r"self\.name_part\.set_visible\(self\.door\.person is None\)\n\s+"
+                                 r"if on_a_tile or \(panes and panes\[0\]\.window\.get_focus\(\) is None\):\n\s+self\.focus\(\)")
+
+    def test_each_field_says_what_it_is_for_also_with_the_cursor_in_it(self):
+        self.assertNotIn("placeholder", self.run_)                      # GTK's own hint goes as soon as the field has the cursor
+        self.assertEqual(re.findall(r'= self\.field\("([^"]+)"', self.run_), ["Your sign-in name", "Password"])
+        self.assertIn('return e, styled(Gtk.Label(label=what, halign=Gtk.Align.START), "label")', self.run_)
+        for part, line in (("self.name_part, name_label", "self.name"), ("password_part, password_label", "row")):
+            self.assertIn(f"({part}, {line})", self.run_)
+        self.assertNotIn("name.set_visible(", self.run_)                # the label comes and goes with its field
+        self.assertIn(".label {", si.css(1.0))
+
+    def test_enter_on_a_tile_chooses_it(self):
+        """The arrow keys only move the ring. Enter went on to the password while another person was still chosen."""
+        key = self.run_.split("def key(self, window, event):")[1].split("provider = ")[0]
+        order = [key.index(x) for x in ("in ENTER and form.on_a_tile(home)", "home.get_focus().set_active(True)", "form.focus()")]
+        self.assertEqual(order, sorted(order))
 
     def test_locked_is_said_only_after_the_compositor_covered_what_was_open(self):
         self.assertIn("GLib.timeout_add(COVERED_AFTER, or_end(say_ready))", self.run_)

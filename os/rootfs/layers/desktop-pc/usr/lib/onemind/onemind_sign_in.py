@@ -32,6 +32,7 @@ FORGET_AFTER = 30               # seconds without a key after which a typed pass
 # labwc answers "locked" at once and covers what was open up to 100 ms later (0.8.3, session-lock.c). "Locked" is said
 # only after that, so that a box that goes to sleep on that word has nothing open left on its screen.
 COVERED_AFTER = 200             # milliseconds
+UNLOCK_WAIT = 3.0               # seconds; opening takes milliseconds. An open screen with this program still there reads as locked
 MAX_PASSWORD, MAX_NAME = 1024, 64
 MAX_ANSWER = 1 << 20
 
@@ -69,6 +70,7 @@ window {{ background: {c['bg']}; }}
 .letter {{ background: {c['border']}; border-radius: 999px; font-size: {px(36)}; font-weight: 600;
            min-width: {px(88)}; min-height: {px(88)}; }}
 .name {{ font-size: {px(20)}; }}
+.label {{ font-size: {px(16)}; color: {c['text_muted']}; }}
 entry {{ background: {c['surface']}; border: 2px solid {c['control_border']}; border-radius: {px(12)}; font-size: {px(22)};
          min-height: {px(52)}; padding: 0 {px(16)}; caret-color: {c['text']}; }}
 entry:focus {{ border-color: {c['accent']}; }}
@@ -355,13 +357,13 @@ def run(ready):
         def __init__(self):
             self.door, self.typed_at, self.building = Door(), 0.0, False
             self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
-            self.tiles = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+            self.tiles = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin=6)   # room for the ring around a tile
             self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.AUTOMATIC, vscrollbar_policy=Gtk.PolicyType.NEVER,
                                              propagate_natural_width=True, propagate_natural_height=True)
             self.scroll.add(self.tiles)
             self.tiles.set_focus_hadjustment(self.scroll.get_hadjustment())   # the arrow keys bring a far tile into view
-            self.name = self.field("Your sign-in name", MAX_NAME)
-            self.password = self.field("Password", MAX_PASSWORD)
+            self.name, name_label = self.field("Your sign-in name", MAX_NAME)
+            self.password, password_label = self.field("Password", MAX_PASSWORD)
             self.password.set_visibility(False)
             self.password.set_invisible_char("\u2022")
             self.password.set_input_purpose(Gtk.InputPurpose.PASSWORD)
@@ -373,9 +375,14 @@ def run(ready):
             row = Gtk.Box(spacing=12)
             row.pack_start(self.password, True, True, 0)
             row.pack_start(go, False, False, 0)
+            self.name_part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)     # shown under "Someone else"
+            password_part = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            for part, label, line in ((self.name_part, name_label, self.name), (password_part, password_label, row)):
+                part.pack_start(label, False, False, 0)
+                part.pack_start(line, False, False, 0)
             fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, halign=Gtk.Align.CENTER)
-            fields.pack_start(self.name, False, False, 0)
-            fields.pack_start(row, False, False, 0)
+            fields.pack_start(self.name_part, False, False, 0)
+            fields.pack_start(password_part, False, False, 0)
             self.caps = styled(Gtk.Label(), "caps")          # always there, so that nothing jumps when it speaks
             self.message = styled(Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=48), "message")
             for w in (self.scroll, fields, self.caps, self.message):
@@ -385,16 +392,17 @@ def run(ready):
             keymap.connect("state-changed", self.show_caps)
             self.show_caps()
 
-        def field(self, hint, longest):
-            e = Gtk.Entry(placeholder_text=hint, max_length=longest, width_chars=26, caps_lock_warning=False,
+        def field(self, what, longest):
+            """A field and the label above it. Not GTK's own hint: that goes as soon as the field has the cursor."""
+            e = Gtk.Entry(max_length=longest, width_chars=26, caps_lock_warning=False,
                           input_hints=Gtk.InputHints.NO_EMOJI | Gtk.InputHints.NO_SPELLCHECK)
-            e.get_accessible().set_name(hint)
+            e.get_accessible().set_name(what)
             # No paste (the module's note) and no menu: the session lock has no place for a pop-up window.
             e.connect("paste-clipboard", lambda w: w.stop_emission_by_name("paste-clipboard"))
             e.connect("button-press-event", lambda w, event: event.button != 1)
             e.connect("popup-menu", lambda w: True)
             e.drag_dest_unset()
-            return e
+            return e, styled(Gtk.Label(label=what, halign=Gtk.Align.START), "label")
 
         def typed(self, *_):
             self.typed_at = seconds_now()
@@ -434,16 +442,16 @@ def run(ready):
                 self.tiles.pack_start(b, False, False, 0)
             self.tiles.show_all()
             self.building = False
-            self.name.set_visible(self.door.person is None)
-            if on_a_tile:
-                self.focus()
+            self.name_part.set_visible(self.door.person is None)
+            if on_a_tile or (panes and panes[0].window.get_focus() is None):
+                self.focus()                      # a field that is hidden loses the cursor, and GTK gives it to nobody
 
         def choose(self, button, ident):
             if self.building or not button.get_active():
                 return                            # a tile that lets go tells it too
             if self.door.choose(ident):
                 self.password.set_text("")
-            self.name.set_visible(ident is None)
+            self.name_part.set_visible(ident is None)
             self.show_message()
             if not button.has_focus():
                 self.focus()
@@ -525,7 +533,8 @@ def run(ready):
                 home.event(event)
                 return True
             if event.type == Gdk.EventType.KEY_PRESS and event.keyval in ENTER and form.on_a_tile(home):
-                form.focus()                                 # Enter on a tile: that is me, now my password
+                home.get_focus().set_active(True)            # Enter on a tile: that is me (the arrow keys only move the ring)
+                form.focus()                                 # now my password
                 return True
             return False
 
@@ -535,6 +544,10 @@ def run(ready):
 
     def unlock(*_):
         if state["locked"]:
+            # Should the compositor not answer, this program ends as "it died" and the keeper locks again.
+            late = threading.Timer(UNLOCK_WAIT, os._exit, (BROKEN,))
+            late.daemon = True
+            late.start()
             lock.unlock_and_destroy()
             display.sync()       # the compositor has it before this program is gone
             os._exit(UNLOCKED)
@@ -569,7 +582,7 @@ def run(ready):
         for p in new:
             lock.new_surface(p.window, p.monitor)
             p.window.show_all()
-        form.name.set_visible(form.door.person is None)
+        form.name_part.set_visible(form.door.person is None)
         form.focus()
 
     def show_time():
@@ -600,7 +613,9 @@ def run(ready):
 
     lock.connect("locked", locked)
     lock.connect("finished", lambda _: os._exit(DENIED))   # refused: something else holds the lock
-    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1, unlock)
+    # Not above GDK's own priority: such a callback runs while GDK holds its place to read from the compositor, and the
+    # sync in unlock would then wait for itself for good (gdkeventsource.c, wl_display_prepare_read).
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, unlock)
     lock.lock_lock()             # first, before anything is drawn: the screen is covered as early as possible
     form = Form()
     arrange()
