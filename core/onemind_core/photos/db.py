@@ -450,9 +450,12 @@ class PhotosRepository(SqlRepository):
             if verified_at is not None:
                 self._set_verified(s, target_id, snapshot_id, verified_at)
 
-    def mark_verified(self, target_id: str, snapshot_id: str, at: datetime) -> bool:
+    def mark_verified(self, snapshot_id: str, at: datetime) -> None:
+        """A restore check names the snapshot, not its target. The id is a hash of that one snapshot, so it
+        cannot mean another one; an id Photos never recorded matches nothing."""
+        S = PhotoSnapshotRow
         with self.db.session.begin() as s:
-            return self._set_verified(s, target_id, snapshot_id, at)
+            s.execute(update(S).where(S.snapshot_id == snapshot_id, S.verified_at.is_(None)).values(verified_at=at))
 
     @staticmethod
     def _set_verified(s, target_id: str, snapshot_id: str, at: datetime) -> bool:

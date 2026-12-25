@@ -61,6 +61,7 @@ class FakeAgent:
         self.content_bytes: dict[str, int] = {}
         self.destination_status: dict[str, dict] = {}
         self.verification_health: list[dict] = []
+        self.box_units = ["system"]  # the box's own units, copied beside one unit per app
 
     def job(self, kind, params, *, action_id=None, timeout=None):
         canonical(params)  # what is sent must be signable
@@ -68,7 +69,7 @@ class FakeAgent:
         if kind in self.fail:
             raise AgentError(kind, self.fail[kind], reason="failed")
         if kind == "backup.run":
-            units = params.get("units") or [f"app:{a['id']}" for a in params["apps"]] + ["system"]
+            units = params.get("units") or [f"app:{a['id']}" for a in params["apps"]] + self.box_units
             units = [u for u in units if u not in params.get("skip_units", [])]
             out = []
             content = {a["id"]: a["content"] for a in params["apps"] if a.get("content")}
@@ -97,8 +98,9 @@ class FakeAgent:
                     "runs": [], "verifications": list(self.verified.values())}
         if kind == "backup.verify":
             out = []
-            for u in params.get("units") or sorted({s["unit"] for s in self.snaps}):
-                v = {"id": f"ver_{u}", "unit": u, "kind": "restore", "verdict": "passed", "snapshot_id": self.snaps[-1]["id"],
+            newest = {s["unit"]: s["id"] for s in self.snaps}  # each unit's own newest snapshot, as verify.go picks it
+            for u in params.get("units") or sorted(newest):
+                v = {"id": f"ver_{u}", "unit": u, "kind": "restore", "verdict": "passed", "snapshot_id": newest[u],
                      "started_at": self.clock().isoformat(), "finished_at": self.clock().isoformat(), "details": {"files": 3}}
                 self.verified[u] = v
                 out.append(v)
