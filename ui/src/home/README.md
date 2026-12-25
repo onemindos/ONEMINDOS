@@ -26,6 +26,7 @@
   | `late` | The hub answers, but a list on the screen is long overdue. | The age of what is shown. |
   | `silent` | A list failed because nobody answered and none has answered since, or 10 s passed without any answer. | Heard before: a line says so, every widget is dashed with a "Last known" pill, app states read "Running (last known)", and Approve/Deny are disabled with the reason. Never heard: "Your box is not answering. Nothing has loaded yet." with "Try again". |
 
+- Who came last is decided on a clock that never runs backwards (`dashboard/src/lib/steadyClock.ts`): a computer whose clock is set back raises no alarm.
 - No time is ever made up: a list that has not been read has no time, and a page that shows one list uses that list's own time.
 - Widgets keep room for their content (`.omh-cell`), so filling in moves nothing below. A tile with more content than that room, such as a long list of machines on a phone, still grows.
 - Nodes use their own heartbeat freshness; a stale node's meters turn grey and the card says when the last report was.

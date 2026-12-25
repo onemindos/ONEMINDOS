@@ -8,6 +8,7 @@ import { ApiError, type Action, type ActionType, type CatalogApp, type MachineAc
 import { approveWithStepUp, type ApproveOpts } from '../lib/approve';
 import type { HubState } from '@onemind/ui';
 import { usePoll, type Polled } from '../lib/hooks';
+import { steadyNow, wallTime } from '../lib/steadyClock';
 import { effectiveStatus, OFFLINE_AFTER_S, STALE_AFTER_S } from '../lib/time';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn, type DecideAbility } from '../session';
@@ -80,9 +81,10 @@ function newest(a: Action, b: Action): Action {
 /**
  * The page's clock, which also notices a pause: the last answer is then old because nobody asked, so the page
  * asks again before it says anything about the hub. `news` is the last answer or failure, `heard` the last answer.
+ * All of it on the steady clock, so a computer whose clock is set back raises no alarm.
  */
 function useWatch(last: { current: { news?: number; heard?: number } }): Watch & { held?: number } {
-  const [watch, setWatch] = useState<Watch & { held?: number }>(() => ({ now: Date.now(), since: Date.now(), woke: false }));
+  const [watch, setWatch] = useState<Watch & { held?: number }>(() => ({ now: steadyNow(), since: steadyNow(), woke: false }));
   const ticked = useRef(watch.now);
   const woken = useRef(0);
   useEffect(() => {
@@ -92,14 +94,14 @@ function useWatch(last: { current: { news?: number; heard?: number } }): Watch &
       setWatch({ now: t, since: t, woke: true, held: last.current.heard });
     };
     const id = window.setInterval(() => {
-      const t = Date.now();
+      const t = steadyNow();
       const slept = t - ticked.current > PAUSE_MS;
       ticked.current = t;
       if (slept && document.visibilityState !== 'hidden') wake(t);
       else setWatch((w) => ({ ...w, now: t }));
     }, 1000);
     const shown = () => {
-      const t = Date.now();
+      const t = steadyNow();
       if (document.visibilityState === 'hidden' || t - (last.current.news ?? t) <= POLL_MS + PAUSE_MS) return;
       ticked.current = t;
       wake(t);
@@ -117,7 +119,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const { api, canDecide, canRequest, markForbidden } = useSignedIn();
   const last = useRef<{ news?: number; heard?: number }>({});
   const watch = useWatch(last);
-  const browserNow = watch.now;
+  const browserNow = wallTime(watch.now);
   const [followed, setFollowed] = useState<Record<string, Action>>({});
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   // One idempotency key per (type, app) until the hub gives a definite answer (§3): a retry after
@@ -159,13 +161,13 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const fetched = answered.map((p) => p.fetchedAt);
   const oldest = fetched.length === 0 || fetched.some((f) => f === undefined) ? undefined : Math.min(...(fetched as number[]));
   const ageS = oldest === undefined ? undefined : Math.max(0, Math.floor((browserNow - oldest) / 1000));
-  const asked: Asked[] = [{ ...nodes, everyMs: POLL_MS }, { ...apps, everyMs: POLL_MS * 3 }, { ...actions, everyMs: POLL_MS }];
+  const asked: Asked[] = [{ ...nodes.asked, everyMs: POLL_MS }, { ...apps.asked, everyMs: POLL_MS * 3 }, { ...actions.asked, everyMs: POLL_MS }];
   const heard = latest(asked.map((l) => l.answeredAt));
   last.current = { heard, news: latest([heard, ...asked.map((l) => l.missedAt)]) };
   // A request that broke off while the machine slept can report before the clock ticks again: still a pause.
-  const waking = Date.now() - watch.now > PAUSE_MS;
+  const waking = steadyNow() - watch.now > PAUSE_MS;
   const state = waking ? 'connecting' : hubState(watch, asked);
-  const connectingFor = waking ? 0 : browserNow - watch.since;
+  const connectingFor = waking ? 0 : watch.now - watch.since;
   const carried = watch.woke && connectingFor < CONNECT_MS
     && asked.some((l) => l.fetchedAt !== undefined && Math.max(l.answeredAt ?? 0, l.missedAt ?? 0) < watch.since);
   const held = waking ? heard : state === 'connecting' || carried ? watch.held : undefined;
@@ -259,7 +261,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     now,
     state,
     quiet: state === 'connecting' && connectingFor < QUIET_MS,
-    heldAt: held === undefined ? undefined : held + offset,
+    heldAt: held === undefined ? undefined : wallTime(held) + offset,
     timeOf,
     instance,
     nodes,
@@ -269,7 +271,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     nodeStatus,
     freshness,
     ageS,
-    asOf: shown.length ? new Date(Math.min(...shown) + offset).toISOString() : undefined,
+    asOf: shown.length ? new Date(wallTime(Math.min(...shown)) + offset).toISOString() : undefined,
     appName,
     canDecide,
     canRequest,

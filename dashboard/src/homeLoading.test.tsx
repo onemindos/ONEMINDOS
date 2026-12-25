@@ -185,6 +185,72 @@ describe('Home after a pause', () => {
     expect(within(home()).getAllByRole('button', { name: 'Approve' })[0]).toBeEnabled();
     await watch(2000, () => expect(home().textContent).not.toMatch(ALARM));
   });
+
+  it('asks at once when it comes to the front, without waiting for the next poll', async () => {
+    fate = all(50);
+    await open();
+    await pass(1000);
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fate = all('never');
+    await pass(20_000); // no answer for longer than a poll, and no jump of the clock
+    const before = vi.mocked(MockApi.prototype.nodes).mock.calls.length;
+    visible.mockReturnValue('visible');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await pass(5);
+    expect(vi.mocked(MockApi.prototype.nodes).mock.calls.length).toBe(before + 1);
+  });
+});
+
+describe('Home when the clock of the computer is set back', () => {
+  /** The network corrects a clock that ran five minutes ahead. No time passes. */
+  const setBack = () => vi.setSystemTime(Date.now() - 300_000);
+  const approve = () => within(home()).getAllByRole('button', { name: 'Approve' })[0]!;
+
+  it('raises no alarm while the hub answers, and Approve stays on', async () => {
+    fate = all(50);
+    await open();
+    await pass(12_000);
+    setBack();
+    await watch(40_000, () => {
+      expect(home().textContent).not.toMatch(ALARM);
+      expect(approve()).toBeEnabled();
+    });
+  });
+
+  it.each([['on a page never paused', 0], ['after an earlier pause', 600_000]])('raises no alarm when it happened in the background, %s', async (_, pause) => {
+    fate = all(50);
+    await open();
+    await pass(2000);
+    vi.setSystemTime(Date.now() + pause);
+    await pass(12_000);
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fate = all('never');
+    await pass(9000);
+    setBack();
+    await pass(11_000);
+    visible.mockReturnValue('visible');
+    fate = all(500);
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await watch(40_000, () => {
+      expect(home().textContent).not.toMatch(ALARM);
+      expect(home().textContent).not.toMatch(/Connecting/); // the hub answers: no waiting for the old time to come round
+      expect(approve()).toBeEnabled();
+    });
+  });
+
+  it.each([['at once', 0], ['later', 40_000]])('still says within ten seconds that the hub stopped, %s after it', async (_, ms) => {
+    fate = all(50);
+    await open();
+    await pass(12_000);
+    setBack();
+    await pass(ms);
+    expect(home().textContent).not.toMatch(ALARM);
+    fate = all('fails');
+    await pass(10_000);
+    expect(home().textContent).toMatch(/The hub is not answering\. Everything here is its last known state\./);
+    expect(home().textContent).toMatch(/Last answer from the hub \d+ s ago/);
+    expect(approve()).toBeDisabled();
+  });
 });
 
 describe('the other Homes and Installed', () => {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/types';
-import { noAnswer } from '../data/hubState';
+import { noAnswer, type Asked } from '../data/hubState';
 import { useSession } from '../session';
+import { steadyNow, wallTime } from './steadyClock';
 
 /** A clock that ticks every `ms`, so "last seen Ns ago" keeps counting up. */
 export function useNow(ms = 1000): number {
@@ -18,14 +19,10 @@ export interface Polled<T> {
   data: T | undefined;
   error: ApiError | undefined;
   loading: boolean;
-  /** When the data currently on screen was fetched (ms since epoch). */
+  /** When the data currently on screen was fetched (ms since epoch, on the computer's clock as it is set now). */
   fetchedAt: number | undefined;
-  /** The last time the hub answered, with data or with an error of its own (ms since epoch). */
-  answeredAt?: number;
-  /** The last time a request ended without any answer. */
-  missedAt?: number;
-  /** When the oldest request still without an answer was sent. */
-  waitingSince?: number;
+  /** What became of the requests, on the steady clock (lib/steadyClock.ts): to compare, not to show. */
+  asked: Omit<Asked, 'everyMs'>;
   reload: () => Promise<void>;
 }
 
@@ -55,7 +52,7 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
 
   const reload = useCallback(async () => {
     const seq = ++sent.current;
-    waiting.current.set(seq, Date.now());
+    waiting.current.set(seq, steadyNow());
     const settle = () => {
       applied.current = seq;
       for (const s of [...waiting.current.keys()]) if (s <= seq) waiting.current.delete(s);
@@ -66,16 +63,16 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
       settle();
       setData(d);
       setError(undefined);
-      setFetchedAt(Date.now());
-      setAnsweredAt(Date.now());
+      setFetchedAt(steadyNow());
+      setAnsweredAt(steadyNow());
     } catch (e) {
       if (!alive.current || seq < applied.current) return;
       settle(); // A newer failure must also fence off older successes.
       const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
       if (err.code === 'unauthenticated') signOut();
       setError(err);
-      if (noAnswer(err)) setMissedAt(Date.now());
-      else setAnsweredAt(Date.now());
+      if (noAnswer(err)) setMissedAt(steadyNow());
+      else setAnsweredAt(steadyNow());
     } finally {
       if (alive.current) setLoading(false);
     }
@@ -92,5 +89,5 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
   }, [reload, intervalMs]);
 
   const waitingSince = waiting.current.size ? Math.min(...waiting.current.values()) : undefined;
-  return { data, error, loading, fetchedAt, answeredAt, missedAt, waitingSince, reload };
+  return { data, error, loading, fetchedAt: fetchedAt === undefined ? undefined : wallTime(fetchedAt), asked: { fetchedAt, answeredAt, missedAt, waitingSince }, reload };
 }

@@ -26,7 +26,7 @@ export function noAnswer(e: ApiError | undefined): boolean {
   return e.code === 'network' || (e.code === 'unknown' && [502, 503, 504].includes(e.status));
 }
 
-/** What became of the requests for one list (ms since epoch, browser clock). */
+/** What became of the requests for one list (ms on the steady clock, lib/steadyClock.ts). */
 export interface Asked {
   /** The last time the hub answered, with the list or with an error of its own. */
   answeredAt?: number;
