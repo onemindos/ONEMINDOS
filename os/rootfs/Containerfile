@@ -333,7 +333,7 @@ RUN /tmp/onemind/fetch-k3s.sh "${TARGETARCH}" /
 
 # Gate, handler and the base layer's config files, then the board's own files.
 COPY --chmod=755 os/gate/onemind-health-gate os/gate/onemind-k3s-check os/gate/onemind-leaf-check os/gate/onemind-local-api-respond \
-     os/rauc/handlers/rauc-pre-install /usr/lib/onemind/
+     os/gate/onemind-agent-check os/rauc/handlers/rauc-pre-install /usr/lib/onemind/
 COPY --chmod=644 os/gate/onemind-health-gate.service os/gate/onemind-local-api.service /usr/lib/systemd/system/
 # Recovery mode when the data partition cannot be used (os/recovery/README.md).
 COPY --chmod=755 os/recovery/onemind-data-check os/recovery/onemind-recovery os/recovery/onemind-recovery-respond \
@@ -509,6 +509,8 @@ RUN set -eu; \
     # back up and no writable /var/backups for the copy: the unit failed at midnight. Masked, not worked around. \
     systemctl mask dpkg-db-backup.timer dpkg-db-backup.service >/dev/null; \
     ln -sfn /data/state/localtime /etc/localtime; test "$(readlink /etc/localtime)" = /data/state/localtime; \
+    # The zone's name, for programs that ask for it: they read one step of /etc/localtime and find no zone there (WO-86). \
+    ln -sfn /data/state/timezone /etc/timezone; test "$(readlink /etc/timezone)" = /data/state/timezone; \
     passwd -l root >/dev/null; \
     if command -v plymouth-set-default-theme >/dev/null; then plymouth-set-default-theme onemind; \
     else update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth \

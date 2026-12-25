@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * The one bar at the top (WO-76), measured in a real browser: a page test has no layout, so it cannot see what is cut
+ * off. The person gets a Space with the longest name the hub allows (80 letters) and an app in front.
+ */
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { hubEnv, type HubEnv } from '../lib/env';
+import { skipUnlessExpected } from '../lib/expected';
+import { signIn } from '../lib/session';
+
+const env = hubEnv();
+const E = env as HubEnv;
+skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+
+const LONG = 'Workshop with the long name that a person gave it to see what the bar does with '.padEnd(80, 'x').slice(0, 80);
+const SPACES = '/v1/me/spaces';
+
+/** What of this element a person cannot see: cut by the screen, cut by a parent, under something else, or shortened. */
+async function cutOff(target: Locator): Promise<string[]> {
+  return target.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const found: string[] = [];
+    if (box.left < 0 || box.right > innerWidth + 0.5 || box.top < 0) found.push(`outside the screen: ${box.left} to ${box.right}`);
+    for (const part of [element, ...element.querySelectorAll('*')]) {
+      if (part.scrollWidth > part.clientWidth + 1 && part.clientWidth > 1 && getComputedStyle(part).overflowX !== 'visible') found.push(`shortened: ${part.textContent}`);
+    }
+    for (const x of [box.left + 2, (box.left + box.right) / 2, box.right - 2]) {
+      const top = document.elementFromPoint(x, (box.top + box.bottom) / 2);
+      if (top !== element && !element.contains(top)) found.push(`covered at ${x} by ${top?.className || top?.tagName}`);
+    }
+    return found;
+  });
+}
+
+const spaceName = (page: Page) => page.getByRole('button', { name: /^Space menu, current Space: / });
+
+for (const { width, height, clock } of [
+  { width: 1366, height: 768, clock: true },
+  { width: 1280, height: 720, clock: true },
+  { width: 360, height: 740, clock: false }, // a phone has its own clock: the bar shows none there
+]) test(`at ${width} by ${height} the Space's name gets shorter before anything that matters`, async ({ page }) => {
+  await signIn(page, E.ownerToken);
+  const headers = { Authorization: `Bearer ${E.ownerToken}` };
+  const before = await page.request.get(SPACES, { headers });
+  expect(before.status()).toBe(200);
+  const doc = await before.json();
+  const long = { ...doc.spaces.at(-1), id: 'e2e-long-name', name: LONG, place_id: null, kind: 'panels', layout: 'one', slots: [{ tabs: ['files'], active_tab: 0 }], saved_layouts: [], active_layout_id: null };
+  const put = async (data: unknown) => {
+    const now = await page.request.get(SPACES, { headers });
+    const saved = await page.request.put(SPACES, { headers: { ...headers, 'If-Match': now.headers()['etag']! }, data });
+    expect(saved.status()).toBe(200);
+  };
+  await put({ ...doc, active_space_id: long.id, spaces: [...doc.spaces, long] });
+  try {
+    await page.setViewportSize({ width, height });
+    await page.goto('/market');
+    const bar = page.getByRole('banner');
+    await expect(page.getByRole('region', { name: 'Market' })).toBeVisible();
+    const name = spaceName(page);
+    await expect(name).toHaveAccessibleName(`Space menu, current Space: ${LONG}`);
+
+    const needsYou = bar.getByRole('button', { name: /^Needs you/ });
+    const stop = bar.getByRole('link', { name: 'STOP' });
+    for (const target of [needsYou, stop, ...(clock ? [bar.locator('time')] : [])]) {
+      await expect(target).toBeVisible();
+      expect(await cutOff(target)).toEqual([]);
+    }
+    if (clock) {
+      // The app's name is whole: the Space's name gave the room.
+      expect(await cutOff(bar.getByRole('button', { name: 'Market window menu' }))).toEqual([]);
+    } else await expect(bar.locator('time')).toBeHidden();
+    const text = name.locator('span');
+    expect(await text.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+    expect((await text.boundingBox())!.width, 'some of the name can still be read').toBeGreaterThan(20);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+    // One click while the app is in front, and the whole menu is on the screen.
+    await name.click();
+    const menu = page.getByRole('group', { name: 'Space menu' });
+    await expect(menu).toBeVisible();
+    const box = (await menu.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    await menu.getByRole('button', { name: 'Customize this Space' }).click();
+    await expect(page.getByRole('dialog', { name: 'Customize space' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(name).toBeFocused();
+    await expect(page.getByRole('region', { name: 'Market' })).toBeVisible();
+
+    if (clock) {
+      // The panels get the second bar's room, all of it and no more: nothing scrolls behind them.
+      await page.getByRole('button', { name: 'Close Market' }).click();
+      await expect(page.getByRole('region', { name: 'Panel 1' })).toBeVisible();
+      const fit = () => page.evaluate(() => {
+        const desktop = document.querySelector('.dsk-desktop')!;
+        const panels = document.querySelector('.spaces-panels')!.getBoundingClientRect();
+        return { scrolls: desktop.scrollHeight - desktop.clientHeight, under: Math.round(panels.top - document.querySelector('header')!.getBoundingClientRect().bottom) };
+      });
+      await expect.poll(fit).toEqual({ scrolls: 0, under: 8 });
+    }
+  } finally {
+    await put(doc);
+  }
+});
