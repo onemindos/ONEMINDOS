@@ -715,10 +715,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
              responses=R(404))
     def screen_people(request: Request):
         """The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers
-        only OneMind's own program on that screen, over loopback; 404 to everyone else (the home network, apps, other
-        local accounts, and web pages in the box's own browser), so it is no oracle."""
+        only a program of that screen's own account, over loopback; everyone else (the home network, apps, other local
+        accounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist."""
         if not from_box_screen_program(request):
-            raise ApiError(404, "not_found", "not found")
+            raise ApiError(404, "not_found", "no such resource")  # word for word errors.py's answer to an unknown path
         return JSONResponse({"people": svc.screen.people()}, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))

@@ -50344,7 +50344,7 @@
     },
     "/v1/auth/screen/people": {
       "get": {
-        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly OneMind's own program on that screen, over loopback; 404 to everyone else (the home network, apps, other\nlocal accounts, and web pages in the box's own browser), so it is no oracle.",
+        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly a program of that screen's own account, over loopback; everyone else (the home network, apps, other local\naccounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist.",
         "operationId": "auth.screen.people",
         "responses": {
           "200": {

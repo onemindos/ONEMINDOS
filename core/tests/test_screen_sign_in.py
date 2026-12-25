@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """WO-72, the hub's side of the box's one sign-in screen (identity/screenlock.py, screenpeer.py).
 
-GET /v1/auth/screen/people gives the tiles to OneMind's own program on the box's screen and to nothing else, and
+GET /v1/auth/screen/people gives the tiles to a program of the box screen's own account and to nobody else, and
 POST /v1/auth/screen/unlock takes the chosen person or a typed sign-in name: then only that person's password counts."""
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from files_support import audit_events
 from onemind_core import screenpeer
 from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
+from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.identity.crypto import hash_password
 from onemind_core.identity.models import UserRow
 from test_identity import LOCAL_PEER, PASSWORD, id_settings, setup_owner
@@ -65,6 +66,23 @@ class Box:
 
 @pytest.fixture
 def box(settings, clock, executor, tmp_path, monkeypatch):
+    yield from start_box(settings, clock, executor, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def strict_box(settings, clock, executor, tmp_path, monkeypatch):
+    """The box with the real limits of the whole address (conftest.py turns them up), and that limit's own clock."""
+    now = {"value": 1000.0}
+    settings = replace(settings, sections={**settings.sections, "limits": LimitSettings()})
+    for box in start_box(settings, clock, executor, tmp_path, monkeypatch):
+        layer = box.app.middleware_stack
+        while not isinstance(layer, GuardMiddleware):
+            layer = layer.app
+        monkeypatch.setattr(layer.auth, "now", lambda: now["value"])
+        yield box, now
+
+
+def start_box(settings, clock, executor, tmp_path, monkeypatch):
     uid = {"value": 965}
     monkeypatch.setattr(screenpeer, "screen_uid", lambda: 965)
     monkeypatch.setattr(screenpeer, "peer_uid", lambda client, server: uid["value"])
@@ -118,6 +136,13 @@ def test_a_web_page_or_a_proxy_on_the_box_never_reads_the_names(box, headers):
     assert r.status_code == 404 and "Zeus" not in r.text
 
 
+def test_the_refusal_is_word_for_word_the_answer_to_an_address_that_does_not_exist(box):
+    lan = box.client(peer=LOCAL_PEER)
+    refused, unknown = lan.get(PEOPLE), lan.get("/v1/auth/screen/nothing-here")
+    assert (refused.status_code, refused.text) == (unknown.status_code, unknown.text) == (404, unknown.text)
+    assert dict(refused.headers) == dict(unknown.headers)
+
+
 def test_nobody_but_the_screens_own_account_reads_the_names(box):
     for uid in (0, 1000, None):
         box.uid["value"] = uid
@@ -148,7 +173,8 @@ def test_a_wrong_name_and_a_wrong_password_get_the_same_answer(box):
     box.add("usr_new", "nora", "Nora", "owner", None)
     answers = [box.unlock("wrong", username="ana"), box.unlock("wrong", username="nobody"),
                box.unlock("wrong", person_id="usr_nobody"), box.unlock("otto's password", username="otto"),
-               box.unlock("not-a-real-passwordx", username="nora")]
+               box.unlock("not-a-real-passwordx", username="nora"),
+               box.unlock("wrong", username="ana\x00"), box.unlock("wrong", person_id="usr_ana\x00")]
     assert {(r.status_code, r.text) for r in answers} == {(401, answers[0].text)}
 
 
@@ -175,6 +201,55 @@ def test_one_limit_for_the_whole_screen_whatever_names_are_tried(box):
         assert r.status_code == 429 and 14 * 60 < r.json()["retry_after_s"] <= 15 * 60 + 1
     box.clock.advance(15 * 60 + 1)
     assert box.unlock(ANA, person_id=box.ana).status_code == 200
+
+
+# ---- "Too many tries. Wait 12 minutes.": the real wait, for each of the two limits ---------------------------------
+def wait_of(r, reason) -> int:
+    """The seconds a refused try has to wait: the same number in Retry-After and in the body, and which limit it is."""
+    assert (r.status_code, r.json()["error"], r.json()["reason"]) == (429, "rate_limited", reason), r.text
+    assert int(r.headers["retry-after"]) == r.json()["retry_after_s"]
+    return int(r.headers["retry-after"])
+
+
+def test_the_screens_own_limit_says_how_long_the_wait_really_is(box):
+    for _ in range(10):
+        assert box.unlock("wrong", person_id=box.ana).status_code == 401
+    first = wait_of(box.unlock(ANA, person_id=box.ana), "too_many_failures")
+    assert 15 * 60 <= first <= 15 * 60 + 1
+    box.clock.advance(200)
+    assert wait_of(box.unlock(ANA, username="ana"), "too_many_failures") == first - 200
+    assert wait_of(box.unlock(ANA), "too_many_failures") == first - 200    # the fallback lock hears the same
+    tried = len(box.tries())
+    box.clock.advance(first - 200)                                        # exactly as long as it said
+    assert box.unlock(ANA, person_id=box.ana).status_code == 200 and len(box.tries()) == tried == 10
+
+
+def test_the_limit_of_the_whole_address_says_how_long_too_and_no_password_was_checked(strict_box):
+    box, now = strict_box
+    for _ in range(11):      # wrong tokens from another program on the box, never a try at the screen
+        assert box.client(Authorization="Bearer not-a-real-token").get("/v1/me").status_code == 401
+    assert wait_of(box.unlock(ANA, person_id=box.ana), "auth_backoff") == 900
+    now["value"] += 180.5
+    for who in ({"username": "ana"}, {}):
+        assert wait_of(box.unlock(ANA, **who), "auth_backoff") == 720      # 719.5 seconds left: rounded up, never down
+    assert wait_of(box.screen.get(PEOPLE), "auth_backoff") == 720          # the tiles wait as well: the screen says why
+    assert box.tries() == []                                               # not one of them was a wrong password
+    now["value"] += 719.5
+    assert box.unlock(ANA, person_id=box.ana).status_code == 200
+
+
+def test_with_both_limits_running_the_wait_is_the_longer_one(strict_box):
+    box, now = strict_box
+    for _ in range(10):
+        assert box.unlock("wrong", person_id=box.ana).status_code == 401
+    box.clock.advance(30)
+    now["value"] += 30
+    assert box.client(Authorization="Bearer not-a-real-token").get("/v1/me").status_code == 401   # the 11th in a minute
+    wait = wait_of(box.unlock(ANA, person_id=box.ana), "auth_backoff")
+    assert wait == 900
+    box.clock.advance(wait)
+    now["value"] += wait
+    assert box.unlock(ANA, person_id=box.ana).status_code == 200           # the screen's own limit was over before it
 
 
 def test_every_try_is_in_the_audit_log_and_a_mistyped_name_is_not(box):

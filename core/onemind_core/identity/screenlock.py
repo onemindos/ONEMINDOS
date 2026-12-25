@@ -24,7 +24,7 @@ each, the person who used the screen last first) and sends the chosen person, or
 password. Then only that person's password is checked. Without either (swaylock, the fallback) the password is tried
 against everyone who may open the screen, as before. Who may open it is one rule for all of it (`_may_open`), and
 every wrong try counts on one limit for the whole screen, so trying several names gives nobody more tries. The names go
-to OneMind's own program on the box's screen and to nothing else (screenpeer.from_box_screen_program).
+only to a program of the box's own screen account, never to a web page (screenpeer.from_box_screen_program).
 Nothing here ever creates a session; it only locks and unlocks ones that exist.
 """
 
@@ -180,9 +180,11 @@ class ScreenLock:
         named = person_id is not None or username is not None
         asked = None
         if named:
-            asked = svc.repo.one(select(UserRow).where(
-                UserRow.id == person_id if person_id is not None
-                else UserRow.username == (username or "").strip().lower()))
+            # Compared here and not in SQL: the text comes from someone who is not signed in, and PostgreSQL answers a
+            # NUL character in it with an error (a 500), not with "nobody".
+            name = (username or "").strip().lower()
+            asked = next((u for u in svc.repo.all(select(UserRow))
+                          if (u.id == person_id if person_id is not None else u.username == name)), None)
             # Always one password check, also for a name nobody has, so the time taken does not tell the two apart.
             right = verify_password(password or "", asked.password_hash if asked is not None else None)
             who = asked if right and asked is not None and not asked.disabled else None
