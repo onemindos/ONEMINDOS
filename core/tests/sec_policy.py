@@ -1635,6 +1635,18 @@ POLICY |= {
                                        f"{_DISPLAY}: only the owner changes the screen; an agent can never change it"),
 }
 
+# ---- Report a problem (core/onemind_core/routers/reports.py) -------------------------------------------------
+_REPORTS = "core/onemind_core/routers/reports.py"
+POLICY |= {
+    # The world's reports directory is a temporary folder.
+    ("POST", "/v1/system/reports"): Row(grid(201, 403, 403, 403, 403), lambda _: w.Req("/v1/system/reports", json={
+        "summary": "the probe", "route": "/"}), f"{_REPORTS}: only the owner files a problem report; refusals audited"),
+    ("GET", "/v1/system/reports"): Row(ONLY_OWNER, w.p_static("/v1/system/reports"),
+                                       f"{_REPORTS}: the inbox is the owner's alone (reports carry the hub's logs)"),
+    ("GET", "/v1/system/reports/{report_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/system/reports/rpt_0000000000000_000000000000"),
+                                                   f"{_REPORTS}: owner only; the owner gets 404 for an id that is not there"),
+}
+
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------
 POLICY |= {
     ("GET", "/v1/instance/mode"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/instance/mode"),
