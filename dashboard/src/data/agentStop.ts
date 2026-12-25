@@ -10,3 +10,12 @@ export async function agentKillSwitch(sdk: OneMind, method: 'GET' | 'PUT', body?
   if (!state || typeof state.on !== 'boolean') throw new Error('The hub returned an invalid kill switch state.');
   return state;
 }
+
+/** Said wherever a person stops every agent and the box did not confirm it. For a stop only, never for a resume. */
+export const STOP_NOT_TAKEN = 'The agents are still running. The box did not take the stop. Try again.';
+
+/** Stop every agent, once: resolves only when the box answers that they are stopped. Never sent again by itself. */
+export async function stopAllAgents(sdk: OneMind, reason?: string): Promise<void> {
+  const state = await agentKillSwitch(sdk, 'PUT', { on: true, ...(reason ? { reason } : {}) });
+  if (!state.on) throw new Error('The hub did not confirm the stop.');
+}
