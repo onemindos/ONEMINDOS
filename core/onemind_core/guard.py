@@ -13,9 +13,15 @@ One pure-ASGI middleware, added by routers/guard.py:
   changed state. Routes that read the raw stream themselves carry @reads_body and are left alone.
 - **Rate:** a token bucket per principal (the bearer token's hash) or, without a token, per
   source address. Reads 20/s burst 180; action requests (`POST /v1/actions`, `/v1/plans`) 2/s
-  burst 10. Over the limit: 429 `rate_limited` with Retry-After.
+  burst 10; the calls that stop or lock something (STOP_ROUTES) 2/s burst 10. Over the limit: 429
+  `rate_limited` with Retry-After. Stops have their own bucket so that a page that asks too much
+  can never use up a person's stop. It decides pace only: sign-in, role, step-up, the size limit
+  and the audit record all still apply.
 - **Wrong tokens:** more than `auth_failures_per_min` 401s from one source in a minute starts a
   15-minute back-off for that source (429, audited once as `auth.backoff`). /healthz stays open.
+  Not counted, by marks only the server sets: a valid sign-in refused for its place or because
+  the box's screen is locked (errors.ValidSignInRefused), and answers to the hub's own reads
+  (legacy/context.py).
 - **Headers:** Content-Security-Policy, nosniff, no-referrer, frame denial and friends on every
   response that does not set its own (the app proxy of CORE-NET sets the app's own headers).
 
@@ -27,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -36,7 +43,8 @@ from dataclasses import dataclass
 from fastapi.routing import APIRoute
 from starlette.routing import Match
 
-from .errors import error_response
+from .errors import VALID_SIGN_IN_REFUSED_KEY, error_response
+from .netpath import SCOPE_INNER_HOME_KEY
 from .sections import config_section
 
 # No media-src here: blob: media is allowed only on the two recorder documents (routers/static.py,
@@ -68,10 +76,37 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
     (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
 )
 REQUEST_ROUTES = frozenset({("POST", "/v1/actions"), ("POST", "/v1/plans")})
+# The calls that stop or lock something. Exactly these take from the stop bucket; `{name}` stands for one
+# path segment, as in the route itself. Matched on method and path only, never on the body, so both
+# directions of the kill switch and of the motion lockout (PUT /v1/physical/lockout) count here; lifting
+# the lockout still needs its fresh passkey. Resuming the others (DELETE /v1/stop/{stop_id},
+# POST /v1/automation/resume) stays in the ordinary bucket.
+STOP_ROUTES: tuple[tuple[str, str], ...] = (
+    ("PUT", "/v1/agents/kill-switch"),
+    ("POST", "/v1/stop"),
+    ("POST", "/v1/agents/{name}/cancel"),
+    ("POST", "/v1/automation/pause"),
+    ("POST", "/v1/automation/rules/{rule_id}/disable"),
+    ("POST", "/v1/auth/screen/lock"),
+    ("PUT", "/v1/physical/lockout"),
+)
 OPEN_PATHS = frozenset({"/healthz"})
 MAX_KEYS = 10_000
 BODY_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 DRAIN_TIMEOUT_S = 5.0  # longest a response waits for an unread body of unknown length to finish
+
+
+def _path_pattern(template: str) -> re.Pattern[str]:
+    """A route path as a pattern: each `{parameter}` is exactly one non-empty path segment."""
+    return re.compile("[^/]+".join(re.escape(part) for part in re.split(r"\{\w+\}", template)))
+
+
+_STOP_PATTERNS = tuple((method, _path_pattern(template)) for method, template in STOP_ROUTES)
+
+
+def is_stop(method: str, path: str) -> bool:
+    """True for the calls in STOP_ROUTES, by method and whole path."""
+    return any(method == m and pattern.fullmatch(path) for m, pattern in _STOP_PATTERNS)
 
 
 def reads_body(fn):
@@ -110,6 +145,8 @@ class LimitSettings:
     read_burst: int = 180
     request_rate: float = 2.0            # action requests per second
     request_burst: int = 10
+    stop_rate: float = 2.0               # calls that stop or lock something (STOP_ROUTES), per second
+    stop_burst: int = 10
     max_pending: int = 10                # awaiting_approval actions per non-owner requester (0 = no cap)
     auth_failures_per_min: int = 10
     auth_backoff_s: int = 900
@@ -117,10 +154,10 @@ class LimitSettings:
     def validate(self) -> None:
         if self.max_body_bytes < 1024:
             raise ValueError("ONEMIND_LIMITS_MAX_BODY_BYTES must be at least 1024")
-        for name in ("read_rate", "request_rate"):
+        for name in ("read_rate", "request_rate", "stop_rate"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"ONEMIND_LIMITS_{name.upper()} must be positive")
-        for name in ("read_burst", "request_burst", "auth_failures_per_min", "auth_backoff_s"):
+        for name in ("read_burst", "request_burst", "stop_burst", "auth_failures_per_min", "auth_backoff_s"):
             if getattr(self, name) < 1:
                 raise ValueError(f"ONEMIND_LIMITS_{name.upper()} must be at least 1")
         if self.max_pending < 0:
@@ -198,6 +235,7 @@ class GuardMiddleware:
         self.on_backoff = on_backoff
         self.reads = TokenBuckets(limits.read_rate, limits.read_burst, now)
         self.requests = TokenBuckets(limits.request_rate, limits.request_burst, now)
+        self.stops = TokenBuckets(limits.stop_rate, limits.stop_burst, now)
         self.auth = AuthFailures(limits.auth_failures_per_min, limits.auth_backoff_s, now)
 
     async def __call__(self, scope, receive, send):
@@ -212,7 +250,12 @@ class GuardMiddleware:
                 return await _reject(scope, receive, send, 429, "rate_limited",
                                      "too many failed sign-ins from this address", "auth_backoff", left)
             key = _principal_key(scope) or f"ip:{source}"
-            buckets = self.requests if (method, path) in REQUEST_ROUTES else self.reads
+            if (method, path) in REQUEST_ROUTES:
+                buckets = self.requests
+            elif is_stop(method, path):
+                buckets = self.stops
+            else:
+                buckets = self.reads
             wait = buckets.take(key)
             if wait > 0:
                 return await _reject(scope, receive, send, 429, "rate_limited", "too many requests", "rate", wait)
@@ -302,7 +345,10 @@ class GuardMiddleware:
                 raise _BodyTooLarge
             return await _reject(scope, receive, send, 413, "payload_too_large",
                                  f"request body is over {limit} bytes", None, None)
-        if status.get("code") == 401 and self.limits.enabled and self.auth.failed(source):
+        # Two 401s are no failed guess (WO-130): a valid sign-in in the wrong place or behind the lock, and an answer
+        # to one of the hub's own reads, whose real request is counted by itself. Both marks are set by the server.
+        counts = SCOPE_INNER_HOME_KEY not in scope and not scope.get(VALID_SIGN_IN_REFUSED_KEY)
+        if status.get("code") == 401 and counts and self.limits.enabled and self.auth.failed(source):
             if self.on_backoff is not None:
                 self.on_backoff(source)
 
