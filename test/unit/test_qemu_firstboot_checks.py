@@ -706,10 +706,14 @@ class F81F83ScreenLock(unittest.TestCase):
             self.assertFalse(all(self.fb.f83_judge({**self.GOOD83, key: value}).values()), (key, value))
 
     def test_f84_needs_the_lock_at_start_and_still_after_boot_open(self):
-        good = {"A": "812", "B": "1", "C": "locked", "D": "1"}
+        # Section 73: (c) and (f) are judged on lock_recorder.py's facts (test_qemu_lock_recorder.py), never on the early C.
+        rec = {"session": 20.0, "late": False, "address": True, "lock": 30.0, "locked": 30.3, "written": 30.29,
+               "programs": []}
+        good = {"A": "812", "B": "1", "C": "", "D": "1", "RECORD": rec}
         pre, checks = self.fb.f84_judge(True, good, (0.99, False))
         self.assertTrue(pre and all(checks.values()), checks)
-        for key, value in (("A", ""), ("B", "0"), ("C", "open: the box has no role yet"), ("D", "0")):
+        for key, value in (("A", ""), ("B", "0"), ("RECORD", {**rec, "locked": None, "text": "open: the box has no role yet"}),
+                           ("RECORD", None), ("D", "0")):
             self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, (0.99, False))[1].values()), key)
         self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
         self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
