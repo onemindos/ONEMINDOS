@@ -116,8 +116,8 @@ class Box:
         while self.steps and self.steps[0][0] <= self.now:
             self.steps.pop(0)[1]()
 
-    def record(self):
-        return LR.Recorder(os.getuid(), self.proc, clock=lambda: self.now, wall=lambda: self.now, ticks=100).run(self.sleep)
+    def record(self, uid=None, recorder=LR.Recorder):
+        return recorder(os.getuid() if uid is None else uid, self.proc, clock=lambda: self.now, wall=lambda: self.now, ticks=100).run(self.sleep)
 
 
 class OnAMadeUpBox(unittest.TestCase):
@@ -234,6 +234,45 @@ class OnAMadeUpBox(unittest.TestCase):
                 self.assertEqual((in_time, nothing), (True, passes), rec)
                 self.assertGreater(rec["longest_gap_ms"], 400)
                 self.assertEqual(rec["gaps_over_50_ms"], 1)
+
+    def test_the_file_is_read_again_at_the_end_of_each_look(self):
+        for browser_at, passes in ((103.79, False), (103.9, True)):
+            with self.subTest(browser_at=browser_at):
+                self.setUp()
+                self.good_start()
+                b = self.box
+                b.steps = [s for s in b.steps if s[0] < 103.8]
+                between = [(103.8, b.say), (browser_at, lambda: b.start("chromium"))]
+
+                class HeldUp(LR.Recorder):
+                    def read_file(self):   # one look is held up between its first reading and its list of programs
+                        super().read_file()
+                        if b.now >= 103.7:
+                            while between:
+                                b.now, step = between.pop(min(range(len(between)), key=lambda i: between[i][0]))
+                                step()
+                rec = json.loads(json.dumps(b.record(recorder=HeldUp)))
+                self.assertEqual([p["same_look"] for p in rec["programs"]], [True], rec)
+                self.assertEqual(not FB.f84_opened_before(rec), passes, rec)
+
+    def test_a_program_that_hides_its_owner_is_seen_by_the_kernels_word(self):
+        b, account = self.box, os.getuid() + 4000   # every folder here belongs to another account than the screen's
+        kept = b.start
+
+        def start(name, *args, user=account, **more):
+            pid = kept(name, *args, **more)
+            b.write(pid, "status", f"Name:\t{name}\nUid:\t0\t{user}\t0\t0\nGid:\t0\n")
+        b.start = start
+        self.good_start()
+        b.at(103.4, lambda: start("chromium", user=account + 1))   # another account's
+        rec = b.record(account)
+        self.assertEqual((rec["programs"], FB.f84_file_in_time(rec)), ([], True), rec)
+        self.setUp()
+        b, kept = self.box, self.box.start
+        b.start = start
+        self.good_start()
+        b.at(103.4, lambda: start("chromium"))
+        self.assertEqual([p["name"] for p in b.record(account)["programs"]], ["chromium"])
 
     def test_a_recorder_that_began_too_late_fails(self):
         self.box.session()

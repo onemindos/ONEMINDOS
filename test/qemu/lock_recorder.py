@@ -48,10 +48,15 @@ class Recorder:
         self.programs, self.gaps, self.looks, self.ended = {}, [], 0, 0
 
     def owned(self, pid):
+        """True when the process runs as the screen's account. The folder of a process that hides itself from other
+        programs belongs to root, so the kernel's own word (the effective user) is read then."""
         try:
-            return os.stat(f"{self.proc}/{pid}").st_uid == self.uid
+            if os.stat(f"{self.proc}/{pid}").st_uid == self.uid:
+                return True
         except OSError:
             return False
+        users = (read(f"{self.proc}/{pid}/status") or b"").partition(b"\nUid:")[2].split(None, 2)
+        return len(users) > 1 and users[1] == str(self.uid).encode()
 
     def read_file(self):
         """Notes the first moment the file says "locked", and when it was written on the clock of a process's start."""

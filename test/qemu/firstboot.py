@@ -3042,6 +3042,55 @@ def f81_to_f83(vm, work, token):
     return owner
 
 
+# F84's recorder (section 73, lock_recorder.py). Its unit reaches the guest as systemd credentials in SMBIOS, as in
+# cloudboot.py, so the image is untouched. The unit's condition is the recorder's own file, which f84() puts on the box:
+# every other boot of this run skips it.
+F84_RECORDER, F84_RECORD = "/data/onemind-f84-recorder.py", "/run/onemind-f84.json"
+F84_UNIT = "onemind-f84-recorder.service"
+F84_FILE_WITHIN, F84_AFTER_FILE = 5.0, 0.010
+F84_READ = rf"""
+s=$SECONDS; until [ -s {F84_RECORD} ] || [ $((SECONDS - s)) -ge 40 ]; do sleep 1; done
+if [ -s {F84_RECORD} ]; then echo "== F84 RECORD BEGIN"; base64 -w 100 {F84_RECORD}; echo "== F84 RECORD END"
+else echo "== F84 RECORD MISSING"; journalctl -b -u {F84_UNIT} --no-pager -o cat 2>&1 | tail -n 8; fi
+rm -f {F84_RECORDER}
+"""
+
+
+def f84_recorder_args():
+    """QEMU arguments that hand systemd the recorder's unit, ordered before the sign-in service (base64: no commas)."""
+    unit = (f"[Unit]\nDescription=OneMind test only: F84's recorder\nConditionPathExists={F84_RECORDER}\n"
+            "RequiresMountsFor=/data\nBefore=greetd.service\n"
+            f"[Service]\nType=exec\nNice=-10\nExecStart={PY} -I {F84_RECORDER} {F84_RECORD}\n")
+    return [arg for name, text in ((f"systemd.extra-unit.{F84_UNIT}", unit),
+                                   ("systemd.unit-dropin.multi-user.target", f"[Unit]\nWants={F84_UNIT}\n"))
+            for arg in ("-smbios", f"type=11,value=io.systemd.credential.binary:{name}="
+                                   + base64.b64encode(text.encode()).decode())]
+
+
+def f84_recording(out):
+    """The recorder's facts from the probe's output, or None (a pure function: test/unit tests it)."""
+    m = re.search(r"^== F84 RECORD BEGIN\s*$(.*?)^== F84 RECORD END\s*$", out, re.M | re.S)
+    lines = [l.strip() for l in m.group(1).splitlines()] if m else []
+    try:   # a console message in the middle of the block is not base64
+        facts = json.loads(base64.b64decode("".join(l for l in lines if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", l))))
+    except ValueError:
+        return None
+    return facts if isinstance(facts, dict) else None
+
+
+def f84_file_in_time(rec):
+    """Section 73 (c): the file says "locked" within 5 s after the first swaylock started."""
+    return (bool(rec) and rec["address"] and rec["lock"] is not None and rec["locked"] is not None
+            and 0 <= round(rec["locked"] - rec["lock"], 3) <= F84_FILE_WITHIN)
+
+
+def f84_opened_before(rec):
+    """Section 73 (f): the programs with a window, or without a name, that count as started before the file said "locked".
+    Only a program first seen in the same look as "locked" can count as after it, by the kernel's own times."""
+    return [p for p in rec["programs"] if not (p["same_look"] and p["started"] is not None and rec["written"] is not None
+                                               and round(p["started"] - rec["written"], 3) >= F84_AFTER_FILE)]
+
+
 # F84 (section 56): after a reboot, with an owner who has a password, the desktop starts locked (#2330; the landing
 # rule of #2389). The start-up lock and its swaylock are `onemind-display boot-lock`, then `boot-open` keeps it.
 # Section 73: (c) and (f) come from lock_recorder.py, which runs on the box from before greetd until after the lock. C
@@ -3087,54 +3136,6 @@ echo "== screen account journal"; journalctl -b _UID=$uid --no-pager -o short-mo
 echo "== journal"; journalctl -b -u greetd.service --no-pager -o short-monotonic 2>/dev/null | grep -iE 'swaylock|labwc|lock|output|display:' | tail -n 60
 echo "== end"
 """
-
-
-# Section 73. The unit reaches the guest as systemd credentials in SMBIOS (as in cloudboot.py), so the image is untouched.
-# Its condition is the recorder's own file, which f84() puts on the box: every other boot of this run skips it.
-F84_RECORDER, F84_RECORD = "/data/onemind-f84-recorder.py", "/run/onemind-f84.json"
-F84_UNIT = "onemind-f84-recorder.service"
-F84_FILE_WITHIN, F84_AFTER_FILE = 5.0, 0.010
-F84_READ = rf"""
-s=$SECONDS; until [ -s {F84_RECORD} ] || [ $((SECONDS - s)) -ge 40 ]; do sleep 1; done
-if [ -s {F84_RECORD} ]; then echo "== F84 RECORD BEGIN"; base64 -w 100 {F84_RECORD}; echo "== F84 RECORD END"
-else echo "== F84 RECORD MISSING"; journalctl -b -u {F84_UNIT} --no-pager -o cat 2>&1 | tail -n 8; fi
-rm -f {F84_RECORDER}
-"""
-
-
-def f84_recorder_args():
-    """QEMU arguments that hand systemd the recorder's unit, ordered before the sign-in service (base64: no commas)."""
-    unit = (f"[Unit]\nDescription=OneMind test only: F84's recorder\nConditionPathExists={F84_RECORDER}\n"
-            "RequiresMountsFor=/data\nBefore=greetd.service\n"
-            f"[Service]\nType=exec\nNice=-10\nExecStart={PY} -I {F84_RECORDER} {F84_RECORD}\n")
-    return [arg for name, text in ((f"systemd.extra-unit.{F84_UNIT}", unit),
-                                   ("systemd.unit-dropin.multi-user.target", f"[Unit]\nWants={F84_UNIT}\n"))
-            for arg in ("-smbios", f"type=11,value=io.systemd.credential.binary:{name}="
-                                   + base64.b64encode(text.encode()).decode())]
-
-
-def f84_recording(out):
-    """The recorder's facts from the probe's output, or None (a pure function: test/unit tests it)."""
-    m = re.search(r"^== F84 RECORD BEGIN\s*$(.*?)^== F84 RECORD END\s*$", out, re.M | re.S)
-    lines = [l.strip() for l in m.group(1).splitlines()] if m else []
-    try:   # a console message in the middle of the block is not base64
-        facts = json.loads(base64.b64decode("".join(l for l in lines if re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", l))))
-    except ValueError:
-        return None
-    return facts if isinstance(facts, dict) else None
-
-
-def f84_file_in_time(rec):
-    """Section 73 (c): the file says "locked" within 5 s after the first swaylock started."""
-    return (bool(rec) and rec["address"] and rec["lock"] is not None and rec["locked"] is not None
-            and 0 <= round(rec["locked"] - rec["lock"], 3) <= F84_FILE_WITHIN)
-
-
-def f84_opened_before(rec):
-    """Section 73 (f): the programs with a window, or without a name, that count as started before the file said "locked".
-    Only a program first seen in the same look as "locked" can count as after it, by the kernel's own times."""
-    return [p for p in rec["programs"] if not (p["same_look"] and p["started"] is not None and rec["written"] is not None
-                                               and round(p["started"] - rec["written"], 3) >= F84_AFTER_FILE)]
 
 
 def f84_judge(owner, got, shot):
