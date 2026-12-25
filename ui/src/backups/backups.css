@@ -48,11 +48,6 @@
 .omb-kinds { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--om-space-3); }
 .omb-kind, .omb-check { display: inline-flex; gap: var(--om-space-2); align-items: center; }
 .omb-field { display: flex; flex-direction: column; gap: var(--om-space-1); margin-bottom: var(--om-space-3); }
-.omb-field input {
-  font: inherit; color: var(--om-color-text); background: var(--om-color-surface);
-  border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-sm); padding: var(--om-space-2) var(--om-space-3);
-}
-.omb-field input:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 1px; }
 .omb-error { color: var(--om-color-bad-fg); margin: 0; }
 .omb-equivalent pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--om-font-mono); font-size: var(--om-font-size-sm); }
 

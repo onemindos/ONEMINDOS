@@ -106,26 +106,26 @@ export function RuleEditor({ sdk, rule, close, reload }: { sdk: OneMind; rule?: 
   return <Dialog open title={id ? `Edit ${str(rule?.name, id)}` : 'New automation rule'} onClose={() => { if (!busy) close(); }} size="lg"
     actions={<><Button disabled={busy} onClick={close}>Cancel</Button><Button variant="primary" type="submit" form={formId} busy={busy}>Save rule</Button></>}>
     <form id={formId} onSubmit={event => void save(event)} className="dash-stack">
-      <label>Rule name <input className="om-input" value={draft.name} required maxLength={120} disabled={busy} onChange={e => patch({ name: e.target.value })} /></label>
+      <label>Rule name <input value={draft.name} required maxLength={120} disabled={busy} onChange={e => patch({ name: e.target.value })} /></label>
       <fieldset disabled={busy}><legend>Trigger</legend>
-        <label>Trigger type <select className="om-input" value={draft.kind} onChange={e => patch({ kind: e.target.value === 'event' ? 'event' : 'schedule' })}>
+        <label>Trigger type <select value={draft.kind} onChange={e => patch({ kind: e.target.value === 'event' ? 'event' : 'schedule' })}>
           <option value="schedule">Schedule</option><option value="event">Event</option>
         </select></label>
         {draft.kind === 'schedule' ? <>
-          <p><label>Cron schedule <input className="om-input" value={draft.cron} required placeholder="0 3 * * *" onChange={e => patch({ cron: e.target.value })} /></label></p>
-          <p><label>Time zone <input className="om-input" value={draft.zone} maxLength={64} onChange={e => patch({ zone: e.target.value })} /></label></p>
+          <p><label>Cron schedule <input value={draft.cron} required placeholder="0 3 * * *" onChange={e => patch({ cron: e.target.value })} /></label></p>
+          <p><label>Time zone <input value={draft.zone} maxLength={64} onChange={e => patch({ zone: e.target.value })} /></label></p>
           <p className="om-hint">A five-field cron schedule uses minute, hour, day, month and weekday. Use “box” for the hub’s time zone.</p>
         </> : <>
-          <p><label>Event type <input className="om-input" required maxLength={200} value={draft.event} placeholder="app.unhealthy" onChange={e => patch({ event: e.target.value })} /></label></p>
+          <p><label>Event type <input required maxLength={200} value={draft.event} placeholder="app.unhealthy" onChange={e => patch({ event: e.target.value })} /></label></p>
           <h3>Event conditions</h3>
           <p className="om-hint">The event must match every condition.</p>
           <datalist id={`${formId}-fields`}>{FIELDS.map(field => <option key={field} value={field} />)}</datalist>
           {draft.where.map((item, i) => <fieldset key={i}><legend>Condition {i + 1}</legend>
-            <label>Event field <input list={`${formId}-fields`} className="om-input" required value={item.field} onChange={e => updateCondition(i, { field: e.target.value })} /></label>{' '}
-            <label>Equals <select className="om-input" value={item.type} onChange={e => updateCondition(i, { type: e.target.value as Condition['type'] })}>
+            <label>Event field <input list={`${formId}-fields`} required value={item.field} onChange={e => updateCondition(i, { field: e.target.value })} /></label>{' '}
+            <label>Equals <select value={item.type} onChange={e => updateCondition(i, { type: e.target.value as Condition['type'] })}>
               <option value="text">Text</option><option value="number">Number</option><option value="true">True</option><option value="false">False</option>
             </select></label>{' '}
-            {(item.type === 'number' || item.type === 'text') && <label>Value <input className="om-input" value={item.value} onChange={e => updateCondition(i, { value: e.target.value })} /></label>}{' '}
+            {(item.type === 'number' || item.type === 'text') && <label>Value <input value={item.value} onChange={e => updateCondition(i, { value: e.target.value })} /></label>}{' '}
             <Button size="sm" variant="ghost" onClick={() => patch({ where: draft.where.filter((_, index) => index !== i) })}>Remove condition {i + 1}</Button>
           </fieldset>)}
           <Button size="sm" disabled={draft.where.length >= 10} onClick={() => patch({ where: [...draft.where, { field: '', type: 'text', value: '' }] })}>Add condition</Button>
@@ -136,11 +136,11 @@ export function RuleEditor({ sdk, rule, close, reload }: { sdk: OneMind; rule?: 
         {draft.kind === 'event' && <p className="om-hint">Use <code>{'${event.resource.id}'}</code> as the app ID to request an action on the app named by the event.</p>}
         <datalist id={`${formId}-apps`}>{apps.data?.map(app => <option key={app.id} value={app.id}>{app.name}</option>)}</datalist>
         {draft.actions.map((item, i) => <fieldset key={i}><legend>Request {i + 1}</legend>
-          <label>Action <select className="om-input" required value={item.type} onChange={e => updateAction(i, { type: e.target.value })}>
+          <label>Action <select required value={item.type} onChange={e => updateAction(i, { type: e.target.value })}>
             <option value="" disabled>Choose an action</option>
             {Object.entries(REQUESTS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
           </select></label>{' '}
-          <label>App ID <input className="om-input" list={`${formId}-apps`} required value={item.appId} maxLength={59} onChange={e => updateAction(i, { appId: e.target.value })} /></label>{' '}
+          <label>App ID <input list={`${formId}-apps`} required value={item.appId} maxLength={59} onChange={e => updateAction(i, { appId: e.target.value })} /></label>{' '}
           {draft.actions.length > 1 && <Button size="sm" variant="ghost" onClick={() => patch({ actions: draft.actions.filter((_, index) => index !== i) })}>Remove request {i + 1}</Button>}
         </fieldset>)}
         <Button size="sm" disabled={draft.actions.length >= 5} onClick={() => patch({ actions: [...draft.actions, blankAction()] })}>Add request</Button>

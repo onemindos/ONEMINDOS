@@ -135,7 +135,9 @@ export function OwnerOverrideDialog({ open, app, info, requestedBy, busy = false
           value={confirm}
           onChange={(e) => setConfirm(e.target.value)}
           aria-invalid={touched && found.confirm ? true : undefined}
+          aria-describedby={touched && found.confirm ? `${confirmId}-hint` : undefined}
         />
+        {touched && found.confirm && <p className="om-hint" id={`${confirmId}-hint`}>{found.confirm}</p>}
       </div>
       {error && (
         <p className="om-note om-tone-bad" role="alert">

@@ -16,8 +16,6 @@
 .dash-signin-mark { width: 40px; height: 40px; }
 .dash-signin-form { display: flex; flex-direction: column; gap: var(--om-space-2); }
 .dash-signin-form label { font-weight: var(--om-font-weight-semibold); }
-.dash-signin-form input:not([type='checkbox']), .dash-invite input { min-height: var(--om-layout-touch-target); padding: 0 var(--om-space-3); border-radius: var(--om-radius-md); border: 1px solid var(--om-color-control-border); background: var(--om-color-surface); color: var(--om-color-text); font: inherit; }
-.dash-signin-form input:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .dash-identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); }
 .dash-identity-factors, .dash-invite { display: grid; gap: var(--om-space-2); }
 .dash-identity-factors h3 { margin: var(--om-space-2) 0 var(--om-space-1); font-size: var(--om-font-size-md); }
@@ -77,11 +75,9 @@
 .om-link:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .dash-form { display: flex; flex-direction: column; gap: var(--om-space-2); max-width: 440px; }
 .dash-form label { font-weight: var(--om-font-weight-semibold); }
-.dash-form input, .dash-form select { min-height: var(--om-layout-touch-target); padding: 0 var(--om-space-3); border-radius: var(--om-radius-md); border: 1px solid var(--om-color-control-border); background: var(--om-color-surface); color: var(--om-color-text); font: inherit; }
-.dash-form input:focus-visible, .dash-form select:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 /* One search box and its button on a line; the button wraps under the box on a narrow phone. */
 .dash-search { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: center; }
-.dash-search input { flex: 1 1 14rem; min-width: 0; }
+.dash-search input, .dash-search select { flex: 1 1 14rem; min-width: 0; }
 .dash-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: center; }
 /* Settings > Permissions tabs are links (each tab has an address); the current one looks like a pressed chip. */
 a.om-set-chip { text-decoration: none; }

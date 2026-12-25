@@ -140,6 +140,19 @@ is called a container query.
 - **The test** is `ui/test/e2e/pages-fit.spec.ts`. It opens every page and pulls its window from 1600 to 480 px. A new
   page needs one line there, or the test fails.
 
+## A field needs no class
+
+Write a plain `<input>`, `<select>` or `<textarea>` with a label. It gets the height, edge, letters and focus ring of
+every other field, in both themes, from `ui/src/styles/fields.css`.
+
+- **How it works.** The rules there name the elements themselves and stand in `:where()`, which gives them no weight.
+  So any rule of your page wins, and a special field (a search bar, a sign-in code) keeps its own drawing.
+- **In your page's CSS** write only what is different, most often a width. Do not repeat the edge or the height.
+- **Wrong answers:** set `aria-invalid` and say in words beside the field what is wrong. The red edge and the sign come
+  by themselves.
+- **The test** is `ui/test/e2e/fields.spec.ts`. It opens every page in a real browser and names the field that looks
+  otherwise.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.

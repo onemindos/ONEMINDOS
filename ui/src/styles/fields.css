@@ -1,0 +1,139 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Fields: every text box, menu, check box, round choice, slider, date and file field, on every page (WO-80).
+   A page writes a plain <input>, <select> or <textarea> and gets this look; no class is needed.
+
+   How it works: every selector stands in :where(), so it weighs nothing. Any rule of a page wins over it, also a rule for
+   the bare element. So a special field (the Market's search, the dock's Ask line, a sign-in code) stays as it is drawn.
+   Do not copy these lines into a page. Write only what is different there, most often a width.
+   ui/test/e2e/fields.spec.ts opens every page in a real browser and fails on a field that looks otherwise.
+
+   Not covered: buttons, hidden fields, fields only a screen reader sees, and the drawing board (Excalidraw brings its own). */
+
+/* ---------- text boxes, menus, dates, files ---------- */
+:where(
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='hidden'], [type='button'], [type='submit'], [type='reset'], [type='image']),
+  select,
+  textarea
+):where(:not(.om-visually-hidden, .excalidraw *)) {
+  width: 100%; /* as wide as its column */
+  max-width: 100%;
+  min-height: var(--om-layout-touch-target);
+  margin: 0;
+  padding: 0 var(--om-space-3);
+  border: 1px solid var(--om-color-control-border);
+  border-radius: var(--om-radius-md);
+  background-color: var(--om-color-surface);
+  color: var(--om-color-text);
+  font: inherit;
+  font-size: var(--om-font-size-md); /* 16 px: a phone zooms into a field with smaller letters */
+  font-weight: var(--om-font-weight-regular);
+  text-align: start;
+}
+:where(textarea):where(:not(.excalidraw *)) {
+  padding-block: var(--om-space-2);
+  resize: vertical;
+}
+/* Short answers stay small. */
+:where(input[type='date'], input[type='time'], input[type='datetime-local'], input[type='month'], input[type='week']) {
+  width: auto;
+}
+:where(input[type='number'], input[inputmode='numeric']:not([autocomplete='one-time-code'])) {
+  width: 8rem;
+}
+/* A file field: its button looks like the shared second button. */
+:where(input[type='file']):where(:not(.om-visually-hidden, .excalidraw *)) {
+  padding: 5px;
+}
+:where(input[type='file'])::file-selector-button {
+  min-height: 32px;
+  margin-inline-end: var(--om-space-3);
+  padding: 0 var(--om-space-3);
+  border: 1px solid var(--om-color-control-border);
+  border-radius: var(--om-radius-sm);
+  background: var(--om-color-surface-raised);
+  color: var(--om-color-text);
+  font: inherit;
+  font-size: var(--om-font-size-sm);
+  font-weight: var(--om-font-weight-semibold);
+  cursor: pointer;
+}
+
+/* ---------- check boxes and round choices ---------- */
+:where(input[type='checkbox'], input[type='radio']):where(:not(.om-visually-hidden, .excalidraw *)) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 var(--om-space-1) 0 0;
+  vertical-align: middle;
+  accent-color: var(--om-color-accent);
+}
+/* The words belong to it: they are as easy to hit as a button. */
+:where(label:has(> input[type='checkbox'], > input[type='radio']), input[type='checkbox'] + label, input[type='radio'] + label):where(:not([hidden], .om-visually-hidden, .excalidraw *)) {
+  display: inline-block;
+  padding-block: calc((var(--om-layout-touch-target) - 1.5em) / 2);
+  cursor: pointer;
+}
+
+/* ---------- sliders, colours ---------- */
+:where(input[type='range']):where(:not(.excalidraw *)) {
+  max-width: 100%;
+  height: var(--om-layout-touch-target);
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--om-color-accent);
+}
+:where(input[type='color']):where(:not(.excalidraw *)) {
+  width: var(--om-layout-touch-target);
+  height: var(--om-layout-touch-target);
+  padding: 2px;
+  border: 1px solid var(--om-color-control-border);
+  border-radius: var(--om-radius-md);
+  background: var(--om-color-surface);
+  cursor: pointer;
+}
+
+/* ---------- states ---------- */
+/* Read-only: words to read and copy, on a quiet ground with a broken edge. */
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea):where(:read-only:not(:disabled, .excalidraw *)) {
+  border-style: dashed;
+  background-color: var(--om-color-surface-sunken);
+}
+/* Switched off: grey words, and the pointer says no. */
+:where(input, select, textarea):where(:disabled:not(.excalidraw *)) {
+  opacity: 1;
+  cursor: not-allowed;
+}
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea):where(:disabled:not(.excalidraw *)) {
+  background-color: var(--om-color-surface-sunken);
+  color: var(--om-color-text-muted);
+  -webkit-text-fill-color: currentcolor; /* Safari paints its own grey otherwise */
+}
+:where(label:has(> input:disabled)) {
+  cursor: not-allowed;
+}
+/* Wrong: a red edge and a sign. The page says in words what is wrong, beside the field. */
+:where(input, select, textarea):where([aria-invalid='true']) {
+  border-color: var(--om-color-bad-fg);
+}
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea):where([aria-invalid='true']) {
+  padding-inline-end: calc(var(--om-space-3) * 2 + 20px);
+  background-image: var(--om-field-wrong);
+  background-repeat: no-repeat;
+  background-position: right var(--om-space-3) top 11px;
+  background-size: 20px 20px;
+}
+:where(select):where([aria-invalid='true']) {
+  padding-inline-start: calc(var(--om-space-3) * 2 + 20px);
+  background-image: var(--om-field-wrong);
+  background-repeat: no-repeat;
+  background-position: left var(--om-space-3) center;
+  background-size: 20px 20px;
+}
+:where(input[type='checkbox'], input[type='radio']):where([aria-invalid='true']) {
+  outline: 2px solid var(--om-color-bad-fg);
+  outline-offset: 1px;
+}
+:where(:root) {
+  /* One red that reads on the light and on the dark ground (4.3:1 and 3.9:1). A picture cannot ask for a token. */
+  --om-field-wrong: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='9' fill='%23d93a3f'/%3E%3Cpath d='M10 5v6' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='14.4' r='1.3' fill='white'/%3E%3C/svg%3E");
+}

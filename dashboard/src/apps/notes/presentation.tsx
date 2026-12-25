@@ -30,7 +30,7 @@ function NotePlaceField({ id, value, label = 'Place' }: { id: string; value?: st
   const unresolved = placeId && !sites.some((site) => site.id === placeId);
   return <>
     <label htmlFor={id}>{label}</label>
-    <select id={id} className="om-input" name="place" value={placeId} onChange={(event) => setPlaceId(event.target.value)}>
+    <select id={id} name="place" value={placeId} onChange={(event) => setPlaceId(event.target.value)}>
       <option value="">No linked place</option>
       {unresolved && <option value={placeId}>{placeId}</option>}
       {sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
@@ -60,7 +60,7 @@ function NoteBodyField({ id, record }: { id: string; record?: BuiltinRecord }) {
       <Button aria-pressed={preview} onClick={() => setPreview(true)}>Preview</Button>
     </div>
     <label htmlFor={id} hidden={preview}>Markdown</label>
-    <textarea id={id} className="om-input" name="body" rows={10} value={source} maxLength={65_536}
+    <textarea id={id} name="body" rows={10} value={source} maxLength={65_536}
       hidden={preview} onChange={(event) => setSource(event.target.value)} />
     {preview && <div aria-label="Markdown preview" role="region">
       {source ? <Markdown source={source} /> : <p className="om-hint">Nothing to preview.</p>}

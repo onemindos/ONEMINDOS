@@ -95,16 +95,16 @@ function LiveWindows({ token, owner, roleKnown }: { token: string; owner: boolea
       {saved && <p role="status">{saved}</p>}
       {draft && <form aria-label={draft.isNew ? 'New window' : `Edit ${draft.name}`} onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <p><label htmlFor="win-name">Name</label>{' '}
-          <input id="win-name" className="om-input" value={draft.name} maxLength={80} onChange={(e) => patch(draft.isNew ? { name: e.target.value, id: slug(e.target.value) } : { name: e.target.value })} autoComplete="off" /></p>
+          <input id="win-name" value={draft.name} maxLength={80} onChange={(e) => patch(draft.isNew ? { name: e.target.value, id: slug(e.target.value) } : { name: e.target.value })} autoComplete="off" /></p>
         {draft.isNew && <p className="om-note">Its id will be {draft.id}.</p>}
         <p><label htmlFor="win-tz">Time zone</label>{' '}
-          <input id="win-tz" className="om-input" value={draft.tz} onChange={(e) => patch({ tz: e.target.value })} autoComplete="off" /> <span className="om-note">"box" means this box's own zone, or a name such as Europe/Berlin.</span></p>
+          <input id="win-tz" value={draft.tz} onChange={(e) => patch({ tz: e.target.value })} autoComplete="off" /> <span className="om-note">"box" means this box's own zone, or a name such as Europe/Berlin.</span></p>
         {draft.ranges.map((r, i) => <fieldset key={i}>
           <legend>Time range {i + 1}</legend>
           <div role="group" aria-label={`Days for range ${i + 1}`}>{DAYS.map((d) => <label key={d} style={{ marginRight: 12 }}>
             <input type="checkbox" checked={r.days.includes(d)} onChange={(e) => setRange(i, { days: e.target.checked ? [...r.days, d] : r.days.filter((x) => x !== d) })} /> {DAY_WORD[d]}</label>)}</div>
-          <p><label htmlFor={`win-start-${i}`}>From</label>{' '}<input id={`win-start-${i}`} type="time" className="om-input" value={r.start} onChange={(e) => setRange(i, { start: e.target.value })} />{' '}
-            <label htmlFor={`win-end-${i}`}>To</label>{' '}<input id={`win-end-${i}`} type="time" className="om-input" value={r.end} onChange={(e) => setRange(i, { end: e.target.value })} /></p>
+          <p><label htmlFor={`win-start-${i}`}>From</label>{' '}<input id={`win-start-${i}`} type="time" value={r.start} onChange={(e) => setRange(i, { start: e.target.value })} />{' '}
+            <label htmlFor={`win-end-${i}`}>To</label>{' '}<input id={`win-end-${i}`} type="time" value={r.end} onChange={(e) => setRange(i, { end: e.target.value })} /></p>
           {draft.ranges.length > 1 && <Button size="sm" variant="ghost" onClick={() => patch({ ranges: draft.ranges.filter((_, j) => j !== i) })}>Remove range {i + 1}</Button>}
         </fieldset>)}
         {draft.ranges.length < 14 && <p><Button size="sm" variant="secondary" onClick={() => patch({ ranges: [...draft.ranges, blank()] })}>Add a time range</Button></p>}

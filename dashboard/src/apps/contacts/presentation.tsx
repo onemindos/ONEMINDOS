@@ -31,13 +31,13 @@ function ContactFields({ id, record }: { id: string; record?: BuiltinRecord }) {
   const { phone, email, address, notes } = decodeContactBody(record?.body);
   return <>
     <label htmlFor={`${id}-phone`}>Phone</label>
-    <input id={`${id}-phone`} className="om-input" type="tel" name="phone" maxLength={80} defaultValue={phone} />
+    <input id={`${id}-phone`} type="tel" name="phone" maxLength={80} defaultValue={phone} />
     <label htmlFor={`${id}-email`}>Email</label>
-    <input id={`${id}-email`} className="om-input" type="email" name="email" maxLength={254} defaultValue={email} />
+    <input id={`${id}-email`} type="email" name="email" maxLength={254} defaultValue={email} />
     <label htmlFor={`${id}-address`}>Address</label>
-    <textarea id={`${id}-address`} className="om-input" name="address" rows={3} maxLength={1024} defaultValue={address} />
+    <textarea id={`${id}-address`} name="address" rows={3} maxLength={1024} defaultValue={address} />
     <label htmlFor={`${id}-notes`}>Notes</label>
-    <textarea id={`${id}-notes`} className="om-input" name="notes" rows={4} maxLength={60_000} defaultValue={notes} />
+    <textarea id={`${id}-notes`} name="notes" rows={4} maxLength={60_000} defaultValue={notes} />
   </>;
 }
 
@@ -67,7 +67,7 @@ function ContactPlaceField({ id, value }: { id: string; value?: string | null })
   const { data } = useSites();
   return <>
     <label htmlFor={id}>Place</label>
-    <input id={id} className="om-input" name="place" list={`${id}-options`} maxLength={100} defaultValue={value ?? ''} />
+    <input id={id} name="place" list={`${id}-options`} maxLength={100} defaultValue={value ?? ''} />
     <datalist id={`${id}-options`}>
       {data?.map((site) => <option key={site.id} value={site.id} label={site.name} />)}
     </datalist>

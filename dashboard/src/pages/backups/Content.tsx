@@ -98,7 +98,7 @@ export function VerificationsSection({ sdk }: { sdk: OneMind }) {
     <p className="om-note">A backup only counts once it has been tested. A restore test restores the latest backup into a scratch area and looks inside; a repository check only checks the files are intact.</p>
     <p>
       <label htmlFor="verify-mode">Kind of check</label>{' '}
-      <select id="verify-mode" className="om-input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+      <select id="verify-mode" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
         <option value="scratch_restore">Restore test (recommended)</option>
         <option value="check">Repository check only</option>
       </select>{' '}

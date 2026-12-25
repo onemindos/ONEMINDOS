@@ -94,7 +94,7 @@ function LiveMcp({ token }: { token: string }) {
     <Card title="Agents' calls">
       <p>
         <label htmlFor="mcp-agent">Agent</label>{' '}
-        <input id="mcp-agent" className="om-input" value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="every agent" autoComplete="off" />
+        <input id="mcp-agent" value={agent} onChange={(e) => setAgent(e.target.value.trim())} placeholder="every agent" autoComplete="off" />
       </p>
       <Load res={calls} what="Loading the call log">{(rows) => rows.length === 0 ? <p>No calls yet.</p> : <ul aria-label="MCP calls">{rows.map((c, i) => <li key={`${c.seq ?? i}`}>
         {c.ts ? new Date(c.ts).toLocaleString() : ''} · {c.agent ?? 'owner'} · {c.event === 'mcp.call' ? <code>{c.tool ?? '?'}</code> : c.event === 'authz.denied' ? `refused at the door${c.tool ? `: ${c.tool}` : ''}` : `${c.event === 'mcp.tool.disabled' ? 'switched off' : 'switched on'}: ${c.tool ?? ''}`}

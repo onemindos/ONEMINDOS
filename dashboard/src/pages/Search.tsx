@@ -64,7 +64,7 @@ function LiveSearch({ token }: { token: string }) {
     <PageHeader title="Search" lede="Find files, apps' own items and settings you are allowed to see." />
     <form role="search" aria-label="Search your hub" onSubmit={(e) => void run(e)} className="dash-search">
       <label htmlFor="search-q" className="om-visually-hidden">What are you looking for?</label>
-      <input id="search-q" className="om-input" type="search" value={q} maxLength={200} placeholder="What are you looking for?" onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+      <input id="search-q" type="search" value={q} maxLength={200} placeholder="What are you looking for?" onChange={(e) => setQ(e.target.value)} autoComplete="off" />
       <Button type="submit" disabled={busy || !q.trim()}>{busy ? 'Searching…' : 'Search'}</Button>
     </form>
     {error && <p className="om-note om-tone-bad" role="alert">{error}</p>}

@@ -133,15 +133,15 @@ function LiveChanges({ token, owner, summary: s, disks: all }: { token: string; 
   return <Card title="Change the disks">
     <p className="om-note">Nothing changes when you look. You first see exactly what would happen, then ask for approval, and an owner approves in Approvals with their passkey. Disks you add must be blank: whatever is on them is erased.</p>
     <p><label htmlFor="stor-action">What do you want to do?</label>{' '}
-      <select id="stor-action" className="om-input" value={type} onChange={(e) => { setType(e.target.value as ActionType); setUnprotect(false); setWipe(false); reset(); }}>{ACTIONS.map((a) => <option key={a.type} value={a.type}>{a.label}</option>)}</select></p>
+      <select id="stor-action" value={type} onChange={(e) => { setType(e.target.value as ActionType); setUnprotect(false); setWipe(false); reset(); }}>{ACTIONS.map((a) => <option key={a.type} value={a.type}>{a.label}</option>)}</select></p>
     {spec.needs.includes('device') && <p><label htmlFor="stor-device">The blank disk</label>{' '}
-      <select id="stor-device" className="om-input" value={device} onChange={(e) => { setDevice(e.target.value); reset(); }}>
+      <select id="stor-device" value={device} onChange={(e) => { setDevice(e.target.value); reset(); }}>
         <option value="">Choose a disk</option>
         {blank.length === 0 && <option disabled value="">No blank disk found</option>}
         {blank.map((d) => <option key={str(d.path)} value={str(d.path, '')}>{str(d.model, str(d.path))} · {gb(d.size_bytes)} · {str(d.path)}</option>)}
       </select></p>}
     {spec.needs.includes('member') && <p><label htmlFor="stor-member">The member</label>{' '}
-      <select id="stor-member" className="om-input" value={member} onChange={(e) => { setMember(e.target.value); reset(); }}>
+      <select id="stor-member" value={member} onChange={(e) => { setMember(e.target.value); reset(); }}>
         <option value="">Choose a member</option>
         {/* devid:N for every member, missing ones too: "missing" names only the one missing member, so two missing members would read the same. */}
         {members.map((m) => <option key={String(m.devid)} value={`devid:${String(m.devid)}`}>Member {String(m.devid)}{m.missing === true ? ' (missing)' : ''} · {gb(m.size_bytes)}</option>)}

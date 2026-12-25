@@ -47,15 +47,15 @@ export function NearbyScreen() {
           const fields = new FormData(e.currentTarget);
           void send({ action: 'offer', to: String(fields.get('to')), root: String(fields.get('root')), path: String(fields.get('path')) });
         }}>
-          <label>Recipient <select name="to" className="om-input" required>
+          <label>Recipient <select name="to" required>
             <option value="">Choose a recipient</option>
             {people.map(person => <option key={person.id} value={person.id}>{person.same_account ? 'Another sign-in on my account' : person.name}</option>)}
           </select></label>
-          <label>Files space <select name="root" className="om-input">
+          <label>Files space <select name="root">
             {me && <option value={`home:${me}`}>Home</option>}
             <option value="shared">Shared</option>
           </select></label>
-          <label>File path <input name="path" className="om-input" required maxLength={4096} /></label>
+          <label>File path <input name="path" required maxLength={4096} /></label>
           <p>Limit {(max_file_bytes / 1024 ** 2).toLocaleString()} MiB per file.</p>
           <div><Button type="submit" disabled={busy || !!view.error}>Offer file</Button> <Link to="/files">Browse Files</Link></div>
         </form>
