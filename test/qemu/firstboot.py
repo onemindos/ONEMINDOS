@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F81-F84 and F86 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F92 and F93 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, base64, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time
+import argparse, base64, collections, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -2548,6 +2548,8 @@ def screenshot_size(image):
 # Section 61: QEMU's standard VGA (the guest's bochs DRM driver). QEMU reads its framebuffer from guest memory, so the
 # QMP screenshot is what is scanned out; virtio-vga's host-side copy kept frames the guest had replaced.
 DISPLAY_DEVICE = "VGA,edid=on,xres=1280,yres=800"
+# Section 72 (WO-72), a lock process: the sign-in screen or its fallback (a pgrep -x pattern).
+LOCK_PROCESSES = "onemind-sign-in|swaylock"
 
 
 def desktop_display(vm, socket_path):
@@ -2579,9 +2581,9 @@ def f36(vm, work):
                "/usr/share/wayland-sessions/onemind-{desktop,kiosk}.desktop | wc -l)")
     _, out = vm.run(command, 115)
     # Section 58: a box with a role and no owner starts under the start-up lock until boot-open hears the gateway.
-    _, lifted = vm.run("s=$SECONDS; while pgrep -u onemind-kiosk -x swaylock >/dev/null && "
+    _, lifted = vm.run(f"s=$SECONDS; while pgrep -u onemind-kiosk -x '{LOCK_PROCESSES}' >/dev/null && "
                        "[ $((SECONDS - s)) -lt 240 ]; do sleep 2; done; "
-                       "echo STARTLOCK=$(pgrep -u onemind-kiosk -x swaylock | wc -l)", 260)
+                       f"echo STARTLOCK=$(pgrep -u onemind-kiosk -x '{LOCK_PROCESSES}' | wc -l)", 260)
     checks = dict(re.findall(r"^(GREETD|LABWC|CHROMIUM|CHOICES)=(\S+)\s*$", out, re.M))
     ok = (checks.get("GREETD") == "active" and checks.get("LABWC") == "1"
           and int(checks.get("CHROMIUM", "0")) > 0 and checks.get("CHOICES") == "2")
@@ -2689,8 +2691,14 @@ def f68(vm):
 # F81-F83 (CRITERIA-FIRSTBOOT.md section 55, issues #2384 and #2385): on the desktop first-boot run, after F68 on the
 # same boot. F81: an owner's remote lock covers an open window; F82: the idle lock fires (the image's default, then
 # the owner's one-minute timer); F83: a sign-out is worded as one on greetd's safe screen. F83 ends the session.
-LOCKED_RGB = (0x0B, 0x0F, 0x14)   # swaylock -c 0b0f14 (onemind_display.py SWAYLOCK)
+LOCKED_RGB = (0x0B, 0x0F, 0x14)   # swaylock -c 0b0f14 (onemind_display.py SWAYLOCK), the fallback's colour
 LOCKED_SHARE = 0.98
+# Section 72: the sign-in picture. The colours are onemind_sign_in.py's COLORS (test/unit compares them) and the mark's two.
+SIGN_IN_BACKGROUND, SIGN_IN_ACCENT, MARK_RED = (0x0D, 0x0E, 0x10), (0x5F, 0xC4, 0xCB), (0xFF, 0x33, 0x3A)
+SIGN_IN_COLOURS = (SIGN_IN_BACKGROUND, (0x17, 0x18, 0x1B), (0x23, 0x24, 0x28), (0x2E, 0x2F, 0x34), (0x7C, 0x7D, 0x83),
+                   (0xF3, 0xF2, 0xEF), (0xCD, 0xCD, 0xD0), SIGN_IN_ACCENT, (0x77, 0xDB, 0xE2), (0xFF, 0x6A, 0x6F),
+                   (0xF2, 0xB4, 0x5A), MARK_RED, (0xFF, 0xFF, 0xFF))
+SIGN_IN_AROUND, SIGN_IN_MOSTLY, SIGN_IN_FOREIGN, SIGN_IN_RED, SIGN_IN_BUTTON = 0.995, 0.80, 0.03, 100, 1000
 SCREEN_ENV = r"""
 u=onemind-kiosk; uid=$(id -u $u); rt=/run/user/$uid
 w=$(ls "$rt" 2>/dev/null | grep -E '^wayland-[0-9]+$' | head -n1)
@@ -2698,18 +2706,58 @@ as_screen() { setpriv --reuid=$u --regid=$u --clear-groups "$@"; }
 in_session() { as_screen env XDG_RUNTIME_DIR="$rt" WAYLAND_DISPLAY="$w" HOME=/home/$u "$@"; }
 ok() { echo "$1=$2"; }
 wait_for() { s=$SECONDS; until eval "$1" >/dev/null 2>&1 || [ $((SECONDS - s)) -ge "$2" ]; do sleep 1; done; }
+sign_in() { pgrep -u $u -x onemind-sign-in; }
+any_lock() { pgrep -u $u -x '""" + LOCK_PROCESSES + r"""'; }
+none_left() { s=$SECONDS; while any_lock >/dev/null && [ $((SECONDS - s)) -lt "$1" ]; do sleep 1; done; }
+# Section 72: 2 = the compositor refuses a second lock. A lock it gets is lifted again after 8 s (SIGUSR1) and is a 124.
+second_lock() { in_session timeout -k 5 -s USR1 8 /usr/bin/swaylock -c 0b0f14 >/dev/null 2>&1 </dev/null; echo $?; }
 """
 
+# Put before a guest script that needs the owner's password (made by the harness for this one VM). The password comes in on
+# standard input with the terminal's echo off, so it is in no command line, file, environment or log of the guest.
+F8X_ASK = r"""
+import sys, termios
+def typed_secret():
+    fd = sys.stdin.fileno()
+    before, quiet = termios.tcgetattr(fd), termios.tcgetattr(fd)
+    quiet[3] &= ~(termios.ECHO | termios.ECHONL)
+    termios.tcsetattr(fd, termios.TCSAFLUSH, quiet)
+    try:
+        print("SECRET-READY", flush=True)
+        return sys.stdin.readline().rstrip("\r\n")
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, before)
+"""
+
+
+def run_with_secret(vm, cmd, secret, timeout):
+    """vm.run for a guest script that asks for `secret` with typed_secret(): it is sent only once the script says that the
+    echo is off, and an echo of it all the same is an error. Raises when the script ends without asking."""
+    start = vm.here()
+    vm.send(f"{cmd}; echo __R''C=$?__")
+    if vm.expect(r"SECRET-READY|__RC=\d+__", 60).group(0) != "SECRET-READY":
+        raise RuntimeError("the guest script ended before it asked for the password")
+    vm.send(secret)
+    code = int(vm.expect(r"__RC=(\d+)__", timeout).group(1))
+    out = battery.strip_escapes(vm.since(start))
+    if secret in out:
+        raise RuntimeError("the serial console showed the password")
+    return code, out
+
+
 # The precondition: the first owner, made the way the box's own screen makes one (section 55).
-F81_OWNER = r"""
-import json, os, re, subprocess, sys
-GW, PASSWORD = "http://127.0.0.1:8080", sys.argv[1]
+F81_OWNER = F8X_ASK + r"""
+import json, os, re, subprocess
+GW, PASSWORD = "http://127.0.0.1:8080", typed_secret()
 AS_SCREEN = ["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups"]
 def curl(method, path, body=None, token=None):
+    # The body and the token go to curl on its standard input (--config -), never on its command line.
     cmd = AS_SCREEN + ["curl", "-s", "-o", "-", "-w", "\n%{http_code}", "-X", method,
-                       "-H", "Content-Type: application/json", *(["--data", json.dumps(body)] if method == "POST" else []),
-                       *(["-H", "Authorization: Bearer " + token] if token else []), GW + path]
-    out = subprocess.run(cmd, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
+                       "-H", "Content-Type: application/json", "--config", "-", GW + path]
+    private = [("data", json.dumps(body))] if method == "POST" else []
+    private += [("header", "Authorization: Bearer " + token)] if token else []
+    told = "".join(f"{k} = {json.dumps(v)}\n" for k, v in private).encode()
+    out = subprocess.run(cmd, input=told, capture_output=True, timeout=30).stdout.decode("utf-8", "replace")
     body_text, _, code = out.rpartition("\n")
     try:
         return int(code), json.loads(body_text or "{}")
@@ -2815,7 +2863,7 @@ if [ -z "$later" ]; then   # evidence only: why the terminal closed
   head -c 3000 "$e"; rm -f "$e"
   echo "== F81 terminal evidence end"
 fi
-ok LOCKS "$(pgrep -u $u -x swaylock | wc -l)"
+ok LOCKS "$(any_lock | wc -l)"
 # Section 60, evidence only: the session's compositor and the gateway's start, to tell a restart apart.
 ok LW "$(pgrep -u $u -x labwc | head -n1)"
 ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-gateway.service)"
@@ -2827,20 +2875,20 @@ answer=$(as_screen curl -s -o - -w '\n%{http_code}' -X POST -H "Authorization: B
   -H 'Content-Type: application/json' --data '{}' http://127.0.0.1:8080/v1/auth/screen/lock)
 code=$(printf '%s\n' "$answer" | tail -n1)
 ok D "$code:$(printf '%s\n' "$answer" | head -n -1 | tr -d ' \n' | grep -o '"lock_screen":[a-z]*' | cut -d: -f2)"
-wait_for "pgrep -u $u -x swaylock" 15
-ok E "$(pgrep -u $u -x swaylock | wc -l)"
+wait_for sign_in 15
+ok E "$(sign_in | wc -l)"
 ok FOOT "$(pgrep -u $u -x foot | head -n1)"
 ok LW "$(pgrep -u $u -x labwc | head -n1)"
 ok GWSINCE "$(systemctl show -p ActiveEnterTimestampMonotonic --value onemind-gateway.service)"
 """
 
 F82_IDLE = SCREEN_ENV + r"""
-# Section 71: to the lock's window only. Its password helper is its child and has the same name.
-for p in $(pgrep -u $u -x swaylock); do
+# Section 72: to the sign-in program. Section 71's rule stays: never to a process whose parent is a swaylock (a helper).
+for p in $(sign_in); do
   [ "$(cat /proc/$(ps -o ppid= -p $p | tr -d ' ')/comm 2>/dev/null)" = swaylock ] || kill -USR1 $p
 done
-s=$SECONDS; while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - s)) -lt 10 ]; do sleep 1; done
-ok PRE "$(pgrep -u $u -x swaylock | wc -l)"
+none_left 10
+ok PRE "$(any_lock | wc -l)"
 ok A "$(grep -v '^#' /usr/share/onemind/display/swayidle.conf | grep -v '^[[:space:]]*$' | base64 -w0)"
 test -e /data/onemind/display/swayidle.conf && ok BSAVED yes || ok BSAVED no
 ok B "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /usr/share/onemind/display/swayidle.conf')"
@@ -2851,8 +2899,8 @@ grep -qx "timeout 60 '/usr/lib/onemind/onemind-display lock'" /data/onemind/disp
   grep -qx "before-sleep '/usr/lib/onemind/onemind-display lock'" /data/onemind/display/swayidle.conf && ok CCONF ok || ok CCONF bad
 wait_for "pgrep -u $u -a -x swayidle | grep -q -- '-C /data/onemind/display/swayidle.conf'" 15
 ok CRUN "$(pgrep -u $u -a -x swayidle | grep -c -- '-C /data/onemind/display/swayidle.conf')"
-wait_for "pgrep -u $u -x swaylock" 150
-ok D "$(pgrep -u $u -x swaylock | wc -l)"
+wait_for sign_in 150
+ok D "$(sign_in | wc -l)"
 """
 
 F83_SIGNOUT = SCREEN_ENV + r"""
@@ -2869,8 +2917,8 @@ ok CFAILED "$(grep -ac 'COULD NOT START' /dev/vcs7)"
 """
 
 
-def locked_share(image, rgb=LOCKED_RGB, tol=3):
-    """The share of a binary PPM's pixels within `tol` per channel of `rgb` (a pure function: test/unit tests it)."""
+def read_ppm(image):
+    """(width, height, pixels) of a binary PPM."""
     with open(image, "rb") as f:
         if f.readline() != b"P6\n":
             raise ValueError("screenshot is not a binary PPM")
@@ -2880,10 +2928,70 @@ def locked_share(image, rgb=LOCKED_RGB, tol=3):
         pixels = f.read()
     if width <= 0 or height <= 0 or len(pixels) != width * height * 3:
         raise ValueError("screenshot is incomplete")
+    return width, height, pixels
+
+
+def locked_share(image, rgb=LOCKED_RGB, tol=3):
+    """The share of a binary PPM's pixels within `tol` per channel of `rgb` (a pure function: test/unit tests it)."""
+    width, height, pixels = read_ppm(image)
     near = [bytes(range(max(0, c - tol), min(255, c + tol) + 1)) for c in rgb]
     hits = sum(1 for i in range(0, len(pixels), 3)
                if pixels[i] in near[0] and pixels[i + 1] in near[1] and pixels[i + 2] in near[2])
     return hits / (width * height)
+
+
+def colours(pixels):
+    """How often each colour is there: {(r, g, b): pixels}."""
+    counted = collections.Counter(pixels[i:i + 3] for i in range(0, len(pixels), 3))
+    return {tuple(c): n for c, n in counted.items()}
+
+
+def of_colours(counted, wanted, tol=3):
+    """The pixels within `tol` per channel of one of the colours `wanted`."""
+    return sum(n for c, n in counted.items() if any(max(abs(a - b) for a, b in zip(c, w)) <= tol for w in wanted))
+
+
+def sign_in_measures(image):
+    """What section 72 measures in a screenshot (a pure function: test/unit tests it)."""
+    width, height, pixels = read_ppm(image)
+    row, side, edge = 3 * width, 3 * (width // 5), height // 20
+    around = b"".join(line if y < edge or y >= height - edge else line[:side] + line[row - side:]
+                      for y, line in ((y, pixels[y * row:(y + 1) * row]) for y in range(height)))
+    every, outside, total = colours(pixels), colours(around), width * height
+    return {"around": round(of_colours(outside, [SIGN_IN_BACKGROUND]) / (len(around) // 3), 4),
+            "background": round(of_colours(every, [SIGN_IN_BACKGROUND]) / total, 4),
+            "foreign": round(1 - of_colours(every, SIGN_IN_COLOURS) / total, 4),
+            "red": of_colours(every, [MARK_RED]), "accent": of_colours(every, [SIGN_IN_ACCENT]),
+            "single": round(max(every.values()) / total, 4)}
+
+
+def sign_in_shown(m):
+    """True when the measures are those of the sign-in picture (section 72)."""
+    return (m["around"] >= SIGN_IN_AROUND and m["background"] >= SIGN_IN_MOSTLY and m["foreign"] <= SIGN_IN_FOREIGN
+            and m["red"] >= SIGN_IN_RED and m["accent"] >= SIGN_IN_BUTTON)
+
+
+LOCKED_PROBE = SCREEN_ENV + r"""
+ok SIGNIN "$(sign_in | sort -n | tr '\n' ' ')"
+ok SECOND "$(second_lock)"
+"""
+
+
+def locked_state(vm, work, name):
+    """The three facts of section 72's "locked": the picture first, so that the second lock cannot change it."""
+    measures = sign_in_measures(f8x_image(work, name))
+    got = probe_facts(run_probe(vm, LOCKED_PROBE, timeout=60), ("SIGNIN", "SECOND"))
+    return {"program": got.get("SIGNIN", "").split(), "second": got.get("SECOND"), "picture": measures}
+
+
+def is_locked(state):
+    """Section 72: all three hold (a pure function: test/unit tests it)."""
+    return bool(state and state["program"] and state["second"] == "2" and sign_in_shown(state["picture"]))
+
+
+def shows_no_lock(shot):
+    """A screenshot that is neither the fallback's colour nor the sign-in picture. shot: f8x_shot's answer."""
+    return shot is not None and shot[0] < LOCKED_SHARE and not shot[2]
 
 
 def probe_facts(out, keys):
@@ -2898,7 +3006,7 @@ def run_probe(vm, script, args="", timeout=120):
 
 
 def f8x_shot(work, name):
-    """(share of the locked colour, flat) of a QMP screenshot of the guest's display, or raises."""
+    """(share of the fallback's colour, flat, the sign-in picture) of a QMP screenshot of the guest's display, or raises."""
     image = os.path.abspath(os.path.join(work, f"{name}.ppm"))
     if os.path.lexists(image):
         os.unlink(image)
@@ -2908,7 +3016,13 @@ def f8x_shot(work, name):
         flat = False
     except ValueError:
         flat = True
-    return locked_share(image), flat
+    return locked_share(image), flat, sign_in_shown(sign_in_measures(image))
+
+
+def f8x_image(work, name):
+    """The same screenshot: its path, or raises."""
+    f8x_shot(work, name)
+    return os.path.abspath(os.path.join(work, f"{name}.ppm"))
 
 
 def f81_terminal_evidence(out, limit=4000):
@@ -2950,7 +3064,7 @@ def compositor_share(vm, work=None, name=None):
 
 
 def f81_judge(pre, opened, locked, before, after):
-    """F81's checks (a pure function: test/unit tests it). before/after: (locked share, flat) of the screenshots."""
+    """F81's checks (a pure function: test/unit tests it). before: f8x_shot's answer; after: locked_state's."""
     precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
                     and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
                     and pre.get("kit") == 200 and pre.get("finish") == 204)
@@ -2958,14 +3072,14 @@ def f81_judge(pre, opened, locked, before, after):
     return precondition, {
         "a_session_loop": opened.get("A") == "1",
         "b_window_open_unlocked": foot.isdigit() and opened.get("FOOTLATER") == foot and opened.get("LOCKS") == "0",
-        "c_screen_shows_it": before is not None and not before[1] and before[0] < LOCKED_SHARE,
+        "c_screen_shows_it": shows_no_lock(before) and not before[1],
         "d_owner_lock": locked.get("D") == "200:true",
         "e_lock_over_the_window": locked.get("E") not in (None, "", "0") and locked.get("FOOT") == foot,
-        "f_locked_colour": after is not None and after[0] >= LOCKED_SHARE,
+        "f_locked": is_locked(after),
     }
 
 
-def f82_judge(got, shot):
+def f82_judge(got, state):
     """F82's checks (a pure function: test/unit tests it)."""
     try:
         default = base64.b64decode(got.get("A", "")).decode().splitlines()
@@ -2977,7 +3091,7 @@ def f82_judge(got, shot):
         "b_default_runs": got.get("BSAVED") == "no" and got.get("B") == "1",
         "c_owner_timer": got.get("C") == "200" and got.get("CCONF") == "ok" and got.get("CRUN") == "1",
         "d_idle_lock": got.get("D") not in (None, "", "0"),
-        "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE,
+        "e_locked": is_locked(state),
     }
 
 
@@ -2999,9 +3113,10 @@ def f81_to_f83(vm, work, token):
             raise RuntimeError("harness precondition not met: no owner token on the console")
         settled = probe_facts(run_probe(vm, MESH_SETTLED, timeout=720), ("MESH", "GW", "WAITED"))
         password = base64.b32encode(os.urandom(15)).decode().lower()[:24]
-        vm.secret(password)   # typed on the serial console below: never in the log
+        vm.secret(password)   # the log masks it too, should it ever be echoed
+        vm.owner_password = password   # section 72: F92 and F93 type it at the lock
         send_file(vm, "/run/f81-owner.py", F81_OWNER.strip() + "\n")
-        _, out = vm.run(f"{PY} -I /run/f81-owner.py {password}; rm -f /run/f81-owner.py", 90)
+        _, out = run_with_secret(vm, f"{PY} -I /run/f81-owner.py; rm -f /run/f81-owner.py", password, 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
         out_open = run_probe(vm, F81_OPEN, timeout=120)
@@ -3013,7 +3128,7 @@ def f81_to_f83(vm, work, token):
         compositor = {"before": compositor_share(vm, work, "f81-before")}
         locked = probe_facts(run_probe(vm, F81_LOCK, timeout=60), ("D", "E", "FOOT", "LW", "GWSINCE"))
         time.sleep(3)
-        shots["after"] = f8x_shot(work, "f81-locked")
+        shots["after"] = locked_state(vm, work, "f81-locked")
         compositor["after"] = compositor_share(vm, work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
         owner = ok_pre
@@ -3028,9 +3143,9 @@ def f81_to_f83(vm, work, token):
         got = probe_facts(run_probe(vm, F82_IDLE, timeout=240),
                           ("PRE", "A", "BSAVED", "B", "C", "CCONF", "CRUN", "D"))
         time.sleep(3)
-        shot = f8x_shot(work, "f82-idle-locked")
-        ok_pre, checks = f82_judge(got, shot)
-        detail = f"checks={checks} facts={got} shot={shot} compositor={compositor_share(vm, work, 'f82-idle-locked')}"
+        state = locked_state(vm, work, "f82-idle-locked")
+        ok_pre, checks = f82_judge(got, state)
+        detail = f"checks={checks} facts={got} lock={state} compositor={compositor_share(vm, work, 'f82-idle-locked')}"
         record("F82", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (F81's lock not lifted): " + detail)
     except Exception as exc:  # noqa: BLE001
@@ -3051,32 +3166,32 @@ F84_BOOT = SCREEN_ENV + r"""
 wait_for "pgrep -u $u -x labwc" 300
 p=$(pgrep -u $u -x labwc | head -n1)
 ok A "$p"
-wait_for "pgrep -u $u -x swaylock" 60
-ok B "$(pgrep -u $u -x swaylock | wc -l)"
+wait_for sign_in 60
+ok B "$(sign_in | wc -l)"
 r=$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | sed -n 's/^ONEMIND_SCREEN_READY=//p' | head -n1)
 ok C "$(head -n1 "$r" 2>/dev/null)"
 """
 F84_LATER = SCREEN_ENV + r"""
 sleep 90
-ok D "$(pgrep -u $u -x swaylock | wc -l)"
+ok D "$(sign_in | wc -l)"
 """
 # Section 58: reported only when F84 fails, never judged.
 F84_EVIDENCE = SCREEN_ENV + r"""
 echo "== F84 evidence"
 echo "== versions"; dpkg-query -W -f '${Package} ${Version}\n' swaylock labwc 2>&1
 echo "== outputs"; in_session /usr/bin/wlr-randr 2>&1 | head -n 30
-echo "== processes"; ps -o pid,ppid,sid,pgid,lstart,args -u $u | grep -E '[s]waylock|[s]wayidle|[o]nemind_display'
+echo "== processes"; ps -o pid,ppid,sid,pgid,lstart,args -u $u | grep -E '[s]waylock|[s]wayidle|[o]nemind_display|[o]nemind_sign_in'
 # A Wayland client's socket has labwc's end as its peer: count those per swaylock (the password helper has none).
 lw=$(pgrep -u $u -x labwc | head -n1)
 lin=$(ss -xpn 2>/dev/null | awk -v l="pid=$lw," 'index($0, l) {print $6}' | sort -u)
-for p in $(pgrep -u $u -x swaylock); do
+for p in $(any_lock); do
   peers=$(ss -xpn 2>/dev/null | awk -v q="pid=$p," 'index($0, q) {print $8}' | sort -u)
   conns=$(comm -12 <(printf '%s\n' "$lin") <(printf '%s\n' "$peers") | grep -c .)
-  echo "swaylock $p parent=$(ps -o ppid= -p $p | tr -d ' ') wayland_connections=$conns"
+  echo "$(cat /proc/$p/comm) $p parent=$(ps -o ppid= -p $p | tr -d ' ') wayland_connections=$conns"
 done
 echo "== power"; in_session /usr/bin/wlopm 2>&1 | head -n 10
 echo "== stderr"
-for p in $lw $(pgrep -u $u -x swaylock); do
+for p in $lw $(any_lock); do
   e=$(readlink /proc/$p/fd/2 2>/dev/null)
   echo "$(cat /proc/$p/comm 2>/dev/null) $p stderr=${e:-none}"
   case "$e" in /dev/tty[0-9]*) [ -n "$(printf '%s\n' "$seen" | grep -x "$e")" ] || {
@@ -3090,13 +3205,13 @@ echo "== end"
 """
 
 
-def f84_judge(owner, got, shot):
+def f84_judge(owner, got, state):
     """F84's checks (a pure function: test/unit tests it)."""
     return owner, {"a_desktop_up": got.get("A", "").isdigit(),
                    "b_locked_at_start": got.get("B") not in (None, "", "0"),
                    "c_ready_says_locked": got.get("C") == "locked",
                    "d_still_locked_after_boot_open": got.get("D") not in (None, "", "0"),
-                   "e_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE}
+                   "e_locked": is_locked(state)}
 
 
 def f84_evidence(out, limit=8000):
@@ -3123,11 +3238,11 @@ def f84(vm, work, owner):
             early = f"unavailable: {exc}"
         compositor = {"early": compositor_share(vm, work, "f84-boot-early")}   # sections 60-61: evidence only
         got.update(probe_facts(run_probe(vm, F84_LATER, timeout=150), ("D",)))
-        shot = f8x_shot(work, "f84-boot-locked")
+        state = locked_state(vm, work, "f84-boot-locked")
         compositor["later"] = compositor_share(vm, work, "f84-boot-locked")
-        ok_pre, checks = f84_judge(owner, got, shot)
+        ok_pre, checks = f84_judge(owner, got, state)
         ok = ok_pre and all(checks.values())
-        detail = f"checks={checks} facts={got} shot={shot} early_shot={early} compositor={compositor}"
+        detail = f"checks={checks} facts={got} lock={state} early_shot={early} compositor={compositor}"
         if not ok:
             evidence = run_probe(vm, F84_EVIDENCE, timeout=90)
             print("F84 evidence:\n" + evidence[-8000:], flush=True)
@@ -3202,7 +3317,7 @@ finally:
 """
 F86_PROBE = SCREEN_ENV + r"""
 modprobe uinput
-locks() { pgrep -u $u -x swaylock | sort -n | tr '\n' ' '; }
+locks() { sign_in | sort -n | tr '\n' ' '; }
 ok LOCKA "$(locks)"
 """ + PY + r""" -I /run/f86-keys.py $uid
 rm -f /run/f86-keys.py
@@ -3212,7 +3327,7 @@ ok PANELS "$(ls /sys/class/backlight 2>/dev/null | wc -l)"
 """
 
 
-def f86_judge(owner, got, shot):
+def f86_judge(owner, got, state):
     """F86's checks (a pure function: test/unit tests it)."""
     def ran(key):
         return got.get(key, "").isdigit() and int(got[key]) > 0
@@ -3220,7 +3335,7 @@ def f86_judge(owner, got, shot):
         "a_quiet_before": got.get("BEFORE") == "0", "b_up_runs_its_command": ran("UP"),
         "c_down_runs_its_command": ran("DOWN"), "d_files_shortcut_opens_nothing": got.get("OTHER") == "0",
         "e_same_lock": bool(got.get("LOCKB")) and got.get("LOCKB") == got.get("LOCKA"),
-        "f_locked_colour": shot is not None and shot[0] >= LOCKED_SHARE, "g_no_error_logged": got.get("LOG") == "0"}
+        "f_locked": is_locked(state), "g_no_error_logged": got.get("LOG") == "0"}
 
 
 def f86(vm, work, owner):
@@ -3232,12 +3347,385 @@ def f86(vm, work, owner):
         send_file(vm, "/run/f86-keys.py", F86_KEYS.strip() + "\n")
         out = run_probe(vm, F86_PROBE, timeout=120)
         got = probe_facts(out, ("LOCKA", "BEFORE", "UP", "DOWN", "OTHER", "LOCKB", "LOG", "PANELS"))
-        shot = f8x_shot(work, "f86-keys-locked")
-        ok_pre, checks = f86_judge(owner, got, shot)
+        state = locked_state(vm, work, "f86-keys-locked")
+        ok_pre, checks = f86_judge(owner, got, state)
         ok = ok_pre and all(checks.values())
-        record("F86", ok, f"checks={checks} facts={got} shot={shot}" + ("" if ok else f" output={out[-1500:]}"))
+        record("F86", ok, f"checks={checks} facts={got} lock={state}" + ("" if ok else f" output={out[-1500:]}"))
     except Exception as exc:  # noqa: BLE001
         record("F86", False, str(exc))
+
+
+# F92 and F93 (section 72, WO-72). Keys go through a uinput keyboard, as in F86. Each argument is text to type, or a key
+# with a leading "+" ("+enter", "+shift+tab"); "+secret" is the password, asked for with typed_secret().
+F8X_TYPE = F8X_ASK + r"""
+import fcntl, os, struct, time
+SECRET = typed_secret() if "+secret" in sys.argv[1:] else ""
+EV_SYN, EV_KEY = 0, 1
+UI_DEV_CREATE, UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_EVBIT, UI_SET_KEYBIT = 0x5501, 0x5502, 0x405C5503, 0x40045564, 0x40045565
+CODES = {c: k for row, first in (("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44))
+         for k, c in enumerate(row, first)}
+CODES.update({"enter": 28, "tab": 15, "shift": 42, "left": 105, "right": 106})
+def key(code, down):
+    for kind, c, value in ((EV_KEY, code, down), (EV_SYN, 0, 0)):
+        os.write(board, struct.pack("llHHi", 0, 0, kind, c, value))
+    time.sleep(0.03)
+board = os.open("/dev/uinput", os.O_WRONLY)
+fcntl.ioctl(board, UI_SET_EVBIT, EV_KEY)
+for code in range(1, 128):
+    fcntl.ioctl(board, UI_SET_KEYBIT, code)
+fcntl.ioctl(board, UI_DEV_SETUP, struct.pack("HHHH80sI", 6, 1, 1, 1, b"OneMind F8x keyboard", 0))
+fcntl.ioctl(board, UI_DEV_CREATE)
+try:
+    time.sleep(3)                                    # udev, libinput and labwc take the new keyboard in
+    for word in sys.argv[1:]:
+        word = SECRET if word == "+secret" else word
+        for chord in [word[1:].split("+")] if word.startswith("+") else [[c] for c in word]:
+            for k in chord:
+                key(CODES[k], 1)
+            for k in reversed(chord):
+                key(CODES[k], 0)
+        if word == "+enter":
+            time.sleep(1.5)                          # the hub's answer
+finally:
+    fcntl.ioctl(board, UI_DEV_DESTROY)
+"""
+F92_KILL = SCREEN_ENV + r"""
+read -r g p < <(""" + PY + r""" -I -c 'import json, sys
+note = json.load(open(sys.argv[1]))
+print(note["keeper"][0], note["window"][0])' "$rt/onemind-lock.json")
+ok KEEPER "$g"; ok OLD "$p"; ok SAME "$([ -n "$p" ] && [ "$p" = "$(sign_in)" ] && echo yes)"
+ok LW "$(pgrep -u $u -x labwc | head -n1)"
+kill -STOP "$g" && kill -KILL "$p"
+sleep 3
+ok GONE "$(sign_in | xargs -r ps -o stat= -p | grep -vc '^Z')"
+"""
+F92_BACK = SCREEN_ENV + r"""
+kill -CONT "$1"
+wait_for "sign_in | grep -vx '$2'" 20
+ok NEW "$(sign_in | grep -vx "$2" | head -n1)"
+sleep 3
+"""
+F92_TWICE = SCREEN_ENV + r"""
+p=$(sign_in | head -n1); kill -KILL "$p"
+wait_for "sign_in | grep -vx '$p'" 20
+ok SECONDNEW "$(sign_in | grep -vx "$p" | head -n1)"
+sleep 3
+kill -KILL "$(sign_in | head -n1)"
+wait_for "pgrep -u $u -x swaylock" 40
+sleep 3
+ok SWAYLOCK "$(pgrep -u $u -x swaylock | wc -l)"
+ok SIGNIN "$(sign_in | wc -l)"
+"""
+F8X_SECOND = SCREEN_ENV + r"""
+ok SECOND "$(second_lock)"
+"""
+F8X_OPEN = SCREEN_ENV + r"""
+none_left 15
+ok LEFT "$(any_lock | wc -l)"
+ok LW "$(pgrep -u $u -x labwc | head -n1)"
+"""
+F93_LOCK = SCREEN_ENV + r"""
+in_session /usr/lib/onemind/onemind-display lock </dev/null >/dev/null 2>&1
+ok RC "$?"
+sleep 3
+"""
+
+
+F8X_LOG = r"""
+import subprocess, sys
+# A line of our own in the journal: found again later, it shows that the journal was written and read (F93).
+def ran(*argv):
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode
+print("MARKED=%d" % (ran("logger", "-t", "onemind-f8x", sys.argv[1]) or ran("journalctl", "--sync")), flush=True)
+"""
+F93_JOURNAL = F8X_ASK + r"""
+import subprocess
+# Every field of every entry of this boot. A count is given only for a journal that was read whole and holds our lines.
+secret, marks = typed_secret(), sys.argv[1:]
+r = subprocess.run(["journalctl", "-b", "--no-pager", "-o", "export"], stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+found = sum(b"MESSAGE=" + m.encode() + b"\n" in r.stdout for m in marks)
+print("JREAD=%d" % r.returncode)
+print("JENTRIES=%d" % r.stdout.count(b"__CURSOR="))
+print("JMARKS=%d/%d" % (found, len(marks)))
+if r.returncode == 0 and marks and found == len(marks) and len(secret) >= 8:
+    print("LOGGED=%d" % r.stdout.count(secret.encode()), flush=True)
+"""
+JOURNAL_FACTS = ("JREAD", "JENTRIES", "JMARKS", "LOGGED")
+
+
+def journal_mark(vm):
+    """Write a line of our own to the guest's journal and remember it. Raises when the journal does not take it."""
+    mark = "onemind-f8x-" + os.urandom(8).hex()
+    send_file(vm, "/run/f8x-log.py", F8X_LOG.strip() + "\n")
+    _, out = vm.run(f"{PY} -I /run/f8x-log.py {mark}", 150)
+    if probe_facts(out, ("MARKED",)).get("MARKED") != "0":
+        raise RuntimeError("the guest's journal did not take the harness's line")
+    vm.journal_marks = [*getattr(vm, "journal_marks", ()), mark]
+
+
+def journal_clean(j):
+    """True only for a journal that was read, holds entries and every line of ours, and not the password (a pure function)."""
+    found, _, of = j.get("JMARKS", "").partition("/")
+    return (j.get("JREAD") == "0" and j.get("JENTRIES", "").isdigit() and int(j["JENTRIES"]) > 0
+            and of.isdigit() and int(of) >= 2 and found == of and j.get("LOGGED") == "0")
+
+
+def f8x_type(vm, *words):
+    """Type at the screen; "+secret" stands for the owner's password, which reaches the guest on standard input."""
+    cmd = f"modprobe uinput; {PY} -I /run/f8x-type.py " + " ".join(shlex.quote(w) for w in words)
+    code, _ = run_with_secret(vm, cmd, vm.owner_password, 90) if "+secret" in words else vm.run(cmd, 90)
+    if code != 0:
+        raise RuntimeError(f"the keyboard helper ended with {code}")
+
+
+def f92_judge(owner, start, killed, blank, back, state, twice, second, shot, opened):
+    """F92's checks (a pure function: test/unit tests it)."""
+    pre = owner and is_locked(start) and killed.get("KEEPER", "").isdigit() and killed.get("SAME") == "yes"
+    return pre, {
+        "a_blank_while_nothing_can_lock": killed.get("GONE") == "0" and blank is not None and blank >= LOCKED_SHARE,
+        "b_a_new_sign_in_screen_locks": bool(back.get("NEW")) and is_locked(state),
+        "c_then_swaylock": (bool(twice.get("SECONDNEW")) and twice.get("SWAYLOCK") not in (None, "", "0")
+                            and twice.get("SIGNIN") == "0" and second == "2" and shot is not None and shot[0] >= LOCKED_SHARE),
+        "d_the_password_opens_swaylock": (opened.get("LEFT") == "0" and bool(killed.get("LW"))
+                                          and opened.get("LW") == killed.get("LW"))}
+
+
+def f92(vm, work, owner):
+    try:
+        vm.mark("F92 the sign-in program dies: the screen stays locked, then swaylock (WO-72)")
+        if not owner:
+            record("F92", False, "harness precondition not met: F81 made no owner with a password on this disk")
+            return
+        send_file(vm, "/run/f8x-type.py", F8X_TYPE.strip() + "\n")
+        journal_mark(vm)   # before the password is first typed in this boot
+        start = locked_state(vm, work, "f92-start")
+        killed = probe_facts(run_probe(vm, F92_KILL, timeout=60), ("KEEPER", "OLD", "SAME", "LW", "GONE"))
+        if killed.get("SAME") != "yes" or not killed.get("KEEPER", "").isdigit():
+            record("F92", False, f"harness precondition not met: the keeper's note does not name the sign-in program: {killed}")
+            return
+        blank = sign_in_measures(f8x_image(work, "f92-killed"))["single"]
+        back = probe_facts(run_probe(vm, F92_BACK, f"{killed['KEEPER']} {killed['OLD']}", timeout=60), ("NEW",))
+        state = locked_state(vm, work, "f92-again")
+        twice = probe_facts(run_probe(vm, F92_TWICE, timeout=120), ("SECONDNEW", "SWAYLOCK", "SIGNIN"))
+        shot = f8x_shot(work, "f92-swaylock")
+        second = probe_facts(run_probe(vm, F8X_SECOND, timeout=60), ("SECOND",)).get("SECOND")
+        f8x_type(vm, "+secret", "+enter")
+        opened = probe_facts(run_probe(vm, F8X_OPEN, timeout=60), ("LEFT", "LW"))
+        ok_pre, checks = f92_judge(owner, start, killed, blank, back, state, twice, second, shot, opened)
+        record("F92", ok_pre and all(checks.values()),
+               f"precondition={ok_pre} checks={checks} start={start} killed={killed} single_colour={blank} back={back} lock={state} "
+               f"twice={twice} second_lock={second} shot={shot} opened={opened}")
+    except Exception as exc:  # noqa: BLE001
+        record("F92", False, str(exc))
+
+
+def f93_judge(owner, rc, rest, wrong, left, shot, journal):
+    """F93's checks (a pure function: test/unit tests it)."""
+    return owner, {"a_locks": rc == "0" and is_locked(rest),
+                   "b_a_wrong_password_opens_nothing": is_locked(wrong) and is_locked(rest) and wrong["program"] == rest["program"],
+                   "c_the_owners_password_opens": left == "0" and shows_no_lock(shot),
+                   "d_the_password_is_not_in_the_journal": journal_clean(journal)}
+
+
+def f93(vm, work, owner):
+    try:
+        vm.mark("F93 a name and a password open the screen, a wrong password does not (WO-72)")
+        if not owner:
+            record("F93", False, "harness precondition not met: F81 made no owner with a password on this disk")
+            return
+        send_file(vm, "/run/f8x-type.py", F8X_TYPE.strip() + "\n")
+        rc = probe_facts(run_probe(vm, F93_LOCK, timeout=90), ("RC",)).get("RC")
+        rest = locked_state(vm, work, "f93-at-rest")
+        answers = hub_answers(vm)
+        f8x_type(vm, "notthepassword", "+enter")
+        time.sleep(5)
+        wrong = locked_state(vm, work, "f93-wrong-password")
+        vm.wrong_answers = (answers, hub_answers(vm))   # evidence only: for the pictures
+        f8x_type(vm, "+secret", "+enter")
+        left = probe_facts(run_probe(vm, F8X_OPEN, timeout=60), ("LEFT",)).get("LEFT")
+        time.sleep(3)
+        shot = f8x_shot(work, "f93-open")
+        journal_mark(vm)   # after it was last typed
+        send_file(vm, "/run/f93-journal.py", F93_JOURNAL.strip() + "\n")
+        _, out = run_with_secret(vm, f"{PY} -I /run/f93-journal.py " + " ".join(vm.journal_marks), vm.owner_password, 180)
+        journal = probe_facts(out, JOURNAL_FACTS)
+        ok_pre, checks = f93_judge(owner, rc, rest, wrong, left, shot, journal)
+        record("F93", ok_pre and all(checks.values()), f"checks={checks} exit={rc} rest={rest} wrong={wrong} left={left} "
+               f"shot={shot} journal={journal}")
+    except Exception as exc:  # noqa: BLE001
+        record("F93", False, str(exc))
+
+
+# Section 72, evidence only: does each picture show what its name says? The parts are read from the pixels, and the hub's
+# own answers (its access log) say what the screen was told. A picture that cannot be proven is kept and says so.
+def form_measures(width, height, pixels):
+    """What the sign-in screen's form shows (a pure function: test/unit tests it): how many text fields, how many separate
+    bright marks (letters, dots or the cursor) in each, and the pixels of the "bad" and the "wait" colour."""
+    field, least = (0x17, 0x18, 0x1B), 150
+    rows = [pixels[3 * width * y:3 * width * (y + 1)] for y in range(height)]
+
+    def field_columns(row):
+        return [x for x in range(width) if all(abs(row[3 * x + k] - field[k]) <= 3 for k in range(3))]
+    bands, open_band = [], None
+    for y, row in enumerate(rows):
+        there = field_columns(row)
+        if len(there) >= least:
+            open_band = [open_band[0], y, min(open_band[2], there[0]), max(open_band[3], there[-1])] if open_band else \
+                [y, y, there[0], there[-1]]
+        elif open_band:
+            bands.append(open_band)
+            open_band = None
+    marks = []
+    for top, bottom, left, right in (b for b in bands if b[1] - b[0] >= 20):
+        lit = [any(min(rows[y][3 * x:3 * x + 3]) >= 0xC0 for y in range(top, bottom + 1)) for x in range(left, right + 1)]
+        marks.append(sum(1 for k, on in enumerate(lit) if on and not (k and lit[k - 1])))
+    every = colours(pixels)
+    return {"fields": marks, "bad": of_colours(every, [(0xFF, 0x6A, 0x6F)]), "wait": of_colours(every, [(0xF2, 0xB4, 0x5A)])}
+
+
+# name: (what the form must show, what the hub must have answered meanwhile). Marks: at rest at most the cursor.
+PICTURES = {
+    "at rest": (lambda f: len(f["fields"]) == 1 and f["fields"][0] <= 1 and f["bad"] < 20 and f["wait"] < 20, None),
+    "someone else": (lambda f: len(f["fields"]) == 2 and f["fields"][0] >= 3 and f["fields"][1] <= 1 and f["bad"] < 20
+                     and f["wait"] < 20, None),
+    "typing": (lambda f: len(f["fields"]) == 2 and f["fields"][0] >= 3 and f["fields"][1] >= 8 and f["bad"] < 20
+               and f["wait"] < 20, None),
+    "wrong password": (lambda f: len(f["fields"]) == 1 and f["fields"][0] <= 1 and f["bad"] >= 100 and f["wait"] < 20, "401"),
+    "waiting": (lambda f: f["wait"] >= 100 and f["bad"] < 20, "429"),
+    "1366 by 768": (lambda f: bool(f["fields"]), None),
+}
+
+
+def picture_problems(name, size, shown, form, before, after, mode=None):
+    """Why the picture is not proven to show `name`, [] when it is (a pure function: test/unit tests it). before and after:
+    the hub's answers so far, {"401": n, "429": n}; mode: the output's mode, for the picture taken at another size."""
+    looks, answer = PICTURES[name]
+    problems = [] if shown else ["not the sign-in picture"]
+    if not looks(form):
+        problems.append("the form does not show it")
+    if answer and not (before and after and after.get(answer, 0) > before.get(answer, 0)):
+        problems.append(f"the hub gave no new {answer}")
+    if name == "1366 by 768" and not (tuple(size) == (1366, 768) and mode == "1366x768"):
+        problems.append(f"the picture is {size[0]}x{size[1]} and the output's mode {mode}")
+    return problems
+
+
+def png_pixels(data):
+    """(width, height, RGB pixels) of an 8-bit RGB or RGBA PNG that is not interlaced, as grim writes it."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    at, head, packed = 8, None, b""
+    while at < len(data):
+        size, kind = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+        body = data[at + 8:at + 8 + size]
+        head = body if kind == b"IHDR" else head
+        packed += body if kind == b"IDAT" else b""
+        at += 12 + size
+    width, height = int.from_bytes(head[:4], "big"), int.from_bytes(head[4:8], "big")
+    step = {2: 3, 6: 4}.get(head[9])
+    if head[8] != 8 or step is None or head[12]:
+        raise ValueError("a kind of PNG this does not read")
+    raw, line, out = zlib.decompress(packed), width * step, bytearray()
+    if len(raw) != height * (line + 1):
+        raise ValueError("the PNG is incomplete")
+    above = bytearray(line)
+    for y in range(height):
+        kind, row = raw[y * (line + 1)], bytearray(raw[y * (line + 1) + 1:(y + 1) * (line + 1)])
+        for k in range(line):
+            a, b, c = row[k - step] if k >= step else 0, above[k], above[k - step] if k >= step else 0
+            if kind == 1:
+                add = a
+            elif kind == 2:
+                add = b
+            elif kind == 3:
+                add = (a + b) // 2
+            elif kind == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                add = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            else:
+                break
+            row[k] = (row[k] + add) & 255
+        above = row
+        out += row if step == 3 else b"".join(row[k:k + 3] for k in range(0, line, 4))
+    return width, height, bytes(out)
+
+
+F8X_ANSWERS = SCREEN_ENV + r"""
+log=$(journalctl -b -u onemind-gateway.service --no-pager -o cat) && for code in 401 429; do
+  ok "A$code" "$(printf '%s\n' "$log" | grep -cE "POST /v1/auth/screen/unlock HTTP/[0-9.]+\" $code")"
+done
+"""
+F8X_1366 = SCREEN_ENV + r"""
+mode() { in_session /usr/bin/wlr-randr --json | """ + PY + r""" -I -c '
+import json, sys
+o = [o for o in json.load(sys.stdin) if o.get("enabled")][0]
+m = [m for m in o["modes"] if m.get("current")]
+print(o["name"], "%dx%d" % (m[0]["width"], m[0]["height"]) if m else "none")'; }
+in_session /usr/bin/wlr-randr --output "$(mode | cut -d' ' -f1)" --custom-mode 1366x768
+sleep 5
+ok MODE "$(mode | cut -d' ' -f2)"
+"""
+
+
+def hub_answers(vm):
+    """How often the hub answered 401 and 429 to the sign-in screen in this boot, or None (evidence only)."""
+    try:
+        got = probe_facts(run_probe(vm, F8X_ANSWERS, timeout=60), ("A401", "A429"))
+        return {k[1:]: int(v) for k, v in got.items()} if len(got) == 2 else None
+    except Exception:  # noqa: BLE001  (evidence never fails a test)
+        return None
+
+
+def sign_in_pictures(vm, work, owner):
+    """Section 72, evidence only: the sign-in screen for people to look at, and whether each picture is proven to show what
+    its name says (sign-in-pictures.json). Never a test result."""
+    listed = []
+
+    def keep(name, file, before=None, after=None, mode=None, picture=None):
+        try:
+            width, height, pixels = picture or read_ppm(os.path.join(work, file))
+            path = os.path.join(work, file)
+            if picture:
+                with open(path, "wb") as f:
+                    f.write(b"P6\n%d %d\n255\n" % (width, height) + pixels)
+            form, measures = form_measures(width, height, pixels), sign_in_measures(path)
+            problems = picture_problems(name, (width, height), sign_in_shown(measures), form, before, after, mode)
+            listed.append({"picture": name, "file": file, "size": f"{width}x{height}", "proven": not problems,
+                           "problems": problems, "form": form, "measures": measures})
+        except (OSError, ValueError, TypeError) as exc:
+            listed.append({"picture": name, "file": file, "proven": False, "problems": [f"no picture: {exc}"]})
+    try:
+        if owner:
+            keep("at rest", "f93-at-rest.ppm")
+            keep("wrong password", "f93-wrong-password.ppm", *getattr(vm, "wrong_answers", (None, None)))
+            run_probe(vm, F93_LOCK, timeout=90)
+            f8x_type(vm, "+shift+tab", "+right", "+tab", "maria")
+            f8x_image(work, "sign-in-someone-else")
+            keep("someone else", "sign-in-someone-else.ppm")
+            f8x_type(vm, "+tab", "abcdefgh")
+            f8x_image(work, "sign-in-typing")
+            keep("typing", "sign-in-typing.ppm")
+            before = hub_answers(vm)
+            f8x_type(vm, *["wrong", "+enter"] * 11)
+            f8x_image(work, "sign-in-waiting")
+            keep("waiting", "sign-in-waiting.ppm", before, hub_answers(vm))
+            # The compositor's own picture, not QEMU's: QEMU's standard VGA shows a width rounded down to a multiple of 8
+            # (hw/display/vga.c, vbe_fixup_regs), so its screenshot of this mode would be 1360 wide.
+            mode = probe_facts(run_probe(vm, F8X_1366, timeout=60), ("MODE",)).get("MODE")
+            compositor_share(vm, work, "sign-in-1366x768")
+            with open(os.path.join(work, "sign-in-1366x768-compositor.png"), "rb") as f:
+                picture = png_pixels(f.read())
+            keep("1366 by 768", "sign-in-1366x768.ppm", mode=mode, picture=picture)
+    except Exception as exc:  # noqa: BLE001  (evidence never fails a test)
+        print(f"sign-in pictures (section 72, evidence only) stopped: {exc}", flush=True)
+    seen = {p["picture"] for p in listed}
+    listed += [{"picture": n, "proven": False, "problems": ["not taken"]} for n in PICTURES if n not in seen]
+    with open(os.path.join(work, "sign-in-pictures.json"), "w") as f:
+        json.dump(listed, f, indent=2)
+    for p in listed:
+        print(f"sign-in picture (section 72, evidence only) {p['picture']}: "
+              + ("proven" if p["proven"] else "NOT PROVEN, " + "; ".join(p["problems"])), flush=True)
+    return listed
 
 
 # Section 64, evidence only (never judged, never recorded as a test): does the screen's "OneMind is starting" page reach
@@ -3306,7 +3794,7 @@ ok B "$(head -n1 "$r" 2>/dev/null)"
 ok CMODE "$(stat -c %a /data/onemind/firstboot 2>/dev/null || echo absent)"
 ok CSTAT "$(as_screen stat /data/onemind/firstboot/state.json 2>&1 >/dev/null | grep -o 'No such file or directory\|Permission denied' | head -n1)"
 sleep 60
-ok D "$(pgrep -u $u -x swaylock | wc -l)"
+ok D "$(any_lock | wc -l)"
 c=$(cat /run/onemind/setup-code 2>/dev/null)
 ok ECODE "$([ -n "$c" ] && echo yes || echo no)"
 ok E "$([ -n "$c" ] && as_screen curl -s http://127.0.0.1:8080/ | grep -cF "$c")"
@@ -3322,7 +3810,7 @@ def f85_judge(fresh, got, shot):
                                               and got.get("CSTAT") == "No such file or directory"),
                    "d_no_lock": got.get("D") == "0",
                    "e_setup_code_on_the_page": got.get("ECODE") == "yes" and hits.isdigit() and int(hits) > 0,
-                   "f_not_locked_colour": shot is not None and shot[0] < 0.5}
+                   "f_no_lock_on_the_screen": shot is not None and shot[0] < 0.5 and not any(shot[2:])}
 
 
 def f85(vm, work):
@@ -3368,12 +3856,12 @@ in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/on
 ok A "$?:$(cat "$ready" 2>/dev/null)"
 in_session env LABWC_PID="$lw" ONEMIND_SCREEN_READY="$ready" /usr/lib/onemind/onemind-display boot-open >/dev/null 2>&1 &
 left=$((look - (SECONDS - t))); [ "$left" -le 0 ] || sleep "$left"
-ok B "$(pgrep -u $u -x swaylock | wc -l):$(health):$((SECONDS - t))"
+ok B "$(sign_in | wc -l):$(health):$((SECONDS - t))"
 until [ "$(health)" = 200 ] || [ $((SECONDS - t)) -ge 420 ]; do sleep 1; done
 ok C "$(health):$((SECONDS - t))"
 l=$SECONDS
-while pgrep -u $u -x swaylock >/dev/null && [ $((SECONDS - l)) -lt 60 ]; do sleep 1; done
-ok D "$(pgrep -u $u -x swaylock | wc -l):$((SECONDS - l))"
+none_left 60
+ok D "$(any_lock | wc -l):$((SECONDS - l))"
 rm -f $drop/90-f90.conf "$ready"
 systemctl daemon-reload
 """
@@ -3391,7 +3879,7 @@ def f90_judge(got, shot):
             "b_still_locked_while_the_hub_starts": locks > 0 and health != 200 and F90_LOOK <= looked < F90_SLOW,
             "c_the_hub_took_four_minutes": answered == 200 and F90_SLOW <= after <= 420,
             "d_then_the_lock_opened": left == 0,
-            "e_the_desktop_shows": shot is not None and not shot[1] and shot[0] < 0.5}
+            "e_the_desktop_shows": shot is not None and not shot[1] and shot[0] < 0.5 and not any(shot[2:])}
 
 
 def f90(vm, work):
@@ -3406,7 +3894,7 @@ def f90(vm, work):
         record("F90", False, str(exc))
 
 
-def f91_result(out):
+def f91_result(out):   # and F94's
     """lock_rounds.py's last line, or {} (a pure function: test/unit tests it)."""
     found = re.findall(r"^LOCK_ROUNDS=(\{.*\})\s*$", out, re.M)
     try:
@@ -3415,20 +3903,110 @@ def f91_result(out):
         return {}
 
 
+def lock_rounds(vm, options=""):
+    """Run lock_rounds.py in the guest as the screen account: (its result, the output)."""
+    with open(os.path.join(HERE, "lock_rounds.py"), encoding="utf-8") as f:
+        send_file(vm, "/run/f91-lock-rounds.py", f.read())
+    out = run_probe(vm, SCREEN_ENV + "cd /; as_screen env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "
+                    f"/run/f91-lock-rounds.py {options} 2>/run/f91.err; tail -n 20 /run/f91.err; "
+                    "rm -f /run/f91-lock-rounds.py /run/f91.err", timeout=2400)
+    return f91_result(out), out
+
+
 def f91(vm):
     vm.mark("F91 100 lifts of the lock on a busy machine, with the image's labwc and swaylock (WO-101)")
     try:
-        with open(os.path.join(HERE, "lock_rounds.py"), encoding="utf-8") as f:
-            send_file(vm, "/run/f91-lock-rounds.py", f.read())
-        out = run_probe(vm, SCREEN_ENV + "cd /; as_screen env -i PATH=/usr/bin:/bin /usr/bin/python3 -I "
-                        "/run/f91-lock-rounds.py 2>/run/f91.err; tail -n 20 /run/f91.err; "
-                        "rm -f /run/f91-lock-rounds.py /run/f91.err", timeout=2400)
-        got = f91_result(out)
+        got, out = lock_rounds(vm)
         checks = got.get("checks") or {}
         record("F91", len(checks) == 3 and all(v is True for v in checks.values()) and got.get("rounds") == 100,
                f"{got or out[-600:]}")
     except Exception as exc:  # noqa: BLE001
         record("F91", False, str(exc))
+
+
+def f94(vm):
+    vm.mark("F94 30 rounds with the sign-in screen on a busy machine: nothing that was open shows (WO-72)")
+    try:
+        got, out = lock_rounds(vm, "--sign-in --rounds 30")
+        checks = got.get("checks") or {}
+        record("F94", len(checks) == 4 and all(v is True for v in checks.values()) and got.get("rounds") == 30,
+               f"{got or out[-600:]}")
+    except Exception as exc:  # noqa: BLE001
+        record("F94", False, str(exc))
+
+
+# F95 (section 72): the sign-in screen's own clock() in one process, before and after the box's time zone changes.
+F95_ZONES = ("America/New_York", "Pacific/Auckland")
+F95_CLOCK = r"""
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("sign_in", "/usr/lib/onemind/onemind_sign_in.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+for line in sys.stdin:                                   # each line is a moment, in seconds
+    print(json.dumps(mod.clock(int(line))), flush=True)
+"""
+F95_DRIVE = r"""
+import importlib.util, json, os, subprocess, sys
+LINK, ZONES = "/data/state/localtime", sys.argv[1:]
+spec = importlib.util.spec_from_file_location("onemind_display", "/usr/lib/onemind/onemind_display.py")
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+def zone(target):
+    if os.path.lexists(LINK + ".f95"):
+        os.unlink(LINK + ".f95")
+    os.symlink(target, LINK + ".f95")
+    os.replace(LINK + ".f95", LINK)
+def date(at, name):
+    form = "+%H:%M|%A, %B %-d"
+    out = subprocess.run(["date", "-d", "@%d" % at, form], env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": name},
+                         capture_output=True, text=True, timeout=30).stdout
+    return out.strip().split("|")
+was = os.readlink(LINK)
+got = {"etc": os.readlink("/etc/localtime"), "was": was, "said": [], "date": []}
+try:
+    zone("/usr/share/zoneinfo/" + ZONES[0])
+    env = disp.sign_in_env({})
+    p = subprocess.Popen(["setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups", "/usr/bin/python3",
+                          "-I", "-B", "/run/f95-clock.py"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for name in ZONES:
+        zone("/usr/share/zoneinfo/" + name)
+        at = int(__import__("time").time())
+        p.stdin.write("%d\n" % at)
+        p.stdin.flush()
+        got["said"].append(json.loads(p.stdout.readline()))
+        got["date"].append(date(at, name))
+    p.stdin.close()
+    got["exit"] = p.wait(30)
+finally:
+    zone(was)
+got["back"] = os.readlink(LINK) == was
+print("F95=" + json.dumps(got), flush=True)
+"""
+
+
+def f95_judge(got):
+    """F95's checks (a pure function: test/unit tests it)."""
+    said, date = got.get("said") or [], got.get("date") or []
+    whole = (len(said) == len(date) == 2 and all(len(x) == 2 and all(x) for x in [*said, *date])
+             and got.get("etc") == "/data/state/localtime" and "zoneinfo/" in (got.get("was") or "") and got.get("exit") == 0
+             and got.get("back") is True)
+    return {"a_the_zone_at_the_start": whole and said[0] == date[0], "b_the_zone_after_a_change": whole and said[1] == date[1],
+            "c_the_two_differ": whole and said[0] != said[1]}
+
+
+def f95(vm):
+    vm.mark("F95 the sign-in screen's clock follows the box's time zone while it runs (WO-72)")
+    try:
+        send_file(vm, "/run/f95-clock.py", F95_CLOCK.strip() + "\n")
+        send_file(vm, "/run/f95-drive.py", F95_DRIVE.strip() + "\n")
+        _, out = vm.run(f"chmod 644 /run/f95-clock.py; /usr/bin/python3 -I -B /run/f95-drive.py {' '.join(F95_ZONES)}; "
+                        "rm -f /run/f95-clock.py /run/f95-drive.py", 120)
+        found = re.findall(r"^F95=(\{.*\})\s*$", out, re.M)
+        got = json.loads(found[-1]) if found else {}
+        checks = f95_judge(got)
+        record("F95", all(checks.values()), f"checks={checks} facts={got or out[-600:]}")
+    except Exception as exc:  # noqa: BLE001
+        record("F95", False, str(exc))
 
 
 def desktop_firstboot(vm, args, env):
@@ -3452,6 +4030,8 @@ def desktop_firstboot(vm, args, env):
         record("F68", False, str(exc))
     f90(vm, args.work)   # section 71: nobody has a password yet; F81 makes the first owner
     f91(vm)
+    f94(vm)   # section 72: the same with the sign-in screen
+    f95(vm)
     try:
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
@@ -3459,6 +4039,9 @@ def desktop_firstboot(vm, args, env):
         owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
         f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
         f86(vm, args.work, owner)   # section 67: the brightness keys at that lock
+        f92(vm, args.work, owner)   # section 72: the sign-in program dies at that lock
+        f93(vm, args.work, owner)   # section 72: a wrong password, then the owner's
+        sign_in_pictures(vm, args.work, owner)   # section 72: evidence only
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
@@ -4078,7 +4661,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F81-F84, F86)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F92, F93)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

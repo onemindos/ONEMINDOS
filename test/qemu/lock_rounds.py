@@ -9,11 +9,17 @@ foot; it needs no screen, no hub and no root, and writes only in the folder it m
   python3 -I lock_rounds.py [--rounds 100] [--busy 2] [--display /usr/lib/onemind/onemind_display.py]
 
 The lock is started and lifted by onemind_display.py's own boot_lock and boot_open. Only the two answers they ask for
-are given here: the box has a role, and nobody has a password yet. The last line is the result, as JSON."""
+are given here: the box has a role, and nobody has a password yet. The last line is the result, as JSON.
+
+Since WO-72 (section 72) the lock's first window is the sign-in screen, and swaylock is its fallback. F91 keeps testing
+swaylock: it starts the image's own keeper without the sign-in screen (`--keeper-of-swaylock`, run by this file for
+itself). F94 is `--sign-in --rounds 30`: the keeper as it is, the sign-in screen's picture, and its three deaths."""
 import argparse, importlib.util, json, os, signal, subprocess, sys, tempfile, time
 
 LOCKED, OPEN = (0x0B, 0x0F, 0x14), (0x20, 0xC0, 0xA0)   # swaylock's colour in onemind_display.py; this test's window
 LOCKED_SHARE, OPEN_SHARE, TOLERANCE = 0.98, 0.5, 3
+SIGN_IN, SIGN_IN_SHARE, SIGN_IN_NAME = (0x0D, 0x0E, 0x10), 0.80, "onemind-sign-in"   # its background and process name
+SWAYLOCK_WITHIN, LEAST_PICTURES = 60.0, 10
 OPENS_WITHIN, LOCKS_AGAIN_WITHIN = 10.0, 30.0
 WINDOW = ["/usr/bin/foot", "--config=/dev/null", "--fullscreen", "--override", "colors.background=20c0a0",
           "/bin/sleep", "infinity"]
@@ -37,11 +43,19 @@ def shows(picture):
     return "open" if share(picture, OPEN) >= OPEN_SHARE else "black"
 
 
+def shows_sign_in(picture):
+    """As shows(), for the sign-in screen: "locked" is mostly its background, without one pixel of the test's window."""
+    window = share(picture, OPEN)
+    if not window and share(picture, SIGN_IN) >= SIGN_IN_SHARE:
+        return "locked"
+    return "open" if window >= OPEN_SHARE else "black"
+
+
 class Screen:
     """A labwc without a monitor, in a folder of its own, with one bright window on it."""
 
-    def __init__(self, disp, folder):
-        self.disp, self.folder = disp, folder
+    def __init__(self, disp, folder, tell=shows):
+        self.disp, self.folder, self.tell = disp, folder, tell
         config = os.path.join(folder, "labwc")
         os.makedirs(config)
         with open(os.path.join(config, "rc.xml"), "w") as f:
@@ -71,11 +85,14 @@ class Screen:
                 raise RuntimeError(problem)
             time.sleep(0.05)
 
-    def look(self):
+    def picture(self):
         got = subprocess.run(["/usr/bin/grim", "-t", "ppm", "-"], env=self.env, capture_output=True, timeout=60)
         if got.returncode:
             raise RuntimeError("no picture: " + got.stderr.decode("utf-8", "replace").strip()[-200:])
-        return shows(got.stdout)
+        return got.stdout
+
+    def look(self):
+        return self.tell(self.picture())
 
     def comes_to_show(self, want, seconds):
         """The picture once it shows `want`, or the last one after `seconds`."""
@@ -92,6 +109,14 @@ class Screen:
     def lift(self):
         return self.disp.boot_open(post=lambda path, body: (200, {"lock_screen": False}), is_configured=lambda: True)
 
+    def sign_in(self):
+        """The process number of the sign-in screen that the keeper wrote down, or None. It never waits for the next one."""
+        try:
+            entry = self.disp.read_note(self.env)["window"]
+            return entry[0] if self.disp.still_runs(entry, names=(SIGN_IN_NAME,)) else None
+        except self.disp.NO_NOTE:
+            return None
+
     def helper(self, window):
         """The password helper of the lock's window: its child of the same name."""
         for pid in self.disp.own_swaylocks():
@@ -101,12 +126,15 @@ class Screen:
         raise RuntimeError("the lock's window has no password helper")
 
 
-def rounds(screen, count, result):
+def rounds(screen, count, result, window=None):
+    """window: also needed in every round, when given: it answers with the sign-in screen's process number (F94)."""
     for n in range(1, count + 1):
         code = screen.lock()
         if code == 0:
             screen.look()   # thrown away: it can still be the last frame from before the lock (section 71, amendment)
         locked = screen.look() if code == 0 else f"boot-lock ended with {code}"
+        if locked == "locked" and window and not window():
+            locked = "locked by another program"
         lifted = screen.lift() if code == 0 else False
         opened = screen.comes_to_show("open", OPENS_WITHIN)
         result["rounds"] = n
@@ -135,6 +163,46 @@ def killed(screen, which):
     return {"locked": again, "lifted": screen.lift(), "then": screen.comes_to_show("open", OPENS_WITHIN)}
 
 
+def three_deaths(screen, kill=os.kill, now=time.monotonic):
+    """F94 (c) and (d): kill the sign-in screen three times, each time as soon as a new one is up, and look all the while."""
+    if screen.lock() != 0:
+        return {"locked": False}
+    screen.look()               # thrown away, as in every round
+    killed, third, seen = [], None, {"pictures": 0, "window_seen": 0, "swaylock_after": None}
+    end = now() + 180
+    while now() < end:
+        up = screen.sign_in() if len(killed) < 3 else None
+        if up and up not in killed:
+            kill(up, signal.SIGKILL)
+            killed.append(up)
+            if len(killed) == 3:
+                third = now()
+                end = third + SWAYLOCK_WITHIN
+        if not killed:
+            continue
+        picture = screen.picture()
+        seen["pictures"] += 1
+        seen["window_seen"] += share(picture, OPEN) > 0
+        if third is not None and share(picture, LOCKED) >= LOCKED_SHARE:
+            seen["swaylock_after"] = round(now() - third, 1)
+            break
+    return {"locked": True, "killed": len(killed), **seen, "lifted": screen.lift(),
+            "then": screen.comes_to_show("open", OPENS_WITHIN)}
+
+
+def judge_sign_in(result, count):
+    """F94's checks (a pure function: test/unit tests it)."""
+    whole = result.get("rounds") == count and result.get("problem") is None and isinstance(result.get("bad"), list)
+    bad, deaths = result.get("bad") or [], result.get("deaths") or {}
+    after = deaths.get("swaylock_after")
+    return {"a_locked_by_the_sign_in_screen": whole and all(b.get("locked") == "locked" for b in bad),
+            "b_every_lift_shows_the_window": whole and all(b.get("lifted") is True and b.get("then") == "open" for b in bad),
+            "c_three_deaths_show_nothing": (deaths.get("locked") is True and deaths.get("killed") == 3
+                                            and deaths.get("pictures", 0) >= LEAST_PICTURES and deaths.get("window_seen") == 0
+                                            and after is not None and after <= SWAYLOCK_WITHIN),
+            "d_then_it_opens": deaths.get("lifted") is True and deaths.get("then") == "open"}
+
+
 def judge(result, count):
     """F91's checks (a pure function: test/unit tests it)."""
     good = {"locked": "locked", "lifted": True, "then": "open"}
@@ -148,22 +216,32 @@ def main():
     ap.add_argument("--display", default="/usr/lib/onemind/onemind_display.py")
     ap.add_argument("--rounds", type=int, default=100)
     ap.add_argument("--busy", type=int, default=2, help="busy processes per processor")
+    ap.add_argument("--sign-in", action="store_true", help="F94: the sign-in screen instead of swaylock")
+    ap.add_argument("--keeper-of-swaylock", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     spec = importlib.util.spec_from_file_location("onemind_display", a.display)
     disp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(disp)
+    if a.keeper_of_swaylock:
+        return disp.lock_keeper(dict(os.environ), disp.say_locked)
+    if not a.sign_in:
+        disp.KEEPER = [sys.executable, "-I", os.path.abspath(__file__), "--display", a.display, "--keeper-of-swaylock"]
     result = {"rounds": 0, "bad": [], "problem": None}
     began, screen, load = time.monotonic(), None, []
     with tempfile.TemporaryDirectory(prefix="lock-rounds-") as folder:
         try:
-            screen = Screen(disp, folder)
+            screen = Screen(disp, folder, shows_sign_in if a.sign_in else shows)
             if screen.comes_to_show("open", 60) != "open":
                 raise RuntimeError("the test's own window never showed")
             load = [subprocess.Popen([sys.executable, "-I", "-c", "while True: pass"])
                     for _ in range(a.busy * (os.cpu_count() or 1))]
-            rounds(screen, a.rounds, result)
-            for which in ("window", "helper"):
-                result[which] = killed(screen, which)
+            if a.sign_in:
+                rounds(screen, a.rounds, result, window=screen.sign_in)
+                result["deaths"] = three_deaths(screen)
+            else:
+                rounds(screen, a.rounds, result)
+                for which in ("window", "helper"):
+                    result[which] = killed(screen, which)
         except Exception as exc:  # noqa: BLE001  (said in the result, which then fails)
             result["problem"] = f"{type(exc).__name__}: {exc}"
         finally:
@@ -172,7 +250,7 @@ def main():
                 child.wait()
             time.sleep(1)   # the lock's keeper sees that its compositor is gone
     result["seconds"] = round(time.monotonic() - began)
-    checks = judge(result, a.rounds)
+    checks = (judge_sign_in if a.sign_in else judge)(result, a.rounds)
     print("LOCK_ROUNDS=" + json.dumps({"checks": checks, **result}, sort_keys=True))
     return 0 if all(checks.values()) else 1
 

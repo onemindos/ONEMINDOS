@@ -5,7 +5,7 @@ No VM: a fake `vm.run` returns what the booted image prints, so these tests pin 
 F0 must take the NATS version from os/versions.lock.yaml (the pin the image build downloads), not a
 hard-coded string, and F10 must accept the rescue console started at runtime but not enabled.
 """
-import contextlib, importlib.util, io, os, subprocess, unittest
+import contextlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -442,6 +442,10 @@ class F81F83ScreenLock(unittest.TestCase):
     OPENED = {"A": "1", "FOOT": "4242", "FOOTLATER": "4242", "LOCKS": "0"}
     LOCKED = {"D": "200:true", "E": "1", "FOOT": "4242"}
     GOOD82 = {"PRE": "0", "BSAVED": "no", "B": "1", "C": "200", "CCONF": "ok", "CRUN": "1", "D": "1"}
+    PICTURE = {"around": 1.0, "background": 0.93, "foreign": 0.01, "red": 700, "accent": 4000, "single": 0.93}
+    SHUT = {"program": ["1690"], "second": "2", "picture": PICTURE}   # section 72: all three parts of "locked"
+    JOURNAL = {"JREAD": "0", "JENTRIES": "5120", "JMARKS": "2/2", "LOGGED": "0"}
+    DESK = (0.10, False, False)                                        # f8x_shot of the open desktop
     GOOD83 = {"A": "0", "B": "644:signed-out", "CSAFE": "1", "CSIGNED": "1", "CFAILED": "0"}
 
     def setUp(self):
@@ -468,31 +472,33 @@ class F81F83ScreenLock(unittest.TestCase):
             self.fb.locked_share(self.ppm([]))
 
     def test_f81_passes_only_when_the_lock_comes_over_the_open_window(self):
-        pre, checks = self.fb.f81_judge(self.PRE, self.OPENED, self.LOCKED, (0.10, False), (0.99, False))
+        pre, checks = self.fb.f81_judge(self.PRE, self.OPENED, self.LOCKED, self.DESK, self.SHUT)
         self.assertTrue(pre and all(checks.values()), checks)
-        bad = {"no session loop": (self.PRE, {**self.OPENED, "A": "0"}, self.LOCKED, (0.1, False), (0.99, False)),
-               "already locked": (self.PRE, {**self.OPENED, "LOCKS": "1"}, self.LOCKED, (0.1, False), (0.99, False)),
+        bad = {"no session loop": (self.PRE, {**self.OPENED, "A": "0"}, self.LOCKED, self.DESK, self.SHUT),
+               "already locked": (self.PRE, {**self.OPENED, "LOCKS": "1"}, self.LOCKED, self.DESK, self.SHUT),
                # Section 62 (R530 run of 7a127955c): a terminal that closed by itself before the lock is no open window.
-               "window closed by itself": (self.PRE, {**self.OPENED, "FOOTLATER": ""}, self.LOCKED, (0.1, False),
-                                           (0.99, False)),
-               "another window later": (self.PRE, {**self.OPENED, "FOOTLATER": "4243"}, self.LOCKED, (0.1, False),
-                                        (0.99, False)),
-               "flat before": (self.PRE, self.OPENED, self.LOCKED, (0.1, True), (0.99, False)),
-               "lock refused": (self.PRE, self.OPENED, {**self.LOCKED, "D": "200:false"}, (0.1, False), (0.99, False)),
-               "no swaylock (the Latitude, #2384)": (self.PRE, self.OPENED, {**self.LOCKED, "E": "0"}, (0.1, False),
-                                                    (0.10, False)),
-               "window closed": (self.PRE, self.OPENED, {**self.LOCKED, "FOOT": ""}, (0.1, False), (0.99, False)),
-               "not covered": (self.PRE, self.OPENED, self.LOCKED, (0.1, False), (0.90, False))}
+               "window closed by itself": (self.PRE, {**self.OPENED, "FOOTLATER": ""}, self.LOCKED, self.DESK,
+                                           self.SHUT),
+               "another window later": (self.PRE, {**self.OPENED, "FOOTLATER": "4243"}, self.LOCKED, self.DESK,
+                                        self.SHUT),
+               "flat before": (self.PRE, self.OPENED, self.LOCKED, (0.1, True, False), self.SHUT),
+               "lock refused": (self.PRE, self.OPENED, {**self.LOCKED, "D": "200:false"}, self.DESK, self.SHUT),
+               "no lock (the Latitude, #2384)": (self.PRE, self.OPENED, {**self.LOCKED, "E": "0"}, self.DESK,
+                                                    None),
+               "window closed": (self.PRE, self.OPENED, {**self.LOCKED, "FOOT": ""}, self.DESK, self.SHUT),
+               "not covered": (self.PRE, self.OPENED, self.LOCKED, self.DESK, {**self.SHUT, "picture": {**self.PICTURE, "around": 0.9}})}
+        bad["the fallback's colour before"] = (self.PRE, self.OPENED, self.LOCKED, (0.99, False, False), self.SHUT)
+        bad["the sign-in picture before"] = (self.PRE, self.OPENED, self.LOCKED, (0.1, False, True), self.SHUT)
         for why, args in bad.items():
             pre, checks = self.fb.f81_judge(*args)
             self.assertFalse(pre and all(checks.values()), why)
-        self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, (0.1, False),
-                                           (0.99, False))[0])
+        self.assertFalse(self.fb.f81_judge({**self.PRE, "setup": 409}, self.OPENED, self.LOCKED, self.DESK,
+                                           self.SHUT)[0])
         # Section 58: without the first owner's own bearer token the precondition is not met.
         # Section 59: and setup is finished with the recovery kit (a pending owner gets 403 on the lock and the PUT).
         for pre in ({**self.PRE, "token": False}, {k: v for k, v in self.PRE.items() if k != "token"},
                     {**self.PRE, "kit": 403}, {**self.PRE, "finish": 422}, {**self.PRE, "finish": 0}):
-            self.assertFalse(self.fb.f81_judge(pre, self.OPENED, self.LOCKED, (0.1, False), (0.99, False))[0])
+            self.assertFalse(self.fb.f81_judge(pre, self.OPENED, self.LOCKED, self.DESK, self.SHUT)[0])
 
     def test_f81_and_f82_use_the_owners_own_token_not_the_retired_first_boot_one(self):
         # R530 FDESKTOP run of 5013a65ab: the first-boot token is retired once F81's owner exists (auth.py
@@ -678,7 +684,7 @@ class F81F83ScreenLock(unittest.TestCase):
     def test_f36_shoots_after_the_start_up_lock_lifts(self):
         import inspect
         src = inspect.getsource(self.fb.f36)
-        self.assertLess(src.index("pgrep -u onemind-kiosk -x swaylock"), src.index("qmp_screenshot("))
+        self.assertLess(src.index("while pgrep -u onemind-kiosk -x '{LOCK_PROCESSES}'"), src.index("qmp_screenshot("))
         self.assertIn("-lt 240", src)
 
     def test_f84_keeps_its_judgement_and_only_adds_evidence(self):
@@ -686,18 +692,131 @@ class F81F83ScreenLock(unittest.TestCase):
         src = inspect.getsource(self.fb.f84)
         self.assertIn('("A", "B", "C")', src)
         self.assertIn('("D",)', src)
-        self.assertIn("f84_judge(owner, got, shot)", src)
+        self.assertIn("f84_judge(owner, got, state)", src)
         self.assertIn("sleep 90", self.fb.F84_LATER)
         self.assertNotIn("sleep", self.fb.F84_BOOT.split("ok C")[1])   # (b) and (c) are read before the early shot
 
+    # ---- section 72 (WO-72): "locked" is three facts, and each can fail alone ----
+    def screen(self, change=None, red=True, button=True):
+        """A drawing of the sign-in screen, 1280 by 800, with `change` = (x, y, width, height, colour) painted over it."""
+        import tempfile
+        w, h = 1280, 800
+        rows = [bytearray(bytes(self.fb.SIGN_IN_BACKGROUND) * w) for _ in range(h)]
+
+        def paint(x, y, width, height, colour):
+            for row in rows[y:y + height]:
+                row[3 * x:3 * (x + width)] = bytes(colour) * width
+        if red:
+            paint(611, 150, 20, 40, self.fb.MARK_RED)
+        paint(560, 220, 160, 40, (0xF3, 0xF2, 0xEF))                 # the time
+        paint(540, 340, 90, 110, (0x23, 0x24, 0x28))                 # a tile
+        paint(500, 480, 220, 44, (0x17, 0x18, 0x1B))                 # the password field
+        if button:
+            paint(732, 480, 100, 44, self.fb.SIGN_IN_ACCENT)
+        if change:
+            paint(*change)
+        f = tempfile.NamedTemporaryFile("wb", suffix=".ppm", delete=False)
+        self.addCleanup(os.unlink, f.name)
+        f.write(b"P6\n%d %d\n255\n" % (w, h) + b"".join(rows))
+        f.close()
+        return self.fb.sign_in_shown(self.fb.sign_in_measures(f.name))
+
+    def test_the_sign_in_picture_and_nothing_that_was_open_before(self):
+        self.assertTrue(self.screen())
+        page, dark = (0xFA, 0xFA, 0xFA), (0x1B, 0x1C, 0x1F)
+        for why, change in {"a window beside the form": (0, 200, 200, 300, dark), "the bar along the top": (0, 0, 1280, 36, dark),
+                            "a window around the form": (300, 90, 700, 55, (0x40, 0x60, 0x20)),
+                            "a white page": (0, 0, 1280, 800, page), "one plain colour": (0, 0, 1280, 800, (0, 0, 0)),
+                            "the fallback's colour": (0, 0, 1280, 800, self.fb.LOCKED_RGB),
+                            "only its background": (0, 0, 1280, 800, self.fb.SIGN_IN_BACKGROUND),
+                            "a white window in the middle": (330, 150, 620, 500, page)}.items():
+            self.assertFalse(self.screen(change), why)
+        self.assertFalse(self.screen(red=False))
+        self.assertFalse(self.screen(button=False))
+
+    def test_locked_needs_the_program_the_compositor_and_the_picture(self):
+        self.assertTrue(self.fb.is_locked(self.SHUT))
+        for part in ({"program": []}, {"second": "124"}, {"second": "0"}, {"second": "1"}, {"second": None},
+                     {"picture": {**self.PICTURE, "around": 0.99}}, {"picture": {**self.PICTURE, "background": 0.79}},
+                     {"picture": {**self.PICTURE, "foreign": 0.031}}, {"picture": {**self.PICTURE, "red": 99}},
+                     {"picture": {**self.PICTURE, "accent": 999}}):
+            self.assertFalse(self.fb.is_locked({**self.SHUT, **part}), part)
+        self.assertFalse(self.fb.is_locked(None))
+
+    def test_the_second_lock_is_lifted_again_should_it_be_granted(self):
+        env = self.fb.SCREEN_ENV
+        self.assertIn("in_session timeout -k 5 -s USR1 8 /usr/bin/swaylock", env)
+        self.assertIn("pgrep -u $u -x 'onemind-sign-in|swaylock'", env)
+        import inspect
+        src = inspect.getsource(self.fb.locked_state)
+        self.assertLess(src.index("f8x_image("), src.index("LOCKED_PROBE"))   # the picture before the second lock
+
+    def test_the_checks_colours_are_the_programs(self):
+        import importlib.util
+        path = os.path.join(ROOT, "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind_sign_in.py")
+        spec = importlib.util.spec_from_file_location("onemind_sign_in", path)
+        program = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(program)
+        rgb = {tuple(bytes.fromhex(v[1:])) for v in program.COLORS.values()}
+        self.assertEqual(set(self.fb.SIGN_IN_COLOURS), rgb | {self.fb.MARK_RED, (255, 255, 255)})
+        self.assertEqual(self.fb.SIGN_IN_BACKGROUND, tuple(bytes.fromhex(program.COLORS["bg"][1:])))
+        self.assertEqual(self.fb.SIGN_IN_ACCENT, tuple(bytes.fromhex(program.COLORS["accent"][1:])))
+        with open(os.path.join(ROOT, "os/rootfs/layers/desktop-pc/usr/share/onemind/sign-in/mark.svg")) as f:
+            mark = f.read()
+        self.assertEqual(set(re.findall(r'fill="(#[0-9A-Fa-f]{6})"', mark)), {"#FF333A", "#FFFFFF"})
+
+    def test_f92_a_dead_sign_in_screen_never_opens_the_box(self):
+        good = dict(owner=True, start=self.SHUT, killed={"KEEPER": "1600", "OLD": "1690", "SAME": "yes", "LW": "1500", "GONE": "0"}, blank=1.0,
+                    back={"NEW": "1800"}, state=self.SHUT, twice={"SECONDNEW": "1900", "SWAYLOCK": "1", "SIGNIN": "0"},
+                    second="2", shot=(0.99, False, False), opened={"LEFT": "0", "LW": "1500"})
+
+        def passes(**change):
+            pre, checks = self.fb.f92_judge(**{**good, **change})
+            return bool(pre and all(checks.values()))
+        self.assertTrue(passes())
+        for change in ({"owner": False}, {"start": None}, {"killed": {**good["killed"], "GONE": "1"}}, {"blank": 0.4}, {"blank": None},
+                       {"back": {}}, {"state": {**self.SHUT, "second": "124"}}, {"twice": {**good["twice"], "SWAYLOCK": "0"}},
+                       {"twice": {**good["twice"], "SIGNIN": "1"}}, {"twice": {**good["twice"], "SECONDNEW": ""}},
+                       {"second": "124"}, {"shot": (0.4, False, False)}, {"shot": None}, {"opened": {"LEFT": "1", "LW": "1500"}},
+                       {"opened": {}}, {"opened": {"LEFT": "0", "LW": "2500"}},                     # another compositor: the session ended
+                       {"opened": {"LEFT": "0", "LW": ""}, "killed": {**good["killed"], "LW": ""}},
+                       {"killed": {**good["killed"], "KEEPER": ""}}, {"killed": {**good["killed"], "SAME": ""}}, {"killed": {}}):
+            self.assertFalse(passes(**change), change)
+
+    def test_f93_only_the_owners_password_opens(self):
+        good = dict(owner=True, rc="0", rest=self.SHUT, wrong=self.SHUT, left="0", shot=self.DESK, journal=self.JOURNAL)
+
+        def passes(**change):
+            pre, checks = self.fb.f93_judge(**{**good, **change})
+            return bool(pre and all(checks.values()))
+        self.assertTrue(passes())
+        for change in ({"owner": False}, {"rc": "1"}, {"rc": None}, {"rest": None}, {"wrong": None}, {"wrong": {**self.SHUT, "program": ["1"]}},
+                       {"wrong": {**self.SHUT, "second": "124"}}, {"left": "1"}, {"shot": (0.99, False, False)},
+                       {"shot": (0.1, False, True)}, {"shot": None}, {"journal": {}}, {"journal": {**self.JOURNAL, "LOGGED": "1"}}):
+            self.assertFalse(passes(**change), change)
+        import inspect
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        order = [src.index(x) for x in ("f86(vm, args.work, owner)", "f92(vm, args.work, owner)", "f93(vm, args.work, owner)",
+                                        "sign_in_pictures(vm", "vm.poweroff()")]
+        self.assertEqual(order, sorted(order))
+        compile(self.fb.F8X_TYPE, "f8x-type.py", "exec")
+
+    def test_the_guest_scripts_of_section_72_parse_and_name_the_keeper_from_its_note(self):
+        for name in ("F92_KILL", "F92_BACK", "F92_TWICE", "F93_LOCK", "F8X_SECOND", "F8X_OPEN", "F8X_1366", "F8X_ANSWERS", "LOCKED_PROBE",
+                     "F81_LOCK", "F82_IDLE", "F84_BOOT", "F84_LATER", "F84_EVIDENCE", "F85_FRESH", "F86_PROBE", "F90_SLOW_HUB"):
+            self.assertEqual(subprocess.run(["bash", "-n"], input=getattr(self.fb, name), text=True, capture_output=True).stderr, "", name)
+        self.assertIn('"$rt/onemind-lock.json"', self.fb.F92_KILL)
+        self.assertIn('note["keeper"][0], note["window"][0]', self.fb.F92_KILL)
+        self.assertIn('kill -STOP "$g" && kill -KILL "$p"', self.fb.F92_KILL)
+
     def test_f82_needs_the_default_the_owner_timer_and_the_idle_lock(self):
-        pre, checks = self.fb.f82_judge(self.GOOD82, (0.99, False))
+        pre, checks = self.fb.f82_judge(self.GOOD82, self.SHUT)
         self.assertTrue(pre and all(checks.values()), checks)
         for key, value in (("A", ""), ("BSAVED", "yes"), ("B", "0"), ("C", "403"), ("CCONF", "bad"), ("CRUN", "0"),
                            ("D", "0")):
-            self.assertFalse(all(self.fb.f82_judge({**self.GOOD82, key: value}, (0.99, False))[1].values()), key)
-        self.assertFalse(all(self.fb.f82_judge(self.GOOD82, (0.5, False))[1].values()))
-        self.assertFalse(self.fb.f82_judge({**self.GOOD82, "PRE": "1"}, (0.99, False))[0])
+            self.assertFalse(all(self.fb.f82_judge({**self.GOOD82, key: value}, self.SHUT)[1].values()), key)
+        self.assertFalse(all(self.fb.f82_judge(self.GOOD82, {**self.SHUT, "second": "124"})[1].values()))
+        self.assertFalse(self.fb.f82_judge({**self.GOOD82, "PRE": "1"}, self.SHUT)[0])
 
     def test_f83_needs_the_mark_and_the_sign_out_wording(self):
         self.assertTrue(all(self.fb.f83_judge(self.GOOD83).values()))
@@ -707,27 +826,27 @@ class F81F83ScreenLock(unittest.TestCase):
 
     def test_f84_needs_the_lock_at_start_and_still_after_boot_open(self):
         good = {"A": "812", "B": "1", "C": "locked", "D": "1"}
-        pre, checks = self.fb.f84_judge(True, good, (0.99, False))
+        pre, checks = self.fb.f84_judge(True, good, self.SHUT)
         self.assertTrue(pre and all(checks.values()), checks)
         for key, value in (("A", ""), ("B", "0"), ("C", "open: the box has no role yet"), ("D", "0")):
-            self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, (0.99, False))[1].values()), key)
-        self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
-        self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
+            self.assertFalse(all(self.fb.f84_judge(True, {**good, key: value}, self.SHUT)[1].values()), key)
+        self.assertFalse(all(self.fb.f84_judge(True, good, {**self.SHUT, "picture": {**self.PICTURE, "foreign": 0.4}})[1].values()))   # the desktop shows
+        self.assertFalse(self.fb.f84_judge(False, good, self.SHUT)[0])
 
     def test_f86_the_brightness_keys_work_at_the_lock_and_nothing_else_does(self):
         good = {"LOCKA": "1690 1702", "BEFORE": "0", "UP": "31", "DOWN": "29", "OTHER": "0", "LOCKB": "1690 1702", "LOG": "0"}
-        pre, checks = self.fb.f86_judge(True, good, (0.99, False))
+        pre, checks = self.fb.f86_judge(True, good, self.SHUT)
         self.assertTrue(pre and all(checks.values()), checks)
         for key, value in (("BEFORE", "1"), ("UP", "0"), ("DOWN", "0"), ("OTHER", "2"), ("LOCKB", "1702"), ("LOCKB", ""),
                            ("LOG", "1")):
-            self.assertFalse(all(self.fb.f86_judge(True, {**good, key: value}, (0.99, False))[1].values()), (key, value))
+            self.assertFalse(all(self.fb.f86_judge(True, {**good, key: value}, self.SHUT)[1].values()), (key, value))
         for key in good:                                                             # an unreadable value never passes
-            pre, checks = self.fb.f86_judge(True, {k: v for k, v in good.items() if k != key}, (0.99, False))
+            pre, checks = self.fb.f86_judge(True, {k: v for k, v in good.items() if k != key}, self.SHUT)
             self.assertFalse(pre and all(checks.values()), key)
-        for shot in (None, (0.40, False)):                                           # the desktop shows
+        for shot in (None, {**self.SHUT, "program": []}, {**self.SHUT, "picture": {**self.PICTURE, "background": 0.4}}):   # the desktop shows
             self.assertFalse(all(self.fb.f86_judge(True, good, shot)[1].values()))
-        self.assertFalse(self.fb.f86_judge(True, {**good, "LOCKA": "", "LOCKB": ""}, (0.99, False))[0])    # not locked
-        self.assertFalse(self.fb.f86_judge(False, good, (0.99, False))[0])
+        self.assertFalse(self.fb.f86_judge(True, {**good, "LOCKA": "", "LOCKB": ""}, self.SHUT)[0])    # not locked
+        self.assertFalse(self.fb.f86_judge(False, good, self.SHUT)[0])
 
     def test_f86_presses_the_kernels_keys_after_f84_and_looks_for_the_shipped_command(self):
         import inspect
@@ -747,17 +866,18 @@ class F81F83ScreenLock(unittest.TestCase):
     def test_f85_a_fresh_box_shows_the_setup_page_and_never_locks(self):
         good = {"A": "812:ready", "B": "open: the box has no role yet", "CMODE": "711",
                 "CSTAT": "No such file or directory", "D": "0", "ECODE": "yes", "E": "1"}
-        pre, checks = self.fb.f85_judge(True, good, (0.02, False))
+        pre, checks = self.fb.f85_judge(True, good, (0.02, False, False))
         self.assertTrue(pre and all(checks.values()), checks)
-        self.assertTrue(all(self.fb.f85_judge(True, {**good, "CMODE": "absent"}, (0.02, False))[1].values()))
+        self.assertTrue(all(self.fb.f85_judge(True, {**good, "CMODE": "absent"}, (0.02, False, False))[1].values()))
         # What the R530 VM 733 run of #2387 saw: the folder root 0700, the stat refused, swaylock up, the screen flat.
         for key, value in (("A", "812:"), ("A", ""), ("B", "locked"), ("B", ""), ("CMODE", "700"),
                            ("CSTAT", "Permission denied"), ("CSTAT", ""), ("D", "1"), ("D", ""), ("ECODE", "no"),
                            ("E", "0"), ("E", "")):
-            self.assertFalse(all(self.fb.f85_judge(True, {**good, key: value}, (0.02, False))[1].values()), (key, value))
-        self.assertFalse(all(self.fb.f85_judge(True, good, (1.0, True))[1].values()))    # the flat lock colour
+            self.assertFalse(all(self.fb.f85_judge(True, {**good, key: value}, (0.02, False, False))[1].values()), (key, value))
+        self.assertFalse(all(self.fb.f85_judge(True, good, (1.0, True, False))[1].values()))    # the flat lock colour
+        self.assertFalse(all(self.fb.f85_judge(True, good, (0.0, False, True))[1].values()))   # the sign-in screen
         self.assertFalse(all(self.fb.f85_judge(True, good, None)[1].values()))
-        self.assertFalse(self.fb.f85_judge(False, good, (0.02, False))[0])
+        self.assertFalse(self.fb.f85_judge(False, good, (0.02, False, False))[0])
 
     def test_f85_boots_without_the_seed_first_and_puts_it_back(self):
         import inspect
@@ -785,7 +905,7 @@ class F90AndF91(unittest.TestCase):
                            ("B", "2:503:241"), ("B", ""), ("C", "503:420"), ("C", "200:30"), ("C", "200:421"), ("C", ""),
                            ("D", "2:60"), ("D", "1:60"), ("D", "")):
             self.assertFalse(all(self.fb.f90_judge({**self.GOOD90, key: value}, (0.02, False)).values()), (key, value))
-        for shot in (None, (1.0, True), (0.02, True), (0.99, False)):
+        for shot in (None, (1.0, True), (0.02, True), (0.99, False), (0.02, False, True)):   # the last: the sign-in screen (WO-72)
             self.assertFalse(all(self.fb.f90_judge(self.GOOD90, shot).values()), shot)
 
     def test_f90_runs_autostarts_two_commands_behind_a_hub_that_sleeps_first(self):
@@ -850,6 +970,142 @@ class F90AndF91(unittest.TestCase):
         disp = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(disp)
         self.assertEqual("".join(f"{c:02x}" for c in self.lr.LOCKED), disp.SWAYLOCK[disp.SWAYLOCK.index("-c") + 1])
+
+
+class F94AndF95(unittest.TestCase):
+    """CRITERIA-FIRSTBOOT.md section 72 (WO-72): the rounds with the sign-in screen, and its clock."""
+    DEATHS = {"locked": True, "killed": 3, "pictures": 60, "window_seen": 0, "swaylock_after": 4.1, "lifted": True, "then": "open"}
+    SIGN_IN, WINDOW, SWAYLOCK, BLACK = (13, 14, 16), (32, 192, 160), (11, 15, 20), (0, 0, 0)
+
+    def setUp(self):
+        self.fb = load_firstboot()
+        spec = importlib.util.spec_from_file_location("lock_rounds", os.path.join(self.fb.HERE, "lock_rounds.py"))
+        self.lr = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.lr)
+
+    @staticmethod
+    def picture(*areas):
+        return b"P6\n10 100\n255\n" + b"".join(bytes(rgb) * count for rgb, count in areas)
+
+    def test_one_pixel_of_the_window_is_not_locked(self):
+        shows, white = self.lr.shows_sign_in, (243, 242, 239)
+        self.assertEqual(shows(self.picture((self.SIGN_IN, 800), (white, 200))), "locked")
+        self.assertEqual(shows(self.picture((self.SIGN_IN, 799), (white, 201))), "black")
+        self.assertEqual(shows(self.picture((self.SIGN_IN, 999), (self.WINDOW, 1))), "black")
+        self.assertEqual(shows(self.picture((self.SWAYLOCK, 1000))), "black")
+        self.assertEqual(shows(self.picture((self.BLACK, 1000))), "black")
+        self.assertEqual(shows(self.picture((self.WINDOW, 600), (white, 400))), "open")
+
+    def test_f94_needs_the_sign_in_screen_in_every_round(self):
+        class Screen:
+            lock, lift = (lambda self: 0), (lambda self: True)
+            look = lambda self: "locked"
+            comes_to_show = lambda self, want, seconds: want
+        for window, bad in ((lambda: 1690, 0), (lambda: None, 30)):
+            result = {"rounds": 0, "bad": [], "problem": None}
+            self.lr.rounds(Screen(), 30, result, window=window)
+            self.assertEqual((result["rounds"], len(result["bad"])), (30, bad))
+            self.assertEqual(self.lr.judge_sign_in(result, 30)["a_locked_by_the_sign_in_screen"], not bad)
+
+    def test_f94_each_part_can_fail(self):
+        result = {"rounds": 30, "bad": [], "problem": None, "deaths": self.DEATHS}
+        self.assertEqual(set(self.lr.judge_sign_in(result, 30).values()), {True})
+        for part, bad in (("a", {"bad": [{"locked": "black", "lifted": True, "then": "open"}]}),
+                          ("b", {"bad": [{"locked": "locked", "lifted": True, "then": "black"}]}),
+                          ("b", {"bad": [{"locked": "locked", "lifted": False, "then": "open"}]}),
+                          ("ab", {"rounds": 29}), ("ab", {"problem": "no picture"}), ("cd", {"deaths": None}),
+                          *(("c", {"deaths": {**self.DEATHS, k: v}}) for k, v in (("window_seen", 1), ("pictures", 9), ("killed", 2),
+                                                                                  ("swaylock_after", None), ("swaylock_after", 60.1))),
+                          ("d", {"deaths": {**self.DEATHS, "then": "locked"}}), ("d", {"deaths": {**self.DEATHS, "lifted": False}}),
+                          ("cd", {"deaths": {"locked": False}})):
+            failed = "".join(k[0] for k, v in sorted(self.lr.judge_sign_in({**result, **bad}, 30).items()) if v is not True)
+            self.assertEqual(failed, part, bad)
+        self.assertNotIn(True, self.lr.judge_sign_in({}, 30).values())
+
+    def deaths(self, during):
+        """three_deaths() on a screen whose keeper needs three looks to put up the next one; `during`: what shows meanwhile."""
+        test, clock = self, [0.0]
+
+        class Screen:
+            up, wait, dead = 100, 0, 0
+            lock, lift, look = (lambda self: 0), (lambda self: True), (lambda self: "locked")
+            comes_to_show = lambda self, want, seconds: want
+
+            def sign_in(self):
+                return self.up
+
+            def picture(self):
+                clock[0] += 0.5
+                self.wait -= 1
+                if self.up is None and self.wait <= 0:
+                    if self.dead == 3:
+                        return test.picture((test.SWAYLOCK, 1000))
+                    self.up = 100 + self.dead
+                return test.picture(*during)
+        screen, killed = Screen(), []
+
+        def kill(pid, sig):
+            killed.append(pid)
+            screen.up, screen.wait, screen.dead = None, 6, screen.dead + 1
+        return self.lr.three_deaths(screen, kill=kill, now=lambda: clock[0]), killed
+
+    def test_f94_kills_three_and_looks_all_the_while(self):
+        got, killed = self.deaths([(self.BLACK, 1000)])
+        self.assertEqual((killed, got["killed"], got["window_seen"], got["then"]), ([100, 101, 102], 3, 0, "open"))
+        self.assertGreaterEqual(got["pictures"], 10)
+        self.assertTrue(self.lr.judge_sign_in({"deaths": got}, 30)["c_three_deaths_show_nothing"])
+        got, _ = self.deaths([(self.BLACK, 999), (self.WINDOW, 1)])                         # one pixel, for a moment
+        self.assertGreater(got["window_seen"], 0)
+        self.assertFalse(self.lr.judge_sign_in({"deaths": got}, 30)["c_three_deaths_show_nothing"])
+
+    def test_f91_gets_the_images_keeper_with_swaylock_only_and_f94_the_keeper_as_it_is(self):
+        import inspect
+        src = inspect.getsource(self.lr.main)
+        self.assertIn("return disp.lock_keeper(dict(os.environ), disp.say_locked)", src)     # no sign_in: swaylock alone
+        self.assertRegex(src, r"if not a\.sign_in:\n\s+disp\.KEEPER = ")
+        self.assertIn("lock_rounds(vm)\n", inspect.getsource(self.fb.f91))
+        self.assertIn('lock_rounds(vm, "--sign-in --rounds 30")', inspect.getsource(self.fb.f94))
+        desktop = inspect.getsource(self.fb.desktop_firstboot)
+        order = [desktop.index(call) for call in ("f91(vm)", "f94(vm)", "f95(vm)", "f81_to_f83(")]
+        self.assertEqual(order, sorted(order))
+
+    GOOD95 = {"etc": "/data/state/localtime", "was": "/usr/share/zoneinfo/UTC", "exit": 0, "back": True,
+              "said": [["09:00", "Friday, December 25"], ["03:00", "Saturday, December 26"]],
+              "date": [["09:00", "Friday, December 25"], ["03:00", "Saturday, December 26"]]}
+
+    def test_f95_needs_both_answers_to_be_what_date_says(self):
+        self.assertEqual(set(self.fb.f95_judge(self.GOOD95).values()), {True})
+        utc = ["14:00", "Friday, December 25"]
+        said, date = self.GOOD95["said"], self.GOOD95["date"]
+        for bad in ({"said": [utc, said[1]]}, {"said": [said[0], said[0]]}, {"said": [utc, utc]}, {"said": said[:1]}, {"said": []},
+                    {"said": [said[0], said[0]], "date": [date[0], date[0]]},                # the same twice proves nothing
+                    {"said": [["", ""], ["", ""]], "date": [["", ""], ["", ""]]}, {"etc": "/usr/share/zoneinfo/UTC"}, {"was": "../state/zone"},
+                    {"exit": 1}, {"back": False}):
+            self.assertNotEqual(set(self.fb.f95_judge({**self.GOOD95, **bad}).values()), {True}, bad)
+        self.assertNotIn(True, self.fb.f95_judge({}).values())
+
+    def test_f95s_guest_scripts_run(self):
+        """The driver with a stand-in link, `setpriv` and `date`: one process answers twice, and the link is put back."""
+        for name in ("F95_CLOCK", "F95_DRIVE"):
+            compile(getattr(self.fb, name), name, "exec")
+        layers = os.path.join(ROOT, "os", "rootfs", "layers")
+        with tempfile.TemporaryDirectory() as folder:
+            link, clock = os.path.join(folder, "localtime"), os.path.join(folder, "clock.py")
+            os.symlink("/usr/share/zoneinfo/UTC", link)
+            with open(clock, "w") as f:
+                f.write(self.fb.F95_CLOCK.replace("/usr/lib/onemind/", os.path.join(layers, "desktop-pc/usr/lib/onemind/")))
+            drive = self.fb.F95_DRIVE.replace("/usr/lib/onemind/", os.path.join(layers, "onemind/usr/lib/onemind/"))
+            drive = drive.replace("/data/state/localtime", link).replace("/run/f95-clock.py", clock).replace("/etc/localtime", link)
+            drive = drive.replace('"setpriv", "--reuid=onemind-kiosk", "--regid=onemind-kiosk", "--clear-groups", "/usr/bin/python3"',
+                                  repr(sys.executable))
+            if sys.platform == "darwin":
+                drive = drive.replace('"-d", "@%d" % at', '"-r", "%d" % at')        # BSD date's way to name a moment
+            ran = subprocess.run([sys.executable, "-I", "-B", "-c", drive, *self.fb.F95_ZONES], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.stderr, "")
+            got = json.loads(ran.stdout.partition("F95=")[2])
+            self.assertEqual((os.readlink(link), got["back"], got["exit"]), ("/usr/share/zoneinfo/UTC", True, 0))
+        self.assertNotEqual(got["date"][0], got["date"][1])
+        self.assertEqual([len(x) for x in got["said"]], [2, 2])                  # here both are this machine's own time
 
 
 class F6SecretsEncryption(unittest.TestCase):
