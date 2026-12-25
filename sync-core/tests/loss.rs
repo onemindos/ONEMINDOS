@@ -5,7 +5,7 @@
 mod support;
 
 use onemind_sync_core::path::RelPath;
-use onemind_sync_core::world::{Folder, Hub, Outgoing};
+use onemind_sync_core::world::{Folder, Hub, Memory, Outgoing};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use support::folder::FolderLink;
@@ -15,8 +15,8 @@ use support::memory::MemoryLink;
 use support::people::{stories, Do};
 use support::rough::Rough;
 use support::{
-    accidents, contract, hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story,
-    Who, World,
+    accidents, contract, hash, must_hold, shortest, tell, Act, Answer, Body, Engine, Event, Play,
+    Story, Told, Who, World,
 };
 
 const ONE: Who = Who::Computer(0);
@@ -130,6 +130,97 @@ fn no_brake_is_caught() {
     caught(fault, What::Lost, then(&[Act::HubEmptied]));
 }
 
+const SKIPS: Rough = Rough {
+    newest_wins: false,
+    size_and_time: false,
+    no_second_look: false,
+    missing_is_deleted: false,
+    no_brake: false,
+    twins_vouch: false,
+    skips_deletes: true,
+};
+
+/// The same content was put there twice, and whoever deleted it had long heard of both.
+#[test]
+fn a_return_of_a_file_known_to_all_is_caught() {
+    // An event for a call that never comes disturbs nothing.
+    let planned = [0, 1, 0].map(|i| Act::During(i, 900, Event::NetBefore));
+    for rounds in [in_step(), planned] {
+        for who in [ONE, TWO, Who::Box] {
+            let mut acts = vec![Act::Person(ONE, Do::Same { name: 2 })];
+            acts.extend(rounds.clone());
+            acts.extend(rounds.clone());
+            acts.push(Act::Person(who, Do::Delete { file: 3 }));
+            caught(SKIPS, What::Returned, then(&acts));
+        }
+    }
+}
+
+/// A conflict copy gets the free old name back, and the box keeps the file under both names.
+#[test]
+fn a_return_under_the_conflict_name_is_caught() {
+    let mut acts = vec![save(ONE, "a.txt"), save(TWO, "a.txt")];
+    acts.extend(in_step());
+    acts.extend(in_step());
+    let back = Do::Rename {
+        file: 0,
+        folder: 0,
+        name: 0,
+    };
+    acts.extend([
+        Act::Person(ONE, Do::Delete { file: 1 }),
+        Act::Person(ONE, back),
+    ]);
+    caught(SKIPS, What::Returned, then(&acts));
+}
+
+/// Whoever deleted the file had it in front of them, whatever was planned for the rounds.
+#[test]
+fn a_return_after_planned_rounds_is_caught() {
+    let round = |i| Act::During(i, 900, Event::NetBefore);
+    for who in [TWO, Who::Box] {
+        let mut acts = vec![save(ONE, "b.txt"), save(ONE, "c.txt")];
+        acts.extend([round(0), round(1), round(0)]);
+        acts.push(Act::Person(who, Do::Delete { file: 0 }));
+        caught(SKIPS, What::Returned, Story::new(acts));
+    }
+}
+
+/// Changes something in every round, for ever.
+struct Busy;
+
+impl Engine for Busy {
+    fn round(
+        &mut self,
+        hub: &mut dyn Hub,
+        _: &mut dyn Folder,
+        _: &mut dyn Memory,
+        now: i64,
+    ) -> Told {
+        let path = RelPath::new(&format!("{now}.txt")).unwrap();
+        let content = Outgoing {
+            size: 1,
+            hash: hash(b"x"),
+            bytes: &mut &b"x"[..],
+        };
+        let finished = hub.commit(&path, None, content).is_ok();
+        Told {
+            held: None,
+            finished,
+        }
+    }
+
+    fn answer(&mut self, _: &str, _: bool, _: &mut dyn Memory) -> bool {
+        false
+    }
+}
+
+#[test]
+fn never_at_rest_is_caught() {
+    let found = tell(&Story::new(vec![]), &|| Box::new(Busy));
+    assert!(found.iter().any(|f| f.what == What::Restless), "{found:#?}");
+}
+
 // ---- the judge itself ----
 
 /// A world where these files are on the box and on both computers, saved by a person at one.
@@ -214,7 +305,7 @@ fn the_judge_knows_good_from_bad() {
 /// The same content again under a name it was moved away from.
 #[test]
 fn the_judge_knows_a_second_clash_from_a_return() {
-    let moved = |from: &str, to: &str| {
+    let moved = |from: &str, to: &str, clash: bool| {
         let mut w = World::new(false);
         for who in [Who::Box, ONE, TWO] {
             w.person(who, &Do::MakeFolderAt("x".into()));
@@ -225,6 +316,17 @@ fn the_judge_knows_a_second_clash_from_a_return() {
         w.hub.rename(from, to);
         w.computers[1].disk.rename(from, to, 1);
         assert_eq!(verdict(&w), []);
+        if clash {
+            // Somebody else saved a file of their own under that name, and it stays there.
+            let other = b"another file".to_vec();
+            w.notes.saves.insert(other.clone(), false);
+            w.notes.put(to, &other, w.now, Who::Box);
+            w.hub.put(to, Body::File(other.clone()), true);
+            for who in 0..2 {
+                let disk = &mut w.computers[who].disk;
+                disk.save(to, other.clone(), 1, false);
+            }
+        }
         // Now it is there again, everywhere.
         w.hub.put(from, Body::File(bytes.clone()), true);
         for who in 0..2 {
@@ -235,11 +337,15 @@ fn the_judge_knows_a_second_clash_from_a_return() {
     };
     let copy = "x/a (conflict, Test, 2027-01-15 08.00).txt";
     // A person gave a conflict copy its old name back, and that clashed again.
-    assert_eq!(moved(copy, "x/a.txt"), []);
+    assert_eq!(moved(copy, "x/a.txt", true), []);
+    // Without a clash nothing moves it away from the name it was given.
+    assert_eq!(moved(copy, "x/a.txt", false), [What::Returned]);
     // Nobody put it there: any other name, and a copy of another file.
-    assert_eq!(moved("x/a.txt", copy), [What::Returned]);
-    assert_eq!(moved("x/a.txt", "x/b.txt"), [What::Returned]);
-    assert_eq!(moved(copy, "x/b.txt"), [What::Returned]);
+    for clash in [false, true] {
+        assert_eq!(moved("x/a.txt", copy, clash), [What::Returned]);
+        assert_eq!(moved("x/a.txt", "x/b.txt", clash), [What::Returned]);
+        assert_eq!(moved(copy, "x/b.txt", clash), [What::Returned]);
+    }
 }
 
 #[test]
@@ -266,6 +372,11 @@ fn out_of_bounds_is_seen() {
     assert_eq!(found(&play), 1);
     assert!(FolderLink::new(&play.world, 1).make_folder(&own).is_ok());
     assert_eq!(found(&play), 1);
+    // The same on the box: only the computer that ignores capitals may not ask for it.
+    let _ = HubLink::new(&play.world, 1).make_folder(&own);
+    assert_eq!(found(&play), 1);
+    let _ = HubLink::new(&play.world, 0).make_folder(&own);
+    assert_eq!(found(&play), 2);
 
     // Another box answers.
     let mut play = Play::new(false, &make);
@@ -280,9 +391,34 @@ fn out_of_bounds_is_seen() {
     assert_eq!(found(&play), 0);
     let _ = FolderLink::new(&play.world, 0).make_folder(&path);
     assert_eq!(found(&play), 1);
+    assert!(!commit(&play));
+    assert_eq!(found(&play), 2);
 }
 
 // ---- no false alarm ----
+
+/// Both computers rename the same file to its conflict name. One of them deletes it before the
+/// other, which has not sent it yet, does so: the file rightly comes back.
+#[test]
+fn a_copy_that_was_not_sent_yet_may_arrive() {
+    let story = Story::new(vec![
+        save(Who::Box, "a.txt"),
+        Act::Person(ONE, Do::Same { name: 0 }),
+        Act::Round(0),
+        Act::Round(1),
+        Act::Person(TWO, Do::Delete { file: 0 }),
+    ]);
+    let make = || Box::new(Rough::default()) as Box<dyn support::Engine>;
+    must_hold(&story, &make);
+    // The story is what it says: the deleted copy is there again at the end.
+    let mut play = Play::new(false, &make);
+    story.acts.iter().for_each(|act| play.act(act));
+    let gone = play.world.borrow().notes.gone[0].clone();
+    assert!(gone.path.starts_with("a (conflict"), "{gone:?}");
+    assert!(play.settle(story.answer));
+    let now = play.world.borrow().content(TWO, &gone.path);
+    assert_eq!(now, Some(gone.bytes));
+}
 
 #[test]
 fn a_held_list_may_wait() {
@@ -319,6 +455,7 @@ fn random_stories_catch_faults() {
             no_second_look: true,
             ..off
         },
+        SKIPS,
     ];
     for fault in faults {
         let mut runner = proptest::test_runner::TestRunner::deterministic();
