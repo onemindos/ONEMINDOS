@@ -207,6 +207,7 @@ jobs:
           # This isolated fuzz gateway tests protocol/authorization, not request throttling.
           # The production defaults and dedicated test_guard.py coverage stay unchanged.
           ONEMIND_LIMITS_READ_BURST: "100000"
+          ONEMIND_LIMITS_CHANGE_BURST: "100000"
           ONEMIND_LIMITS_REQUEST_BURST: "100000"
           ONEMIND_LIMITS_STOP_BURST: "100000"
           ONEMIND_LIMITS_AUTH_FAILURES_PER_MIN: "100000"

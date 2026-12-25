@@ -660,7 +660,8 @@ Token bucket per principal (per source address for unauthenticated routes). Defa
 
 | Class | Applies to | Default |
 |---|---|---|
-| `read` | every `GET` | 20 requests per second, burst 60 |
+| `read` | every `GET` | 20 requests per second, burst 180 |
+| `change` | every `POST`, `PUT`, `PATCH` and `DELETE` that is in no other class here and is not a stop (`STOP_ROUTES` in `guard.py`: 2 per second, burst 10) | 20 requests per second, burst 180, never used up by reads |
 | `request` | request endpoints, `POST /v1/actions` | 2 per second, burst 10, **and at most 10 actions in `awaiting_approval` per requester** (H-14; the same cap as [MCP.md](MCP.md) §5.4 and [SECURITY.md](../core/SECURITY.md) §3.8) |
 | `send` | `POST /v1/notifications/send` | 10 per minute per plugin; same `dedupe_key` within 10 minutes is merged |
 | `auth` | wrong tokens and join codes per source | 10 per minute, then 15-minute back-off (the existing audit throttle of one `auth.rejected` line per minute stays) |

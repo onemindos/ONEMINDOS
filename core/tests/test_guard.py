@@ -17,6 +17,7 @@ from onemind_core.guard import CSP, STOP_ROUTES, AuthFailures, GuardMiddleware, 
 from onemind_core.sections import load_section
 from test_identity import csrf, setup_owner
 from test_identity_levels import AttestedAuthenticator, add_key, grant, lvc, root  # noqa: F401 - pytest fixtures
+from test_net import hs, kube, net_settings, ticket  # noqa: F401 - pytest fixtures
 
 
 def limited(settings, **kw):
@@ -283,20 +284,36 @@ def test_the_stop_list_is_exactly_the_seven_calls_and_each_is_a_real_route(clien
     ("DELETE", "/v1/stop/stp_1"), ("POST", "/v1/automation/resume"), ("POST", "/v1/agents/hermes/resume"),
     ("POST", "/v1/automation/rules/r/enable"), ("POST", "/v1/auth/screen/unlock"),
 ])
-def test_anything_else_stays_in_the_read_budget(method, path):
+def test_anything_else_stays_out_of_the_stop_budget(method, path):
     t = [0.0]
     guard = GuardMiddleware(None, limits=LimitSettings(), now=lambda: t[0])
     assert not is_stop(method, path)
     assert statuses(guard, method, path, "one", 180) == [204] * 180  # the read burst, not the stop burst
     assert statuses(guard, method, path, "one", 1) == [429]
+    # WO-133: which of the two it was. They are equally wide, so give them different sizes to tell them apart.
+    apart = GuardMiddleware(None, limits=LimitSettings(read_burst=3, change_burst=5), now=lambda: t[0])
+    budget = 5 if method in ("POST", "PUT", "DELETE") else 3
+    assert statuses(apart, method, path, "one", 6) == [204] * budget + [429] * (6 - budget)
 
 
 @pytest.mark.parametrize(("method", "path"), [("DELETE", "/v1/stop/stp_1"), ("POST", "/v1/automation/resume")])
-def test_resuming_is_refused_when_the_read_budget_is_empty(settings, clock, method, path):
-    with make_client(limited(settings, read_burst=3, read_rate=0.001), clock) as c:
-        spend_reads(c, OWNER)
+def test_resuming_is_a_change_and_no_stop(settings, clock, method, path):
+    with make_client(limited(settings, change_burst=1, change_rate=0.001), clock) as c:
+        a_rule(c)  # the one change there is
         r = c.request(method, path, headers={**OWNER, "Idempotency-Key": "k"})
         assert r.status_code == 429 and r.json()["reason"] == "rate"
+        assert c.post("/v1/automation/pause", headers=OWNER).status_code == 200  # the stop budget was full
+
+
+@pytest.mark.parametrize(("method", "path", "answer"), [
+    ("DELETE", "/v1/stop/stp_1", 404), ("POST", "/v1/automation/resume", 200)])
+def test_resuming_with_no_reads_left_reaches_the_checks_behind_the_guard(settings, clock, method, path, answer):
+    with make_client(limited(settings, read_burst=3, read_rate=0.001), clock) as c:
+        for who, status in ((OWNER, answer), (GUEST, 403)):
+            while c.get("/v1/instance", headers=who).status_code != 429:
+                pass
+            r = c.request(method, path, headers={**who, "Idempotency-Key": "k"})
+            assert r.status_code == status, r.text
 
 
 def statuses(guard, method, path, token, times):
@@ -393,4 +410,82 @@ def test_stop_limits_come_from_the_environment_and_are_checked():
     assert (s.stop_rate, s.stop_burst) == (4.0, 20)
     for env in ({"ONEMIND_LIMITS_STOP_RATE": "0"}, {"ONEMIND_LIMITS_STOP_BURST": "0"}):
         with pytest.raises(ValueError, match="STOP"):
+            load_section(LimitSettings, env)
+
+
+# WO-133: a change has its own budget, so a page that reads can never use up what a person presses.
+JOIN = "/v1/fabric/join-tickets"
+
+
+def test_add_a_machine_is_answered_on_the_first_press_when_the_read_budget_is_empty(net_settings, clock):  # noqa: F811
+    tight = replace(net_settings, sections={**net_settings.sections, "limits": LimitSettings(read_burst=3, read_rate=0.001)})
+    with make_client(tight, clock) as c:
+        spend_reads(c, OWNER)
+        assert ticket(c)["one_time"]["join_code"]
+        assert c.get("/v1/nodes", headers=OWNER).status_code == 429  # the read budget is as empty as before
+
+
+def test_a_change_over_its_budget_is_a_plain_429_and_reads_and_stops_go_on(settings, clock):
+    with make_client(limited(settings, change_burst=2, change_rate=0.1), clock) as c:
+        for _ in range(2):
+            a_rule(c)
+        r = c.post(JOIN, json={"role": "worker"}, headers=OWNER)
+        assert r.status_code == 429 and r.json()["error"] == "rate_limited" and r.json()["reason"] == "rate"
+        assert int(r.headers["retry-after"]) == r.json()["retry_after_s"] >= 1
+        assert c.get("/v1/nodes", headers=OWNER).status_code == 200
+        assert c.put("/v1/agents/kill-switch", json={"on": True}, headers=OWNER).status_code == 200
+
+
+def test_each_person_has_their_own_change_budget_as_wide_as_the_read_budget():
+    t = [0.0]
+    limits = LimitSettings()
+    assert (limits.change_rate, limits.change_burst) == (limits.read_rate, limits.read_burst) == (20.0, 180)
+    guard = GuardMiddleware(None, limits=limits, now=lambda: t[0])
+    for method in ("POST", "PUT", "PATCH", "DELETE"):  # the four share one budget
+        assert statuses(guard, method, JOIN, "one", 45) == [204] * 45
+    assert statuses(guard, "POST", JOIN, "one", 1) == [429]
+    assert statuses(guard, "POST", JOIN, "two", 180) == [204] * 180
+    t[0] = 1.0
+    assert statuses(guard, "DELETE", JOIN, "one", 21) == [204] * 20 + [429]
+
+
+def test_the_method_alone_says_what_is_a_change():
+    guard = GuardMiddleware(None, limits=LimitSettings(), now=lambda: 0.0)
+    assert statuses(guard, "PUT", "/v1/files/uploads/u1", "one", 181)[-1] == 429
+    # Everything that is not one of the four goes on, out of one budget of its own.
+    reads = ("GET", "HEAD", "OPTIONS", "PROPFIND", "REPORT", "post")
+    for method in reads:
+        assert statuses(guard, method, "/v1/files/uploads/u1", "one", 30) == [204] * 30
+    for method in reads:
+        assert statuses(guard, method, "/v1/files/uploads/u1", "one", 1) == [429]
+
+
+@pytest.mark.parametrize("path", ["/v1/actions", "/v1/plans"])
+def test_the_smaller_budget_of_action_requests_is_not_widened(path):
+    guard = GuardMiddleware(None, limits=LimitSettings(), now=lambda: 0.0)
+    assert statuses(guard, "POST", path, "one", 11) == [204] * 10 + [429]
+    assert statuses(guard, "POST", JOIN, "one", 180) == [204] * 180  # and what was refused cost no change
+
+
+def test_failed_sign_ins_through_a_change_start_the_pause_for_changes_too(settings, clock):
+    with make_client(limited(settings), clock) as c:
+        for _ in range(11):
+            assert c.post(JOIN, json={}, headers={"Authorization": "Bearer not-a-real-token"}).status_code == 401
+        r = c.post(JOIN, json={}, headers=OWNER)
+        assert r.status_code == 429 and r.json()["reason"] == "auth_backoff"
+
+
+def test_a_change_with_no_reads_left_still_needs_a_sign_in_the_right_and_a_small_body(settings, clock):
+    with make_client(limited(settings, read_burst=1, read_rate=0.001, max_body_bytes=4096), clock) as c:
+        spend_reads(c, OWNER)
+        assert c.post(JOIN, json={}).status_code == 401
+        assert c.post(JOIN, json={}, headers=GUEST).status_code == 403
+        assert c.post(JOIN, content=b"x" * 5000, headers={**OWNER, "content-type": "application/json"}).status_code == 413
+
+
+def test_change_limits_come_from_the_environment_and_are_checked():
+    s = load_section(LimitSettings, {"ONEMIND_LIMITS_CHANGE_RATE": "4", "ONEMIND_LIMITS_CHANGE_BURST": "20"})
+    assert (s.change_rate, s.change_burst) == (4.0, 20)
+    for env in ({"ONEMIND_LIMITS_CHANGE_RATE": "0"}, {"ONEMIND_LIMITS_CHANGE_BURST": "0"}):
+        with pytest.raises(ValueError, match="CHANGE"):
             load_section(LimitSettings, env)
