@@ -31,11 +31,20 @@ version names is swept once its lease runs out, so an abandoned upload does not 
 edit of a large file stores only the chunks that changed. A file changed outside sync (SMB, WebDAV,
 the Files app) is cut into chunks by the hub before a commit replaces it, so it becomes a version
 too. Everything here names a root id and a path inside the space, never a host path.
+
+POST /v1/sync/delete removes only what the client names. For a file that is its revision and its
+hash: the hub hashes the bytes, moves the file to the Trash and then looks at what it took. If
+somebody saved in between, the file goes back under its name, or stays in the Trash when that name is
+taken again, and the client gets the same 412 as for a stale commit. A folder's revision does not
+change with what is inside it, so a folder goes only when it is empty (rmdir, which cannot take
+anything with it); a client deletes the files it saw first.
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -51,8 +60,11 @@ from ..ledger import Base, iso
 from . import paths
 from .access import Root, is_person, parse_root, person_access
 from .errors import FilesError, conflict
-from .index import IndexRow
-from .store import SCHEMA, aware, new_id
+from .index import IndexRow, hash_at
+from .service import Target
+from .store import SCHEMA, TrashRow, aware, new_id
+
+log = logging.getLogger(__name__)
 
 CHUNK_MIN = 32 * 1024
 CHUNK_AVG = 64 * 1024
@@ -147,6 +159,10 @@ class ChunksMissing(FilesError):
 
 def _hash_error(message: str) -> FilesError:
     return FilesError(422, "conflict", message, reason="hash_mismatch")
+
+
+def _stamp(st: os.stat_result) -> tuple[int, int, int, int]:
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
 
 
 class Transfer:
@@ -252,6 +268,100 @@ class Transfer:
         """The index row at `parts` after reconciling it with the disk (an SMB edit counts)."""
         self.files.reindex(root, parts, depth=0)
         return self.files.index.rows(root.id, [paths.join(parts)]).get(paths.join(parts))
+
+    def delete(self, p: Principal, root: str, path: str, kind: str, base: int, base_hash: str | None) -> dict:
+        """A folder revision says nothing about its children. Only rmdir can safely remove it.
+        For a file, check the bytes even when an outside edit preserved the size and timestamp."""
+        files = self.files
+        t = files.target(p, root, path, "entry")
+        self.writable_root(p, root)
+        if not t.parts:
+            raise paths.PathRefused("cannot delete a space")
+        name = t.parts[-1]
+        trash_id = None
+        with files._lock, files._space(t.root) as space, paths.dir_at(space, t.parts[:-1]) as d:
+            cur = self._current(t.root, t.parts)
+            before = paths.lstat_at(d, name)  # 404 only when the disk says so: a client takes 404 as "gone"
+            if paths.kind_of(before) != kind or (cur is not None and cur.type != kind):
+                raise conflict("a different kind of entry is at that path", "type_mismatch")
+            if cur is None:
+                raise conflict("the entry is not in the index yet; ask for changes and retry", "raced")
+            try:
+                if kind == "dir":
+                    if cur.revision != base:
+                        raise StaleBase(cur.revision, None)
+                    os.rmdir(name, dir_fd=d)
+                    os.fsync(d)
+                else:
+                    digest = hash_at(d, name, None)
+                    if digest is None or cur.revision != base or digest != base_hash:
+                        raise StaleBase(cur.revision, digest)
+                    if (cur.ino, cur.size, cur.mtime_ns) != (f"{before.st_dev}:{before.st_ino}",
+                                                           before.st_size, before.st_mtime_ns):
+                        raise self._stale(t, d)
+                    trash_id = self._trash_checked(p, t, d, before, digest)
+            except OSError as exc:
+                if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise conflict("the folder is not empty", "not_empty") from None
+                raise paths.os_error(exc) from None
+            files.reindex(t.root, t.parts)
+            result = {"root": t.root.id, "path": t.path, "id": cur.file_id,
+                      "revision": files.index.revision(t.root.id), "trash_id": trash_id}
+        files.event("sync.deleted", p, {**result, "base_revision": base})
+        return result
+
+    def _stale(self, t: Target, d: int) -> StaleBase:
+        cur = self._current(t.root, t.parts)
+        if cur is None:
+            return StaleBase(None, None)
+        return StaleBase(cur.revision, hash_at(d, t.parts[-1], None) if cur.type == "file" else None)
+
+    @staticmethod
+    def _put_back(tr: int, trash_id: str, d: int, name: str) -> bool:
+        """Claim the name without ever replacing a concurrent save, including a Samba write.
+        False: the name is taken, or the disk refused the link. The file is still in the Trash folder."""
+        try:
+            os.link(trash_id, name, src_dir_fd=tr, dst_dir_fd=d, follow_symlinks=False)
+        except OSError:
+            return False
+        os.fsync(d)
+        os.unlink(trash_id, dir_fd=tr)
+        os.fsync(tr)
+        return True
+
+    def _trash_checked(self, p: Principal, t: Target, d: int, before: os.stat_result, digest: str) -> str:
+        files = self.files
+        owner = files.trash_owner(t.root)
+        trash_id, name = new_id("trs"), t.parts[-1]
+        with files._trash(owner) as tr:
+            # A file destination makes rename refuse even a whole folder swapped in at the last instant.
+            os.close(os.open(trash_id, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=tr))
+            try:
+                os.rename(name, trash_id, src_dir_fd=d, dst_dir_fd=tr)
+            except OSError as exc:
+                os.unlink(trash_id, dir_fd=tr)
+                if exc.errno in (errno.EISDIR, errno.ENOTDIR):
+                    raise self._stale(t, d) from None
+                raise
+            taken = paths.lstat_at(tr, trash_id)
+            changed = _stamp(taken) != _stamp(before) or hash_at(tr, trash_id, None) != digest
+            if changed and self._put_back(tr, trash_id, d, name):
+                raise self._stale(t, d)
+            try:
+                os.fsync(tr)
+                os.fsync(d)
+                files.repo.add_trash(TrashRow(id=trash_id, person_id=owner, root=t.root.id, path=t.path,
+                                              kind="file", size_bytes=taken.st_size, trashed_at=files.clock(),
+                                              trashed_by=p.id))
+            except Exception:  # keep disk and ledger in step
+                if not self._put_back(tr, trash_id, d, name):
+                    log.error("files trash: %s in %s has no Trash entry and could not be put back", trash_id, t.root.id)
+                raise
+            if changed:
+                files.event("trashed", p, {"root": t.root.id, "path": t.path, "trash_id": trash_id,
+                                           "size": taken.st_size})
+                raise self._stale(t, d)
+        return trash_id
 
     def _manifest_from_chunks(self, root: Root, pieces: list[str]) -> list[dict]:
         cap = MANIFEST_MAX_CHUNKS * RECORD
