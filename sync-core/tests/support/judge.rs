@@ -131,16 +131,17 @@ pub fn judge(w: &World, story: &Story, ended: bool) -> Vec<Finding> {
     let trees = machines.map(|m| w.tree(m).into_iter().collect::<BTreeMap<String, Body>>());
     let show = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
 
+    let mut by_content: BTreeMap<&[u8], [Vec<&String>; 3]> = BTreeMap::new();
+    for (at, tree) in trees.iter().enumerate() {
+        for (path, body) in tree {
+            if let Body::File(bytes) = body {
+                by_content.entry(bytes).or_default()[at].push(path);
+            }
+        }
+    }
+    let none: [Vec<&String>; 3] = Default::default();
     for bytes in w.notes.saves.iter().filter(|s| !*s.1).map(|s| s.0) {
-        let places: Vec<Vec<&String>> = trees
-            .iter()
-            .map(|t| {
-                let same = t
-                    .iter()
-                    .filter(|(_, b)| matches!(b, Body::File(x) if x == bytes));
-                same.map(|(p, _)| p).collect()
-            })
-            .collect();
+        let places = by_content.get(bytes.as_slice()).unwrap_or(&none);
         let everywhere: Vec<&&String> = places.iter().flatten().collect();
         let excused = |at: usize| {
             let side = |c: usize| everywhere.iter().any(|p| parked(w, c, p));
@@ -174,14 +175,16 @@ pub fn judge(w: &World, story: &Story, ended: bool) -> Vec<Finding> {
     }
 
     if !waits && !story.returns {
+        let mut puts: BTreeMap<&str, Vec<&Note>> = BTreeMap::new();
+        for put in &w.notes.puts {
+            puts.entry(&put.path).or_default().push(put);
+        }
         for gone in &w.notes.gone {
             let again = trees
                 .iter()
                 .any(|t| t.get(&gone.path) == Some(&Body::File(gone.bytes.clone())));
-            let mut puts = w.notes.puts.iter();
-            let put_back = puts.any(|p| {
-                p.path == gone.path && p.bytes == gone.bytes && !w.notes.heard_of(p, gone)
-            });
+            let mut puts = puts.get(gone.path.as_str()).into_iter().flatten();
+            let put_back = puts.any(|p| p.bytes == gone.bytes && !w.notes.heard_of(p, gone));
             if again && !put_back {
                 let detail = format!("{:?} with {:?}", gone.path, show(&gone.bytes));
                 find(What::Returned, detail);

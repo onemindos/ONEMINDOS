@@ -22,6 +22,8 @@ pub struct Rough {
     /// What is only missing from a full list counts as deleted.
     pub missing_is_deleted: bool,
     pub no_brake: bool,
+    /// Two copies that go together vouch for each other, so neither counts for the brake.
+    pub twins_vouch: bool,
 }
 
 /// One round at work.
@@ -392,17 +394,25 @@ impl Work<'_> {
                 stays[0].insert(hash);
             }
         }
+        if self.rules.twins_vouch {
+            stays[0].extend(self.here.values().filter_map(|e| match e.kind {
+                Kind::File(hash) => hash,
+                _ => None,
+            }));
+        }
+        // Copies of this round have landed by now: what both sides have is on both.
+        for (_, past) in self.state.paths.iter().filter(|(p, _)| !going.contains(p)) {
+            if let Remembered::File(hash) = past.had {
+                stays[0].insert(hash);
+                stays[1].insert(hash);
+            }
+        }
         for (_, entry) in on_hub.iter().filter(|(p, _)| !going.contains(p)) {
             stays[1].extend(version(entry).hash);
         }
-        let unsaid = |path: &RelPath| {
-            let mut of = self
-                .state
-                .hub
-                .values()
-                .filter(|h| h.entry.path.as_ref() == Ok(path));
-            of.any(|h| h.missing)
-        };
+        let missing = self.state.hub.values().filter(|h| h.missing);
+        let unsaid: BTreeSet<&RelPath> =
+            missing.filter_map(|h| h.entry.path.as_ref().ok()).collect();
         let mut counted = vec![];
         for (path, action) in planned {
             let elsewhere = match (action, self.state.paths.get(path).map(|p| p.had)) {
@@ -413,7 +423,9 @@ impl Work<'_> {
             let here = matches!(action, Action::SetAsideHere | Action::RemoveEmptyFolderHere);
             counted.push(Deletion {
                 content_elsewhere: elsewhere,
-                missing_from_list_only: here && !self.rules.missing_is_deleted && unsaid(path),
+                missing_from_list_only: here
+                    && !self.rules.missing_is_deleted
+                    && unsaid.contains(path),
             });
         }
         let since = self.now - 10 * 60 * SECOND;

@@ -47,6 +47,10 @@ pub enum Do {
     /// A named path, for the stories that need one.
     SaveAt(String),
     MakeFolderAt(String),
+    /// A second file with the same content.
+    CopyTo(String, String),
+    /// Saves this many files in one folder.
+    Many(usize, String),
 }
 
 const FILES: [&str; 4] = ["a.txt", "b.txt", "photo.jpg", ".hidden"];
@@ -250,6 +254,18 @@ impl World {
                 self.write(at, path, bytes, false);
             }
             Do::MakeFolderAt(path) => self.make_folder(at, path),
+            Do::CopyTo(from, to) => {
+                if let Some(bytes) = self.content(at, from) {
+                    self.write(at, to, bytes, false);
+                }
+            }
+            Do::Many(count, folder) => {
+                self.make_folder(at, folder);
+                for n in 0..*count {
+                    let bytes = self.fresh();
+                    self.write(at, &format!("{folder}/{n:05}"), bytes, false);
+                }
+            }
         }
     }
 
@@ -313,6 +329,7 @@ pub fn stories() -> impl Strategy<Value = Story> {
             folds,
             answer,
             returns: false,
+            skew: 0,
             acts,
         }
     })

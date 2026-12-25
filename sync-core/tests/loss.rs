@@ -13,7 +13,10 @@ use support::hub::HubLink;
 use support::judge::{judge, What};
 use support::people::{stories, Do};
 use support::rough::Rough;
-use support::{hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story, Who, World};
+use support::{
+    hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story,
+    Who, World,
+};
 
 const ONE: Who = Who::Computer(0);
 const TWO: Who = Who::Computer(1);
@@ -268,10 +271,18 @@ proptest! {
 fn random_stories_catch_faults() {
     let off = Rough::default();
     let faults = [
-        Rough { newest_wins: true, ..off },
-        Rough { size_and_time: true, ..off },
-        Rough { no_second_look: true, ..off },
-        Rough { no_brake: true, ..off },
+        Rough {
+            newest_wins: true,
+            ..off
+        },
+        Rough {
+            size_and_time: true,
+            ..off
+        },
+        Rough {
+            no_second_look: true,
+            ..off
+        },
     ];
     for fault in faults {
         let mut runner = proptest::test_runner::TestRunner::deterministic();
@@ -280,6 +291,23 @@ fn random_stories_catch_faults() {
             !tell(&story, &|| Box::new(fault)).is_empty()
         });
         println!("{fault:?}: story {caught:?}");
-        assert!(caught.is_some() || fault.no_brake, "{fault:?}");
+        assert!(caught.is_some(), "{fault:?}");
     }
+}
+
+#[test]
+fn an_edit_in_the_last_instant_becomes_a_conflict_copy() {
+    let make = || Box::new(Rough::default()) as Box<dyn support::Engine>;
+    let mut play = Play::new(false, &make);
+    let edit = Event::LastInstant(Do::SaveAt("a.txt".into()));
+    let story = then(&[save(Who::Box, "a.txt"), Act::During(0, 0, edit)]);
+    story.acts.iter().for_each(|act| play.act(act));
+    let files = play.world.borrow().files(ONE);
+    assert!(
+        files
+            .iter()
+            .any(|f| f.starts_with("a (conflict, This computer")),
+        "{files:?}"
+    );
+    must_hold(&story, &make);
 }

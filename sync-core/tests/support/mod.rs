@@ -73,6 +73,14 @@ pub enum Act {
     Restore,
     /// The hub's disk is missing: its files look deleted, and nobody deleted them.
     HubEmptied,
+    /// The same, for the files inside one folder.
+    HubLoses(String),
+    HubFull(bool),
+    /// This folder on this computer cannot be read, or can again.
+    Unread(usize, String, bool),
+    /// The disk of this computer's folder is missing, or back.
+    DiskGone(usize, bool),
+    MemoryLost(usize),
     /// Another box answers, or the right one again.
     Swap(bool),
 }
@@ -92,6 +100,8 @@ pub struct Story {
     pub answer: Answer,
     /// Deleted files may come back, for example because a backup was restored.
     pub returns: bool,
+    /// How far the first computer's clock is off.
+    pub skew: i64,
     pub acts: Vec<Act>,
 }
 
@@ -101,6 +111,7 @@ impl Story {
             folds: false,
             answer: Answer::BringBack,
             returns: false,
+            skew: 0,
             acts,
         }
     }
@@ -350,7 +361,7 @@ impl<'a> Play<'a> {
     pub fn act(&mut self, act: &Act) {
         {
             let mut w = self.world.borrow_mut();
-            w.now += SECOND / 4;
+            w.now += SECOND;
             match act {
                 Act::Round(_) | Act::During(..) => (),
                 Act::Person(who, it) => w.person(*who, it),
@@ -372,6 +383,21 @@ impl<'a> Play<'a> {
                 Act::HubEmptied => {
                     w.hub.empty();
                     w.forgive_only_on_box();
+                }
+                Act::HubLoses(folder) => {
+                    w.hub.remove(folder);
+                    w.forgive_only_on_box();
+                }
+                Act::HubFull(full) => w.hub_full = *full,
+                Act::Unread(i, folder, bad) => {
+                    let unread = &mut w.computers[*i].disk.unread;
+                    unread.clear();
+                    unread.extend(bad.then(|| folder.clone()));
+                }
+                Act::DiskGone(i, gone) => w.computers[*i].disk.gone = *gone,
+                Act::MemoryLost(i) => {
+                    w.computers[*i].memory = State::default();
+                    self.engines[*i] = None;
                 }
                 Act::Swap(other) => w.identity = if *other { "box-2" } else { BOX }.into(),
             }
@@ -459,6 +485,7 @@ impl<'a> Play<'a> {
 /// Plays the story, lets everything settle and returns what the judge found.
 pub fn tell(story: &Story, make: Make) -> Vec<Finding> {
     let mut play = Play::new(story.folds, make);
+    play.world.borrow_mut().computers[0].skew = story.skew;
     for act in &story.acts {
         play.act(act);
     }

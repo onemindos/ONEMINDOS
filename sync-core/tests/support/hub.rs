@@ -255,9 +255,14 @@ impl Hub for HubLink {
             _ => Err(HubError::Stale),
         })?;
         let link = &*self;
+        // A download that breaks off does not say why: the engine hears "signed out" only from
+        // its next call, so `told_out` is not set here.
         Ok(Box::new(Stream::new(bytes, move || {
-            link.call(|_| Ok(()))
-                .map_err(|e| io::Error::other(format!("{e:?}")))
+            let broken = || io::Error::other("the download broke off");
+            call(&link.world, link.who, true, broken(), |w| {
+                let signed_in = w.computers[link.who].signed_in;
+                signed_in.then_some(()).ok_or_else(broken)
+            })
         })))
     }
 
