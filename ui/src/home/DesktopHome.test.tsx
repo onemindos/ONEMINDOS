@@ -28,7 +28,7 @@ describe('desktopSummary', () => {
     expect(desktopSummary(base)).toEqual({ lead: 'Nothing needs you.', rest: 'Everything is running.' });
     expect(desktopSummary({ ...base, waiting: 3 })).toEqual({ lead: '3 requests need you.', rest: 'Everything else is running.' });
     expect(desktopSummary({ ...base, waiting: 1, staleNodes: 1, offlineNodes: 2 })).toEqual({ lead: '1 request needs you.', rest: '1 machine is late with a heartbeat and 2 machines are offline.' });
-    expect(desktopSummary({ ...base, connecting: true }).lead).toBe('Connecting to the hub.');
+    expect(desktopSummary({ ...base, connecting: true }).lead).toBe('Connecting to your box.');
     // A hub that is not answering never claims that everything runs.
     expect(desktopSummary({ ...base, answering: false })).toEqual({ lead: 'The hub is not answering.', rest: 'Everything here is its last known state.' });
   });
@@ -92,7 +92,7 @@ describe('DesktopHome', () => {
 
   it('never looks live while connecting or when the hub stopped answering', () => {
     const { unmount } = render(<Harness data={loadingData} />);
-    expect(screen.getByText('Connecting to the hub.')).toBeInTheDocument();
+    expect(screen.getByText('Connecting to your box.')).toBeInTheDocument();
     unmount();
     render(<Harness data={offlineData} />);
     expect(screen.getByText('The hub is not answering.')).toBeInTheDocument();

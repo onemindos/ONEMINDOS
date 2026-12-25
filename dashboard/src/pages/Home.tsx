@@ -16,8 +16,8 @@ import { useHomeBackups } from '../data/homeBackups';
 import { useDisplayName } from '../data/homeMe';
 import { useBoxStatus } from '../data/homeStatus';
 import { useHomeStorage } from '../data/homeStorage';
+import { loadable } from '../data/loadable';
 import { homeLayoutStore } from '../data/prefs';
-import type { Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { decideState, showsNav } from '../shell/roles';
@@ -53,16 +53,11 @@ export function dashboardHomeLayout(pro: boolean): HomeLayout {
   };
 }
 
-function loadable<T, U>(p: Polled<T>, map: (d: T) => U): HomeLoadable<U> {
-  if (p.data !== undefined) return { state: 'ready', data: map(p.data) };
-  if (p.error) return { state: 'error', error: p.error.code, message: p.error.message };
-  return { state: 'loading' };
-}
-
 export function homeData(hub: Hub, activity: ReturnType<typeof homeActivity>, extras: Pick<HomeData, 'updates' | 'mesh'>, backups: HomeLoadable<BackupStatus>, storage?: HomeLoadable<StorageStatus>, weather: HomeData['weather'] = null): HomeData {
   return {
-    hub: { observed_at: hub.asOf ?? new Date(0).toISOString() },
-    nodes: loadable(hub.nodes, (ns) => ns.map((n) => toHomeNode(n, hub.nodeStatus(n)))),
+    hub: { state: hub.state, quiet: hub.quiet, observed_at: hub.asOf, held_at: hub.heldAt === undefined ? undefined : new Date(hub.heldAt).toISOString() },
+    // Just after a pause a machine keeps the state it had: its age says nothing while nobody asked.
+    nodes: loadable(hub.nodes, (ns) => ns.map((n) => toHomeNode(n, hub.heldAt === undefined ? hub.nodeStatus(n) : n.status))),
     apps: loadable(hub.apps, (as) => as.map((a) => toHomeApp(a))),
     approvals: hub.actions.data !== undefined ? { state: 'ready', data: hub.actionList.map((a) => toActionSummary(a, hub.appName)) } : loadable(hub.actions, () => [] as ActionSummary[]),
     activity: hub.actions.data !== undefined ? { state: 'ready', data: activity } : loadable(hub.actions, () => activity),
@@ -103,7 +98,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
   const backups = useHomeBackups(pro);
   const storage = useHomeStorage(pro);
   const apps = useMemo(() => hub.apps.data?.map((a) => toHomeApp(a)), [hub.apps.data]);
-  const extras = useHomeExtras(apps, hub.asOf ?? new Date(0).toISOString());
+  const extras = useHomeExtras(apps);
   const boxStatus = useBoxStatus();
   const weather = useWeather();
   const observation = !weather.error ? weather.data?.observation : undefined;

@@ -10,22 +10,20 @@ import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { StatusPill } from '../components/StatusPill';
 import { cx } from '../lib/cx';
-import { freshness } from '../lib/freshness';
 import { formatAgo, secondsSince } from '../lib/time';
 import { AppGrid } from './AppGrid';
 import { Dock } from './Dock';
 import { clockText, dateText, greetingParts, summaryLine } from './greeting';
 import type { HomeWallpaperId } from './homeTokens';
 import { DEFAULT_LAYOUT, MAX_PINNED, dockApps, togglePin, type HomeLayout } from './layout';
+import { CONNECTING, HubLine, hubView, NEVER_HEARD, notLoaded } from './HubLine';
 import { nodeFreshness } from './parts';
 import type { HomeApp, HomeData } from './types';
 import { WidgetGallery } from './WidgetGallery';
 import { WidgetGrid } from './WidgetGrid';
-import { DEFAULT_LINKS, type CanDecide, type HomeLinks, type WidgetContext } from './widgets';
+import { bodyState, DEFAULT_LINKS, type CanDecide, type HomeLinks, type WidgetContext } from './widgets';
 import type { ActionSummary } from '../components/ApprovalCard';
 
-/** The hub's own answer ages too: stale after 30 s, offline after 120 s (contract §3). */
-export const HUB_LIMITS = { staleAfter: 30, offlineAfter: 120 };
 /** A weather reading older than this is labelled with its age. */
 export const WEATHER_STALE_S = 3600;
 
@@ -109,14 +107,11 @@ export function HomeScreen({
   const appsHead = useId();
   const links = useMemo(() => ({ ...DEFAULT_LINKS, ...linkOverrides }), [linkOverrides]);
 
-  const hubAge = secondsSince(data.hub.observed_at, now);
-  const hubState = freshness(hubAge, HUB_LIMITS);
-  const hubLive = hubState === 'live';
-  // First paint: nothing has answered yet. That is "connecting", not "the hub went quiet", so there
-  // is no stale banner and no "last known state" from 1970.
-  // And a hub that never answered has no "last known state" to show at all.
-  const neverSeen = !Number.isFinite(hubAge) || !(Date.parse(data.hub.observed_at) > 0);
-  const connecting = [data.nodes, data.apps, data.approvals].every((s) => s.state === 'loading');
+  // The host says how the hub is. Connecting is not "the hub went quiet", and a hub that never
+  // answered has no "last known state" to show at all.
+  const hub = data.hub;
+  const { live: hubLive, neverHeard, ago: hubAgo, tilesNow } = hubView(hub, now);
+  const late = hub.state === 'late';
 
   useEffect(() => {
     if (!onOpenSearch) return;
@@ -138,18 +133,25 @@ export function HomeScreen({
   const apps = data.apps.state === 'ready' ? data.apps.data.filter((a) => a.installed) : [];
   const nodes = data.nodes.state === 'ready' ? data.nodes.data : [];
   const waiting = data.approvals.state === 'ready' ? data.approvals.data.filter((a) => a.state === 'awaiting_approval').length : 0;
-  const nodeStates = nodes.map((n) => nodeFreshness(n, now));
-  const summary = connecting ? 'Connecting to the hub.' : neverSeen ? 'The hub is not answering.' : summaryLine({
+  const nodeStates = nodes.map((n) => nodeFreshness(n, tilesNow));
+  const connecting = hub.state === 'connecting' && !hub.quiet;
+  // For the first second Home says nothing about connecting; after a pause its last sentence stays until then.
+  const blank = hub.state === 'connecting' && !!hub.quiet && !hub.held_at;
+  const summary = connecting ? CONNECTING : summaryLine({
     waiting,
     staleNodes: nodeStates.filter((s) => s === 'stale').length,
     offlineNodes: nodeStates.filter((s) => s === 'offline').length,
     unhealthyApps: apps.filter((a) => a.status === 'unhealthy').length,
     hubLive,
+    late,
+    missing: [data.nodes, data.apps, data.approvals].some(notLoaded),
   });
+  const aboutHub = !hubLive || connecting;
 
   const hrefFor = (a: HomeApp) => (hubLive && a.status === 'running' && a.open_url ? a.open_url : links.app(a.id));
-  const ctx: WidgetContext = { data, now, hubLive, hubAgo: formatAgo(hubAge), canDecide, onApprove, onDeny, busy, links, showSource: editing, onRetry };
+  const ctx: WidgetContext = { data, now: tilesNow, clock: now, hubLive, hubState: hub.state, hubAgo, canDecide, onApprove, onDeny, busy, links, showSource: editing, onRetry };
   const docked = dockApps(layout, apps);
+  const appsBody = bodyState(data.apps, ctx);
 
   return (
     <div className={cx('omh-home', `omh-wall-${wallpaper}`, editing && 'omh-editing')}>
@@ -163,7 +165,19 @@ export function HomeScreen({
             </time>
           </p>
           <h1 className="omh-greeting">{greetingHeading(now, timeZone, personName)}</h1>
-          <p className="omh-summary">{summary}</p>
+          <p className="omh-summary">
+            <HubLine state={hub.state}>
+              {neverHeard ? (
+                <>
+                  <strong>{NEVER_HEARD.lead}</strong> {NEVER_HEARD.rest}
+                </>
+              ) : (
+                aboutHub && summary
+              )}
+            </HubLine>
+            {!aboutHub && !blank && summary}
+          </p>
+          {neverHeard && onRetry && <Button size="sm" variant="secondary" icon="updates" className="omh-again" onClick={onRetry}>Try again</Button>}
         </div>
         {data.weather && <HomeWeather reading={data.weather} now={now} />}
       </header>
@@ -176,12 +190,12 @@ export function HomeScreen({
         </kbd>
       </button> : commandBar}
 
-      {!hubLive && !connecting && (
-        <div className={cx('omh-banner', hubState === 'stale' ? 'om-tone-warn' : 'om-tone-neutral')} role="status">
+      {!hubLive && !neverHeard && (
+        <div className={cx('omh-banner', late ? 'om-tone-warn' : 'om-tone-neutral')}>
           <Icon name="alert" size={18} />
           <span>
-            <strong>{hubState === 'stale' ? 'The hub is slow to answer.' : 'The hub is not answering.'}</strong>{' '}
-            {neverSeen ? 'Nothing has loaded yet, so nothing below is live.' : `Showing the last known state from ${formatAgo(hubAge)}. Nothing below is live, and decisions wait until it is back.`}
+            <strong>{late ? 'The hub is slow to answer.' : 'The hub is not answering.'}</strong>{' '}
+            {`Showing the last known state from ${hubAgo}. Nothing below is live, and decisions wait until it is back.`}
           </span>
         </div>
       )}
@@ -216,7 +230,8 @@ export function HomeScreen({
           <h2 id={appsHead}>Your apps</h2>
           <a href={links.apps}>Market</a>
         </div>
-        {data.apps.state === 'loading' && (
+        {appsBody.kind === 'missing' && <p className="om-hint">Not loaded yet.</p>}
+        {appsBody.kind === 'loading' && (
           <div className="omh-appgrid omh-appgrid-skel" role="status">
             <span className="om-visually-hidden">Loading apps</span>
             {Array.from({ length: 6 }, (_, i) => (
@@ -224,11 +239,11 @@ export function HomeScreen({
             ))}
           </div>
         )}
-        {data.apps.state === 'error' && (
+        {appsBody.kind === 'error' && (
           <div className="omh-banner om-tone-bad" role="alert">
             <Icon name="alert" size={18} />
             <span>
-              <strong>Apps could not be loaded.</strong> {data.apps.message} <code>{data.apps.error}</code>
+              <strong>Apps could not be loaded.</strong> {appsBody.message} <code>{appsBody.error}</code>
             </span>
           </div>
         )}
