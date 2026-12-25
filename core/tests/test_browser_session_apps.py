@@ -6,6 +6,7 @@ by one function (IdentityService.app_session): the sign-in, the per-app sharing 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -300,6 +301,160 @@ def test_a_running_answer_stops_when_the_sign_in_ends(hub):
     assert hub.post("/v1/auth/logout", headers=csrf(hub)).status_code == 204
     reader.join(10)
     assert got and "line0" in got[0] and "line39" not in got[0]
+
+
+def _exchange(c: TestClient, cookie: str, path: str, method: str = "GET", *, then, more=None) -> tuple[list[dict], float]:
+    """One request straight to the app (ASGI), so the test decides when a byte moves. `then` runs once the request is on
+    its way; `more` is the upload that never ends. Returns what the hub sent, and how long it took after `then`."""
+    host, sent, clock = app_host(c), [], {}
+
+    async def run():
+        moving = asyncio.Event()
+        fed = 0
+
+        async def receive():
+            nonlocal fed
+            if more is None:
+                fed += 1
+                if fed > 1:
+                    await asyncio.Event().wait()  # the client stays
+                moving.set()
+                return {"type": "http.request", "body": b"", "more_body": False}
+            fed += 1
+            if fed > 2:
+                moving.set()
+                await asyncio.Event().wait()  # the rest of the upload never comes
+            return {"type": "http.request", "body": more, "more_body": True}
+
+        async def send(message):
+            sent.append(message)
+
+        async def end():
+            await moving.wait()
+            await asyncio.sleep(0.2)
+            clock["from"] = time.monotonic()
+            await asyncio.to_thread(then)
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+                 "path": path, "raw_path": path.encode(), "query_string": b"", "client": LOCAL_PEER,
+                 "server": ("testserver", 80), "state": {},
+                 "headers": [(b"host", host.encode()), (b"cookie", cookie.encode()), (b"origin", f"http://{host}".encode()),
+                             *([(b"transfer-encoding", b"chunked")] if more is not None else [])]}
+        ending = asyncio.ensure_future(end())
+        await asyncio.wait_for(c.app(scope, receive, send), 10)
+        clock["to"] = time.monotonic()
+        await ending
+
+    asyncio.run(run())
+    return sent, clock["to"] - clock["from"]
+
+
+@pytest.mark.parametrize("path, method, more", [("/quiet", "GET", None), ("/slow", "GET", None), ("/save", "POST", b"x" * 1024)],
+                         ids=["a quiet stream", "an app that has not answered", "a slow upload"])
+def test_a_connection_with_no_traffic_ends_with_the_sign_in(hub, path, method, more):
+    cookie = open_app(hub)
+
+    def sign_out():
+        assert hub.post("/v1/auth/logout", headers=csrf(hub)).status_code == 204
+
+    sent, took = _exchange(hub, cookie, path, method, then=sign_out, more=more)
+    assert took < 1.5  # /slow answers after two seconds, the others much later or never
+    body = b"".join(m.get("body", b"") for m in sent)
+    if path == "/quiet":
+        assert sent[0]["status"] == 200 and b"line0" in body and b"late" not in body
+        assert all(m.get("more_body") for m in sent[1:])  # never finished: the server closes the connection
+    else:
+        assert sent[0]["status"] == 401 and (b"connection", b"close") in sent[0]["headers"] and not sent[-1].get("more_body")
+
+
+def test_a_check_that_fails_or_does_not_answer_closes_the_connection(hub, monkeypatch):
+    monkeypatch.setattr(proxy_module, "SIGN_IN_ANSWER_S", 0.2)
+    proxy, stuck = hub.app.state.app_proxy, threading.Event()
+
+    def broken():
+        raise RuntimeError("no database")
+
+    for check in broken, lambda: stuck.wait(5):
+        monkeypatch.setattr(proxy, "watch", lambda *_, check=check: check)
+        sent, _ = _exchange(hub, open_app(hub), "/quiet", then=lambda: None)
+        assert sent[0]["status"] == 200 and all(m.get("more_body") for m in sent[1:])
+    stuck.set()
+
+
+# ---- a credential that ends between two checks of one request ---------------------------------------------------------
+def _hour_over(c, cookie, clock):
+    clock.advance(3601)
+
+
+def _cleared(c, cookie, clock):
+    assert c.app.state.app_sessions.revoke(cookie.partition("=")[2])
+
+
+@pytest.mark.parametrize("ends", [_hour_over, _cleared], ids=lambda f: f.__name__.strip("_"))
+def test_a_browsers_request_is_never_taken_for_one_with_nothing_to_watch(hub, clock, ends):
+    proxy, cookie = hub.app.state.app_proxy, open_app(hub)
+    headers = {"host": app_host(hub), "cookie": cookie}
+    session = proxy.session(headers, "lan")
+    assert session.principal is not None
+    ends(hub, cookie, clock)
+    assert not proxy.shared(session.principal, APP, session.headers, "lan")
+    still_open = proxy.watch(session.principal, APP, session.headers, "lan")
+    assert still_open is not None
+    # The hour does not cut off what was let in while it ran; a cleared credential does.
+    assert still_open() is (ends is _hour_over)
+    assert hub.post("/v1/auth/logout", headers=csrf(hub)).status_code == 204
+    assert still_open() is False
+
+
+@pytest.mark.parametrize("ends", [_hour_over, _cleared], ids=lambda f: f.__name__.strip("_"))
+def test_ending_right_after_the_sign_in_check_refuses_the_request(hub, clock, monkeypatch, ends):
+    proxy, cookie = hub.app.state.app_proxy, open_app(hub)
+    real = proxy.resolve_session
+
+    def then_it_ends(*args):
+        who = real(*args)
+        if who is not None:
+            ends(hub, cookie, clock)
+        return who
+
+    monkeypatch.setattr(proxy, "resolve_session", then_it_ends)
+    assert ask(hub, cookie).status_code == 404
+
+
+@pytest.mark.parametrize("ends", [_hour_over, _cleared], ids=lambda f: f.__name__.strip("_"))
+def test_ending_right_after_the_sharing_check_leaves_a_watched_connection(hub, clock, monkeypatch, ends):
+    proxy, cookie = hub.app.state.app_proxy, open_app(hub)
+    real = proxy.shared
+
+    def then_it_ends(*args):
+        yes = real(*args)
+        ends(hub, cookie, clock)
+        return yes
+
+    monkeypatch.setattr(proxy, "shared", then_it_ends)
+    with socket(hub, cookie) as ws:
+        ws.receive_json()
+        if ends is _hour_over:  # let in within the hour, so it goes on, and it still ends with the sign-in
+            time.sleep(0.2)
+            ws.send_text("hi")
+            assert ws.receive_text() == "echo:hi"
+            assert hub.post("/v1/auth/logout", headers=csrf(hub)).status_code == 204
+        assert_closed(ws)
+
+
+def test_a_token_sign_in_is_asked_what_it_always_was(hub, clock):
+    r = new_session_client(hub).post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD, "client": "app"})
+    bearer = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    proxy, cookie = hub.app.state.app_proxy, open_app(hub, bearer)
+    by_cookie = proxy.session({"host": app_host(hub), "cookie": cookie}, "lan")
+    # A bearer that signs in beside a browser cookie that no longer does is a token sign-in too.
+    old = open_app(hub)
+    _cleared(hub, old, clock)
+    by_header = proxy.session({"host": app_host(hub), "cookie": old, "authorization": bearer["Authorization"]}, "lan")
+    for session in by_cookie, by_header:
+        assert session.principal is not None
+        assert proxy.shared(session.principal, APP, session.headers, "lan")
+        assert proxy.watch(session.principal, APP, session.headers, "lan") is None
 
 
 # ---- app traffic is no use of the session -------------------------------------------------------------------------

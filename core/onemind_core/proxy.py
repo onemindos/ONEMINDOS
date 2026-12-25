@@ -97,6 +97,7 @@ Send = Callable[[dict], Awaitable[None]]
 
 SESSION_COOKIE = COOKIE
 SIGN_IN_CHECK_S = 1.0  # how often a connection a browser sign-in opened is checked again while it lasts
+SIGN_IN_ANSWER_S = 10.0  # a check that takes longer than this counts as "no"
 # Identity's cookies are __Host-onemind_session and __Host-onemind_csrf; the gateway's own is
 # onemind_session (appsession.py). Apps never receive or set any cookie in the onemind namespace (hardening H-34).
 IDENTITY_COOKIE_PREFIXES = ("onemind_", "__host-onemind_")
@@ -167,6 +168,11 @@ ServiceResolver = Callable[[str, int], str | None]
 """(namespace, port) -> the address of the Service in that namespace exposing that port."""
 
 
+def _bearer(headers: dict[str, str]) -> str:
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
 def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: str,
                       app_sessions=None) -> str | SealedSession:
     """The OneMind credential of an app request: a bearer header (scripts, the CLI), else the app-session cookie.
@@ -175,14 +181,22 @@ def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: 
     sign-in it stands for is returned (a token, or a browser session by id), and a raw token in the cookie is
     refused. A SealedSession is only ever made here from such a credential, so a session id a client sends stays a
     plain string and signs nobody in."""
-    scheme, _, token = headers.get("authorization", "").partition(" ")
-    token = token.strip() if scheme.lower() == "bearer" else ""
+    token = _bearer(headers)
     if token:
         return token
     value = cookies.get(cookie, "").strip()
     if app_sessions is None or not value:
         return value
     return app_sessions.credential(value) or ""
+
+
+def _browser_cookie(headers: dict[str, str], cookie: str, app_sessions) -> str | None:
+    """The app cookie of a request that a browser sign-in opened (`headers` are Session.headers, so a bearer that signed
+    in instead is still there), whether or not the credential is still good; None for every other request."""
+    if app_sessions is None or _bearer(headers):
+        return None
+    value = parse_cookies(headers.get("cookie", "")).get(cookie, "").strip()
+    return value if app_sessions.of_browser(value) else None
 
 
 def token_session_resolver(tokens: TokenStore, cookie: str = SESSION_COOKIE) -> SessionResolver:
@@ -259,7 +273,9 @@ def sharing_check(authenticators: list, filters: list, cookie: str = SESSION_COO
     def shared(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath = "unknown") -> bool:
         token = _bearer_or_cookie(headers, parse_cookies(headers.get("cookie", "")), cookie, app_sessions)
         request, resolved = _probe(token, authenticators, path, open_session)
-        household = isinstance(token, SealedSession) or token.startswith("om_ses_")
+        # A browser's credential that ended since it signed this request in leaves no token here: still its request.
+        household = _browser_cookie(headers, cookie, app_sessions) is not None or \
+            isinstance(token, SealedSession) or token.startswith("om_ses_")
         if household and (resolved is None or resolved.id != principal.id):
             return False
         return all(f(request, principal, app_id) for f in list(filters))
@@ -276,9 +292,9 @@ def sign_in_watch(filters: list, app_sessions, open_session: OpenSession, cookie
     itself, it does (IdentityService.app_session reads `hour_over`)."""
 
     def watch(principal: Principal, app_id: str, headers: dict[str, str], path: NetPath) -> Callable[[], bool] | None:
-        value = parse_cookies(headers.get("cookie", "")).get(cookie, "").strip()
-        if not isinstance(_bearer_or_cookie(headers, {cookie: value}, cookie, app_sessions), SealedSession):
-            return None
+        value = _browser_cookie(headers, cookie, app_sessions)
+        if value is None:
+            return None  # a credential that ended a moment ago is not this: it is watched, and the first look says no
 
         def still_open() -> bool:
             sealed = app_sessions.credential(value, past_hour=True)
@@ -595,7 +611,7 @@ class AppProxy:
 
         async def holds() -> bool:
             try:
-                return await asyncio.to_thread(check)
+                return await asyncio.wait_for(asyncio.to_thread(check), SIGN_IN_ANSWER_S)
             except Exception:  # no answer is not a yes
                 log.exception("could not check the sign-in behind an open connection")
                 return False
@@ -868,6 +884,38 @@ class AppProxyMiddleware:
     async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,
                     route: AppRoute, prefix: str, page: bool = False, app_authorization: str | None = None,
                     holds: Callable[[], Awaitable[bool]] | None = None) -> None:
+        """One request to the app. With `holds` (a browser sign-in) it is watched from beginning to end beside the
+        transfer, not between its chunks: a quiet feed, an app that is still thinking and a slow upload end too."""
+        if holds is None:
+            return await self._exchange(scope, receive, send, principal, route, prefix, page, app_authorization)
+        started = False
+
+        async def noted(message: dict) -> None:
+            nonlocal started
+            started = True
+            await send(message)
+
+        async def ended() -> None:
+            await asyncio.sleep(SIGN_IN_CHECK_S)  # it was checked just now, to get here
+            while await holds():
+                await asyncio.sleep(SIGN_IN_CHECK_S)
+
+        exchange = asyncio.ensure_future(self._exchange(scope, receive, noted, principal, route, prefix, page, app_authorization))
+        watch = asyncio.ensure_future(ended())
+        try:
+            await asyncio.wait({exchange, watch}, return_when=asyncio.FIRST_COMPLETED)
+            if exchange.done():
+                return await exchange
+        finally:
+            for task in (watch, exchange):
+                task.cancel()
+            await asyncio.wait({watch, exchange})
+        if not started:
+            await _plain(send, 401, DENY_TEXT[401], [(b"www-authenticate", b"Bearer"), (b"connection", b"close")], page=page)
+        # Else an unfinished answer: the server closes the connection.
+
+    async def _exchange(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,
+                        route: AppRoute, prefix: str, page: bool, app_authorization: str | None) -> None:
         p, t = self.proxy, self.proxy.timeouts
         name = route.name or route.app_id
         try:
@@ -903,9 +951,7 @@ class AppProxyMiddleware:
                     break
             writer.write(conn.send(h11.EndOfMessage()))
             await writer.drain()
-            # Response, streamed back as it arrives. One that goes on (a live feed, a long download) stops once
-            # the browser sign-in that asked for it has ended.
-            checked = time.monotonic()
+            # Response, streamed back as it arrives.
             while True:
                 event = conn.next_event()
                 if event is h11.NEED_DATA:
@@ -920,10 +966,6 @@ class AppProxyMiddleware:
                     await send({"type": "http.response.start", "status": event.status_code, "headers": out})
                     started = True
                 elif isinstance(event, h11.Data):
-                    if holds is not None and time.monotonic() - checked >= SIGN_IN_CHECK_S:
-                        if not await holds():
-                            return  # an unfinished answer: the server closes the connection
-                        checked = time.monotonic()
                     await send({"type": "http.response.body", "body": bytes(event.data), "more_body": True})
                 elif isinstance(event, (h11.EndOfMessage, h11.ConnectionClosed)):
                     await send({"type": "http.response.body", "body": b"", "more_body": False})
@@ -935,6 +977,9 @@ class AppProxyMiddleware:
         except (OSError, h11.ProtocolError):
             if not started:
                 return await _plain(send, 502, f"{name} sent a broken response.", page=page)
+            raise
+        except asyncio.CancelledError:
+            writer.transport.abort()  # do not wait for an app that no longer reads what was sent to it
             raise
         finally:
             writer.close()
