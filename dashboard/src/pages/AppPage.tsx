@@ -7,7 +7,7 @@
 // Box-wide live usage is #441; this page shows the one app's own numbers from /v1/apps/{id}/metrics.
 import { Link, useParams } from 'react-router';
 import { OneMind } from '@onemind/sdk';
-import { Button, Card, PageHeader, StatusPill, Tabs, safeHttpUrl, type TabDef, type Tone } from '@onemind/ui';
+import { Button, Card, PageHeader, StatusPill, TableScroll, Tabs, safeHttpUrl, type TabDef, type Tone } from '@onemind/ui';
 import type { CatalogApp } from '../api/types';
 import { useHub } from '../data/hub';
 import { APP_NOT_FOUND } from '../lib/appScreens';
@@ -148,11 +148,11 @@ function BackupsTab({ appId, sdk, pro }: { appId: string; sdk?: OneMind; pro: bo
   return <>
     <h3>Where it is backed up</h3>
     <AppNodeBackup appId={appId} sdk={sdk} />
-    <Load res={snaps} what="Loading restore points">{(list) => list.length === 0 ? <p>No restore point for this app yet.</p> : <table>
+    <Load res={snaps} what="Loading restore points">{(list) => list.length === 0 ? <p>No restore point for this app yet.</p> : <TableScroll label="Restore points for this app"><table>
       <caption>Restore points for this app, newest first</caption>
       <thead><tr><th scope="col">Taken</th><th scope="col">Why</th><th scope="col">Checked</th></tr></thead>
       <tbody>{list.map((s) => <tr key={s.id}><td>{day(s.takenAt)}</td><td>{s.reason ?? 'Not reported'}</td><td>{s.verifiedAt ? day(s.verifiedAt) : 'Not checked yet'}</td></tr>)}</tbody>
-    </table>}</Load>
+    </table></TableScroll>}</Load>
     <p className="om-hint">Restoring is a request an owner approves.{pro && <> <a href={href.backups}>Open Backups</a>.</>}</p>
   </>;
 }
@@ -221,11 +221,11 @@ function WorkloadsTab({ appId, sdk, view }: { appId: string; sdk?: OneMind; view
   const byName = new Map((usage.data?.components ?? []).map((c) => [c.name, c]));
   if (comps.length === 0) return <p>{view ? 'The hub reports no running parts for this app.' : 'The parts are not known yet: health could not be read.'}</p>;
   return <>
-    <table>
+    <TableScroll label="The parts this app runs"><table>
       <caption>The parts this app runs (read only)</caption>
       <thead><tr><th scope="col">Part</th><th scope="col">Ready</th><th scope="col">Restarts</th><th scope="col">Last stop</th><th scope="col">CPU</th><th scope="col">Memory</th></tr></thead>
       <tbody>{comps.map((c) => <tr key={c.name}><th scope="row">{c.name}</th><td>{c.ready ? 'Yes' : 'No'}</td><td>{c.restarts}</td><td>{c.lastExit ?? 'None'}</td><td>{cpu(byName.get(c.name)?.cpuMillicores ?? null)}</td><td>{mem(byName.get(c.name)?.memMb ?? null)}</td></tr>)}</tbody>
-    </table>
+    </table></TableScroll>
     {usage.error && <p role="status">CPU and memory could not be read right now.</p>}
     {usage.data?.reason && <p role="status">Not all figures are available: {usage.data.reason}</p>}
   </>;

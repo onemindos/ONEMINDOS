@@ -5,10 +5,18 @@
 /* Desktop windows can be narrow even when the viewport is wide: keep the title's track available. */
 .dash-mkt-main .om-store-detail-hero { grid-template-columns: auto minmax(0, 1fr); }
 .dash-mkt-main .om-store-detail-cta { grid-column: 1 / -1; }
-@media (max-width: 760px) { .dash-mkt { grid-template-columns: minmax(0, 1fr); } }
+@container om-page (max-width: 760px) { .dash-mkt { grid-template-columns: minmax(0, 1fr); } }
 
 .dash-mkt-nav { display: flex; flex-direction: column; gap: var(--om-space-2); padding-right: var(--om-space-3); border-right: 1px solid var(--om-color-border); }
-@media (max-width: 760px) { .dash-mkt-nav { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--om-color-border); padding-bottom: var(--om-space-3); } }
+@container om-page (max-width: 760px) { .dash-mkt-nav { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--om-color-border); padding-bottom: var(--om-space-3); } }
+/* The list is about 600 px high, more than a small window. So there it folds behind one button and the page's heading stays in view. */
+.dash-mkt-nav .dash-mkt-nav-toggle { display: none; }
+.dash-mkt-nav-lists { display: contents; }
+@container om-page (max-width: 760px) {
+  .dash-mkt-nav .dash-mkt-nav-toggle { display: inline-flex; align-self: flex-start; }
+  .dash-mkt-nav-lists { display: none; flex-direction: column; gap: var(--om-space-2); }
+  .dash-mkt-nav-lists[data-open='true'] { display: flex; }
+}
 .dash-mkt-nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .dash-mkt-nav-head { margin: var(--om-space-3) 0 var(--om-space-1); padding: 0 var(--om-space-3); font-size: var(--om-font-size-sm); font-weight: var(--om-font-weight-semibold); color: var(--om-color-text-muted); }
 .dash-mkt-nav-item { display: flex; align-items: center; gap: var(--om-space-3); min-height: 36px; padding: 0 var(--om-space-3); border-radius: var(--om-radius-md); color: var(--om-color-text); text-decoration: none; font-size: var(--om-font-size-sm); }
@@ -40,7 +48,7 @@ a.dash-mkt-nav-item:hover { background: var(--om-color-surface-sunken); }
 .dash-mkt-wait-mark { width: 14px; height: 14px; transform: rotate(45deg); background: var(--om-color-action); border-radius: 2px; flex: none; }
 .dash-mkt-wait .om-hint { margin: 0; }
 .dash-mkt-track { list-style: none; margin: var(--om-space-2) 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--om-space-2); }
-@media (max-width: 760px) { .dash-mkt-track { grid-template-columns: minmax(0, 1fr); } }
+@container om-page (max-width: 760px) { .dash-mkt-track { grid-template-columns: minmax(0, 1fr); } }
 .dash-mkt-step { position: relative; display: flex; flex-direction: column; gap: 2px; padding-top: var(--om-space-5); font-size: var(--om-font-size-sm); }
 .dash-mkt-step::before { content: ''; position: absolute; top: 6px; left: 0; right: 0; height: 2px; background: var(--om-color-border-strong); }
 .dash-mkt-step-done::before { background: var(--om-color-ok-fg); }

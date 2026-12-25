@@ -225,11 +225,13 @@ describe('greeting on a phone (never cut)', () => {
     expect(rule).toContain('overflow-wrap: anywhere');
     expect(rule).toContain('max-width: 100%');
     expect(rule).not.toMatch(/ellipsis|nowrap|overflow: hidden/);
-    expect(css).toMatch(/@media \(min-width: 721px\) and \(max-width: 1100px\) \{ \.omh-greeting-name \{[^}]*clamp\(/);
+    expect(css).toMatch(/@container om-page \(min-width: 721px\) and \(max-width: 820px\) \{ \.omh-greeting-name \{[^}]*clamp\(/);
   });
   it('the phone CSS wraps the name and never clips it with an ellipsis', () => {
     const css: string = readFileSync(`${process.cwd()}/src/home/home.css`, 'utf8');
-    const phone = css.slice(css.indexOf('@media (max-width: 720px)'));
+    const at = css.indexOf('@container om-page (max-width: 720px)');
+    expect(at).toBeGreaterThan(-1); // a text that is not there gives -1, and the slice would keep only the last character
+    const phone = css.slice(at);
     const rule = /\.omh-greeting \{[^}]*\}/.exec(phone)?.[0] ?? '';
     expect(rule).toContain('clamp(');
     expect(rule).toContain('overflow-wrap: anywhere');

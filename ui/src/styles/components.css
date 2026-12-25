@@ -221,7 +221,12 @@
 .om-topbar-box { display: none; font-weight: var(--om-font-weight-semibold); }
 .om-topbar-status { display: flex; gap: var(--om-space-2); align-items: center; }
 .om-topbar-account { margin-left: auto; display: flex; gap: var(--om-space-3); align-items: center; }
-.om-main { outline: none; width: 100%; max-width: var(--om-layout-content-max); margin: 0 auto; padding: var(--om-space-6) var(--om-space-6) var(--om-space-16); display: flex; flex-direction: column; gap: var(--om-space-6); }
+/* om-page: the window a page is in. A page can be in a narrow window on a wide screen, so a page and every shared part
+   ask this name for the width (@container om-page, cqw, cqh) and never the screen (@media width, vw, vh). Five places
+   carry the name: a window (.dsk-window-body), a panel (.spaces-panel-body), the desktop layer (.dsk-desktop), the
+   Console view (.om-main) and a panel on a display (.dash-display-panel). Only the frame around them (top bar, dock,
+   side bar), dialogs and finger sizes ask the screen. The width counts without the padding. */
+.om-main { container: om-page / inline-size; outline: none; width: 100%; max-width: var(--om-layout-content-max); margin: 0 auto; padding: var(--om-space-6) var(--om-space-6) var(--om-space-16); display: flex; flex-direction: column; gap: var(--om-space-6); }
 .om-page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--om-space-4); }
 .om-page-title { font-size: var(--om-font-size-3xl); letter-spacing: -0.01em; }
 .om-page-lede { color: var(--om-color-text-muted); margin-top: var(--om-space-1); max-width: 70ch; }
@@ -235,7 +240,6 @@
   .om-topbar-box { display: block; white-space: nowrap; }
   .om-topbar .om-pill-detail { display: none; }
   .om-main { padding: var(--om-space-4) var(--om-space-4) calc(var(--om-layout-tabbar-height) + var(--om-space-8)); gap: var(--om-space-4); }
-  .om-page-title { font-size: var(--om-font-size-2xl); }
   .om-tabbar { display: block; position: fixed; z-index: var(--om-z-nav); left: 0; right: 0; bottom: 0; background: var(--om-color-surface); border-top: 1px solid var(--om-color-border); padding-bottom: env(safe-area-inset-bottom); }
   .om-tabbar > ul:first-child { display: grid; grid-template-columns: repeat(5, 1fr); height: var(--om-layout-tabbar-height); }
   .om-tab { all: unset; box-sizing: border-box; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 100%; height: 100%; color: var(--om-color-text-muted); font-size: 11px; font-weight: var(--om-font-weight-medium); cursor: pointer; text-decoration: none; }
@@ -245,11 +249,20 @@
   .om-tab[aria-current='page'] .om-nav-label, .om-tab-on .om-nav-label { color: var(--om-color-text); font-weight: var(--om-font-weight-bold); }
   .om-tab .om-nav-badge { position: absolute; top: 6px; left: calc(50% + 6px); margin: 0; }
   .om-more { position: absolute; bottom: calc(100% + 8px); right: var(--om-space-3); min-width: 220px; padding: var(--om-space-2); background: var(--om-color-surface-raised); border: 1px solid var(--om-color-border); border-radius: var(--om-radius-lg); box-shadow: var(--om-shadow-3); }
+}
+
+@container om-page (max-width: 720px) {
+  .om-page-title { font-size: var(--om-font-size-2xl); }
   .om-table thead { display: none; }
   .om-table tr { display: block; border-bottom: 1px solid var(--om-color-border); padding: var(--om-space-2) 0; }
   .om-table td { display: flex; justify-content: space-between; gap: var(--om-space-3); border: 0; padding: var(--om-space-1) var(--om-space-2); text-align: end; }
   .om-table td::before { content: attr(data-label); color: var(--om-color-text-muted); font-size: var(--om-font-size-xs); text-transform: uppercase; text-align: start; }
   .om-table .om-secondary { display: none; }
+  /* A row is a card now, so it never has to scroll sideways: long names break, buttons go to the next line. */
+  .om-table td { overflow-wrap: anywhere; }
+  .om-table td::before { overflow-wrap: normal; }
+  .om-table td:has(> :nth-child(2)) { flex-wrap: wrap; }
+  .om-table td .om-btn { min-width: 0; white-space: normal; }
   .om-expires { margin-left: 0; }
 }
 
