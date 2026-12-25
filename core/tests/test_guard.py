@@ -15,6 +15,8 @@ from onemind_core.app import create_app
 from onemind_core.catalog import builtin_check
 from onemind_core.guard import CSP, STOP_ROUTES, AuthFailures, GuardMiddleware, LimitSettings, TokenBuckets, is_stop
 from onemind_core.sections import load_section
+from test_identity import csrf, setup_owner
+from test_identity_levels import AttestedAuthenticator, add_key, grant, lvc, root  # noqa: F401 - pytest fixtures
 
 
 def limited(settings, **kw):
@@ -202,8 +204,11 @@ STOP_CALLS = [
     ("POST", "/v1/automation/pause", None),
     ("POST", "/v1/automation/rules/{rule}/disable", None),
     ("POST", "/v1/auth/screen/lock", None),
+    ("PUT", "/v1/physical/lockout", {"locked": True}),
+    ("PUT", "/v1/physical/lockout", {"locked": False}),  # one call for both directions here too
 ]
-STOP_IDS = ["kill-switch-on", "kill-switch-off", "stop", "agent-cancel", "automation-pause", "rule-disable", "screen-lock"]
+STOP_IDS = ["kill-switch-on", "kill-switch-off", "stop", "agent-cancel", "automation-pause", "rule-disable", "screen-lock",
+            "motion-lockout-on", "motion-lockout-off"]
 
 
 def a_rule(c):
@@ -246,7 +251,7 @@ def test_the_kill_switch_takes_effect_on_the_first_press_with_no_reads_left(sett
     assert events.count("agents.stopped") == 1
 
 
-def test_the_stop_list_is_exactly_the_six_calls_and_each_is_a_real_route(client):
+def test_the_stop_list_is_exactly_the_seven_calls_and_each_is_a_real_route(client):
     assert set(STOP_ROUTES) == {
         ("PUT", "/v1/agents/kill-switch"),
         ("POST", "/v1/stop"),
@@ -254,8 +259,9 @@ def test_the_stop_list_is_exactly_the_six_calls_and_each_is_a_real_route(client)
         ("POST", "/v1/automation/pause"),
         ("POST", "/v1/automation/rules/{rule_id}/disable"),
         ("POST", "/v1/auth/screen/lock"),
+        ("PUT", "/v1/physical/lockout"),
     }
-    assert len(STOP_ROUTES) == 6
+    assert len(STOP_ROUTES) == 7
     paths = client.get("/openapi.json").json()["paths"]
     for method, path in STOP_ROUTES:
         assert method.lower() in paths[path], (method, path)
@@ -266,11 +272,13 @@ def test_the_stop_list_is_exactly_the_six_calls_and_each_is_a_real_route(client)
     ("GET", "/v1/agents/kill-switch"), ("POST", "/v1/agents/kill-switch"), ("GET", "/v1/stop"), ("PUT", "/v1/stop"),
     ("DELETE", "/v1/agents/hermes/cancel"), ("GET", "/v1/automation/pause"), ("PUT", "/v1/automation/rules/r/disable"),
     ("GET", "/v1/auth/screen/lock"), ("put", "/v1/agents/kill-switch"),
+    ("GET", "/v1/physical/lockout"), ("POST", "/v1/physical/lockout"),
     # more, fewer or empty segments
     ("PUT", "/v1/agents/kill-switch/x"), ("PUT", "/x/v1/agents/kill-switch"), ("POST", "/v1/stop/stp_1"),
     ("POST", "/v1/stop/"), ("POST", "/v1/agents/a/b/cancel"), ("POST", "/v1/agents//cancel"), ("POST", "/v1/agents/cancel"),
     ("POST", "/v1/agents/a/cancel/x"), ("POST", "/v1/automation/pause/x"), ("POST", "/v1/automation/rules/a/b/disable"),
     ("POST", "/v1/automation/rules/disable"), ("POST", "/v1/auth/screen/lock/x"), ("POST", "/v1/auth/screen/lock\n"),
+    ("PUT", "/v1/physical/lockout/x"), ("PUT", "/v1/physical"),
     # resuming, and the neighbours of a stop
     ("DELETE", "/v1/stop/stp_1"), ("POST", "/v1/automation/resume"), ("POST", "/v1/agents/hermes/resume"),
     ("POST", "/v1/automation/rules/r/enable"), ("POST", "/v1/auth/screen/unlock"),
@@ -323,7 +331,7 @@ def test_the_eleventh_stop_within_a_second_waits_and_each_person_has_their_own_b
     t = [0.0]
     guard = GuardMiddleware(None, limits=LimitSettings(), now=lambda: t[0])
     paths = [("PUT", "/v1/agents/kill-switch"), ("POST", "/v1/stop")]
-    for i in range(10):  # the six calls share one budget
+    for i in range(10):  # the calls share one budget
         assert statuses(guard, *paths[i % 2], "one", 1) == [204]
     assert statuses(guard, "POST", "/v1/automation/pause", "one", 1) == [429]  # with Retry-After (statuses checks it)
     assert statuses(guard, "PUT", "/v1/agents/kill-switch", "two", 10) == [204] * 10  # another person is untouched
@@ -356,6 +364,20 @@ def test_a_stop_without_the_right_is_still_403_and_without_a_sign_in_401(setting
     with make_client(settings, clock) as c:
         assert call(c, method, path, body, GUEST).status_code == 403
         assert call(c, method, path, body, {}).status_code == 401
+
+
+def test_lifting_the_motion_lockout_still_needs_the_fresh_passkey(lvc, root):  # noqa: F811 - pytest fixtures
+    setup_owner(lvc)
+    key = AttestedAuthenticator(root)
+    add_key(lvc, key, "key")
+    path, lift = "/v1/physical/lockout", {"locked": False, "reason": None}
+    assert lvc.put(path, json={"locked": True}, headers=csrf(lvc)).status_code == 200  # locking: one press
+    r = lvc.put(path, json=lift, headers=csrf(lvc))
+    assert r.status_code == 401 and r.json()["reason"] == "step_up_required", r.text
+    assert lvc.get(path).json()["locked"] is True
+    fresh = {**csrf(lvc), "OneMind-Step-Up": grant(lvc, key, "physical.lockout.set", body=lift)}
+    r = lvc.put(path, json=lift, headers=fresh)
+    assert r.status_code == 200 and r.json()["locked"] is False, r.text
 
 
 def test_a_stop_keeps_the_size_limit(settings, clock):

@@ -74,7 +74,8 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 REQUEST_ROUTES = frozenset({("POST", "/v1/actions"), ("POST", "/v1/plans")})
 # The calls that stop or lock something. Exactly these take from the stop bucket; `{name}` stands for one
 # path segment, as in the route itself. Matched on method and path only, never on the body, so both
-# directions of the kill switch count here. Resuming the others (DELETE /v1/stop/{stop_id},
+# directions of the kill switch and of the motion lockout (PUT /v1/physical/lockout) count here; lifting
+# the lockout still needs its fresh passkey. Resuming the others (DELETE /v1/stop/{stop_id},
 # POST /v1/automation/resume) stays in the ordinary bucket.
 STOP_ROUTES: tuple[tuple[str, str], ...] = (
     ("PUT", "/v1/agents/kill-switch"),
@@ -83,6 +84,7 @@ STOP_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/v1/automation/pause"),
     ("POST", "/v1/automation/rules/{rule_id}/disable"),
     ("POST", "/v1/auth/screen/lock"),
+    ("PUT", "/v1/physical/lockout"),
 )
 OPEN_PATHS = frozenset({"/healthz"})
 MAX_KEYS = 10_000
