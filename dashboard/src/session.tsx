@@ -86,7 +86,7 @@ interface SessionCtx {
   signIn(token: string): Promise<void>;
   /** After the hub accepted a person (password, passkey, setup, invite, recovery): the sign-in is this browser's. */
   signedIn(answer?: Partial<Pick<LoginResult, 'access_token'>>): Promise<void>;
-  /** From the lock screen: end the locked sign-in and go to the sign-in page. */
+  /** From the lock screen, or while the page waits for an unlock: end the locked sign-in and go to the sign-in page. */
   leaveLock(): void;
   /** A client with no credentials, for the routes that sign a person in (login, setup, enrol). */
   anon: OneMindApi;
@@ -197,6 +197,8 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   sessionRef.current = session;
   /** Whose lock is on screen: this tab's token sign-in, or the browser's sign-in in every tab. */
   const tabLock = useRef(!!readLock());
+  /** The lock or sign-out of the browser's sign-in that this tab shows now. */
+  const closedBy = useRef<Exclude<BrowserRecord, { state: 'in' }> | null>(null);
   const stopTelling = useRef(() => {});
   const screenWait = useRef<number | undefined>(undefined);
 
@@ -237,6 +239,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     screenWait.current = undefined;
     if (!next) void clearContactVault(); // a contact token and key belong to this sign-in only
     sessionRef.current = next;
+    closedBy.current = null;
     setLocked(lock);
     setWaiting(null);
     setSession(next);
@@ -264,6 +267,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     if (record.state === 'out') writeAppSession(null);
     tabLock.current = false;
     show(null, record.state === 'locked' ? record.summary : null);
+    closedBy.current = record;
     const csrf = csrfToken();
     if (record.told || !csrf) return; // without its CSRF value the sign-in can change nothing and opens no page
     stopTelling.current = tellHub(anon, record.state, csrf, () => {
@@ -350,13 +354,22 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       const record = readRecord();
       if (record && record.state !== 'in' && !record.told) close(record, false);
       else if (first.waiting) void ask();
+      else if (record?.state === 'locked') closedBy.current = record;
     }
     const stopRecord = onRecord((record) => {
       if (ofThisTab()) return;
       if (record.state === 'in') {
         stopTelling.current();
         void ask();
-      } else close(record, false);
+        return;
+      }
+      const mine = closedBy.current;
+      if (mine?.state !== record.state || mine.at !== record.at) return close(record, false);
+      // Another tab only added to the lock this one shows already: the hub has heard it, or the box's name. That is no
+      // new lock, so a sign-in on its way goes on.
+      closedBy.current = record;
+      if (record.told) stopTelling.current();
+      if (record.state === 'locked') setLocked(record.summary);
     });
     const stopLocked = onLockedAnswer((reason) => {
       const s = sessionRef.current;

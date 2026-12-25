@@ -3,7 +3,7 @@
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
-import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
+import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
@@ -73,8 +73,10 @@ export function SignedInApp({ newMember, onEnrolled }: { newMember?: boolean; on
   return <Appliance />;
 }
 
-/** Shown until the hub has said who is signed in here, and over the open work while the box's own screen is locked. */
-function WaitingScreen({ waiting }: { waiting: Waiting }) {
+/** Shown until the hub has said who is signed in here, and over the open work while the hub says `screen_locked`. The
+ *  hub also says that when nobody used the sign-in for the screen's lock time, and then no screen shows a lock and no
+ *  unlock is asked for anywhere. So the page always offers a new sign-in as well. */
+function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; workOpen: boolean; onSignIn: () => void }) {
   useEffect(() => {
     document.body.dataset.waiting = waiting; // open dialogs sit beside the app in the page: app.css hides them too
     return () => { delete document.body.dataset.waiting; };
@@ -85,6 +87,10 @@ function WaitingScreen({ waiting }: { waiting: Waiting }) {
   return <SignInCard locked={waiting === 'screen_locked'}>
     <h1>{title}</h1>
     <p role="status" className="om-hint">{hint}</p>
+    {waiting === 'screen_locked' && <>
+      {workOpen && <p className="om-hint">{t('waiting.screenLocked.workOpen')}</p>}
+      <Button variant="primary" onClick={onSignIn}>{t('waiting.signIn')}</Button>
+    </>}
   </SignInCard>;
 }
 
@@ -102,8 +108,8 @@ export function App({ mock }: { mock: boolean }) {
           <KioskScreenCode />
           <DevLayerBanner />
           {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leaveLock} /> : update ? <UpdateNeeded state={update} /> : <>
-            {waiting && <WaitingScreen waiting={waiting} />}
-            {/* The open work stays as it is behind the box's locked screen; nothing of it is shown. */}
+            {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
+            {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}><SignedInApp key={session.key} newMember={newMember} onEnrolled={() => setNewMember(false)} /></div>
               : !waiting && <SignIn mock={mock} onEnrolled={() => setNewMember(true)} />}
           </>}

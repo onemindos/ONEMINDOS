@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
 import { personStorage } from '../../data/prefs';
-import { parseSummary, readLastUse, writeLastUse, type LockSummary } from '../../lib/browserSession';
+import { inFuture, onLastUse, parseSummary, readLastUse, writeLastUse, type LockSummary } from '../../lib/browserSession';
 
 export type { LockSummary };
 
@@ -77,7 +77,11 @@ const NOTE_EVERY_MS = 5_000; // a moving pointer need not write to storage on ev
 
 /** Lock after `minutes` without a touch (0 = never). `everyTab`: the browser sign-in, which one lock ends in every tab,
  *  so a touch in any tab counts, and the last one is kept for the next time the page opens. A computer that slept locks
- *  when it wakes: the first touch after the limit finds the time already over. */
+ *  when it wakes: the first touch after the limit finds the time already over.
+ *
+ *  Two clocks measure the time since the last touch, and the page locks when either says it is over. The computer's
+ *  clock (Date.now) also counts a sleep, but it can be set back; the page's own (performance.now) cannot be set, but
+ *  may stand still in a sleep. */
 export function useIdleLock(minutes: IdleMinutes, lock: () => void, everyTab = false) {
   const onLock = useRef(lock);
   onLock.current = lock;
@@ -85,27 +89,47 @@ export function useIdleLock(minutes: IdleMinutes, lock: () => void, everyTab = f
     if (!minutes && !everyTab) return;
     const limit = minutes ? minutes * 60_000 : Infinity;
     let timer: number | undefined;
-    let noted = everyTab ? readLastUse() ?? 0 : 0;
-    let own = everyTab && noted ? Math.min(noted, Date.now()) : Date.now();
-    const idle = () => Date.now() - Math.max(own, everyTab ? Math.min(readLastUse() ?? 0, Date.now()) : 0);
+    // How far the computer's clock was ahead of the page's, at most: a time from storage maps to no later than it was.
+    let ahead = Date.now() - performance.now();
+    let seen = everyTab ? readLastUse() : null;
+    let noted = seen ?? 0;
+    let last = seen === null ? { at: Date.now(), tick: performance.now() }
+      : inFuture(seen) ? { at: -Infinity, tick: -Infinity }
+        : { at: Math.min(seen, Date.now()), tick: performance.now() - Math.max(0, Date.now() - seen) };
+    /** A touch in another tab. Heard as it was written (`now`), or found later: then its time is all there is to go by.
+     *  One from the future is no use, and does not become one when the clock gets there. */
+    function lookElsewhere(now = false) {
+      ahead = Math.max(ahead, Date.now() - performance.now());
+      const at = everyTab ? readLastUse() : null;
+      if (at === null || at === seen) return;
+      seen = at;
+      if (inFuture(at)) return;
+      const tick = now ? performance.now() - Math.max(0, Date.now() - at) : Math.min(performance.now(), at - ahead);
+      if (tick > last.tick) last = { at: Math.min(at, Date.now()), tick };
+    }
+    const left = () => limit - Math.max(Date.now() - last.at, performance.now() - last.tick);
     function check() {
       window.clearTimeout(timer);
       if (!minutes) return;
-      const left = limit - idle();
-      if (left <= 0) onLock.current();
-      else timer = window.setTimeout(check, left);
+      lookElsewhere();
+      const rest = left();
+      if (rest <= 0) onLock.current();
+      else timer = window.setTimeout(check, rest);
     }
     function activity() {
-      if (idle() >= limit) return check();
-      own = Date.now();
-      if (everyTab && Math.abs(own - noted) >= NOTE_EVERY_MS) writeLastUse((noted = own));
+      lookElsewhere();
+      if (left() <= 0) return check();
+      last = { at: Date.now(), tick: performance.now() };
+      if (everyTab && Math.abs(last.at - noted) >= NOTE_EVERY_MS) writeLastUse((noted = seen = last.at));
     }
+    const stopLastUse = everyTab ? onLastUse(() => lookElsewhere(true)) : undefined;
     const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
     events.forEach((event) => window.addEventListener(event, activity, { passive: true }));
     document.addEventListener('visibilitychange', check);
     check();
     return () => {
       window.clearTimeout(timer);
+      stopLastUse?.();
       events.forEach((event) => window.removeEventListener(event, activity));
       document.removeEventListener('visibilitychange', check);
     };

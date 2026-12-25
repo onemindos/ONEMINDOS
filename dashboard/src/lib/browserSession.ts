@@ -148,6 +148,17 @@ export function readLastUse(): number | null {
 }
 export function writeLastUse(at: number) { write(LAST_USE, String(at)); }
 
+/** Hear at once that somebody touched the page in another tab. */
+export function onLastUse(listener: () => void): () => void {
+  const heard = (e: StorageEvent) => { if (e.key === LAST_USE) listener(); };
+  window.addEventListener('storage', heard);
+  return () => window.removeEventListener('storage', heard);
+}
+
+/** A time that is still to come proves no use: the clock was set back, or somebody wrote it. A minute is let through,
+ *  for a clock that is being corrected. */
+export function inFuture(at: number, now = Date.now()): boolean { return at > now + 60_000; }
+
 /** A page that opens asks again after this long without use when the person has no lock time (0: never set, or off). */
 export const REOPEN_MINUTES = 15;
 
@@ -156,7 +167,7 @@ export const REOPEN_MINUTES = 15;
  *  open still never locks by itself then. No time, or one from the future, proves nothing, so the page locks. */
 export function usedWithin(minutes: number, now = Date.now()): boolean {
   const at = readLastUse();
-  return at !== null && at <= now + 60_000 && now - at < (minutes || REOPEN_MINUTES) * 60_000;
+  return at !== null && !inFuture(at, now) && now - at < (minutes || REOPEN_MINUTES) * 60_000;
 }
 
 // ---- installed apps ------------------------------------------------------------------------------------------------
