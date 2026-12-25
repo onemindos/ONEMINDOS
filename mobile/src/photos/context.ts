@@ -8,6 +8,9 @@ import type { BackupSettings, Ledger } from './ledger';
 import type { MediaAlbum, MediaPermission } from './media';
 
 export type BackgroundState = 'available' | 'restricted' | 'unknown';
+export type AlbumAccess =
+  | { kind: 'denied' | 'undetermined' }
+  | { kind: 'ready'; albums: MediaAlbum[]; limited: boolean };
 
 export interface PhotoBackupState {
   availability: Availability;
@@ -18,14 +21,13 @@ export interface PhotoBackupState {
   background: BackgroundState;
   running: boolean;
   progress?: Progress;
-  albums?: MediaAlbum[];
   /** Host that receives uploads (shown so the person knows where photos go). */
   host?: string;
   runNow(): Promise<void>;
   stop(): void;
   updateSettings(patch: Partial<BackupSettings>): Promise<void>;
   requestPermission(): Promise<void>;
-  loadAlbums(): Promise<void>;
+  loadAlbums(request?: boolean): Promise<AlbumAccess>;
 }
 
 export const PhotoBackupContext = createContext<PhotoBackupState | null>(null);
