@@ -33,8 +33,9 @@ dnsmasq-base
 modemmanager
 lisgd
 
-# Atlas-Base M1.3 PC desktop packages (Debian main).
+# The PC desktop's typefaces and small Wayland tools (Debian main, x86_64-efi only).
 cliphist
+fonts-inter
 fonts-jetbrains-mono
 fonts-liberation
 fonts-noto-color-emoji
@@ -43,9 +44,7 @@ fonts-unifont
 libnotify-bin
 slurp
 swappy
-wdisplays
 wf-recorder
 wlsunset
 wob
-xdg-terminal-exec
 xdg-user-dirs

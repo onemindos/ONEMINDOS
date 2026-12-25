@@ -40,11 +40,18 @@ swaylock
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
 espeak-ng
-# M1.3 desktop finishing. Unifont supplies CJK fallback alongside the Noto emoji and general-purpose fonts.
-fonts-noto-core fonts-noto-color-emoji fonts-liberation fonts-jetbrains-mono fonts-unifont
-# Wayland clipboard, capture, display and session tools. The desktop shell can wire these to its own actions.
-cliphist slurp swappy wf-recorder wlsunset wob wdisplays
-xdg-terminal-exec xdg-user-dirs libnotify-bin
+# Typefaces, so every name on the box's screen can be read. Inter is OneMind's own (the bar, launcher, messages and GTK
+# programs name it), JetBrains Mono is the terminal's, Noto Core covers the world's scripts, Noto Color Emoji the emoji,
+# Unifont Chinese, Japanese and Korean (2 MB, where fonts-noto-cjk is 90 MB), Liberation keeps office papers' layout.
+fonts-inter fonts-jetbrains-mono fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-unifont
+# Small Wayland tools, present but not wired: nothing starts them and no key opens them until their own work lands.
+# slurp picks a part of the screen, swappy marks a picture up, wf-recorder records, cliphist keeps what was copied,
+# wlsunset warms the colours, wob draws a level bar, notify-send (libnotify-bin) sends a message from a script and
+# xdg-user-dirs names the usual folders (post-install.sh masks its login start).
+# Left out on purpose: wdisplays (changes the screens past the gateway; the Display page uses kanshi and wlr-randr),
+# xdg-terminal-exec (one more way to open a terminal) and lxpolkit (needs polkitd, which first-boot check F24 forbids).
+# Measured from the trixie package index: these 14 add 22 packages, 126 MB installed, about 35 MB in the update file.
+cliphist libnotify-bin slurp swappy wf-recorder wlsunset wob xdg-user-dirs
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that

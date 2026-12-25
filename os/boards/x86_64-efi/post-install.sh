@@ -23,6 +23,17 @@ test -x /usr/bin/labwc && test -x /usr/sbin/greetd && test -x /usr/bin/tuigreet
 /usr/bin/fuzzel --check-config --config=/etc/xdg/fuzzel/fuzzel.ini
 # The bar's SVG icons need gdk-pixbuf's SVG loader (librsvg2-common); without it Waybar draws none (#2340).
 grep -q 'image/svg+xml' /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache
+# The typefaces the desktop's settings name. A wrong or missing name never fails by itself: fontconfig silently answers
+# with another typeface, so the build asks for each one and compares the answer.
+for want in 'Inter=Inter' 'emoji=Noto Color Emoji' 'JetBrains Mono=JetBrains Mono'; do
+  got=$(fc-match -f '%{family[0]}' "${want%%=*}")
+  [ "$got" = "${want#*=}" ] || { echo "typeface ${want%%=*}: fontconfig gives '$got', not '${want#*=}'" >&2; exit 1; }
+done
+# xdg-user-dirs ships a login autostart file, which systemd's XDG autostart generator can turn into this user service.
+# It stays off and masked: the session makes its own folders (onemind-desktop). None of the other tools ships a service.
+login_start="app-$(systemd-escape xdg-user-dirs)@autostart.service"   # the name that generator gives it
+systemctl --global mask "$login_start"
+test "$(readlink "/etc/systemd/user/$login_start")" = /dev/null
 # The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F44 checks the same on a booted box).
 test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
 test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
