@@ -317,6 +317,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/login": CREDENTIAL,
     "POST /v1/auth/login/options": CREDENTIAL,
     "POST /v1/auth/logout": CREDENTIAL,
+    "POST /v1/auth/session/lock": CREDENTIAL,  # a signed-in page locks its own browser session
     "GET /v1/auth/methods": CREDENTIAL,
     "GET /v1/auth/passkeys": CREDENTIAL,
     "POST /v1/auth/passkeys/register": CREDENTIAL,

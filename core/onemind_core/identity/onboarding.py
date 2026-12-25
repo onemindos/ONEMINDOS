@@ -31,6 +31,7 @@ SETUP_PATHS = {
     ("POST", "/v1/auth/setup/kit"),
     ("POST", "/v1/auth/setup/finish"),
     ("POST", "/v1/auth/logout"),
+    ("POST", "/v1/auth/session/lock"),
     ("POST", "/v1/auth/totp/setup"),
     ("POST", "/v1/auth/totp/confirm"),
     ("POST", "/v1/auth/email/options"),
