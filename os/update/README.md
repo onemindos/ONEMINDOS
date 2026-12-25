@@ -22,11 +22,12 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 | `tuf` | TUF targets/snapshot/timestamp on top of the published channel; a python-tuf client then verifies every new file. The downloaded channel metadata is verified against the committed root first (never re-signed blind), an existing channel must download completely (restarting at version 1 would freeze every box), and only throwaway-key runs may list `dry_run` bundles (`--allow-dry-run`) | `tuf-repo.py` |
 | `publish` | Only when the switch is on (below). Tags the exact source, creates release `os-security-<version>`, updates the rolling release `os-channel-security` (targets first, `timestamp.json` last) | — |
 | `installer-sign`, `installer-attach` | Publishing runs only, after `publish`: sign the release stick's checksums with the RAUC signer (environment `rauc-signing`), then attach the stick, its CA and the signed sums to `os-security-<version>` (rv8 F17) | `scripts/release/installer-sums.sh` |
-| `timestamp` (every 6 h) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry; puts a newly committed root (`<N>.root.json`) on the channel without a rebuild (rv8 F14) | `tuf-repo.py refresh`, `add-root` |
+| `timestamp` (every 3 hours, best effort) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry; puts a newly committed root (`<N>.root.json`) on the channel without a rebuild (rv8 F14) | `tuf-repo.py refresh`, `add-root` |
 | `root-expiry` | Red 60 days before the committed TUF root, RAUC signer or RAUC CA expires (rv8 F13) | `root-expiry.py`, `cert-expiry.sh` |
 
 **Triggers and permissions:**
-- **Triggers:** cron nightly at 02:23 UTC, plus 6-hourly for re-signing.
+- **Triggers:** cron nightly at 02:23 UTC, plus timestamp renewals every 3 hours, best effort.
+- **Queue:** Renewals, builds and promotions share the `security-channel` queue. They run one at a time, with room for up to 100 waiting runs so a new run does not replace a waiting renewal.
 - **`workflow_dispatch` inputs:**
   - `force_rebuild`: build even when no new fix was found.
   - `dry_run`: default **true** for manual runs.
