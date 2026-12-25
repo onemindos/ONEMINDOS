@@ -14,6 +14,12 @@ export interface ConnectionPath {
   detail: string;
 }
 
+/** A saved address identifies a path. A successful refresh confirms reachability. */
+export function hubReachability(hasError: boolean, fetchedAt?: number) {
+  if (hasError) return 'offline';
+  return fetchedAt === undefined ? 'checking' : 'connected';
+}
+
 function ipv4(host: string): number[] | undefined {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!m) return undefined;
