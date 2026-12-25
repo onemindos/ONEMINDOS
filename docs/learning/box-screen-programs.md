@@ -29,10 +29,11 @@ An app an owner approved (`desktop.app.launch`) does not use any of this. It kee
 
 ## How it knows that a program is already open
 
-Every window tells the desktop which program it belongs to (its *app id*): `chromium`, `foot`, `thunar`. OneMind's own window says `onemind-dashboard`, so it is never taken for the browser. The small Debian program `wlrctl` asks the desktop for a window with that name. If there is one, it comes to the front, also when it was minimised. If not, the program is started. Two presses give one window.
+Every window tells the desktop which program it belongs to (its *app id*): `chromium`, `foot`, `thunar`. Chromium names OneMind's own window after its address (`chrome-<host>__-Default`), so it is never taken for the browser. The small Debian program `wlrctl` asks the desktop for a window with that name. If there is one, it comes to the front, also when it was minimised. If not, the program is started. Two presses give one window, also while the program is still starting: the session remembers a start for up to 30 seconds, until its window is there, and a second press waits for it.
 
 ## When something does not work
 
+- Every press is refused with `not_signed_in_here`: the person's sign-in does not count as one on this screen. OneMind's page has to sign in as a browser, not as an app; that comes with WO-79.
 - `onemind-desktop-program.path` and `.service` are *user* units of the account `onemind-kiosk`: look with `systemctl --user -M onemind-kiosk@ status onemind-desktop-program.path`.
 - No programs offered: `/run/onemind-session/programs` is missing. The session writes it in its autostart and removes it when the desktop ends. The full-screen kiosk has no window manager, so it never offers programs.
 - "Did not open": the program ended within two seconds without a window, or the session did not answer. The program's own messages are in the journal of its unit, `onemind-program-<name>-….service`.

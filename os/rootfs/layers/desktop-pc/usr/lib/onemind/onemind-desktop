@@ -153,9 +153,10 @@ PROGRAMS_OFFERED = "/run/onemind-session/programs"
 PROGRAM_ANSWER = "/run/onemind-session/program-answer"
 NUMBERS_KEPT = 64
 PROGRAM_WINDOW_S = 2.0
-# The name each program gives its windows (Wayland app id), matched whole by wlrctl. OneMind's own window calls itself
-# onemind-dashboard, so it is never taken for the browser. GTK 3 programs use their program name; the capital and the
-# reversed name are what other builds of Thunar use.
+PROGRAM_START_S = 30   # how long a start that has shown no window yet is waited for instead of started again
+# The name each program gives its windows (Wayland app id), matched whole by wlrctl. Chromium names OneMind's own window
+# after its address (chrome-<host>__-Default; --class changes nothing on Wayland), so it is never taken for the browser.
+# GTK 3 programs use their program name; the capital and the reversed name are what other builds of Thunar use.
 WINDOWS = {"browser": ("chromium", "Chromium"), "terminal": ("foot",),
            "files": ("thunar", "Thunar", "org.xfce.Thunar")}
 
@@ -225,25 +226,52 @@ def has_window(name: str, env: dict[str, str], do: str) -> bool:
         return False
 
 
+def unit_runs(unit: str, env: dict[str, str]) -> bool:
+    try:
+        return subprocess.run(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], env=env, check=False,
+                              timeout=1).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def starting_unit(name: str, note: Path, env: dict[str, str]) -> str | None:
+    """The unit of a start of this program that has shown no window yet: a short while ago, and it still runs."""
+    try:
+        found = re.fullmatch(rf"(onemind-program-{name}-[0-9a-f]{{16}}\.service)\t([0-9]+)\n", note.read_text(encoding="ascii"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if found is None or not 0 <= time.monotonic() - int(found[2]) < PROGRAM_START_S:
+        return None
+    return found[1] if unit_runs(found[1], env) else None
+
+
 def open_program(name: str, env: dict[str, str]) -> str:
     """front: it was open and is in front now. opened: it was started and shows a window, or still runs after two
-    seconds (a slow first start). failed: neither."""
+    seconds (a slow first start). failed: neither. A press during a slow start waits for that start: the note about it
+    stays until a window has been seen or the start has ended, so a press never makes a second one."""
+    note = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / f"onemind-program-{name}.start"
     if has_window(name, env, "focus"):
+        note.unlink(missing_ok=True)
         return "front"
-    unit = f"onemind-program-{name}-{os.urandom(8).hex()}.service"
-    if run_unit(app_command(name, [], Path(env.get("HOME") or "/nonexistent")), env, unit) != 0:
-        return "failed"
+    unit = starting_unit(name, note, env)
+    if unit is None:
+        unit = f"onemind-program-{name}-{os.urandom(8).hex()}.service"
+        if run_unit(app_command(name, [], Path(env.get("HOME") or "/nonexistent")), env, unit) != 0:
+            return "failed"
+        try:
+            note.write_text(f"{unit}\t{int(time.monotonic())}\n", encoding="ascii")
+        except OSError as exc:
+            print(f"onemind-desktop: could not note that {name} is starting: {exc}", file=sys.stderr)
     end = time.monotonic() + PROGRAM_WINDOW_S
     while time.monotonic() < end:
         if has_window(name, env, "find"):
+            note.unlink(missing_ok=True)
             return "opened"
         time.sleep(0.1)
-    try:
-        alive = subprocess.run(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], env=env, check=False,
-                               timeout=1).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        alive = False
-    return "opened" if alive else "failed"
+    if unit_runs(unit, env):
+        return "opened"
+    note.unlink(missing_ok=True)
+    return "failed"
 
 
 def program_request(env: dict[str, str], request: Path = Path(PROGRAM_REQUEST), answer: str = PROGRAM_ANSWER) -> int:

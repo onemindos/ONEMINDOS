@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "os/rootfs/layers"
@@ -604,6 +605,13 @@ class OwnPrograms(unittest.TestCase):
         self.state.mkdir()
         self.assertIsNone(self.read())
 
+    def test_nothing_opens_when_the_number_can_be_read_but_not_written(self):
+        self.note()
+        self.state.write_text("7\n")
+        with patch.object(Path, "write_text", side_effect=PermissionError):
+            self.assertIsNone(self.read())
+        self.assertIsNotNone(self.read())
+
     def test_only_the_last_numbers_are_kept(self):
         self.state.write_text("".join(f"{i}\n" for i in range(200)))
         self.note()
@@ -655,9 +663,67 @@ class OwnPrograms(unittest.TestCase):
         self.assertEqual(self.press(alive=False, number="2")[1], "2 failed\n")                        # it ended with no window
         self.assertEqual(self.press(alive=True, number="3")[1], "3 opened\n")                         # a slow first start
 
+    def starts(self, ran):
+        return [argv for argv in ran if argv[0] == "/usr/bin/systemd-run"]
+
+    def test_a_second_press_while_it_is_still_starting_starts_nothing(self):
+        # A slow first start: no window for longer than one press waits (four presses gave three browser windows).
+        ran, said = self.press(number="1")
+        self.assertEqual((len(self.starts(ran)), said), (1, "1 opened\n"))
+        unit = next(a for a in self.starts(ran)[0] if a.startswith("--unit=")).removeprefix("--unit=")
+        for number in ("2", "3"):
+            ran, said = self.press(number=number)
+            self.assertEqual((self.starts(ran), said), ([], f"{number} opened\n"))
+            self.assertIn(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], ran)   # the one it started
+        ran, said = self.press(window=[False, False, True], number="4")                            # its window arrives
+        self.assertEqual((self.starts(ran), said), ([], "4 opened\n"))
+        self.assertEqual(self.press(window=[True], number="5")[1], "5 front\n")
+
+    def test_a_press_after_that_start_has_ended_starts_it(self):
+        self.press(number="1")
+        ran, _ = self.press(alive=False, number="2")
+        self.assertEqual(len(self.starts(ran)), 1)
+
+    def test_a_program_that_is_starting_does_not_hold_up_another(self):
+        self.press("browser", number="1")
+        self.assertEqual(len(self.starts(self.press("terminal", number="2")[0])), 1)
+
+    def test_a_program_that_showed_its_window_and_was_closed_starts_again_at_once(self):
+        # Also when its process stays in the background without a window.
+        self.press("files", window=[False, True], number="1")
+        self.assertEqual(len(self.starts(self.press("files", number="2")[0])), 1)
+        self.press("files", window=[True], number="3")       # in front after a slow start, then closed
+        self.assertEqual(len(self.starts(self.press("files", number="4")[0])), 1)
+
+    def test_a_start_is_waited_for_only_a_short_while(self):
+        self.press(number="1")
+        code = self.launcher["program_request"].__globals__
+        with patch.dict(code, PROGRAM_START_S=0):
+            self.assertEqual(len(self.starts(self.press(number="2")[0])), 1)
+
+    def test_a_broken_note_of_a_start_is_not_used(self):
+        for number, text in enumerate(("", "\n", "greetd.service\t0\n", "--all\t0\n", "onemind-program-files-0123456789abcdef.service\t0\n",
+                                       "onemind-program-browser-0123456789abcdef.service\tsoon\n"), 1):
+            (self.dir / "onemind-program-browser.start").write_text(text)
+            ran, said = self.press(window=[False, True], number=str(number))
+            self.assertEqual((len(self.starts(ran)), said), (1, f"{number} opened\n"), text)
+            self.assertFalse([argv for argv in ran if argv[0] == "/usr/bin/systemctl"], text)
+
+    def test_the_gateway_can_read_the_answer_whatever_the_sessions_umask(self):
+        before = os.umask(0o077)
+        try:
+            self.press(window=[True])
+        finally:
+            os.umask(before)
+        self.assertEqual(self.answer.stat().st_mode & 0o777, 0o644)
+
     def test_onemind_itself_is_never_taken_for_the_browser(self):
-        window = next(a for a in self.launcher["browser_args"](Path("/p"), kiosk=False) if a.startswith("--class="))
-        self.assertNotIn(window.removeprefix("--class="), self.launcher["WINDOWS"]["browser"])
+        # On Wayland --class does not name an --app window: Chromium makes the name from the address and the profile
+        # (seen on a real box: chrome-<host>__-Default). wlrctl compares whole names.
+        address = next(a for a in self.launcher["browser_args"](Path("/p"), kiosk=False) if a.startswith("--app="))
+        window = f"chrome-{urlsplit(address.removeprefix('--app=')).hostname}__-Default"
+        self.assertEqual(window, "chrome-localhost__-Default")
+        self.assertNotIn(window, [w for names in self.launcher["WINDOWS"].values() for w in names])
         desktop = (LAYER / "usr/local/share/applications/chromium.desktop").read_text()
         self.assertIn("StartupWMClass=chromium", desktop.splitlines())
 
