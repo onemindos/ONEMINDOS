@@ -11,6 +11,7 @@
 
 **Ties to:** D-027, D-028, D-029, D-046 and D-049 in [DECISIONS.md](../../DECISIONS.md). It uses the 30 rules in section 7 of the [reading report](rust-proof-reading-step.md), which is unchanged. This is a proof on the existing Python, not a Rust port.
 **Tested at:** `origin/main` = `b0c502ca39b83887022335465fabf813e95c6113`, on 2026-12-24. That is the same commit the reading report used, so there are no differences to list. No product code was changed.
+**Update, 2026-12-24 (WO-02):** this report describes the code before any fix. Gaps 1 to 4 are fixed in the pull request that brings this report to `main`, so their six tests now pass. The tests for gaps 5 and 6 come back with their own fixes (WO-03 and WO-04).
 Paths without a folder are under `core/onemind_core/`. Test names without a file are in `core/tests/test_permission_proof_service.py`.
 
 ## 1. How it was checked
