@@ -351,9 +351,11 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/setup": CREDENTIAL,
     "GET /v1/auth/setup/status": CREDENTIAL,
     "GET /v1/instance/kiosk/screen": CREDENTIAL,
+    "POST /v1/system/screen-keys": WRITE,  # WO-71: a key pressed at the box itself; 404 to every other caller
     # #1769 box-screen lock: the screen itself locks, and only a person typing a password at the box unlocks it.
     "POST /v1/auth/screen/lock": CREDENTIAL,
     "POST /v1/auth/screen/unlock": CREDENTIAL,
+    "GET /v1/auth/screen/people": CREDENTIAL,  # WO-72: the names on the box's own sign-in screen, for that screen only
     "POST /v1/auth/setup/options": CREDENTIAL,
     "POST /v1/auth/setup/kit": CREDENTIAL,
     "POST /v1/auth/setup/finish": CREDENTIAL,

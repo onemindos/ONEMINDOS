@@ -94,3 +94,35 @@ POST /v1/actions/7f3c/approve
 - Audit lines (through `publish_event`): `auth.setup.*`, `auth.login.{succeeded,failed}`, `auth.enrol.*`, `auth.session.{revoked,refreshed}`, `auth.logout`, `auth.passkey.*`, `auth.totp.*`, `auth.password.*`, `auth.token.{created,rotated,revoked}`, `auth.step_up.{succeeded,failed,required}`, `auth.approval.token`, `authz.denied`, `user.{created,updated,disabled}`, `app.access.updated`. No line carries a password, token, cookie or code. Successful token use is recorded as `last_used_at` (at most once a minute), not as an audit line per request.
 
 **Not in this branch (follow-ups):** `onemind tokens` CLI (DEV-CLI-9); break-glass rotation of the static owner token after first use; the `approval` field and `approved_via` on the action (DEV-API-7); adults requesting actions (the §3 action rules still allow only owners and agents); the `:own`/`:<type>` narrowing filters; `POST /v1/agents/{id}/suspend` (CORE-SEC-6); Kanidm/OIDC (CORE-SEC-10); dashboard screens (UI stream).
+
+## 8. The box's own sign-in screen (WO-72)
+
+> **Explain it like I am the founder**
+> The screen in your room shows who can open it: a tile with a name for each person. Pick yourself, type your password.
+> The names go to that screen only. Anyone else who asks, on your home network or on a web page open on the box itself, is told that there is no such thing.
+> Trying the other names does not give anybody more tries. There is one count for the whole screen.
+
+- **The tiles** (`GET /v1/auth/screen/people`): an id and a name for each person who could open the screen now, the one who used it last first. That is every active owner with a password, and anyone else with a password and a live session on this screen. The hub answers only a connection over loopback that the kernel says the screen's own account (`onemind-kiosk`) opened (`screenpeer.py`), and never one a browser marked as coming from a page. Everyone else gets the `404` of an address that does not exist. The account is the boundary: any program that runs as that account can read the names.
+- **Opening it** (`POST /v1/auth/screen/unlock`, at the box only): `password` with `person_id` (a tile) or `username` (a typed name). Then only that person's password is checked. With neither, the password is tried for everyone who may open the screen, which the fallback lock (swaylock) needs.
+- **What the screen can say**, from the status and the `reason`:
+
+| Answer | Means |
+|---|---|
+| `200` | open |
+| `401` `bad_credentials` | the name and the password do not match; the same for a name nobody has |
+| `403` `owner_only` | the password is right, but this person may not open the screen now |
+| `429` `too_many_failures` | this screen's own limit: ten wrong tries in a minute, then 15 minutes |
+| `429` `auth_backoff` | the limit of the whole address: more than ten refused requests in a minute from any program on the box, then 15 minutes. The tiles get it too |
+| `429` `rate` | too many requests at once. Not about passwords; over in a second |
+
+- **A `429` never says anything about the password:** it was not checked. `Retry-After` (and `retry_after_s` in the body) is the real time left in seconds, rounded up.
+- Every wrong try is in the audit log (`auth.screen.unlock_failed`) with the person's id when one was named. A typed name that is nobody's is not written down, because people type their password into the wrong field.
+
+### The program on the screen
+
+`onemind_sign_in.py` (desktop only; the kiosk has no session lock and keeps what it had). It draws on the compositor's session lock (`ext-session-lock-v1`) through Debian's own binding, `gir1.2-gtksessionlock-0.1`, and is a window of the lock-keeper in `onemind_display.py`, as swaylock is.
+
+- **Only two things open it:** the hub's `200` to a password typed there, and `SIGUSR1` from `onemind-display`, which it sends on the hub's word that nobody has a password yet. The program ends with `10` then; any other end counts as "it died" and opens nothing.
+- **It fails closed.** It cannot lock: swaylock shows at once. It dies while the screen is locked: the compositor keeps the screen shut and the keeper starts it again; after three quick deaths swaylock takes over. swaylock cannot lock either: the session ends on greetd's safe screen, also for a lock after idle time or one an owner asked for from elsewhere.
+- **The password** goes from the field into one request to loopback, is never sent twice, and is wiped after 30 seconds without a key.
+- Proof on a booted machine: F81 to F86, F90 and F92 to F95 in `test/qemu/CRITERIA-FIRSTBOOT.md` (section 72).

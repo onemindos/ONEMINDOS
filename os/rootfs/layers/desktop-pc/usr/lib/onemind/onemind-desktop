@@ -50,7 +50,7 @@ APP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}")
 BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 
 # Issue #2330: the desktop session starts locked. labwc's autostart runs `onemind-display boot-lock` first; it shows
-# swaylock (unlocked with an owner's OneMind password, as after idle) and only then writes this file. Until it exists
+# the sign-in screen (opened with an owner's OneMind password, as after idle) and only then writes this file. Until it exists
 # the session's launchers (the key bindings in rc.xml, the launcher, an approved launch) open nothing. It lives in
 # the session's own temporary folder and is removed before every compositor start, so a restarted labwc is shut too.
 READY_FILE = "screen-ready"

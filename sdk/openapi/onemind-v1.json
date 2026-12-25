@@ -30717,6 +30717,46 @@
         "title": "ScreenBoxCode",
         "type": "object"
       },
+      "ScreenKey": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "which key was pressed; a closed list",
+            "enum": [
+              "brighter",
+              "dimmer"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "description": "the level in percent this press leads to",
+            "maximum": 100.0,
+            "minimum": 5.0,
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "level"
+        ],
+        "title": "ScreenKey",
+        "type": "object"
+      },
+      "ScreenKeyAnswer": {
+        "properties": {
+          "allowed": {
+            "const": true,
+            "default": true,
+            "description": "yes; a no is an error answer, and then nothing may change",
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "title": "ScreenKeyAnswer",
+        "type": "object"
+      },
       "ScreenLockResult": {
         "properties": {
           "lock_screen": {
@@ -30740,6 +30780,42 @@
           "locked_at"
         ],
         "title": "ScreenLockResult",
+        "type": "object"
+      },
+      "ScreenPeople": {
+        "properties": {
+          "people": {
+            "description": "who could open the box's screen now, the person who used it last first",
+            "items": {
+              "$ref": "#/components/schemas/ScreenPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "ScreenPeople",
+        "type": "object"
+      },
+      "ScreenPerson": {
+        "properties": {
+          "id": {
+            "description": "what POST /v1/auth/screen/unlock takes as person_id",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ScreenPerson",
         "type": "object"
       },
       "ScreenPhonePair": {
@@ -30769,6 +30845,34 @@
             "minLength": 1,
             "title": "Password",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an id from GET /v1/auth/screen/people: only this person's password is checked",
+            "title": "Person Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a typed sign-in name: only this person's password is checked",
+            "title": "Username"
           }
         },
         "required": [
@@ -50278,9 +50382,41 @@
         ]
       }
     },
+    "/v1/auth/screen/people": {
+      "get": {
+        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly a program of that screen's own account, over loopback; everyone else (the home network, apps, other local\naccounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist.",
+        "operationId": "auth.screen.people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenPeople"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Screen People",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/screen/unlock": {
       "post": {
-        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "description": "At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with\nthe password, and only that person's password is checked; the fallback lock's PAM helper sends the password\nalone. An owner's password unlocks every screen session; anyone else's their own. 403 owner_only: the password\nis right, but this person may not open the screen now. One limit for the whole screen; audited.",
         "operationId": "auth.screen.unlock",
         "requestBody": {
           "content": {
@@ -88787,6 +88923,68 @@
           }
         ],
         "summary": "System Position",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/screen-keys": {
+      "post": {
+        "description": "May this press of a brightness key change the panel (WO-71)? Asked by OneMind's program on the box's own\nscreen, also while it is locked; 404 to everyone else (the home network, an owner's token, apps, other local\naccounts, web pages in the box's browser). Changes nothing; one audit line for one hold of a key.",
+        "operationId": "system.screen_keys.press",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenKeyAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Screen Key",
         "tags": [
           "system"
         ]
