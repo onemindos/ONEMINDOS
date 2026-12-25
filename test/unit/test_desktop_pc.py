@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The PC desktop keeps the kiosk's local sign-in and isolates browser state."""
 import configparser
+import json
 import os
 from pathlib import Path
 import re
@@ -526,6 +527,197 @@ class NativeApps(unittest.TestCase):
 
 
 
+class OwnPrograms(unittest.TestCase):
+    """WO-75: OneMind's page on this screen asks for the box's browser, terminal or files. The gateway leaves a note;
+    this side opens something only for a note that is the gateway's own, fresh, new and one of three words."""
+
+    NOW = 1_700_000_000
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.request, self.state, self.answer = (self.dir / n for n in ("program-request", "seen", "answer"))
+        self.hub_uid = os.getuid()   # the account "onemind" is, in these tests, whoever runs them
+        lookup = patch("pwd.getpwnam", side_effect=lambda name: self.assertEqual(name, "onemind") or type(
+            "Entry", (), {"pw_uid": self.hub_uid})())
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
+    def note(self, name="browser", age=0, number="1000000000000000001", text=None):
+        self.request.write_text(f"{name}\t{self.NOW - age}\t{number}\n" if text is None else text)
+
+    def read(self):
+        return self.launcher["read_program_request"](self.request, self.state, self.NOW + 0.5)
+
+    def test_each_name_is_taken_once(self):
+        for i, name in enumerate(("browser", "terminal", "files")):
+            self.note(name, number=str(10**18 + i))
+            self.assertEqual(self.read(), (name, str(10**18 + i)))
+            self.assertIsNone(self.read(), "the same number twice")
+        self.note("browser", number=str(10**18))
+        self.assertIsNone(self.read(), "an earlier number again")
+
+    def test_a_file_of_another_account_opens_nothing(self):
+        self.note()
+        self.hub_uid += 1
+        self.assertIsNone(self.read())
+        self.hub_uid -= 1
+        self.assertIsNotNone(self.read())   # the same file, once it is the gateway's
+
+    def test_a_box_without_the_gateways_account_opens_nothing(self):
+        self.note()
+        with patch("pwd.getpwnam", side_effect=KeyError("onemind")):
+            self.assertIsNone(self.read())
+
+    def test_an_old_note_and_one_from_the_future_open_nothing(self):
+        for age in (11, 3600, -60):
+            self.note(age=age)
+            self.assertIsNone(self.read(), age)
+        self.note(age=9)
+        self.assertIsNotNone(self.read())
+
+    def test_a_link_a_pipe_and_a_missing_note_open_nothing(self):
+        self.assertIsNone(self.read())
+        real = self.dir / "real"
+        real.write_text(f"browser\t{self.NOW}\t5\n")
+        self.request.symlink_to(real)
+        self.assertIsNone(self.read())
+        self.request.unlink()
+        os.mkfifo(self.request)
+        self.assertIsNone(self.read())      # and it does not wait for a writer
+
+    def test_anything_but_one_of_the_three_words_opens_nothing(self):
+        t, n = self.NOW, 10**18
+        for text in (f"shell\t{t}\t{n}\n", f"browser files\t{t}\t{n}\n", f"../terminal\t{t}\t{n}\n", f"files/etc\t{t}\t{n}\n",
+                     f"Browser\t{t}\t{n}\n", f"--version\t{t}\t{n}\n", f"\t{t}\t{n}\n", f"browser\t{t}\n", f"browser\t{t}\t{n}",
+                     f"browser\t{t}\t{n}\nterminal\t{t}\t{n + 1}\n", f"browser\t{t}\t{n}\thttps://example.org\n",
+                     f"browser\t{t}\t-1\n", f"browser\tnow\t{n}\n", f"browser\t{t}\t\u0661\n", "browser" * 40, ""):
+            self.note(text=text)
+            self.assertIsNone(self.read(), text)
+        self.assertFalse(self.state.exists())
+
+    def test_nothing_opens_when_the_number_cannot_be_kept(self):
+        self.note()
+        self.state.mkdir()
+        self.assertIsNone(self.read())
+
+    def test_only_the_last_numbers_are_kept(self):
+        self.state.write_text("".join(f"{i}\n" for i in range(200)))
+        self.note()
+        self.assertIsNotNone(self.read())
+        self.assertEqual(len(self.state.read_text().split()), self.launcher["NUMBERS_KEPT"])
+
+    # ---- opening ------------------------------------------------------------------------------------------------
+
+    def press(self, name="browser", window=(), alive=True, start=0, number="1000000000000000001"):
+        """Run `program-request` for one note. `window`: what each wlrctl call finds, in order (then nothing)."""
+        ran, window = [], list(window)
+        code = self.launcher["program_request"].__globals__
+
+        def run(argv, *, env, check, timeout=None, stdout=None, stderr=None):
+            ran.append(argv)
+            if argv[0] == "/usr/bin/wlrctl":
+                result = 0 if window and window.pop(0) else 1
+            else:
+                result = start if argv[0] == "/usr/bin/systemd-run" else 0 if alive else 3
+            return type("ProcessResult", (), {"returncode": result})()
+
+        self.note(name, number=number)
+        with (patch("subprocess.run", side_effect=run), patch("time.time", return_value=self.NOW),
+              patch.dict(code, PROGRAM_WINDOW_S=0.15)):
+            self.assertEqual(self.launcher["program_request"]({"HOME": "/srv/x", "XDG_RUNTIME_DIR": str(self.dir)},
+                                                              self.request, str(self.answer)), 0)
+        return ran, self.answer.read_text() if self.answer.exists() else None
+
+    def test_an_open_program_comes_to_the_front_and_is_not_started_again(self):
+        ran, said = self.press("terminal", window=[True])
+        self.assertEqual(ran, [["/usr/bin/wlrctl", "toplevel", "focus", "app_id:foot"]])
+        self.assertEqual(said, "1000000000000000001 front\n")
+        self.assertEqual(self.answer.stat().st_mode & 0o777, 0o644)   # the gateway is another account
+
+    def test_a_program_that_is_not_open_is_started_with_its_fixed_command(self):
+        for i, (name, last) in enumerate((("browser", "--"), ("terminal", "--config=/etc/xdg/onemind-foot/foot.ini"), ("files", "--"))):
+            number = str(10**18 + i)
+            ran, said = self.press(name, window=[False, True], number=number)
+            self.assertEqual(said, f"{number} opened\n")
+            start = ran[1]
+            self.assertEqual(start[0], "/usr/bin/systemd-run")
+            self.assertEqual(start[-1], last)
+            fixed = self.launcher["app_command"](name, [], Path("/srv/x"))
+            self.assertEqual(start[-len(fixed):], fixed)
+            self.assertFalse(any(number in part or str(self.NOW) in part for argv in ran for part in argv))   # nothing of the note
+
+    def test_it_says_when_the_program_did_not_open(self):
+        self.assertEqual(self.press(start=1)[1], "1000000000000000001 failed\n")                     # the user manager refused
+        self.assertEqual(self.press(alive=False, number="2")[1], "2 failed\n")                        # it ended with no window
+        self.assertEqual(self.press(alive=True, number="3")[1], "3 opened\n")                         # a slow first start
+
+    def test_onemind_itself_is_never_taken_for_the_browser(self):
+        window = next(a for a in self.launcher["browser_args"](Path("/p"), kiosk=False) if a.startswith("--class="))
+        self.assertNotIn(window.removeprefix("--class="), self.launcher["WINDOWS"]["browser"])
+        desktop = (LAYER / "usr/local/share/applications/chromium.desktop").read_text()
+        self.assertIn("StartupWMClass=chromium", desktop.splitlines())
+
+    # ---- what the session offers --------------------------------------------------------------------------------
+
+    def test_the_session_offers_only_what_is_installed(self):
+        offer = self.dir / "programs"
+        with patch("os.access", side_effect=lambda path, mode: path != "/usr/bin/thunar"):
+            self.launcher["offer_programs"](str(offer))
+        self.assertEqual(offer.read_text(), "browser\nterminal\n")
+        self.assertEqual(offer.stat().st_mode & 0o777, 0o644)
+
+    def test_the_offer_is_gone_before_and_after_every_desktop(self):
+        offer, seen = self.dir / "programs", []
+        offer.write_text("browser\n")
+
+        def run(argv, *, env, check):
+            seen.append(offer.exists())
+            offer.write_text("browser\n")
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        keep = self.launcher["keep_screen"]
+        with patch.dict(keep.__globals__, PROGRAMS_OFFERED=str(offer)):
+            keep(["/usr/bin/labwc"], {}, run=run, clock=lambda: 0.0, ended=str(self.dir / "ended"))
+        self.assertEqual((seen, offer.exists()), ([False], False))
+
+    # ---- the two units and the two sides ------------------------------------------------------------------------
+
+    def test_the_units_copy_the_approved_apps_pair_but_not_its_file(self):
+        folder = LAYER / "usr/lib/systemd/user"
+        path, service, approved = (configparser.ConfigParser() for _ in range(3))
+        path.read(folder / "onemind-desktop-program.path")
+        service.read(folder / "onemind-desktop-program.service")
+        approved.read(folder / "onemind-desktop-launch.service")
+        self.assertEqual(dict(path["Path"]), {"pathchanged": self.launcher["PROGRAM_REQUEST"], "unit": "onemind-desktop-program.service"})
+        self.assertNotEqual(self.launcher["PROGRAM_REQUEST"], self.launcher["SCREEN_LAUNCH"])
+        self.assertEqual({**service["Service"], "execstart": ""}, {**approved["Service"], "execstart": ""})   # the same sandbox
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/lib/onemind/onemind-desktop program-request")
+        self.assertEqual(service["Unit"]["StartLimitIntervalSec"], "0")   # quick presses never shut the path unit
+        for unit in (path, service):
+            self.assertEqual(unit["Unit"]["ConditionUser"], "onemind-kiosk")
+
+    def test_the_gateway_and_the_session_mean_the_same_files_and_words(self):
+        hub = (ROOT / "core/onemind_core/screenprograms.py").read_text()
+        for name, where in (("REQUEST", "PROGRAM_REQUEST"), ("OFFERED", "PROGRAMS_OFFERED"), ("ANSWER", "PROGRAM_ANSWER")):
+            self.assertRegex(hub, rf'(?m)^{name} = "{Path(self.launcher[where]).name}"')
+        self.assertIn(f"ProgramName = Literal[{', '.join(json.dumps(n) for n in self.launcher['WINDOWS'])}]", hub)
+        apparmor = (LAYERS / "onemind/etc/apparmor.d/onemind-gateway").read_text()
+        self.assertIn("/run/onemind-session/{programs,program-answer} r,", apparmor)   # read, never write
+        display = (ROOT / "core/onemind_core/display.py").read_text()
+        for folder in (Path(self.launcher["PROGRAM_REQUEST"]).parent, Path(self.launcher["PROGRAM_ANSWER"]).parent):
+            self.assertIn(f'Path("{folder}")', display)
+
+    def test_the_image_has_the_tool_that_brings_a_window_forward(self):
+        words = re.sub(r"#.*", "", (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()).split()
+        self.assertIn("wlrctl", words)
+        self.assertIn("test -x /usr/bin/wlrctl", (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text())
+        self.assertIn("wlrctl", (ROOT / "os/update/licence-watch.txt").read_text().splitlines())
+
+
 class StartsLocked(unittest.TestCase):
     """Issue #2330: before anyone signs in, nothing on the box's screen opens Files, a terminal, a browser or the
     launcher. The session starts locked (onemind-display boot-lock, swaylock) before the bar, the dashboard or any
@@ -557,7 +749,8 @@ class StartsLocked(unittest.TestCase):
             ready = Path(tmp) / "screen-ready"
             env = {"WAYLAND_DISPLAY": "wayland-0", "HOME": tmp, "ONEMIND_SCREEN_READY": str(ready)}
             asks = (["files"], ["terminal"], ["browser"], ["browser", "https://example.org"], ["launcher"],
-                    ["run", "/usr/bin/foot"], ["app", "md.obsidian.Obsidian"], ["launch-request"])
+                    ["run", "/usr/bin/foot"], ["app", "md.obsidian.Obsidian"], ["launch-request"],
+                    ["program-request"], ["offer-programs"])
             for argv in asks:
                 code, ran = self.main(argv, env)
                 self.assertEqual((code, ran), (self.launcher["NOT_READY"], []), argv)
@@ -611,7 +804,7 @@ class StartsLocked(unittest.TestCase):
         self.assertEqual(lines[0], "/usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }")
         self.assertEqual(lines[1], "/usr/lib/onemind/onemind-display boot-open &")
         for later in ("/usr/bin/waybar", "/usr/bin/mako", "onemind-desktop dashboard", "onemind-lisgd",
-                      "onemind-desktop-launch.path"):
+                      "onemind-desktop-launch.path", "onemind-desktop-program.path", "onemind-desktop offer-programs"):
             self.assertTrue(any(later in line for line in lines[2:]), later)
         # Approved launches (the user manager) see the ready mark too.
         self.assertIn("ONEMIND_SCREEN_READY", next(line for line in lines if "dbus-update-activation-environment" in line))

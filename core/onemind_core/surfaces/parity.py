@@ -351,6 +351,9 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/setup": CREDENTIAL,
     "GET /v1/auth/setup/status": CREDENTIAL,
     "GET /v1/instance/kiosk/screen": CREDENTIAL,
+    # WO-75: OneMind's own page on the box's own screen; an agent has neither a session nor a hand there.
+    "GET /v1/instance/screen": PERSON,
+    "POST /v1/instance/screen/open": PERSON,
     # #1769 box-screen lock: the screen itself locks, and only a person typing a password at the box unlocks it.
     "POST /v1/auth/screen/lock": CREDENTIAL,
     "POST /v1/auth/screen/unlock": CREDENTIAL,

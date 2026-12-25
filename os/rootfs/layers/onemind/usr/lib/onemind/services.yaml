@@ -78,6 +78,10 @@ services:
      depends_on: [greetd.service], description: "Opens an app the owner approved to open on the box's own screen (Flatpak), once per approval. Runs inside the desktop session."}
   - {unit: onemind-desktop-launch.path, name: Screen app launch watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [onemind-desktop-launch.service], description: "Watches for an approved request to open an app on the box's own screen and starts the screen app launch when one arrives."}
+  - {unit: onemind-desktop-program.service, name: This computer's programs, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [greetd.service], description: "Opens the box's own browser, terminal or file manager when someone signed in at the box's screen asks for it in OneMind. Runs inside the desktop session."}
+  - {unit: onemind-desktop-program.path, name: This computer's programs watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [onemind-desktop-program.service], description: "Watches for a request to open one of the box's own programs on its screen and starts the opener when one arrives."}
   - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: false, risk: low,
      depends_on: [onemind-gateway.service],
      description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
