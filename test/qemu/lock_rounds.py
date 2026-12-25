@@ -19,7 +19,7 @@ import argparse, importlib.util, json, os, signal, subprocess, sys, tempfile, ti
 LOCKED, OPEN = (0x0B, 0x0F, 0x14), (0x20, 0xC0, 0xA0)   # swaylock's colour in onemind_display.py; this test's window
 LOCKED_SHARE, OPEN_SHARE, TOLERANCE = 0.98, 0.5, 3
 SIGN_IN, SIGN_IN_SHARE, SIGN_IN_NAME = (0x0D, 0x0E, 0x10), 0.80, "onemind-sign-in"   # its background and process name
-SWAYLOCK_WITHIN, LEAST_PICTURES = 60.0, 10
+SWAYLOCK_WITHIN, LEAST_PICTURES, GONE_WITHIN = 60.0, 10, 5.0
 OPENS_WITHIN, LOCKS_AGAIN_WITHIN = 10.0, 30.0
 WINDOW = ["/usr/bin/foot", "--config=/dev/null", "--fullscreen", "--override", "colors.background=20c0a0",
           "/bin/sleep", "infinity"]
@@ -117,6 +117,25 @@ class Screen:
         except self.disp.NO_NOTE:
             return None
 
+    def noted(self):
+        """[pid, start time] of the lock's window and of its keeper, as the session's note has them now; None without one."""
+        try:
+            note = self.disp.read_note(self.env)
+            return [note["window"], note["keeper"]]
+        except self.disp.NO_NOTE:
+            return None
+
+    def gone(self, noted, seconds=GONE_WITHIN):
+        """True once none of these processes runs, whatever its name is. False without a note: nothing is known then."""
+        if not noted:
+            return False
+        end = time.monotonic() + seconds
+        while any(self.disp.still_runs(entry) for entry in noted):
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.05)
+        return True
+
     def helper(self, window):
         """The password helper of the lock's window: its child of the same name."""
         for pid in self.disp.own_swaylocks():
@@ -127,7 +146,8 @@ class Screen:
 
 
 def rounds(screen, count, result, window=None):
-    """window: also needed in every round, when given: it answers with the sign-in screen's process number (F94)."""
+    """window: also needed in every round, when given: it answers with the sign-in screen's process number (F94).
+    Then the lock's window and its keeper must also be gone after each lift (section 72, amendment)."""
     for n in range(1, count + 1):
         code = screen.lock()
         if code == 0:
@@ -135,11 +155,13 @@ def rounds(screen, count, result, window=None):
         locked = screen.look() if code == 0 else f"boot-lock ended with {code}"
         if locked == "locked" and window and not window():
             locked = "locked by another program"
+        noted = screen.noted() if window else None
         lifted = screen.lift() if code == 0 else False
         opened = screen.comes_to_show("open", OPENS_WITHIN)
+        more = {"gone": screen.gone(noted)} if window else {}
         result["rounds"] = n
-        if locked != "locked" or not lifted or opened != "open":
-            result["bad"].append({"round": n, "locked": locked, "lifted": lifted, "then": opened})
+        if locked != "locked" or not lifted or opened != "open" or not all(more.values()):
+            result["bad"].append({"round": n, "locked": locked, "lifted": lifted, "then": opened, **more})
             screen.lock()   # a new lock takes over a screen that stayed shut, so the next round starts clean
             screen.lift()
 
@@ -186,8 +208,9 @@ def three_deaths(screen, kill=os.kill, now=time.monotonic):
         if third is not None and share(picture, LOCKED) >= LOCKED_SHARE:
             seen["swaylock_after"] = round(now() - third, 1)
             break
+    noted = screen.noted()
     return {"locked": True, "killed": len(killed), **seen, "lifted": screen.lift(),
-            "then": screen.comes_to_show("open", OPENS_WITHIN)}
+            "then": screen.comes_to_show("open", OPENS_WITHIN), "gone": screen.gone(noted)}
 
 
 def judge_sign_in(result, count):
@@ -196,11 +219,12 @@ def judge_sign_in(result, count):
     bad, deaths = result.get("bad") or [], result.get("deaths") or {}
     after = deaths.get("swaylock_after")
     return {"a_locked_by_the_sign_in_screen": whole and all(b.get("locked") == "locked" for b in bad),
-            "b_every_lift_shows_the_window": whole and all(b.get("lifted") is True and b.get("then") == "open" for b in bad),
+            "b_every_lift_shows_the_window": whole and all(b.get("lifted") is True and b.get("then") == "open"
+                                                           and b.get("gone") is True for b in bad),
             "c_three_deaths_show_nothing": (deaths.get("locked") is True and deaths.get("killed") == 3
                                             and deaths.get("pictures", 0) >= LEAST_PICTURES and deaths.get("window_seen") == 0
                                             and after is not None and after <= SWAYLOCK_WITHIN),
-            "d_then_it_opens": deaths.get("lifted") is True and deaths.get("then") == "open"}
+            "d_then_it_opens": deaths.get("lifted") is True and deaths.get("then") == "open" and deaths.get("gone") is True}
 
 
 def judge(result, count):

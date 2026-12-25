@@ -3699,7 +3699,7 @@ def sign_in_pictures(vm, work, owner):
             keep("at rest", "f93-at-rest.ppm")
             keep("wrong password", "f93-wrong-password.ppm", *getattr(vm, "wrong_answers", (None, None)))
             run_probe(vm, F93_LOCK, timeout=90)
-            f8x_type(vm, "+shift+tab", "+right", "+tab", "maria")
+            f8x_type(vm, "+shift+tab", "+enter", "maria")   # back onto the last tile, "Someone else"; Enter chooses it
             f8x_image(work, "sign-in-someone-else")
             keep("someone else", "sign-in-someone-else.ppm")
             f8x_type(vm, "+tab", "abcdefgh")

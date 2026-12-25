@@ -801,6 +801,11 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         compile(self.fb.F8X_TYPE, "f8x-type.py", "exec")
 
+    def test_the_pictures_reach_someone_else_with_the_keyboard(self):
+        """Shift+Tab lands on the last tile, "Someone else", where Right does nothing; Enter chooses it."""
+        import inspect
+        self.assertIn('f8x_type(vm, "+shift+tab", "+enter", "maria")', inspect.getsource(self.fb.sign_in_pictures))
+
     def test_the_guest_scripts_of_section_72_parse_and_name_the_keeper_from_its_note(self):
         for name in ("F92_KILL", "F92_BACK", "F92_TWICE", "F93_LOCK", "F8X_SECOND", "F8X_OPEN", "F8X_1366", "F8X_ANSWERS", "LOCKED_PROBE",
                      "F81_LOCK", "F82_IDLE", "F84_BOOT", "F84_LATER", "F84_EVIDENCE", "F85_FRESH", "F86_PROBE", "F90_SLOW_HUB"):
@@ -974,7 +979,8 @@ class F90AndF91(unittest.TestCase):
 
 class F94AndF95(unittest.TestCase):
     """CRITERIA-FIRSTBOOT.md section 72 (WO-72): the rounds with the sign-in screen, and its clock."""
-    DEATHS = {"locked": True, "killed": 3, "pictures": 60, "window_seen": 0, "swaylock_after": 4.1, "lifted": True, "then": "open"}
+    DEATHS = {"locked": True, "killed": 3, "pictures": 60, "window_seen": 0, "swaylock_after": 4.1, "lifted": True, "then": "open",
+              "gone": True}
     SIGN_IN, WINDOW, SWAYLOCK, BLACK = (13, 14, 16), (32, 192, 160), (11, 15, 20), (0, 0, 0)
 
     def setUp(self):
@@ -1001,18 +1007,52 @@ class F94AndF95(unittest.TestCase):
             lock, lift = (lambda self: 0), (lambda self: True)
             look = lambda self: "locked"
             comes_to_show = lambda self, want, seconds: want
+            noted, gone = (lambda self: [[1690, 7], [1600, 5]]), (lambda self, noted: True)
         for window, bad in ((lambda: 1690, 0), (lambda: None, 30)):
             result = {"rounds": 0, "bad": [], "problem": None}
             self.lr.rounds(Screen(), 30, result, window=window)
             self.assertEqual((result["rounds"], len(result["bad"])), (30, bad))
             self.assertEqual(self.lr.judge_sign_in(result, 30)["a_locked_by_the_sign_in_screen"], not bad)
 
+    def test_f94_notices_a_sign_in_screen_that_opens_and_never_ends(self):
+        """The gate's finding: the picture was right in every round, and the program stayed behind the open screen."""
+        class Screen(self.lr.Screen):
+            def __init__(self, disp):
+                self.disp, self.env = disp, {}
+            lock, lift = (lambda self: 0), (lambda self: True)
+            look = lambda self: "locked"
+            comes_to_show = lambda self, want, seconds: want
+        window, keeper = [1690, 7], [1600, 5]
+        note = {"window": window, "keeper": keeper}
+        for running, noted, good in (([], note, True), ([window], note, False), ([keeper], note, False), ([[1690, 9]], note, True),
+                                     ([], None, False)):                 # the fourth: the number was used again
+            def read_note(env, noted=noted):
+                if noted is None:
+                    raise ValueError
+                return noted
+            disp = unittest.mock.Mock(NO_NOTE=(ValueError,), read_note=read_note, still_runs=lambda entry, r=running: entry in r)
+            result = {"rounds": 0, "bad": [], "problem": None}
+            with unittest.mock.patch.object(self.lr.time, "sleep"), unittest.mock.patch.object(self.lr.time, "monotonic", self.ticking()):
+                self.lr.rounds(Screen(disp), 1, result, window=lambda: 1690)
+            self.assertEqual(result["bad"], [] if good else [{"round": 1, "locked": "locked", "lifted": True, "then": "open", "gone": False}])
+            checks = self.lr.judge_sign_in({**result, "deaths": self.DEATHS}, 1)
+            self.assertEqual((checks["a_locked_by_the_sign_in_screen"], checks["b_every_lift_shows_the_window"]), (True, good), running)
+        self.assertEqual(self.lr.GONE_WITHIN, 5.0)
+
+    @staticmethod
+    def ticking():
+        import itertools
+        return lambda n=itertools.count(): float(next(n))
+
     def test_f94_each_part_can_fail(self):
         result = {"rounds": 30, "bad": [], "problem": None, "deaths": self.DEATHS}
         self.assertEqual(set(self.lr.judge_sign_in(result, 30).values()), {True})
-        for part, bad in (("a", {"bad": [{"locked": "black", "lifted": True, "then": "open"}]}),
-                          ("b", {"bad": [{"locked": "locked", "lifted": True, "then": "black"}]}),
-                          ("b", {"bad": [{"locked": "locked", "lifted": False, "then": "open"}]}),
+        for part, bad in (("a", {"bad": [{"locked": "black", "lifted": True, "then": "open", "gone": True}]}),
+                          ("b", {"bad": [{"locked": "locked", "lifted": True, "then": "black", "gone": True}]}),
+                          ("b", {"bad": [{"locked": "locked", "lifted": False, "then": "open", "gone": True}]}),
+                          ("b", {"bad": [{"locked": "locked", "lifted": True, "then": "open", "gone": False}]}),
+                          ("d", {"deaths": {**self.DEATHS, "gone": False}}),
+                          ("d", {"deaths": {k: v for k, v in self.DEATHS.items() if k != "gone"}}),
                           ("ab", {"rounds": 29}), ("ab", {"problem": "no picture"}), ("cd", {"deaths": None}),
                           *(("c", {"deaths": {**self.DEATHS, k: v}}) for k, v in (("window_seen", 1), ("pictures", 9), ("killed", 2),
                                                                                   ("swaylock_after", None), ("swaylock_after", 60.1))),
@@ -1030,6 +1070,7 @@ class F94AndF95(unittest.TestCase):
             up, wait, dead = 100, 0, 0
             lock, lift, look = (lambda self: 0), (lambda self: True), (lambda self: "locked")
             comes_to_show = lambda self, want, seconds: want
+            noted, gone = (lambda self: [[104, 7], [90, 5]]), (lambda self, noted: noted == [[104, 7], [90, 5]])
 
             def sign_in(self):
                 return self.up
