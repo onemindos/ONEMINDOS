@@ -369,6 +369,17 @@ class IdentityService:
                 and not sc.narrowed_mcp_access(request.method, request.url.path, ctx.scopes)):
             raise self.deny(ctx.principal, f"{request.method} {request.url.path}",
                             required=list(required), reason="scope")
+        if (ctx.token is not None and request.method not in SAFE_METHODS
+                and not sc.token_may_write(request.method, request.url.path, ctx.scopes, required)):
+            # An API token without a write scope never writes, also where the route names no scope (the handler
+            # checks the person) or only a read scope. Sessions (ctx.session) are the person's own: unchanged.
+            # On a self-service route the caller is told to use their own sign-in (session_required), as the
+            # credential routes already say; the audit names the missing write scope either way.
+            if required is None:
+                raise self.deny(ctx.principal, f"{request.method} {request.url.path}", tell=True,
+                                reason="session_required", write_scope="missing")
+            raise self.deny(ctx.principal, f"{request.method} {request.url.path}", reason="read_only_token",
+                            write_scope="missing")
         ctx.step_up_grant = (request.headers.get(STEP_UP_HEADER) or "")[:128] or None
         request.state.identity = ctx
         return ctx.principal
@@ -556,6 +567,13 @@ class IdentityService:
 
     def revoke_session(self, ctx: AuthContext | None, p: Principal, session_id: str) -> None:
         s = self.repo.get(SessionRow, session_id)
+        if ctx is not None and ctx.token is not None and not sc.may_write_self(ctx.scopes):
+            # GHSA-m356-822w-276x: an API token has no sign-in of its own, so one without a write scope ends none,
+            # not even its person's other sessions (signing them out is a write). Answered as "no such session",
+            # as for anyone else's, so the token learns nothing about which ids exist.
+            self.emit("authz", "denied", {"attempted": "revoke a session", "reason": "read_only_token",
+                                          "write_scope": "missing"}, p, severity="warning")
+            raise ApiError(404, "not_found", "no such session")
         mine = s is not None and ctx is not None and ctx.user is not None and s.user_id == ctx.user.id
         if s is None or not (mine or self._owner_wide(ctx, p)):
             raise ApiError(404, "not_found", "no such session")
