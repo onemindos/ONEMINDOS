@@ -15,7 +15,7 @@ from files_support import ADULT, AGENT, GUEST, OWNER, audit_events, files_root, 
 from onemind_core.files.downloads import Downloads
 from onemind_core.identity.crypto import new_id, totp_code
 from onemind_core.identity.models import SessionRow
-from test_files_downloads import PDF, client, drop, held
+from test_files_downloads import PDF, alerts, client, drop, held, scanner  # noqa: F401
 from test_identity import LOCAL_PEER, PASSWORD, csrf, id_settings
 from test_screen_lock import BOX, owner_with_totp
 
@@ -109,10 +109,10 @@ def test_two_open_sessions_of_one_person_are_that_person(sc, intake):
 
 def test_a_session_that_ended_before_the_file_was_finished_does_not_count(sc, intake):
     t = finish(intake)
-    at_screen(sc, "adult", t - 60 * S, t - S)
-    at_screen(sc, "guest", t - S)
+    at_screen(sc, "guest", t - 60 * S, t - S)
+    at_screen(sc, "adult", t - S)
     assert sc.app.state.downloads.sweep() == 1
-    assert files_of(sc, "guest") == ["report.pdf"] and files_of(sc, "adult") == []
+    assert files_of(sc, "adult") == ["report.pdf"] and held(sc) == []
 
 
 LINE = "A download on the box's screen is waiting. The box could not tell whose it is."
@@ -193,28 +193,96 @@ def test_a_hub_that_cannot_say_yet_remembers_nothing_about_the_file(sc, settings
 
 def test_the_moment_is_the_last_change_not_the_date_the_file_carries(sc, intake):
     t = finish(intake)
-    at_screen(sc, "adult", t - 60 * S, t - 10 * S)
-    at_screen(sc, "guest", t - 5 * S)
-    os.utime(intake / "report.pdf", ((t - 30 * S).timestamp(),) * 2)  # the date says: while the adult was there
+    at_screen(sc, "guest", t - 60 * S, t - 10 * S)
+    at_screen(sc, "adult", t - 5 * S)
+    os.utime(intake / "report.pdf", ((t - 30 * S).timestamp(),) * 2)  # the date says: while the guest was there
     assert sc.app.state.downloads.sweep() == 1
-    assert files_of(sc, "guest") == ["report.pdf"] and files_of(sc, "adult") == []
+    assert files_of(sc, "adult") == ["report.pdf"] and held(sc) == []
 
 
 def test_a_file_swapped_between_the_look_and_the_opening_waits_for_the_next_look(sc, settings, intake):
     dl = sc.app.state.downloads
     finish(intake, data=b"%PDF-1.7 the first one")
-    people = iter(["adult", "guest"])
+    people = iter(["guest", "adult"])
 
     def swap(_when):
         who = next(people)
-        if who == "adult":  # the look is done, the file is not open yet: another one takes its name
+        if who == "guest":  # the look is done, the file is not open yet: another one takes its name
             finish(intake, data=PDF)
         return {who}
 
     dl.screen_person = lambda: swap
     assert dl.sweep() == 0 and os.listdir(intake) == ["report.pdf"] and events(settings, "received") == []
     assert dl.sweep() == 1
-    assert files_of(sc, "guest") == ["report.pdf"] and files_of(sc, "adult") == []
+    assert files_of(sc, "adult") == ["report.pdf"] and held(sc) == []
+
+
+# ---- somebody whose role has no Home (files/access.py) -----------------------------------------------------------------
+NO_FILES = "A guest has no Files of their own. An owner decides about this file."
+
+
+def roles(c, monkeypatch, **changed: str) -> None:
+    real = c.app.state.downloads.files.shares.current_role
+    monkeypatch.setattr(c.app.state.downloads.files.shares, "current_role", lambda pid: changed.get(pid) or real(pid))
+
+
+@pytest.mark.parametrize("with_scanner", [False, True])
+def test_a_guests_document_is_held_and_never_lands_where_they_cannot_open_it(
+        settings, clock, executor, tmp_path, files_settings, scanner, monkeypatch, with_scanner):
+    with client(settings, clock, executor, tmp_path, files_settings,
+                scanner=scanner if with_scanner else str(tmp_path / "no-such-clamdscan")) as c:
+        drop(c, "guest", "report.pdf", PDF)
+        drop(c, "adult", "report.pdf", PDF)
+        c.app.state.downloads.sweep()
+        c.app.state.downloads.sweep()
+        assert files_of(c, "adult") == ["report.pdf"]  # nothing changes for the adult beside them
+        home = files_settings.root / "home" / c.app.state.downloads.files.space_dir_name("guest")
+        assert not home.exists() or list(home.rglob("*.pdf")) == []
+        [h] = held(c)
+        assert (h["person_id"], h["verdict"], h["state"], h["reason"]) == ("guest", "no_home", "held", NO_FILES)
+        [a] = alerts(c)  # the owners' alert, as for any held file, once
+        assert a["title"] == "Download held: report.pdf" and a["body"].startswith(NO_FILES)
+        assert [e["person_id"] for e in events(settings, "delivered")] == ["adult"]
+        # A release is refused, also when it was asked through the alert.
+        url = f"/v1/files/downloads/{h['id']}"
+        r = c.post(f"{url}/release", headers=OWNER)
+        assert r.status_code == 409 and r.json()["message"] == (
+            "This person has no Files of their own, so the file cannot be moved there. It stays held.")
+        fix = ok(c.post(f"/v1/alerts/{a['id']}/fix", headers=OWNER, json={}), 202)
+        assert c.post(f"/v1/actions/{fix['id']}/approve", headers=OWNER, json={}).status_code == 409
+        assert [x["id"] for x in held(c)] == [h["id"]]
+        # The guest becomes an adult: the release works, and what the check said counts again.
+        roles(c, monkeypatch, guest="adult")
+        c.app.state.downloads.sweep()
+        assert [x["id"] for x in held(c)] == [h["id"]]  # not by itself: an owner decides
+        action = ok(c.post(f"{url}/release", headers=OWNER), 202)
+        assert ok(c.post(f"/v1/actions/{action['id']}/approve", headers=OWNER, json={}))["state"] == "succeeded"
+        assert files_of(c, "guest") == ["report.pdf"] and held(c) == []
+        d = events(settings, "delivered")[-1]
+        assert d["verdict"] == ("clean" if with_scanner else "unscanned")
+        assert d["message"].endswith("Not checked for viruses.") is not with_scanner
+
+
+def test_a_guests_held_file_can_be_deleted(sc, intake):
+    t = finish(intake)
+    at_screen(sc, "guest", t - S)
+    sc.app.state.downloads.sweep()
+    [h] = held(sc)
+    assert h["person_id"] == "guest" and os.listdir(intake) == []
+    assert ok(sc.delete(f"/v1/files/downloads/{h['id']}", headers=OWNER))["state"] == "discarded"
+    assert held(sc) == [] and alerts(sc) == []
+
+
+def test_a_file_that_waits_for_room_is_held_when_its_person_becomes_a_guest(sc, monkeypatch):
+    ok(sc.put("/v1/files/quotas/adult", headers=OWNER, json={"limit_bytes": 10}))
+    drop(sc, "adult", "report.pdf", PDF)
+    sc.app.state.downloads.sweep()
+    assert held(sc)[0]["state"] == "waiting_for_space" and alerts(sc) == []
+    roles(sc, monkeypatch, adult="guest")
+    ok(sc.put("/v1/files/quotas/adult", headers=OWNER, json={"limit_bytes": None}))
+    sc.app.state.downloads.sweep()
+    [h] = held(sc)
+    assert (h["verdict"], h["state"]) == ("no_home", "held") and files_of(sc, "adult") == [] and len(alerts(sc)) == 1
 
 
 # ---- a real sign-in by the box's own browser ---------------------------------------------------------------------------

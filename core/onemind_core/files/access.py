@@ -74,6 +74,13 @@ def has_home(p: Principal) -> bool:
     return is_person(p) and p.role in HOME_ROLES
 
 
+def no_home_reason(role: str | None) -> str | None:
+    """Why nothing can be put into this person's Home: their role has none. None when they have one."""
+    if role in HOME_ROLES:
+        return None
+    return f"{'A guest has' if role == 'guest' else 'This person has'} no Files of their own. An owner decides about this file."
+
+
 def person_access(p: Principal, root: Root) -> Access:
     """What a person may do in a root by role alone (grants do not apply to people)."""
     if not is_person(p):

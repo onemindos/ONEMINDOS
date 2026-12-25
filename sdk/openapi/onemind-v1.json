@@ -12144,7 +12144,7 @@
             "type": "string"
           },
           "verdict": {
-            "description": "Why it is held: infected | name | executable | archive | unscanned; clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
             "title": "Verdict",
             "type": "string"
           }
@@ -16007,7 +16007,7 @@
             "type": "string"
           },
           "verdict": {
-            "description": "Why it is held: infected | name | executable | archive | unscanned; clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
             "title": "Verdict",
             "type": "string"
           }
@@ -63417,7 +63417,7 @@
     },
     "/v1/files/downloads/{download_id}/release": {
       "post": {
-        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it.",
+        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it. Refused (409)\nwhile that person has no Files of their own.",
         "operationId": "files.downloads.release",
         "parameters": [
           {

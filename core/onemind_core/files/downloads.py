@@ -26,6 +26,9 @@ was finished (identity/screenpeople.py), so it lands in their Downloads or waits
 was signed in there then, or more than one person, nobody gets it: it stays where it is, unread, and the audit chain
 says so once. The owners get one Inbox line without its name, at most one an hour, and never the file.
 
+Nothing is put where its person cannot open it: someone whose role has no Home (files/access.py) gets nothing
+delivered. The file stays held with that reason (`no_home`), and an owner decides about it.
+
 A download that left quarantine is remembered for a day (`left/`), so a message can lead to where the file is now.
 
 A held file leaves quarantine only through `files.download.release`, an action an owner requests
@@ -59,7 +62,7 @@ from ..executors import ExecResult
 from ..ledger import iso
 from ..sections import config_section
 from . import paths
-from .access import Root
+from .access import Root, no_home_reason
 from .errors import FilesError, not_found
 from .service import SYSTEM_DIR, FilesService, _ensure_dir
 
@@ -76,6 +79,8 @@ READ_CHUNK = 1024 * 1024
 SCREEN_LOOK_S, SCREEN_REST_S = 1.0, 1.0
 REMEMBER = timedelta(days=1)      # how long the hub knows where a download that left quarantine went
 NOT_CHECKED = "Not checked for viruses."
+NO_HOME = "no_home"               # the check let it through, but its person has no Files to put it in
+NO_RELEASE = "This person has no Files of their own, so the file cannot be moved there. It stays held."
 NOBODYS = "nobodys.json"          # the screen's files nobody could be given, and when the owners last heard of one
 TELL_OWNERS = timedelta(hours=1)  # at most one such Inbox line in this time
 
@@ -172,7 +177,7 @@ class Held:
 
     @property
     def waiting(self) -> bool:
-        return self.waits or self.verdict == "clean"
+        return self.verdict != NO_HOME and (self.waits or self.verdict == "clean")
 
     def public(self, owner: bool) -> dict:
         out = {k: v for k, v in asdict(self).items() if k != "waits" and (k != "person_id" or owner)}
@@ -470,11 +475,17 @@ class Downloads:
         if rec.waiting:
             self._deliver(rec, held, via="scan")
             return
-        severity = "critical" if verdict == "infected" else "warning"
+        self._tell_held(rec, result.result)
+
+    def _tell_held(self, rec: Held, scanned: str) -> None:
+        severity = "critical" if rec.verdict == "infected" else "warning"
         self._event("download.quarantined", {
-            "download_id": did, "person_id": person_id, "name": rec.name, "size": size, "sha256": rec.sha256,
-            "verdict": verdict, "reason": rec.reason, "scan": result.result, "severity": severity,
+            "download_id": rec.id, "person_id": rec.person_id, "name": rec.name, "size": rec.size, "sha256": rec.sha256,
+            "verdict": rec.verdict, "reason": rec.reason, "scan": scanned, "severity": severity,
         }, severity)
+
+    def no_home(self, person_id: str) -> str | None:
+        return no_home_reason(self.files.shares.current_role(person_id))
 
     def _host_path(self, person_id: str, did: str) -> Path:
         name = self.files.space_dir_name(person_id)
@@ -520,8 +531,18 @@ class Downloads:
     # ---- leaving quarantine --------------------------------------------------------------------
     def _deliver(self, rec: Held, held: int, *, via: str, action_id: str | None = None, quiet: bool = False) -> str | None:
         """Move the file into Home/Downloads (never over another file). Returns its path, or None
-        when Files has no room (quiet: the record waits for the next pass)."""
+        when Files has no room (quiet: the record waits for the next pass) or the person has no Files."""
         root = Root("home", rec.person_id)
+        scanned = "unscanned" if rec.waits else "clean"
+        if reason := self.no_home(rec.person_id):
+            if via == "approval":
+                raise FilesError(409, "conflict", NO_RELEASE, reason=NO_HOME)
+            rec.verdict, rec.reason = NO_HOME, reason
+            self._save(held, rec)
+            self._tell_held(rec, scanned)
+            return None
+        if rec.verdict == NO_HOME:  # they have one now, and an owner approved it: what the check said counts again
+            rec.verdict = scanned
         with self.files._lock:
             try:
                 self.files.check_space(root, rec.size)
@@ -656,7 +677,7 @@ class Downloads:
             return "the download was already released or discarded"
         if found[0].verdict != action.params.get("verdict"):
             return "the download's scan result changed; ask again"
-        return None
+        return NO_RELEASE if self.no_home(found[0].person_id) else None
 
     def run_release(self, action, finish: Callable[[ExecResult], None]) -> None:
         with self._lock:

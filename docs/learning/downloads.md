@@ -15,7 +15,7 @@ Build step: WO-98, issue #693. Code: `core/onemind_core/files/downloads.py` and 
 | the scanner is there but failed | held | held |
 | there is no scanner on this box | goes to Files, marked "Not checked for viruses." | held |
 
-5. **It arrives** in the person's Files, under Downloads, never over another file. A held file leaves only when an owner approves it.
+5. **It arrives** in the person's Files, under Downloads, never over another file. A held file leaves only when an owner approves it. Somebody whose role has no Files of their own (a guest) gets nothing delivered: the file stays held, the owners get their alert, and a release is refused until that person has Files.
 6. **Where is it now?** `GET /v1/files/downloads/{id}` or `onemind files downloads show ID` answers: held, waiting for room, in Files with its place, or gone. The hub remembers this for one day after the file left quarantine.
 
 **Why a file nobody checked is let through.** ClamAV is not in the image: its manual asks for about 3 GB of memory. Without it every document waited for an owner who knew no more about the file than its reader. Nothing on the box runs a document, but a Windows computer that opens it from Files could be harmed. That is why the words "Not checked for viruses." stay with it, and why it is never called clean.

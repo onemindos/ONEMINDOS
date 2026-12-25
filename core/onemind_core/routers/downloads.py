@@ -26,7 +26,7 @@ from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
-from ..files.downloads import RELEASE_ACTION, DownloadSettings, Downloads
+from ..files.downloads import NO_HOME, NO_RELEASE, RELEASE_ACTION, DownloadSettings, Downloads
 from ..identity.scopes import register_route_scope
 from ..identity.screenpeople import people_at
 
@@ -45,7 +45,7 @@ IdemKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, ma
 class ReleaseParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
     download_id: str = Field(pattern=r"^dl_[0-9a-f]{24}$")
-    verdict: Literal["infected", "name", "executable", "archive", "unscanned", "clean"]
+    verdict: Literal["infected", "name", "executable", "archive", "unscanned", "clean", "no_home"]
 
 
 class HeldDownload(BaseModel):
@@ -53,7 +53,8 @@ class HeldDownload(BaseModel):
     name: str = Field(description="The file name it gets in Files (a name Files refuses was replaced)")
     size: int
     sha256: str
-    verdict: str = Field(description="Why it is held: infected | name | executable | archive | unscanned; "
+    verdict: str = Field(description="Why it is held: infected | name | executable | archive | unscanned | "
+                                     "no_home (its person has no Files of their own, so an owner decides); "
                                      "clean = it passed and waits for room in Files. unscanned with the state "
                                      "waiting_for_space = nobody checked it for viruses (this box has no scanner) "
                                      "and it waits for room")
@@ -118,10 +119,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/files/downloads/{download_id}/release", operation_id="files.downloads.release", tags=TAG,
               status_code=202, response_model=Action, responses=error_responses(401, 403, 404, 409))
     def release(download_id: str, idem: IdemKey = None, p: Principal = Depends(principal)):
-        """Ask to move a held download into its person's Files. Nothing moves until an owner approves it."""
+        """Ask to move a held download into its person's Files. Nothing moves until an owner approves it. Refused (409)
+        while that person has no Files of their own."""
         if not p.is_owner:
             raise refuse(p, "release a held download", "only an owner may ask to release a held download")
         rec = downloads.get(p, download_id)
+        if downloads.no_home(rec.person_id):
+            raise ApiError(409, "conflict", NO_RELEASE, reason=NO_HOME)
         action, _ = gw.actions.request_feature(
             p, RELEASE_ACTION, {"download_id": rec.id, "verdict": rec.verdict},
             idempotency_key=f"download-release-{p.id}-{idem or uuid.uuid4().hex}", expires_at=gw.clock() + RELEASE_TTL,
