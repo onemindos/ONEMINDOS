@@ -66,6 +66,8 @@ Also from founder questions: [The lab live loop: dashboard dev server against th
 
 How the parts work: [How a built-in app keeps your items: versions, order, recently deleted and bringing back](built-in-app-items.md) (WO-103, 2026-12-25).
 
+How a part works: ["OneMind is starting": how the box's screen gets from the waiting page to the dashboard](starting-page.md) (WO-135, 2026-12-25).
+
 Also from founder questions: [The Mac NATS leaf, retired 2026-12-21: what ran, the lessons and how to rebuild it](mac-nats-leaf-retired.md) (feeds #2488).
 
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).
