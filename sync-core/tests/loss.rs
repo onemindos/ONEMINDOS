@@ -13,10 +13,7 @@ use support::hub::HubLink;
 use support::judge::{judge, What};
 use support::people::{stories, Do};
 use support::rough::Rough;
-use support::{
-    hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story,
-    Who, World,
-};
+use support::{hash, must_hold, shortest, tell, Act, Answer, Body, Event, Play, Story, Who, World};
 
 const ONE: Who = Who::Computer(0);
 const TWO: Who = Who::Computer(1);
