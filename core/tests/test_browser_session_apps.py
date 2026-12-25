@@ -452,7 +452,7 @@ def test_signing_in_again_in_that_browser_ends_the_locked_session(hub, settings,
     assert r.status_code == 401 and r.json().get("reason") != "session_locked"
     assert ask(hub, cookie).status_code == 401 and ask(hub, open_app(hub)).status_code == 200
     ended = [e for e in audit_events(settings) if e["event"] == "auth.session.revoked"]
-    assert [(e["data"]["session_id"], e["data"]["reason"]) for e in ended] == [(sid, "signed_in_again")]
+    assert [(e["data"]["payload"]["session_id"], e["data"]["payload"]["reason"]) for e in ended] == [(sid, "signed_in_again")]
 
 
 def test_only_the_same_person_in_the_same_browser_ends_it(hub):
