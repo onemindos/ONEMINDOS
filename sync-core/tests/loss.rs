@@ -138,6 +138,8 @@ const SKIPS: Rough = Rough {
     no_brake: false,
     twins_vouch: false,
     skips_deletes: true,
+    unread_is_empty: false,
+    gone_is_empty: false,
 };
 
 /// The same content was put there twice, and whoever deleted it had long heard of both.
@@ -591,14 +593,25 @@ const SLOW: [&str; 2] = [
     "10,000 files renamed",
 ];
 /// The rough engine knows neither. The judge has to say so, and WO-34 has to pass them.
-const BEYOND: [&str; 2] = [
-    "the engine's own folder in capitals",
-    "an older backup, ahead",
+const BEYOND: [(&str, What); 2] = [
+    ("the engine's own folder in capitals", What::OutOfBounds),
+    ("an older backup, ahead", What::Lost),
 ];
+
+/// What the accident says about this engine. A crash in the test itself is no finding.
+fn fails(name: &str, engine: Rough, why: &str) {
+    let (_, accident) = accidents::ALL.iter().find(|a| a.0 == name).unwrap();
+    let result = std::panic::catch_unwind(|| accident(&|| Box::new(engine)));
+    let Err(said) = result else {
+        panic!("{name}: {engine:?} passes it");
+    };
+    let said = *said.downcast::<String>().unwrap();
+    assert!(said.contains(why), "{name}: {said}");
+}
 
 #[test]
 fn accidents_raise_no_false_alarm() {
-    survives(|name| !SLOW.contains(&name) && !BEYOND.contains(&name));
+    survives(|name| !SLOW.contains(&name) && BEYOND.iter().all(|b| b.0 != name));
 }
 
 #[test]
@@ -613,11 +626,34 @@ fn a_big_move_raises_no_false_alarm() {
 
 #[test]
 fn accidents_beyond_the_rough_engine_are_caught() {
-    for name in BEYOND {
-        let (_, accident) = accidents::ALL.iter().find(|a| a.0 == name).unwrap();
-        let result = std::panic::catch_unwind(|| accident(&|| Box::new(Rough::default())));
-        assert!(result.is_err(), "{name}: the rough engine passes it now");
+    for (name, what) in BEYOND {
+        fails(name, Rough::default(), &format!("what: {what:?}"));
     }
+}
+
+#[test]
+fn accidents_notice_the_fault_they_are_named_after() {
+    let off = Rough::default();
+    let unread = Rough {
+        unread_is_empty: true,
+        ..off
+    };
+    let gone = Rough {
+        gone_is_empty: true,
+        ..off
+    };
+    let same = Rough {
+        size_and_time: true,
+        ..off
+    };
+    let missing = "Box does not have its files";
+    fails("a folder that cannot be read", unread, missing);
+    fails("the folder's disk missing at start", gone, missing);
+    fails(
+        "two edits of one size in the same second",
+        same,
+        "what: Lost",
+    );
 }
 
 #[test]

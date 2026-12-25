@@ -183,7 +183,7 @@ pub fn hub(hub: &mut dyn Hub, hash: fn(&[u8]) -> Hash, outside: &mut dyn FnMut(&
     };
     assert_eq!(c.hub.delete(&at("d"), folder), Err(HubError::NotEmpty));
     c.hub.delete(&at("d/in"), inner).unwrap();
-    assert!(c.hub.delete(&at("d/in"), inner).is_err());
+    assert_eq!(c.hub.delete(&at("d/in"), inner), Err(HubError::Stale));
     c.hub.delete(&at("d"), folder).unwrap();
     let (entries, _) = c.list(Some(&seen));
     assert!(entries.len() == 2 && entries.iter().all(|e| e.deleted));

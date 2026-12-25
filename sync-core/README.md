@@ -57,7 +57,7 @@ One pretend box and two pretend computers. People save, change, delete and move 
 
 A path may stay different only where the design parks it: names this disk sees as one, the engine's own folder, a file against a folder, or a clash with no free name.
 
-**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake; two copies that go together vouch for each other; a deletion that is never passed on), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
+**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake; two copies that go together vouch for each other; a deletion that is never passed on; an unreadable folder or a missing disk taken for an empty one), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
 
 **To plug in an engine,** implement `support::Engine` for it and pass it on: `must_hold(&story, &|| Box::new(MyEngine::new()))`. A failure prints the shortest story that shows it.
 

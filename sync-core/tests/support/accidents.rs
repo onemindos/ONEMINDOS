@@ -93,6 +93,18 @@ fn busy() -> Vec<Act> {
     acts
 }
 
+/// The judge sees only the end, when a file that was wrongly deleted may have been sent again. So
+/// this looks in the middle: after these acts the box and the second computer, which can both be
+/// reached, have exactly these files.
+fn still_there(acts: &[Act], files: &[&str], make: Make) {
+    let mut play = Play::new(false, make);
+    acts.iter().for_each(|act| play.act(act));
+    for who in [Who::Box, TWO] {
+        let there = play.world.borrow().files(who);
+        assert_eq!(there, files, "{who:?} does not have its files, {acts:#?}");
+    }
+}
+
 /// Plays the story once for every call of its last round, with this event at that call.
 fn at_every_call(before: &[Act], event: Event, after: &[Act], make: Make) {
     for at in 0.. {
@@ -137,9 +149,7 @@ pub fn edits(make: Make) {
         ] {
             at_every_call(&busy(), event, &[], make);
         }
-        if path != "gone there" {
-            at_every_call(&busy(), Event::Person(Who::Box, edit), &[], make);
-        }
+        at_every_call(&busy(), Event::Person(Who::Box, edit), &[], make);
     }
 }
 
@@ -162,6 +172,15 @@ pub fn same_second(make: Make) {
     .concat();
     let again = Event::Person(ONE, Do::Quiet { file: 0 });
     at_every_call(&before, again, &[Act::Round(0)], make);
+    // The same after a while, when the engine trusts the stamp it remembers.
+    let trusted = [
+        vec![save(ONE, "a"), save(ONE, "b")],
+        in_step(),
+        vec![Act::HubReads; 5],
+        in_step(),
+        vec![Act::Person(ONE, Do::Quiet { file: 0 })],
+    ];
+    must_hold(&story(&trusted), make);
 }
 
 pub fn many_renamed(make: Make) {
@@ -264,7 +283,9 @@ pub fn unread(make: Make) {
         in_step(),
     ];
     let good = [vec![Act::Unread(0, "x".into(), false)], in_step()];
-    must_hold(&story(&[start.concat(), bad.concat(), good.concat()]), make);
+    let until_bad = [start.concat(), bad.concat()].concat();
+    still_there(&until_bad, &["c", "x/a", "x/b"], make);
+    must_hold(&story(&[until_bad, good.concat()]), make);
 }
 
 pub fn disk_gone(make: Make) {
@@ -276,6 +297,17 @@ pub fn disk_gone(make: Make) {
     .concat();
     must_hold(&story(&[busy(), gone.clone()]), make);
     must_hold(&story(&[gone, busy()]), make);
+    // The brake holds the loss of everything only from two files on.
+    let single = [
+        vec![save(ONE, "a")],
+        in_step(),
+        vec![Act::DiskGone(0, true)],
+        in_step(),
+    ]
+    .concat();
+    still_there(&single, &["a"], make);
+    let back = vec![Act::DiskGone(0, false)];
+    must_hold(&story(&[single, back, in_step()]), make);
 }
 
 pub fn memory_lost(make: Make) {
