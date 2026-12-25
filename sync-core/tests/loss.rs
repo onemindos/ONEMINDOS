@@ -135,6 +135,11 @@ fn no_brake_is_caught() {
 /// A world where these files are on the box and on both computers, saved by a person at one.
 fn everywhere(paths: &[&str]) -> World {
     let mut w = World::new(false);
+    everywhere_in(&mut w, paths);
+    w
+}
+
+fn everywhere_in(w: &mut World, paths: &[&str]) {
     for path in paths {
         w.person(ONE, &Do::SaveAt((*path).into()));
         let bytes = w.content(ONE, path).unwrap();
@@ -144,7 +149,6 @@ fn everywhere(paths: &[&str]) -> World {
     }
     let now = w.now;
     w.notes.rounds.extend([(0, now), (1, now)]);
-    w
 }
 
 fn verdict(w: &World) -> Vec<What> {
@@ -205,6 +209,37 @@ fn the_judge_knows_good_from_bad() {
             .add(copy, Body::File(mine.clone()), at);
     }
     assert_eq!(verdict(&w), []);
+}
+
+/// The same content again under a name it was moved away from.
+#[test]
+fn the_judge_knows_a_second_clash_from_a_return() {
+    let moved = |from: &str, to: &str| {
+        let mut w = World::new(false);
+        for who in [Who::Box, ONE, TWO] {
+            w.person(who, &Do::MakeFolderAt("x".into()));
+        }
+        everywhere_in(&mut w, &[from]);
+        let bytes = w.content(ONE, from).unwrap();
+        w.rename(ONE, from, to);
+        w.hub.rename(from, to);
+        w.computers[1].disk.rename(from, to, 1);
+        assert_eq!(verdict(&w), []);
+        // Now it is there again, everywhere.
+        w.hub.put(from, Body::File(bytes.clone()), true);
+        for who in 0..2 {
+            let disk = &mut w.computers[who].disk;
+            disk.add(from, Body::File(bytes.clone()), 1);
+        }
+        verdict(&w)
+    };
+    let copy = "x/a (conflict, Test, 2027-01-15 08.00).txt";
+    // A person gave a conflict copy its old name back, and that clashed again.
+    assert_eq!(moved(copy, "x/a.txt"), []);
+    // Nobody put it there: any other name, and a copy of another file.
+    assert_eq!(moved("x/a.txt", copy), [What::Returned]);
+    assert_eq!(moved("x/a.txt", "x/b.txt"), [What::Returned]);
+    assert_eq!(moved(copy, "x/b.txt"), [What::Returned]);
 }
 
 #[test]
