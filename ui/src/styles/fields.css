@@ -40,6 +40,10 @@
 :where(input[type='number'], input[inputmode='numeric']:not([autocomplete='one-time-code'])) {
   width: 8rem;
 }
+/* In a row of a table a menu is as wide as its words. */
+:where(td select) {
+  width: auto;
+}
 /* A file field: its button looks like the shared second button. */
 :where(input[type='file']):where(:not(.om-visually-hidden, .excalidraw *)) {
   padding: 5px;
@@ -70,6 +74,7 @@
 /* The words belong to it: they are as easy to hit as a button. */
 :where(label:has(> input[type='checkbox'], > input[type='radio']), input[type='checkbox'] + label, input[type='radio'] + label):where(:not([hidden], .om-visually-hidden, .excalidraw *)) {
   display: inline-block;
+  margin-inline-end: var(--om-space-3); /* two choices beside each other stay apart */
   padding-block: calc((var(--om-layout-touch-target) - 1.5em) / 2);
   cursor: pointer;
 }

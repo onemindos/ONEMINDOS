@@ -79,6 +79,9 @@
 .dash-search { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: center; }
 .dash-search input, .dash-search select { flex: 1 1 14rem; min-width: 0; }
 .dash-actions { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: center; }
+/* In a row of buttons a field is as wide as it needs, so the buttons stay beside it. */
+.dash-actions > :is(input:not([type='checkbox'], [type='radio'], [type='number']), select) { width: auto; }
+.dash-actions:has(> label > :is(input:not([type='checkbox'], [type='radio']), select)) { align-items: end; } /* the button stands beside the field, not beside its label */
 /* Settings > Permissions tabs are links (each tab has an address); the current one looks like a pressed chip. */
 a.om-set-chip { text-decoration: none; }
 a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); color: var(--om-color-accent); border-color: var(--om-color-accent); font-weight: var(--om-font-weight-semibold); }

@@ -18,7 +18,7 @@ const ON_PURPOSE: Array<{ field: string; differs: Problem[]; why: string }> = [
 ];
 
 /** Pages that surely have fields: reading none there means the test looked too early, or at the wrong place. */
-const SURELY = ['ask', 'feed', 'market', 'search', 'settings', 'settings/appearance', 'settings/desktop', 'files on a hub', 'network on a hub', 'settings/time on a hub', 'app notes on a hub', 'app clock on a hub', 'app contacts on a hub', 'ui-store', 'ui-system-network', 'ui-shell-onboarding-2', 'dash-signin'];
+const SURELY = ['ask', 'feed', 'market', 'search on a hub', 'settings', 'settings/appearance', 'settings/desktop', 'files on a hub', 'network on a hub', 'settings/time on a hub', 'app notes on a hub', 'app clock on a hub', 'app contacts on a hub', 'ui-store', 'ui-system-network', 'ui-shell-onboarding-2', 'dash-signin'];
 
 type Problem = 'height' | 'border' | 'text' | 'focus' | 'name' | 'theme' | 'column' | 'box' | 'words';
 interface Found { field: string; problems: Array<{ what: Problem; says: string }> }
@@ -125,6 +125,7 @@ async function check(page: Page, info: TestInfo, page_: string, looks: Array<'li
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const read = async (where: string) => {
       await unfold(page);
+      await expect(page.getByText("Could not read the hub's response"), `${page_}${where}: the page fell over, so its fields were not read`).toHaveCount(0);
       const fields = await page.evaluate(readFields, { phone, dark: look === 'dark', onPurpose: ON_PURPOSE });
       count += fields.length;
       for (const f of fields) for (const p of f.problems) found.push(`${page_}, ${look}${where}: ${f.field} ${p.says}`);
@@ -160,7 +161,10 @@ async function openDash(page: Page, p: DashPage): Promise<void> {
 }
 
 /** What the hub says about an app the dashboard draws itself. */
-const hubApp = (id: string) => ({ id, name: id, description: id, icon: 'apps', route: `/apps/${id}`, state: ['calls', 'nearby', 'find', 'weather', 'calculator', 'clock'].includes(id) ? 'existing' : 'records' });
+const hubApp = (id: string) => ({
+  id, name: id, description: id, icon: 'apps', color: 'teal', route: `/apps/${id}`, panels: [], cli_group: id, mcp_tools: [], nats_subjects: [], roles: ['owner', 'adult'], kinds: ['one kind', 'another kind'],
+  state: ['calls', 'nearby', 'find', 'weather', 'calculator', 'clock'].includes(id) ? 'existing' : 'records',
+});
 
 test('no screen is missing: every route of the demo and every page of the dashboard is opened here', () => {
   expect(missingUiRoutes(), 'routes of ui/demo without a line in UI_SCREENS (e2e/screens.ts)').toEqual([]);
@@ -218,8 +222,8 @@ test('a person can tell the states of a field apart, light and dark', async ({ p
 });
 
 test('high contrast of the system keeps the edge of a field', async ({ page, browserName }) => {
-  test.skip(browserName === 'webkit', 'Playwright cannot switch high contrast on in WebKit');
-  await page.emulateMedia({ forcedColors: 'active' });
+  // Playwright cannot switch high contrast on in WebKit (Safari has no such mode): there the edge is read as it always is.
+  if (browserName !== 'webkit') await page.emulateMedia({ forcedColors: 'active' });
   await open(page, UI_SCREENS[0]!, 'light');
   const edges = await page.evaluate(() => {
     document.body.insertAdjacentHTML('afterbegin', '<div id="t"><input><select><option>One</option></select><textarea></textarea><input type="date"><input type="file"></div>');
@@ -258,7 +262,7 @@ test.describe('fields', { tag: '@fields' }, () => {
         await openDash(page, p);
         await check(page, info, p.name, ['light', 'dark', 'phone'], place(p));
       }
-      await liveHub(page, { spaces: p.spaces, lists: true, more: { '/v1/builtin-apps': p.app ? [hubApp(p.app)] : [], [`/v1/builtin-apps/${p.app}/records`]: [] } });
+      await liveHub(page, { spaces: p.spaces, lists: true, more: { '/v1/system/time': { available: true, zone: 'America/New_York' }, '/v1/builtin-apps': p.app ? [hubApp(p.app)] : [], [`/v1/builtin-apps/${p.app}/records`]: [] } });
       await openDash(page, { ...p, path: p.path.replace('uptime-kuma', 'paperwork') }); // the app the sample hub has
       await check(page, info, `${p.name} on a hub`, ['light', 'dark', 'phone'], place(p));
     });
