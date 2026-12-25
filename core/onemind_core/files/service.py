@@ -901,7 +901,7 @@ class FilesService:
                                               "approve": approve}).encode()).hexdigest()
         existing = self.repo.request_by_key(p.id, idempotency_key)
         if existing is not None:
-            if existing.body_sha256 != body_hash:
+            if existing.body_sha256 != body_hash or not self._owns_request(p, existing):
                 raise conflict("Idempotency-Key was already used for a different request", "idempotency_mismatch")
             return self._request_json(self._expire_if_due(existing), p), False
         now = self.clock()
@@ -931,7 +931,7 @@ class FilesService:
         )
         stored, created = self.repo.add_request(row)
         if not created:
-            if stored.body_sha256 != body_hash:
+            if stored.body_sha256 != body_hash or not self._owns_request(p, stored):
                 raise conflict("Idempotency-Key was already used for a different request", "idempotency_mismatch")
             return self._request_json(stored, p), False
         self.event("request.created", p, {"request_id": stored.id, "type": type_, "risk": risk,

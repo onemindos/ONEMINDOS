@@ -45,6 +45,14 @@
 | Screen sharing in and out | `wayvnc` 0.9.1, `tigervnc-standalone-server` 1.15.0 | reach the box's screen from the Mac |
 | Sound | `pipewire` 1.4.2, `wireplumber` 0.5.8 | audio for Recorder, calls and media |
 
+### How the typefaces work (in the PC image since WO-102)
+
+A **typeface** file holds the drawings of letters, and no single file holds every script. Each program on the box's screen names one: Inter for the bar, the launcher, messages and GTK programs such as Thunar, and JetBrains Mono for the terminal. When a name has a letter that typeface lacks, **fontconfig** (Debian's typeface finder) picks another installed one for that letter: Noto for most scripts, Noto Color Emoji for emoji, Unifont for Chinese, Japanese and Korean. An empty box means no installed typeface has the letter, so the cure is a package, not code.
+
+- The packages are in `os/boards/x86_64-efi/packages-debian.txt`; the settings are in `os/rootfs/layers/desktop-pc/etc/xdg/`.
+- A misspelt name gives no error, only another typeface. So the image build asks `fc-match` for each name and stops when the answer is wrong (`os/boards/x86_64-efi/post-install.sh`).
+- The terminal `foot` has no right-to-left support ([its issue 756](https://codeberg.org/dnkl/foot/issues/756)), so Arabic and Hebrew names do not read from right to left there.
+
 ## Hub-to-hub sharing later (D-037)
 
 `prosody` 13.0.1 (XMPP, a long-proven protocol where separate servers talk to each other) is worth a look when hub-to-hub transport is researched. It is a candidate only, not a choice.

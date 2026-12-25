@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # OneMind sync core
 
-The part of the sync engine that decides what happens to a file when a computer and the box differ, with a proof that no decision loses a version somebody saved. It only decides: it reads no disk, uses no network and saves nothing. Nothing in the repo uses it yet; the parts that do come in later steps ([DESIGN.md](DESIGN.md), section 7). Refs #700.
+The part of the sync engine that decides what happens to a file when a computer and the box differ, with a proof that no decision loses a version somebody saved. It only decides: it reads no disk, uses no network and saves nothing. It also has the loss test that the engine must pass before any of it may write into a folder. Nothing in the repo uses it yet; the parts that do come in later steps ([DESIGN.md](DESIGN.md), section 7). Refs #700.
 
 ## The table (`src/compare.rs`)
 
@@ -40,7 +40,26 @@ Random small trees of files and folders, with a random remembered state, are run
 cd sync-core && cargo test --locked
 ```
 
-A failure proptest finds is saved in `tests/never_lost.proptest-regressions` and tried first on every later run. Commit it.
+A failure proptest finds is saved beside the test, in a file that ends in `.proptest-regressions`, and tried first on every later run. Commit it.
+
+## The three interfaces (`src/world.rs`)
+
+The engine will see the box (`Hub`), the synced folder (`Folder`) and what it remembers (`Memory`) only through these, so the same engine code runs in the loss test and on a real disk. Every changing call names what it expects to find. If something else is there, the call says so and changes nothing.
+
+## The loss test (`tests/loss.rs`, `tests/support/`)
+
+One pretend box and two pretend computers. People save, change, delete and move files on all three, also between any two calls of the engine and in the very last instant before it moves a file. Then a day goes by, everybody is connected, rounds run until nothing changes, and the judge compares what people did with what is there:
+
+- **Lost:** a save that nobody who had it in front of them changed or deleted is not a normal file on every machine. Found only in the kept folder, the Trash or an old version counts as lost.
+- **Returned:** a deleted file is there again, and nobody put it there. Two cases are no fault: the same content was put there twice and whoever deleted it had not heard of both, and a conflict copy that was renamed back and clashed again.
+- **Apart, restless:** the machines do not end with the same files, or the rounds never come to rest.
+- **Out of bounds:** a call for the engine's own folder in any spelling, a change on another box, or a change after the engine was told that it is signed out.
+
+A path may stay different only where the design parks it: names this disk sees as one, the engine's own folder, a file against a folder, or a clash with no free name.
+
+**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake; a deletion that is never passed on), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
+
+**To plug in an engine,** implement `support::Engine` for it and pass it on: `must_hold(&story, &|| Box::new(MyEngine::new()))`. A failure prints the shortest story that shows it.
 
 ## Crates and licences
 

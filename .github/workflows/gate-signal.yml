@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Tells the merge gate that a pull request was opened, got a push, was reopened, left draft or went back to
+# draft (WO-85).
+# It decides nothing and has no rights: gate-judge.yml, which runs main's code, hears that this run exists and judges.
+# The judge also reads the run's title (was this a draft?) and its time (green needs checks that started with this
+# event or later).
+# The judge knows this workflow by its file name: GitHub puts the run-name below into the run's name as well.
+# Its job must never be called merge-gate: a required check is matched by name.
+name: gate-signal
+run-name: "gate-signal: ${{ github.event.action == 'converted_to_draft' && 'back to draft' || github.event.pull_request.draft && 'draft' || 'ready' }}"    # read by scripts/gate-judge.py
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+permissions: {}
+concurrency:
+  group: gate-signal-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  signal:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "gate-judge.yml judges this commit"

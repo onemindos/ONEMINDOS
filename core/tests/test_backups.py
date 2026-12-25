@@ -61,6 +61,11 @@ class FakeAgent:
         self.content_bytes: dict[str, int] = {}
         self.destination_status: dict[str, dict] = {}
         self.verification_health: list[dict] = []
+        self.box_units = ["system"]  # the box's own units, copied beside one unit per app
+
+    def target(self, named: str | None) -> str | None:
+        """The place a run goes to: the one it names, else the primary (internal/backup/agent.go target)."""
+        return next((t["id"] for t in self.targets if (t["id"] == named if named else t["primary"])), None)
 
     def job(self, kind, params, *, action_id=None, timeout=None):
         canonical(params)  # what is sent must be signable
@@ -68,7 +73,7 @@ class FakeAgent:
         if kind in self.fail:
             raise AgentError(kind, self.fail[kind], reason="failed")
         if kind == "backup.run":
-            units = params.get("units") or [f"app:{a['id']}" for a in params["apps"]] + ["system"]
+            units = params.get("units") or [f"app:{a['id']}" for a in params["apps"]] + self.box_units
             units = [u for u in units if u not in params.get("skip_units", [])]
             out = []
             content = {a["id"]: a["content"] for a in params["apps"] if a.get("content")}
@@ -79,7 +84,8 @@ class FakeAgent:
                                    "node_id": "n1", "taken_at": self.clock().isoformat(), "reason": params["reason"],
                                    "run_id": params["run_id"], "tags": tags, "paths": [f"/var/lib/rancher/k3s/storage/pvc-1_app-notes_data"]})
                 out.append({"unit": u, "state": "succeeded", "snapshot_id": sid})
-            return {"id": params["run_id"], "state": self.run_state, "units": out, "bytes_added": 42, "target_id": "dst_x"}
+            return {"id": params["run_id"], "state": self.run_state, "units": out, "bytes_added": 42,
+                    "target_id": self.target(params.get("target_id")) or "dst_x"}  # dst_x: a test that added no place
         if kind == "backup.snapshots":
             if params.get("box_id") and params.get("recovery_key") != getattr(self, "recovery_key", None):
                 # the repository is sealed with the old box's device key: only the recovery key opens it
@@ -97,8 +103,9 @@ class FakeAgent:
                     "runs": [], "verifications": list(self.verified.values())}
         if kind == "backup.verify":
             out = []
-            for u in params.get("units") or sorted({s["unit"] for s in self.snaps}):
-                v = {"id": f"ver_{u}", "unit": u, "kind": "restore", "verdict": "passed", "snapshot_id": self.snaps[-1]["id"],
+            newest = {s["unit"]: s["id"] for s in self.snaps}  # each unit's own newest snapshot, as verify.go picks it
+            for u in params.get("units") or sorted(newest):
+                v = {"id": f"ver_{u}", "unit": u, "kind": "restore", "verdict": "passed", "snapshot_id": newest[u],
                      "started_at": self.clock().isoformat(), "finished_at": self.clock().isoformat(), "details": {"files": 3}}
                 self.verified[u] = v
                 out.append(v)

@@ -179,6 +179,34 @@ def test_open_reaches_the_installed_app_over_https(box):
     assert box.request("GET", f"{OPEN_APP}.box1.local", headers={"Cookie": cookie}).status_code == 200
 
 
+def test_a_browser_sign_in_opens_the_app_until_the_person_signs_out(box):
+    """The browser's way over real HTTPS: the __Host- session cookie and its CSRF header, no token anywhere."""
+    def cookies_of(r: httpx.Response) -> dict[str, str]:
+        got = dict(c.split(";", 1)[0].split("=", 1) for c in r.headers.get_list("set-cookie"))
+        box.client.cookies.clear()  # every request below says itself what a browser would send to that name
+        return got
+
+    r = box.request("POST", "onemind.local", "/v1/auth/setup", headers=OWNER,
+                    json={"username": "zeus", "password": "correct horse battery"})
+    assert r.status_code == 201 and "access_token" not in r.json(), r.text
+    mine = cookies_of(r)
+    page = {"Cookie": "; ".join(f"{k}={v}" for k, v in mine.items()), "OneMind-CSRF": mine["__Host-onemind_csrf"]}
+    kit = box.request("POST", "onemind.local", "/v1/auth/setup/kit", headers=page).json()
+    r = box.request("POST", "onemind.local", "/v1/auth/setup/finish", headers=page,
+                    json={"saved": True, "method": "download", "recovery_code": kit["recovery_code"]})
+    assert r.status_code == 204, r.text
+
+    app = {"Cookie": box.app_cookie(page)}
+    for _ in range(2):  # open, then reload
+        r = box.request("GET", f"{OPEN_APP}.onemind.local", "/dashboard", headers=app)
+        assert r.status_code == 200 and "onemind" not in r.json()["headers"].get("cookie", ""), r.text
+    r = box.request("POST", f"{OPEN_APP}.onemind.local", "/save", headers={**app, "Origin": f"https://{OPEN_APP}.onemind.local"})
+    assert r.status_code == 204
+    assert box.request("GET", "onemind.local", "/v1/me", headers=app).status_code == 401  # for apps only
+    assert box.request("POST", "onemind.local", "/v1/auth/logout", headers=page).status_code == 204
+    assert box.request("GET", f"{OPEN_APP}.onemind.local", "/dashboard", headers=app).status_code == 401
+
+
 def test_signed_out_request_to_an_app_is_refused(box):
     for host in (f"{OPEN_APP}.onemind.local", f"{STOPPED_APP}.onemind.local", "nosuch.onemind.local"):
         r = box.request("GET", host, headers={"Accept": "text/html"})

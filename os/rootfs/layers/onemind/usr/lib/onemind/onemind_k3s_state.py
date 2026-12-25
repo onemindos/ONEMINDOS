@@ -49,7 +49,14 @@ the disk before the metadata that names it; x86's /data line is "auto" (btrfs, o
 data-durable remounts it with nodelalloc (ext4) or flushoncommit (btrfs) once the type is known. Repairing state
 that is already damaged is a separate step (recover, rescue console).
 
-  onemind-k3s-state settle | recover | reset
+  server   (ExecCondition of k3s.service) and
+  agent    (ExecCondition of k3s-agent.service) pick the one k3s service this machine runs. The agent runs only on
+           a worker that has /data/onemind/etc/k3s-agent.yaml; the server runs everywhere else (a leaf skips it by its
+           own drop-in). Before the agent's first start, agent moves the worker's old server folder and the
+           certificates that server signed to /data/onemind/k3s-recovery/. If an app lives in the old server, or
+           nobody can tell, nothing is moved, neither service starts and the console says why.
+
+  onemind-k3s-state settle | recover | reset | server | agent
 """
 from __future__ import annotations
 
@@ -61,6 +68,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -146,6 +154,7 @@ class Paths:
         self.airgap = j("usr", "lib", "onemind", "k3s-airgap-images.tar.zst")   # the OS's own copy (read-only slot)
         self.store_checked = j("run", "onemind", "k3s-store-checked")  # tmpfs: the check ran on this boot
         self.role = j("data", "onemind", "etc", "role")
+        self.agent_config = j("data", "onemind", "etc", "k3s-agent.yaml")
         self.state = j("data", "onemind", "firstboot", "state.json")   # first boot's "done" mark; it names the role too
         self.kubeconfig = j("run", "k3s", "k3s.yaml")
         self.gw_kubeconfig = j("data", "onemind", "gateway", "kubeconfig")   # the gateway's ServiceAccount token for THIS cluster
@@ -1329,13 +1338,88 @@ def reset_image_store(p: Paths, cut_short: bool, now: float | None = None) -> di
     return rec
 
 
+CONFIG_UID = 0
+
+
+def _mode(path: str) -> int:
+    """Only absence means absent. Permission and disk errors must hold the switch."""
+    try:
+        return os.lstat(path).st_mode
+    except FileNotFoundError:
+        return 0
+
+
+def retire_server(p: Paths) -> None:
+    """The server directory is the last rename, so its presence means work remains.
+    Each retry records and moves just what is left. Never resume from paths in a record."""
+    for path in (p.k3s, p.server, os.path.dirname(p.db), p.agent, p.recovery):
+        mode = _mode(path)
+        if mode and not stat.S_ISDIR(mode):
+            raise ValueError("unexpected directory layout")
+    if not _mode(p.server):
+        return
+    if _mode(p.kubeconfig):
+        raise ValueError("the server ran this boot, restart the machine")
+    for path in (p.db, p.db + "-wal", p.db + "-shm"):
+        mode = _mode(path)
+        if mode and not stat.S_ISREG(mode):
+            raise ValueError("unreadable datastore")
+    if not _mode(p.db) and _mode(p.db + "-wal"):
+        raise ValueError("unreadable datastore with an orphan write-ahead log")
+    state, _ = owner_workloads(p)
+    if state != "none":
+        raise ValueError("the server holds apps" if state == "found" else "unreadable datastore")
+
+    # Same generated credentials as move_set, but keep the node password and
+    # move the whole server. A failed directory listing must never mean empty.
+    names = sorted(os.listdir(p.agent)) if _mode(p.agent) else []
+    moves = [os.path.join(p.agent, n) for n in names if n.endswith(AGENT_FILES) or n == "etc"]
+    moves.append(p.server)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    qdir = _new_quarantine(p, stamp)
+    rec = {"action": "worker-changeover", "at": stamp, "quarantine": _rel(p, qdir),
+           "planned": [_rel(p, src) for src in moves]}
+    _record(p, rec, os.path.join(qdir, "record.json"))
+    _record(p, rec)
+    fsync_dir(os.path.dirname(p.recovery))
+    for src in moves:
+        dst = os.path.join(qdir, _rel(p, src))
+        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
+        os.rename(src, dst)
+        fsync_dir(os.path.dirname(dst))
+        fsync_dir(os.path.dirname(src))
+        fsync_dir(os.path.join(qdir, "k3s"))
+        fsync_dir(qdir)
+
+
+def select_k3s(p: Paths, agent: bool) -> int:
+    """Both ExecConditions consult the same switch. Unsafe settings start neither."""
+    try:
+        selected = _read_role(p.role) == "worker" and bool(_mode(p.agent_config))
+        if not agent:
+            return HOLD if selected else 0
+        if not selected:
+            return HOLD
+        cfg = os.lstat(p.agent_config)
+        if (not stat.S_ISREG(cfg.st_mode) or cfg.st_uid != CONFIG_UID or
+                stat.S_IMODE(cfg.st_mode) != 0o600 or not cfg.st_size):
+            raise ValueError("expected a nonempty root-owned 0600 agent file")
+        retire_server(p)
+        return 0
+    except (OSError, ValueError) as exc:
+        say(p, f"ONEMIND-K3S: not started: {exc}")
+        return HOLD
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="onemind-k3s-state", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.environ.get("ONEMIND_FIRSTBOOT_ROOT", "/"))
-    ap.add_argument("cmd", choices=("settle", "recover", "reset"))
+    ap.add_argument("cmd", choices=("settle", "recover", "reset", "server", "agent"))
     a = ap.parse_args(argv)
     p = Paths(a.root)
+    if a.cmd in ("server", "agent"):
+        return select_k3s(p, a.cmd == "agent")
     if a.cmd == "recover":
         # ExecCondition of k3s.service: 0 starts k3s, HOLD (3) skips it while the owner decides. Anything that goes
         # wrong here returns 0: a repair that could not run must never keep k3s down by itself.

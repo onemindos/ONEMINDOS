@@ -376,13 +376,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(409, "conflict", "the alert is resolved")
         who = hashlib.sha256(p.id.encode()).hexdigest()[:16]  # keeps the key under 200 chars
         # A repeat tap returns the pending fix; once it failed, was denied or expired, the next
-        # generation of the key files a fresh one.
+        # generation of the key files a fresh one. The key names only the id, so a fix asked for by
+        # another kind of requester with the same id is passed over: each gets a request of their own.
         for gen in range(1, MAX_FIX_ATTEMPTS + 1):
             key = f"fix:{row.id}:{who}" + (f":{gen}" if gen > 1 else "")
             existing = gw.repo.get_by_idempotency_key(key)
             if existing is None:
                 break
-            if existing.state not in TERMINAL:
+            if existing.state not in TERMINAL and existing.is_from(p):
                 return JSONResponse(status_code=202, content=answer(request, p, gw.actions.get(existing.id)),
                                     headers={"Location": f"/v1/actions/{existing.id}"})
         else:

@@ -23,10 +23,11 @@ glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils x
 adwaita-icon-theme unzip zip 7zip foot
 # What a double-click opens (WO-119; etc/xdg/mimeapps.list says which kind goes where): Ristretto for pictures, with the
 # gdk-pixbuf loaders for an iPhone's HEIC (heif-gdk-pixbuf, AVIF too) and for WebP, which it only suggests; Mousepad for
-# text; mpv for film and sound. PDF stays with Chromium (evince would add 20 packages for the same). notify-send
-# (libnotify-bin) says when the box has no program for an office file. None of them brings a service.
-# Measured from the trixie package index: these six add 30 packages, 33.7 MB installed, 6.8 MB as packages.
-ristretto heif-gdk-pixbuf webp-pixbuf-loader mousepad mpv libnotify-bin
+# text; mpv for film and sound. PDF stays with Chromium (evince would add 20 packages for the same). notify-send,
+# from the small Wayland tools below, says when the box has no program for an office file. None of them brings a service.
+# Measured from the trixie package index, on top of the lists here: these five add 23 packages, 29.3 MB installed,
+# 5.1 MB as packages.
+ristretto heif-gdk-pixbuf webp-pixbuf-loader mousepad mpv
 # The bar's icons (vendored Phosphor SVGs, waybar image modules) and every SVG icon GTK draws are read through the
 # gdk-pixbuf SVG loader, which librsvg2-common ships. It is only a Recommends of GTK and the icon theme, and Recommends
 # are off, so without it the bar drew no icons on the Latitude 5540 (issue #2340). The build checks the loader.
@@ -46,6 +47,19 @@ swaylock
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
 espeak-ng
+# Typefaces, so every name on the box's screen can be read. Inter is OneMind's own (the bar, launcher, messages and GTK
+# programs name it), JetBrains Mono is the terminal's, Noto Core covers the world's scripts, Noto Color Emoji the emoji,
+# Unifont Chinese, Japanese and Korean (2 MB, where fonts-noto-cjk is 90 MB), Liberation keeps office papers' layout.
+fonts-inter fonts-jetbrains-mono fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-unifont
+# Small Wayland tools, present but not wired: nothing starts them and no key opens them until their own work lands.
+# One exception: onemind-no-office uses notify-send, to say that the box has no program for an office file (WO-119).
+# slurp picks a part of the screen, swappy marks a picture up, wf-recorder records, cliphist keeps what was copied,
+# wlsunset warms the colours, wob draws a level bar, notify-send (libnotify-bin) sends a message from a script and
+# xdg-user-dirs names the usual folders (post-install.sh masks its login start).
+# Left out on purpose: wdisplays (changes the screens past the gateway; the Display page uses kanshi and wlr-randr),
+# xdg-terminal-exec (one more way to open a terminal) and lxpolkit (needs polkitd, which first-boot check F24 forbids).
+# Measured from the trixie package index: these 14 add 22 packages, 126 MB installed, about 35 MB in the update file.
+cliphist libnotify-bin slurp swappy wf-recorder wlsunset wob xdg-user-dirs
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that

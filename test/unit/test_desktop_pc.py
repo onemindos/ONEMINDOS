@@ -360,6 +360,63 @@ class EverydayApps(unittest.TestCase):
         self.assertEqual(gtk["Settings"]["gtk-theme-name"], "OneMind")
         self.assertTrue((LAYER / "usr/share/themes/OneMind/gtk-3.0/gtk.css").is_file())
 
+    # WO-102: Debian's typefaces and small desktop tools, only on the PC image.
+    TYPEFACES = {"fonts-inter", "fonts-jetbrains-mono", "fonts-liberation", "fonts-noto-color-emoji",
+                 "fonts-noto-core", "fonts-unifont"}
+    TOOLS = {"cliphist", "libnotify-bin", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs"}
+
+    def test_typefaces_and_small_tools_are_on_the_pc_image_only_and_licence_watched(self):
+        def names(path):
+            return [word for line in path.read_text().splitlines() for word in line.partition("#")[0].split()]
+
+        wanted = self.TYPEFACES | self.TOOLS
+        self.assertEqual(len(wanted), 14)
+        pc = ROOT / "os/boards/x86_64-efi/packages-debian.txt"
+        watch = names(ROOT / "os/update/licence-watch.txt")
+        for package in sorted(wanted):
+            self.assertEqual(names(pc).count(package), 1, package)
+            self.assertEqual(watch.count(package), 1, package)
+        # wdisplays goes past the gateway, xdg-terminal-exec is one more way to a terminal, lxpolkit needs polkitd (F24).
+        left_out = {"wdisplays", "xdg-terminal-exec", "lxpolkit", "polkitd"}
+        self.assertFalse(left_out & (set(names(pc)) | set(watch)))
+        lists = {*(ROOT / "os/boards").glob("*/*.txt"), *(ROOT / "os/rootfs/packages").glob("*.txt")} - {pc}
+        self.assertGreater(len(lists), 5)
+        for path in sorted(lists):
+            self.assertFalse((wanted | left_out) & set(names(path)), path)
+
+    def test_the_desktop_uses_one_typeface_and_the_terminal_its_own(self):
+        xdg = LAYER / "etc/xdg"
+        css = (xdg / "waybar/onemind.css").read_text()
+        self.assertIn('* { font-family: "Inter"; font-size: 12px; }', css.splitlines())
+        self.assertIn('#clock { font-feature-settings: "tnum"; }', css.splitlines())   # the minute never moves the bar
+        for file, line in (("fuzzel/fuzzel.ini", "font=Inter:size=11"), ("mako/onemind.conf", "font=Inter 11"),
+                           ("gtk-3.0/settings.ini", "gtk-font-name=Inter 11"),
+                           ("onemind-foot/foot.ini", "font=JetBrains Mono:size=11")):
+            self.assertIn(line, (xdg / file).read_text().splitlines(), file)
+        for path in xdg.rglob("*"):
+            if path.is_file():
+                self.assertNotIn("DejaVu", path.read_text(), path)
+        # fontconfig never reports a missing typeface, so the image build compares its answers.
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        self.assertIn("for want in 'Inter=Inter' 'emoji=Noto Color Emoji' 'JetBrains Mono=JetBrains Mono'; do", build)
+        self.assertIn("got=$(fc-match -f '%{family[0]}' \"${want%%=*}\")", build)
+
+    def test_the_small_tools_start_nothing_by_themselves(self):
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text().splitlines()
+        named = next(i for i, line in enumerate(build)
+                     if line.startswith('login_start="app-$(systemd-escape xdg-user-dirs)@autostart.service"'))
+        self.assertEqual(build[named + 1:named + 3], [
+            'systemctl --global mask "$login_start"',
+            'test "$(readlink "/etc/systemd/user/$login_start")" = /dev/null'])
+        # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
+        commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
+        pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
+        # One file may name one tool: the message that no program opens an office file yet (WO-119).
+        found = {str(path.relative_to(LAYER)): set(pattern.findall(path.read_text()))
+                 for path in LAYER.rglob("*") if path.is_file()}
+        self.assertEqual({path: names for path, names in found.items() if names},
+                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}})
+
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
         """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
         import json

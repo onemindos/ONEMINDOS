@@ -317,6 +317,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/login": CREDENTIAL,
     "POST /v1/auth/login/options": CREDENTIAL,
     "POST /v1/auth/logout": CREDENTIAL,
+    "POST /v1/auth/session/lock": CREDENTIAL,  # a signed-in page locks its own browser session
     "GET /v1/auth/methods": CREDENTIAL,
     "GET /v1/auth/passkeys": CREDENTIAL,
     "POST /v1/auth/passkeys/register": CREDENTIAL,
@@ -520,6 +521,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/sync/changes": DOOR,
     "POST /v1/sync/chunks/missing": DOOR,
     "POST /v1/sync/commit": DOOR,
+    "POST /v1/sync/delete": DOOR,
     "GET /v1/sync/versions": DOOR,
     "GET /{full_path:path}": DOOR,
     # ---- write: direct changes; agents file requests instead
