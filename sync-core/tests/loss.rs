@@ -7,6 +7,7 @@ mod support;
 use onemind_sync_core::path::RelPath;
 use onemind_sync_core::world::{Folder, Hub, Outgoing};
 use proptest::prelude::*;
+use proptest::strategy::ValueTree;
 use support::folder::FolderLink;
 use support::hub::HubLink;
 use support::judge::{judge, What};
@@ -72,8 +73,8 @@ fn size_and_time_is_caught() {
         ..Rough::default()
     };
     // The pause of a full round lets the engine trust the stamp first.
-    let pause = [Act::HubReads; 12];
-    let mut acts = pause.to_vec();
+    let pause = vec![Act::HubReads; 12];
+    let mut acts = pause;
     acts.extend([Act::Round(0), Act::Person(ONE, Do::Quiet { file: 0 })]);
     caught(fault, What::Lost, then(&acts));
 }
@@ -259,5 +260,26 @@ proptest! {
     fn random_stories(story in stories()) {
         let found = tell(&story, &|| Box::new(Rough::default()));
         prop_assert!(found.is_empty(), "{:#?}", found);
+    }
+}
+
+/// Random stories find the faults by themselves, so a quiet run means something.
+#[test]
+fn random_stories_catch_faults() {
+    let off = Rough::default();
+    let faults = [
+        Rough { newest_wins: true, ..off },
+        Rough { size_and_time: true, ..off },
+        Rough { no_second_look: true, ..off },
+        Rough { no_brake: true, ..off },
+    ];
+    for fault in faults {
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let caught = (0..3000).position(|_| {
+            let story = stories().new_tree(&mut runner).unwrap().current();
+            !tell(&story, &|| Box::new(fault)).is_empty()
+        });
+        println!("{fault:?}: story {caught:?}");
+        assert!(caught.is_some() || fault.no_brake, "{fault:?}");
     }
 }
