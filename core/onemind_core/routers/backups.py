@@ -35,7 +35,7 @@ from ..errors import ApiError, error_response, error_responses as _error_respons
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
 from ..jsonbody import JsonBody
-from ..ledger import utc
+from ..ledger import same_requester, utc
 
 # What a scoped token needs for the content tier (BAK-03): reading the sizes is a backups read;
 # switching the tier is owner-only, and `backups:admin` is a scope only the owner role holds.
@@ -552,7 +552,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # The action service enforces that a replay belongs to the same requester.
         action, created = gw.actions.request_feature(p, "backup.kit.issue", {}, idempotency_key=request_key,
                                                      expires_at=gw.clock() + timedelta(minutes=10))
-        if action["type"] != "backup.kit.issue" or action["params"] != {} or action["requested_by"]["id"] != p.id:
+        if action["type"] != "backup.kit.issue" or action["params"] != {} or not same_requester(action["requested_by"], p):
             raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
         return action, created
 
@@ -644,7 +644,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             return {"action": None, "kit": svc.kit_state()}
         action, created = gw.actions.request_feature(p, "backup.kit.attach", {}, idempotency_key=key(idem),
                                                      expires_at=gw.clock() + timedelta(minutes=10))
-        if action["type"] != "backup.kit.attach" or action["requested_by"]["id"] != p.id:
+        if action["type"] != "backup.kit.attach" or not same_requester(action["requested_by"], p):
             raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
         if created:
             svc.hold_attach_key(action["id"], password)

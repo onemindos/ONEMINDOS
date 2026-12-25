@@ -17,7 +17,7 @@ from ...appsecrets.store import NewValue, StagedValue
 from ...auth import Principal
 from ...errors import ApiError
 from ...executors import ExecResult
-from ...ledger import TERMINAL
+from ...ledger import TERMINAL, same_requester
 
 TYPE = "vault.credential.set"
 KEY = "value"
@@ -65,7 +65,7 @@ class Vault:
                 raise ApiError(409, "stale_precondition", "The credential changed; reload Vault and try again")
             action, created = self.gw.actions.request_feature(p, TYPE, params, idempotency_key=ledger_key,
                                                               expires_at=now + DEFAULT_TTL)
-            if action["type"] != TYPE or action["params"] != params or action["requested_by"]["id"] != p.id:
+            if action["type"] != TYPE or action["params"] != params or not same_requester(action["requested_by"], p):
                 raise ApiError(409, "conflict", "Idempotency-Key was used for a different Vault request")
             if action["state"] == "awaiting_approval" and not self.repo.staged(action["id"]):
                 # Store the ciphertext for the final version, so approving never opens a value.

@@ -26,6 +26,7 @@ CEILINGS = {
     # 1. Cannot be sandboxed without breaking what it does: containerd, the CNI and pods need mount, namespace,
     #    cgroup and device access. The one deliberate exception; do not raise it.
     "k3s.service": 9.6,
+    "k3s-agent.service": 9.6,   # the same containerd, CNI and pods on a worker (WO-55)
     # 2. Hardened in this PR (item 12 of the 2026-11-21 image audit). Lower these when you add more lines.
     "onemind-firstboot.service": 7.1,
     "onemind-mesh-setup.service": 6.9,
