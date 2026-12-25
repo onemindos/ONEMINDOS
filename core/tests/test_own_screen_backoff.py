@@ -18,7 +18,7 @@ from onemind_core.app import create_app
 from onemind_core.errors import ApiError, PlaceRefused, install_handlers
 from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.netconf import NetSettings
-from onemind_core.netpath import MESH_NETS, SCOPE_INNER_HOME_KEY, SCOPE_PATH_KEY
+from onemind_core.netpath import LAN_NETS, MESH_NETS, POD_NETS, SCOPE_INNER_HOME_KEY, SCOPE_PATH_KEY
 from onemind_core.serve import pinned_path_app
 from test_identity import (
     LOCAL_PEER, PASSWORD, SoftAuthenticator, id_settings, new_session_client, register_passkey, setup_owner,
@@ -31,6 +31,7 @@ SCREEN_UID = 965
 SCREEN_PEER = ("127.0.0.1", 41000)
 GATEWAY = "http://127.0.0.1:8080"
 OUTSIDE = ("8.8.8.8", 50000)
+HOME_PEER = (str(LAN_NETS[2].network_address + 7), 50000)
 LOGIN = {"username": "zeus", "password": PASSWORD}
 
 
@@ -194,7 +195,7 @@ def wrong_token(browser):
 def test_eleven_wrong_guesses_still_start_the_pause(hub, clock, guess, place):
     if guess is wrong_code:
         enable_totp(hub, clock)
-    peer = {"screen": SCREEN_PEER, "home": ("192.168.7.7", 50000), "outside": OUTSIDE}[place]
+    peer = {"screen": SCREEN_PEER, "home": HOME_PEER, "outside": OUTSIDE}[place]
     browser = at(hub, peer, GATEWAY)
     for n in range(11):
         assert pauses(hub) == [], n
@@ -274,7 +275,7 @@ def test_an_answer_to_the_hubs_own_read_never_starts_the_pause():
     (LOCAL_PEER, f"http://{ONION}", {}, False),
     (OUTSIDE, "http://testserver", {"X-OneMind-Path": "lan"}, False),
     ((str(MESH_NETS[0].network_address + 1), 50000), "http://testserver", {}, False),
-    (("10.42.0.7", 50000), "http://testserver", {}, False),           # an app's pod
+    ((str(POD_NETS[0].network_address + 7), 50000), "http://testserver", {}, False),           # an app's pod
     (("127.0.0.9", 50000), "http://testserver", {"X-OneMind-Path": "lan"}, True),
     (("127.0.0.9", 50000), "http://testserver", {"X-OneMind-Path": "tor"}, False),
     (("127.0.0.9", 50000), "http://testserver", {}, False),
