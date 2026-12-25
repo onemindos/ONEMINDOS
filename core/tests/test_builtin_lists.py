@@ -3,6 +3,8 @@
 
 import json
 import os
+import sqlite3
+from base64 import urlsafe_b64decode
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID
 
@@ -10,6 +12,7 @@ import pytest
 
 from conftest import OWNER, make_client, owner_approve
 from onemind_core.auth import Principal
+from onemind_core.builtin_apps.legacy.record import CHAT_TAG
 from onemind_core.builtin_apps.listing import MAX_CURSOR, Shelf, cursor_of, place, read_cursor
 from onemind_core.builtin_apps.records import BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, RecordInput
 from onemind_core.connectors.import_records import RecordImporter
@@ -82,7 +85,7 @@ def test_a_bad_cursor_or_one_of_another_order_is_refused(client):
     link = client.get(NOTES, headers=OWNER, params={"limit": 1}).headers["Link"]
     cursor = parse_qs(urlparse(link[1:link.index(">")]).query)["cursor"][0]
     assert client.get(NOTES, headers=OWNER, params={"cursor": cursor}).status_code == 200
-    for bad in ({"cursor": cursor, "order": "title"}, {"cursor": "00000000-0000-4000-8000-000000000001"}, {"cursor": "WzFd"},
+    for bad in ({"cursor": cursor, "order": "title"}, {"cursor": cursor, "order": "created"}, {"cursor": "00000000-0000-4000-8000-000000000001"}, {"cursor": "WzFd"},
                 {"cursor": "é"}, {"cursor": "W1tbW1tb"}):
         response = client.get(NOTES, headers=OWNER, params=bad)
         assert response.status_code == 422 and response.json()["reason"] == "invalid_cursor", (bad, response.text)
@@ -255,6 +258,22 @@ def test_deleting_for_good_leaves_nothing_but_the_id(people, settings):
     assert "private thought" not in settings.audit_path.read_text()
 
 
+def test_the_text_of_the_last_item_deleted_for_good_leaves_the_search_index(client):
+    row = create(client, {**KIND, "title": "Zanzibar", "body": "a private thought"})
+    index = client.app.state.search.index.path
+
+    def indexed():
+        with sqlite3.connect(index) as db:
+            return db.execute("SELECT title, body FROM items WHERE provider = 'builtin_notes'").fetchall()
+
+    assert client.get("/v1/search?q=Zanzibar", headers=OWNER).json()[0]["id"] == row["id"]
+    assert "private thought" in str(indexed())
+    gone = delete(client, row)
+    assert client.delete(f"{DELETED}/{row['id']}", headers=OWNER, params={"version": gone}).status_code == 204
+    assert client.get("/v1/search?q=Zanzibar", headers=OWNER).json() == []
+    assert indexed() == []
+
+
 def test_an_import_does_not_bring_back_what_was_deleted_for_good(client):
     service = client.app.state.builtin_apps
     app = service.registry["notes"]
@@ -320,6 +339,26 @@ def test_several_at_once_has_its_limits(people, monkeypatch):
     answers = client.post(MANY, headers=OWNER, json={"changes": [
         {"change": "delete", "record_id": row["id"], "version": 1}, {"change": "delete", "record_id": other["id"], "version": 1}]})
     assert [(r["ok"], r["error"]) for r in answers.json()] == [(False, "unavailable"), (True, None)]
+
+
+def test_a_damaged_file_does_not_stop_the_others(client, caplog):
+    rows = [create(client, {**KIND, "title": name}, key=name) for name in "abc"]
+    store = client.app.state.builtin_apps.records.store
+    file = store.path("notes", rows[1]["id"])
+    for damage in ("not a note at all", "---\n{}\n---\nprivate text", '---\n{"format": "onemind.note/v1", "record": '
+                   '{"title": "private text"}, "history": []}\n---\n'):
+        file.write_text(damage)
+        answers = client.post(MANY, headers=OWNER, json={"changes": [
+            {"change": "delete", "record_id": row["id"], "version": store.read("notes", row["id"])[-1].version
+             if row is not rows[1] else 1} for row in rows]})
+        assert answers.status_code == 200, answers.text
+        assert [(r["ok"], r["error"]) for r in answers.json()] == [(True, None), (False, "unavailable"), (True, None)]
+        assert file.read_text() == damage and "private text" not in answers.text + caplog.text
+        for row in (rows[0], rows[2]):
+            last = store.read("notes", row["id"])[-1]
+            assert last.deleted
+            restored = client.post(f"{NOTES}/{row['id']}/restore", headers=OWNER, json={"version": last.version})
+            assert restored.status_code == 200
 
 
 # ---- agents ------------------------------------------------------------------------------------------------------
@@ -424,6 +463,49 @@ def test_mcp_lists_in_order_by_kind_and_with_numbers(people, clock):
         assert "error" in response.json(), (bad, response.text)
 
 
+def test_the_mark_for_the_next_page_holds_nothing_the_answer_hides(people):
+    client, _, agent = people
+    secrets = [f"password=hunter{i:02}-Zx9QqLw81" for i in range(25)] + [f"Mail person{i:02}@example.org" for i in range(20)]
+    made = [create(client, {**KIND, "title": title, "shared_agents": ["record-reader"]}, key=title)["id"]
+            for title in [*secrets, *(f"Note {i}" for i in range(5))]]
+
+    def opened(mark):
+        return urlsafe_b64decode(mark + "=" * (-len(mark) % 4)).decode()
+
+    seen, after, marks = [], "", []
+    while after is not None:
+        out = mcp(client, agent, "tools/call", name="list_notes_records", arguments={"order": "title", "after": after})
+        seen += [row["id"] for row in out["structuredContent"]["items"]]
+        if (after := out["structuredContent"]["after"]) is not None:
+            marks.append(opened(after))
+        assert "hunter" not in json.dumps(out) and "@" not in json.dumps(out)
+    assert len(marks) == 2 and sorted(seen) == sorted(made)      # three pages, nothing lost, nothing twice
+    assert marks[0].startswith('["title", "mail [email]"') and marks[1].startswith('["title", "password=[redacted]"')
+
+    # The same list over the API, for the agent and for the person.
+    walked = [row["id"] for page in walk(client, headers=agent, limit=20, order="title") for row in page]
+    assert walked == seen
+    link = client.get(NOTES, headers=agent, params={"order": "title", "limit": 20}).headers["Link"]
+    assert "example.org" not in opened(parse_qs(urlparse(link[1:link.index(">")]).query)["cursor"][0])
+    mine = [title for page in walk(client, limit=20, order="title") for title in titles(page)]
+    assert mine == sorted(mine, key=str.casefold) and len(mine) == 50    # a person's order goes by the real title
+
+
+def test_a_private_item_is_only_its_authors_in_lists_and_numbers(people):
+    client, adult, agent = people
+    records = client.app.state.builtin_apps.records
+    now = records.gw.clock()
+    # Saving refuses to share a private item, so a file like this can only come from elsewhere.
+    row = BuiltinRecord(kind="conversation", title="A private talk", tags=[CHAT_TAG], id=UUID(int=0xa << 124), author=ME.id,
+                        created_at=now, updated_at=now, version=1, shared_roles=["adult"], shared_agents=["record-reader"])
+    records.store.write("legacy", row.id, [row])
+    for headers, all_, reads in ((OWNER, 1, 200), (adult, 0, 404), (agent, 0, 404)):
+        assert client.get(f"{BASE}/legacy/records/{row.id}", headers=headers).status_code == reads
+        listed, counts = (client.get(f"{BASE}/legacy/{path}", headers=headers) for path in ("records", "record-counts"))
+        assert (len(listed.json()), counts.json()["all"]) == (all_, all_), listed.text
+        assert [kind["count"] for kind in counts.json()["kinds"] if kind["count"]] == [1] * all_
+
+
 def test_an_agents_places_bound_the_numbers_and_what_it_may_ask_back(client, grant):  # noqa: F811
     grant(apps=frozenset({"notes"}), places=frozenset({"yard"}))
     yard = create(client, {**KIND, "place_id": "yard", "shared_agents": [PID]}, key="yard")
@@ -443,5 +525,5 @@ def test_an_agents_places_bound_the_numbers_and_what_it_may_ask_back(client, gra
 def test_the_longest_title_still_makes_a_cursor_the_gateway_takes_back(clock):
     title = "\u0390" * 200     # one letter that becomes three in lower case
     row = BuiltinRecord(kind="note", title=title, id=UUID(int=1), author="a", created_at=clock.now, updated_at=clock.now, version=1)
-    cursor = cursor_of("title", row)
-    assert len(cursor) <= MAX_CURSOR and read_cursor("title", cursor) == place("title", row)
+    cursor = cursor_of("title", row, False)
+    assert len(cursor) <= MAX_CURSOR and read_cursor("title", cursor) == place("title", row, False)

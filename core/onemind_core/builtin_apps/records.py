@@ -199,6 +199,9 @@ class Records:
     def stamps(self, app: BuiltinAppEntry) -> dict[str, Stamp]:
         return self.store.stamps(app.id)
 
+    def used(self, app: BuiltinAppEntry) -> bool:
+        return self.store.used(app.id)
+
     def versions(self, app: BuiltinAppEntry, id: UUID | str) -> list[BuiltinRecord]:
         """Every version of an item with no check of who asks: for the gateway's own work, never for an answer."""
         return self.store.read(app.id, id)
@@ -257,21 +260,21 @@ class Records:
              kind: str | None = None, shared_with_me: bool = False, place_id: str | None = None,
              tag: str | None = None, deleted: bool = False) -> Iterator[BuiltinRecord]:
         """The items this person or agent may read, in order, from the place after the cursor `after`."""
-        start = read_cursor(order, after)
+        start, for_agent = read_cursor(order, after), p.kind != "person"
         terms = q.casefold().split()
 
         def wanted(kept: Kept) -> bool:
             row = kept.row
             return (self._shows(p, row, kept.author_only, deleted)
-                    and (start is None or place(order, row) > start)
                     and (kind is None or row.kind == kind)
                     and (not shared_with_me or p.kind != "person" or row.author != p.id)
                     and (place_id is None or row.place_id == place_id)
                     and (tag is None or any(value.casefold() == tag.casefold() for value in row.tags)))
 
         def rows() -> Iterator[BuiltinRecord]:
-            for kept in sorted(filter(wanted, self._shelf(app)), key=lambda kept: place(order, kept.row)):
-                if (row := self._whole(app, kept)) is None:
+            placed = ((place(order, kept.row, for_agent), kept) for kept in self._shelf(app) if wanted(kept))
+            for at, kept in sorted(placed, key=lambda pair: pair[0]):
+                if (start is not None and at <= start) or (row := self._whole(app, kept)) is None:
                     continue
                 content = " ".join([row.title, searchable_body(app.id, row.body), *row.tags]).casefold() if terms else ""
                 if all(term in content for term in terms):
@@ -371,10 +374,11 @@ class Records:
                 answers.append(ChangeAnswer(record_id=row.id, ok=True, version=row.version))
             except ApiError as exc:
                 answers.append(ChangeAnswer(record_id=change.record_id, ok=False, error=exc.error, message=exc.message))
-            except OSError:
-                log.exception("could not save a change in %s", app.id)
+            except Exception as exc:   # a full disk, or a damaged file: each app's format fails in its own way
+                # Only the kind of error: its text can hold a piece of the item.
+                log.error("could not change item %s in %s: %s", change.record_id, app.id, type(exc).__name__)
                 answers.append(ChangeAnswer(record_id=change.record_id, ok=False, error="unavailable",
-                                            message="the box could not save this item"))
+                                            message="the box could not read or save this item"))
         return answers
 
     def purge(self, app: BuiltinAppEntry, p: Principal, id: UUID, version: int) -> None:

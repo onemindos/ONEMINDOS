@@ -19,7 +19,7 @@ Opening a thousand files to show one page is slow. The clerk keeps a card for ea
 
 ## Why no item is lost between pages
 
-The mark for the next page says "after this item, in this order", not "from number 51". When someone adds or deletes an item while you turn the pages, nothing slides over the edge. The mark is text that only the gateway reads.
+The mark for the next page says "after this item, in this order", not "from number 51". When someone adds or deletes an item while you turn the pages, nothing slides over the edge. The mark is text that only the gateway reads. An agent gets titles with passwords, e-mail and network addresses blacked out, so for an agent the order by title and the mark are made from that title too.
 
 ## Deleting, in two steps
 

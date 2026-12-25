@@ -61,10 +61,11 @@ class RecordProvider(Provider):
                 self._dirty.add(record_id)
 
     def active(self):
-        """On only once the app holds a record: a record app has no descriptor to switch search on,
-        so an app nobody has used is not a search provider (and a store that is not there is off)."""
+        """On only once the app was used: a record app has no descriptor to switch search on, so an app nobody
+        has used is not a search provider (and a store that is not there is off). It stays on when its last
+        record was deleted for good, or that record's text would never leave the index."""
         try:
-            return bool(self.records.stamps(self.entry))
+            return self.records.used(self.entry)
         except (ApiError, OSError):
             return False
 

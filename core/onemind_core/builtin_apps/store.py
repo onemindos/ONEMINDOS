@@ -143,6 +143,10 @@ class RecordStore:
             out[id] = (entry.name, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
         return dict(sorted(out.items()))
 
+    def used(self, app_id: str) -> bool:
+        """Whether the app holds an item, or held one that was deleted for good."""
+        return bool(self.stamps(app_id)) or (self.folder(app_id) / REMOVED).is_dir()
+
     def _open(self, path: Path) -> list[BuiltinRecord]:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)

@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from ..errors import ApiError
+from ..monitoring.redact import redact_text
 from .store import BuiltinRecord, RecordStore, Stamp
 
 Order = Literal["changed", "created", "title"]
@@ -28,22 +29,23 @@ def newest_first(moment: datetime) -> int:
     return -((aware - EPOCH) // timedelta(microseconds=1))
 
 
-KEYS: dict[str, Callable[[BuiltinRecord], int | str]] = {
-    "changed": lambda row: newest_first(row.updated_at),
-    "created": lambda row: newest_first(row.created_at),
-    "title": lambda row: row.title.casefold()[:TITLE_KEY],
-}
+def place(order: Order, row: BuiltinRecord, for_agent: bool) -> tuple[int | str, str]:
+    """Where an item stands in a list. The id makes it unique, so no two items ever share a place.
+
+    For an agent, order by title goes by the title as an agent is shown it, with secrets blacked out: the place is
+    written into the mark for the next page, and the order itself would tell something about what is hidden."""
+    if order == "title":
+        key = (redact_text(row.title) if for_agent else row.title).casefold()[:TITLE_KEY]
+    else:
+        key = newest_first(row.updated_at if order == "changed" else row.created_at)
+    return key, str(row.id)
 
 
-def place(order: Order, row: BuiltinRecord) -> tuple[int | str, str]:
-    """Where an item stands in a list. The id makes it unique, so no two items ever share a place."""
-    return KEYS[order](row), str(row.id)
-
-
-def cursor_of(order: Order, row: BuiltinRecord) -> str:
+def cursor_of(order: Order, row: BuiltinRecord, for_agent: bool) -> str:
     """The mark for the page after this item. It holds the item's place, not its number in the list, so items that
     come or go between two pages move nothing. A client only hands it back."""
-    return urlsafe_b64encode(json.dumps([order, *place(order, row)], ensure_ascii=False).encode()).decode().rstrip("=")
+    mark = json.dumps([order, *place(order, row, for_agent)], ensure_ascii=False)
+    return urlsafe_b64encode(mark.encode()).decode().rstrip("=")
 
 
 def read_cursor(order: Order, cursor: str) -> tuple[int | str, str] | None:

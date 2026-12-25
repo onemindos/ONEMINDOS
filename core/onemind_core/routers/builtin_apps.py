@@ -227,7 +227,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
             response.headers["Cache-Control"] = "no-store"
         rows = svc.records.list(entry, p, q, cursor, order=order, kind=kind, shared_with_me=shared_with_me,
                                 place_id=place_id, tag=tag)
-        return page(request, response, rows, limit, lambda r: cursor_of(order, r))
+        return page(request, response, rows, limit, lambda r: cursor_of(order, r, p.kind != "person"))
 
     @app.get(COUNTS, operation_id="builtinapps.record_counts", tags=["apps"], openapi_extra=SECURITY,
              response_model=RecordCounts, responses=errors)
@@ -253,7 +253,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         entry = svc.person_entry(app_id, request, p, "see deleted items")
         response.headers["Cache-Control"] = "no-store"
         rows = svc.records.list(entry, p, q, cursor, order=order, deleted=True)
-        return page(request, response, rows, limit, lambda r: cursor_of(order, r))
+        return page(request, response, rows, limit, lambda r: cursor_of(order, r, p.kind != "person"))
 
     @app.delete(DELETED + "/{record_id}", operation_id="builtinapps.purge_record", tags=["apps"],
                 openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)

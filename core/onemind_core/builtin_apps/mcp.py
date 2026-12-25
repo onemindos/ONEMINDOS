@@ -151,7 +151,7 @@ class RecordTools:
             matches = (row for row in records.list(entry, p, q, after, order=order, kind=kind) if self._place_in_grant(p, row))
             rows = list(islice(matches, 21))
             items = [row.model_dump(mode="json", exclude={"body", "shared_roles", "shared_agents"}) for row in rows[:20]]
-            out = {"items": redact(items), "after": cursor_of(order, rows[19]) if len(rows) > 20 else None}
+            out = {"items": redact(items), "after": cursor_of(order, rows[19], True) if len(rows) > 20 else None}
             if counts:
                 numbers = records.counts(entry, p, lambda row: self._place_in_grant(p, row))
                 out["counts"] = redact(numbers.model_dump(mode="json", include={"all", "kinds", "tags", "places"}))
