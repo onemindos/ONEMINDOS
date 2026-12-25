@@ -82,7 +82,7 @@ interface SessionCtx {
   locked: LockSummary | null;
   waiting: Waiting | null;
   lock(summary: LockSummary): void;
-  /** Sign in with an access token, for this tab only ("Other ways to sign in", and the demo's people). */
+  /** Sign in with an access token, for this tab only ("Need help?" on the sign-in page, and the demo's people). */
   signIn(token: string): Promise<void>;
   /** After the hub accepted a person (password, passkey, setup, invite, recovery): the sign-in is this browser's. */
   signedIn(answer?: Partial<Pick<LoginResult, 'access_token'>>): Promise<void>;

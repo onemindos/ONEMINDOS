@@ -12,6 +12,8 @@ describe('sign-in', () => {
   it('rejects an unknown token and signs in the owner', async () => {
     const u = userEvent.setup();
     renderApp();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
+    await u.click(screen.getByRole('button', { name: 'Sign in with an access token' }));
     await u.type(screen.getByLabelText('Access token'), 'nope');
     await u.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText(/not accepted/)).toBeInTheDocument();
@@ -296,5 +298,5 @@ it('a 401 from the hub signs the person out', async () => {
   const { getApi } = renderApp({ token: 'owner-demo', route: '/nodes' });
   await screen.findByRole('list', { name: 'Nodes' }, T);
   (getApi() as unknown as { principal: undefined }).principal = undefined;
-  await waitFor(() => expect(screen.getByLabelText('Access token')).toBeInTheDocument(), { timeout: 15_000 });
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in to OneMind' })).toBeInTheDocument(), { timeout: 15_000 });
 }, 20_000);

@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from starlette.exceptions import HTTPException
 
 from ..browsers import browser_spec
+from ..config import Settings
 from ..context import Gateway
 from ..errors import ApiError, allowed_methods
 from ..files.office import OfficeSettings
@@ -23,6 +24,12 @@ API_EXACT = ("healthz", "openapi.json", "mcp")
 
 def is_api_path(full_path: str) -> bool:
     return full_path in API_EXACT or any(full_path == p or full_path.startswith(p + "/") for p in API_TREES)
+
+
+def dashboard_index(settings: Settings) -> Path | None:
+    """The dashboard's page when this hub has one to serve; /signin asks too (routers/identity.py)."""
+    index = settings.dashboard_dist.resolve() / "index.html" if settings.dashboard_dist else None
+    return index if index is not None and index.is_file() else None
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
@@ -69,7 +76,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         # A missing file that looks like an asset is a real 404, not the SPA shell.
         if "." in Path(full_path).name:
             raise ApiError(404, "not_found", "no such file")
-        index = dist / "index.html"
-        if not index.is_file():
+        index = dashboard_index(settings)
+        if index is None:
             raise ApiError(404, "not_found", "dashboard not built")
         return FileResponse(index, headers=index_headers(full_path))

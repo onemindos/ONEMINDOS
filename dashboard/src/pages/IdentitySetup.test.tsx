@@ -66,7 +66,7 @@ it('uses the screen during first run and waits for a file download and explicit 
   const user = userEvent.setup();
   // A box nobody owns yet opens on its setup by itself (onboarding pass 2026-12-08): no sign-in form to get past.
   await user.click(await screen.findByRole('button', { name: 'Show a code on the box' }));
-  expect(screen.queryByLabelText('Username')).toBeNull();
+  expect(screen.queryByLabelText('Name')).toBeNull();
   expect(screen.queryByLabelText('Your name')).toBeNull();
   await user.type(await screen.findByLabelText(/Code on the box/), '012345');
   await user.click(screen.getByRole('button', { name: 'Continue' }));
@@ -138,9 +138,9 @@ it('puts the password form first and explains the outside-network factor require
   });
   mount(submit);
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText('Username'), 'bea');
+  await user.type(screen.getByLabelText('Name'), 'bea');
   await user.type(screen.getByLabelText('Password'), 'a long passphrase');
-  await user.click(screen.getByRole('button', { name: 'Log in' }));
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Away from home, use an authenticator or passkey.');
   expect(submit.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea', password: 'a long passphrase' });
 });
@@ -154,8 +154,10 @@ it('resets a password with both codes and lets the owner print the replacement r
   const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
   mount(call);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Forgot your password?' }));
-  await user.type(screen.getByLabelText('Username'), 'bea');
+  await waitFor(() => expect(call.mock.calls.some(([, path]) => path === '/v1/auth/setup/status')).toBe(true));
+  await user.click(screen.getByRole('button', { name: 'Need help?' }));
+  await user.click(await screen.findByRole('button', { name: 'I forgot my password' }));
+  await user.type(screen.getByLabelText('Name'), 'bea');
   await user.click(screen.getByRole('button', { name: 'Show a code on the box' }));
   await user.type(await screen.findByLabelText(/Code on the box/), '012345');
   expect(screen.getByRole('button', { name: 'Reset password' })).toBeDisabled();
@@ -184,9 +186,11 @@ it('accepts an invite link and offers optional authenticator enrolment for the n
   });
   mount(call);
   const user = userEvent.setup();
-  expect(await screen.findByLabelText('Invite code')).toHaveValue('invite-test-code');
+  expect(await screen.findByRole('heading', { name: 'Welcome to OneMind' })).toBeVisible();
+  expect(screen.queryByLabelText('Invite code')).toBeNull(); // the link carried it: nothing to type or to see
+  expect(document.body.innerHTML).not.toContain('invite-test-code');
   expect(window.location.hash).toBe('');
-  await user.type(screen.getByLabelText('Username'), 'bea');
+  await user.type(screen.getByLabelText('Name'), 'bea');
   await user.type(screen.getByLabelText(/^Password/), 'a long passphrase');
   await user.click(screen.getByRole('button', { name: 'Join' }));
   expect(await screen.findByRole('heading', { name: 'Set up your sign-in methods' })).toBeVisible();
@@ -275,17 +279,18 @@ it('opens setup on a box nobody owns yet, and Back to sign in stays on the sign-
   mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'unclaimed', screen: true }) : undefined));
   const user = userEvent.setup();
   expect(await screen.findByRole('heading', { name: 'Set up this box' })).toBeVisible();
-  expect(screen.queryByLabelText('Username')).toBeNull();
+  expect(screen.queryByLabelText('Name')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Back to sign in' }));
-  expect(await screen.findByLabelText('Username')).toBeVisible();
+  expect(await screen.findByLabelText('Name')).toBeVisible();
   // It does not bounce back: the first-time link is still there for whoever wants it.
-  expect(screen.getByRole('button', { name: /first time on this box/i })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Need help?' }));
+  expect(screen.getByRole('button', { name: /first time on this box/i })).toBeVisible();
 });
 
 it('keeps the sign-in form on a box that already has its owner', async () => {
   mount((_method, path) => (path === '/v1/auth/setup/status' ? json({ state: 'ready', screen: true }) : undefined));
-  expect(await screen.findByLabelText('Username')).toBeVisible();
+  expect(await screen.findByLabelText('Name')).toBeVisible();
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'Set up this box' })).toBeNull());
 });
 
@@ -296,13 +301,13 @@ it('signs in with the name typed at setup: "Bea Example" is sent as the username
   });
   mount(call);
   const user = userEvent.setup();
-  await user.type(await screen.findByLabelText('Username'), ' Bea Example ');
+  await user.type(await screen.findByLabelText('Name'), ' Bea Example ');
   await user.type(screen.getByLabelText('Password'), 'a long passphrase');
-  await user.click(screen.getByRole('button', { name: 'Log in' }));
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
   await waitFor(() => expect(call.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea-example' }));
-  // The refusal is said next to the form, above the other ways to sign in.
+  // The refusal is said next to the form, above the way to everything else.
   const alert = await screen.findByRole('alert');
-  expect(alert.compareDocumentPosition(screen.getByText('Other ways to sign in')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(alert.compareDocumentPosition(screen.getByText('Need help?')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 it('sends a real username as typed', async () => {
@@ -312,8 +317,8 @@ it('sends a real username as typed', async () => {
   });
   mount(call);
   const user = userEvent.setup();
-  await user.type(await screen.findByLabelText('Username'), 'bea.example_2');
+  await user.type(await screen.findByLabelText('Name'), 'bea.example_2');
   await user.type(screen.getByLabelText('Password'), 'a long passphrase');
-  await user.click(screen.getByRole('button', { name: 'Log in' }));
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
   await waitFor(() => expect(call.mock.calls.find(([, path]) => path === '/v1/auth/login')?.[2]).toMatchObject({ username: 'bea.example_2' }));
 });

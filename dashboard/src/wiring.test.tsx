@@ -13,9 +13,9 @@ describe('sign-in', () => {
   it('logs in with a username and password and keeps the token out of localStorage', async () => {
     const u = userEvent.setup();
     renderApp();
-    await u.type(screen.getByLabelText('Username'), 'owner');
+    await u.type(screen.getByLabelText('Name'), 'owner');
     await u.type(screen.getByLabelText('Password'), 'demo-password');
-    await u.click(screen.getByRole('button', { name: 'Log in' }));
+    await u.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByRole('navigation', { name: 'Main' }, T)).toBeInTheDocument();
     expect(window.sessionStorage.getItem('onemind.token')).toBe('owner-demo');
     expect(window.localStorage?.length ? JSON.stringify({ ...window.localStorage }) : '').not.toMatch(/owner-demo/);
@@ -24,16 +24,17 @@ describe('sign-in', () => {
   it('a wrong password shows exactly one alert', async () => {
     const u = userEvent.setup();
     renderApp();
-    await u.type(screen.getByLabelText('Username'), 'owner');
+    await u.type(screen.getByLabelText('Name'), 'owner');
     await u.type(screen.getByLabelText('Password'), 'nope');
-    await u.click(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('That username and password were not accepted.');
+    await u.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That name and password do not match. Try again.');
     expect(screen.getAllByRole('alert')).toHaveLength(1);
   });
 
   it('first-run setup creates the owner, then the wizard opens and starter installs become requests', async () => {
     const u = userEvent.setup();
     const { getApi } = renderApp();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
     await u.click(screen.getByRole('button', { name: /First time on this box/ }));
     await u.type(screen.getByLabelText('Setup token'), MOCK_SETUP_TOKEN);
     await u.type(screen.getByLabelText('Username'), 'owner');
@@ -48,6 +49,7 @@ describe('sign-in', () => {
   it('refuses a short password in setup and a bad setup token', async () => {
     const u = userEvent.setup();
     renderApp();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
     await u.click(screen.getByRole('button', { name: /First time on this box/ }));
     await u.type(screen.getByLabelText('Setup token'), 'wrong');
     await u.type(screen.getByLabelText('Username'), 'owner');
@@ -62,7 +64,8 @@ describe('sign-in', () => {
   it('an invite code joins the box', async () => {
     const u = userEvent.setup();
     renderApp();
-    await u.click(screen.getByRole('button', { name: /Have an invite code/ }));
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
+    await u.click(screen.getByRole('button', { name: /I have an invite code/ }));
     await u.type(screen.getByLabelText('Invite code'), MOCK_ENROL_CODE);
     await u.type(screen.getByLabelText(/^Password/), 'a-long-passphrase');
     await u.click(screen.getByRole('button', { name: 'Join' }));

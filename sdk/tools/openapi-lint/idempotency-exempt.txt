@@ -16,6 +16,7 @@ POST /v1/auth/recovery/options  # each attempt displays a scoped, short-lived sc
 POST /v1/auth/recovery/reset  # the screen and kit proofs are single-use; the replacement code is never stored in a replay cache
 POST /v1/auth/recovery/remote  # a live request is returned unchanged; retrying never shortens or restarts its wait
 DELETE /v1/auth/recovery/remote  # clearing a cancelled request leaves the same inactive state
+POST /v1/auth/recovery/kit/redeem  # answers with a fresh session, which a replay store must not keep; the single-use code refuses a retry (401 code_unknown)
 POST /v1/auth/email/options  # issues a short-lived, rate-limited verification challenge; no secret enters a replay store
 POST /v1/auth/email/verify  # the submitted challenge is single-use
 POST /v1/backups/kit/{action_id}/claim  # returns a one-time kit that a replay store must never keep

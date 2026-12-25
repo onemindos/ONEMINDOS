@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from conftest import OWNER
+from onemind_core.routers.recovery_kit import KitSignIn
 from test_backups import bk, notes_app  # noqa: F401  (fixtures)
 from test_identity import (LOCAL_PEER, PASSWORD, SoftAuthenticator, id_settings, register_passkey, setup_owner,
                            setup_owner_without_kit)
@@ -90,6 +91,7 @@ def test_the_right_kit_key_gives_owner_access_back(client, box, home, settings):
     phone = TestClient(client.app, client=LOCAL_PEER)
     got = phone.post("/v1/auth/recovery/kit/redeem", json={"code": code.lower()})
     assert got.status_code == 200, got.text
+    KitSignIn.model_validate(got.json(), extra="forbid")  # the answer is the one the API file describes
     assert phone.get("/v1/me").json()["session"]["auth_method"] == "kit"
     assert phone.post("/v1/auth/recovery/kit/redeem", json={"code": code}).status_code == 401, "single use"
     register_passkey(phone, SoftAuthenticator())

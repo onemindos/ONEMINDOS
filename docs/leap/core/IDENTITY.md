@@ -37,7 +37,8 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - **Passkey** (`POST /v1/auth/login/options` then `POST /v1/auth/login {passkey}`).
 - `"client": "browser"` (default) sets the cookie pair; `"cli"` or `"app"` returns bearer tokens.
 - 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`).
-- A minimal page at `/signin` covers setup, enrolment, sign-in and adding a passkey until the new UI ships its own screens.
+- **`/signin`** is the address the box and the CLI hand out. It leads to the dashboard's sign-in page and takes an invite code along: a browser keeps the part after `#` and never sends it to the box. A box without a dashboard shows a small page of its own there, for setup, enrolment, sign-in and adding a passkey.
+- **The page** (`dashboard/src/pages/SignIn.tsx`) asks for a name and a password. The code from the phone is a second step, and only the hub opens it: `totp_required` or `totp_invalid`, after the password was right. `remote_factor_required` (away from home, no authenticator on the account) opens a step without a field, because no code can help there. The page forgets the password when the person leaves the step. Everything else is under "Need help?".
 
 ### A sign-in that lasts
 
@@ -45,7 +46,7 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 > When you sign in, the box gives your browser a key it keeps in a pocket that no web page can look into. The browser shows the key by itself on every visit, also in a new tab. So you sign in once, and it holds while you use it.
 > Walk away, and the page locks after your lock time. Close the browser and come back later than that, and it asks for your password first.
 
-- **Opening the page:** the dashboard asks the hub who is signed in (`GET /v1/me`) and shows nothing of a person before the answer. No person's token is stored in the browser. An access token under "Other ways to sign in" is still for that one tab.
+- **Opening the page:** the dashboard asks the hub who is signed in (`GET /v1/me`) and shows nothing of a person before the answer. No person's token is stored in the browser. An access token under "Need help?" is still for that one tab.
 - **On every change** the page repeats the CSRF value in `OneMind-CSRF`. One wrapper does it for every request (`dashboard/src/lib/browserSession.ts`).
 - **The last use** is kept in the browser: a key, a click or a moving pointer on the page, in any tab. An app's own traffic never counts. When it is older than the person's lock time (15 minutes for an owner), missing, or in the future, a page that opens locks before it shows anything. A page that stays open measures the time since the last touch with two clocks, the computer's and one of its own that nobody can set, and locks when either says it is over: setting the computer's clock back wins no time. A last use from the future does not count. A person without a lock time (never set, as for everyone who is not an owner, or switched off) gets 15 minutes here too, so nobody stays signed in for days after closing the browser. Their setting does not change, and a page that stays open still never locks by itself.
 - **The page's lock** closes the page at once in every tab and then tells the hub, again and again until the hub has heard, also after a reload. The page opens only with a new sign-in. Another tab that only notes that the hub has heard does not disturb a sign-in on its way; a new lock or a sign-out does.

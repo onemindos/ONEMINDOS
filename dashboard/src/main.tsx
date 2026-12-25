@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { App } from './App';
 import { MockApi } from './api/mock';
+import { takeInvite } from './lib/invite';
 import { registerServiceWorker } from './pwa';
 import { SessionProvider, type SessionDeps } from './session';
 import './brand.generated.css';
@@ -15,11 +16,13 @@ const deps: SessionDeps = { mock, makeApi: mock ? (t) => new MockApi(t, { stepMs
 
 registerServiceWorker(import.meta.env.PROD && !mock);
 
+const invite = takeInvite(); // before the router reads the address
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <SessionProvider deps={deps}>
-        <App mock={mock} />
+        <App mock={mock} invite={invite} />
       </SessionProvider>
     </BrowserRouter>
   </StrictMode>,

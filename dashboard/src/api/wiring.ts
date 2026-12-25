@@ -230,6 +230,8 @@ export interface WiringApi {
   recoveryOptions?(body: components['schemas']['RecoveryOptionsBody']): Promise<components['schemas']['BoxChallenge']>;
   resetPasswordAtBox?(body: components['schemas']['RecoveryResetBody']): Promise<components['schemas']['RecoveryReset']>;
   enrol(body: { code: string; username?: string; password: string }): Promise<LoginResult>;
+  /** Sign an owner in with the one-time code from the box's rescue screen, at home only. */
+  redeemBoxCode?(code: string): Promise<LoginResult>;
   // the signed-in person
   me(): Promise<Me>;
   updateIdentityEmail?(email: string | null): Promise<void>;

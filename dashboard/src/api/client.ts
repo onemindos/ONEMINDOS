@@ -463,7 +463,7 @@ export class HttpApi implements OneMindApi {
       if (e instanceof OneMindError) {
         const fallback = e.status === 401 ? 'unauthenticated' : 'unknown';
         const code = KNOWN_CODES.has(e.code) || e.code === 'network' ? e.code as ApiError['code'] : fallback;
-        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details]);
+        throw new ApiError(e.status, code, e.message, e.reason, e.details && [...e.details], e.retryAfterS);
       }
       throw e;
     }
@@ -723,6 +723,8 @@ export class HttpApi implements OneMindApi {
   enrol(b: { code: string; username?: string; password: string }) {
     return this.sdkCall<W.LoginResult>('POST', '/v1/auth/enrol', { ...b, client: 'browser' } satisfies components['schemas']['EnrolBody']);
   }
+  /** The one-time code the box's rescue screen shows (D-028). */
+  redeemBoxCode = (code: string) => this.sdkCall<W.LoginResult>('POST', '/v1/auth/recovery/kit/redeem', { code, client: 'browser' } satisfies components['schemas']['KitRedeemBody']);
   me() {
     return this.sharedRead('me', 3000, () => this.sdkCall<W.Me>('GET', '/v1/me'));
   }

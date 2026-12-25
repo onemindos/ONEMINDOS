@@ -374,13 +374,13 @@ describe('the real page while the hub says the screen is locked', () => {
     expect(hub.session).not.toBeNull();
     fireEvent.click(again()!);
     await settle();
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(again()).toBeNull();
     expect(hub.of('/v1/auth/logout')).toMatchObject([{ method: 'POST', csrf: 'csrf-1' }]);
     expect(hub.session).toBeNull();
     expect(readRecord()).toMatchObject({ state: 'out', told: true });
     await settle(MIN);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
   });
 
   it('hides the open work, brings it back after an unlock, and closes it on signing in again', async () => {
@@ -419,7 +419,7 @@ describe('the real page while the hub says the screen is locked', () => {
     await settle();
     expect(document.contains(work)).toBe(false);
     expect(document.contains(dialog)).toBe(false);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(hub.session).toBeNull();
   });
 });

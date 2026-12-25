@@ -141,6 +141,7 @@ cli auth.approver_keys.register cli-browser-ceremony
 cli auth.login_options cli-browser-ceremony
 cli auth.logout cli-browser-ceremony
 cli auth.passkeys.register cli-browser-ceremony
+cli auth.recovery.kit.redeem cli-browser-ceremony
 cli auth.session.lock cli-browser-ceremony
 cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.

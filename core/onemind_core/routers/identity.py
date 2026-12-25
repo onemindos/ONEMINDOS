@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request, Security
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
@@ -23,6 +23,7 @@ from ..identity.approver_keys import KeyKind
 from ..identity.family_invites import FamilyInvites
 from ..jsonbody import JsonBody
 from ..permissions.remember import RememberChoice
+from .static import dashboard_index
 
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
@@ -925,9 +926,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def rescue_verify(body: RescueVerifyBody, request: Request, p: Principal = Depends(principal)):
         return svc.rescue_verify(request, p, body.credential)
 
-    # ---- the minimal sign-in page (until the new UI wires its own screens) ---------------------------
+    # ---- the sign-in address ---------------------------------------------------------------------------
+    # The hub and the CLI hand out /signin and /signin#enrol=CODE. With a dashboard to serve they lead to its
+    # sign-in page: a browser keeps the part after # across the redirect and never sends it here, so the hub
+    # neither sees nor logs an invite code. The small page below stays for a hub without a dashboard.
     @app.get("/signin", include_in_schema=False)
     def signin_page():
+        if dashboard_index(gw.settings) is not None:
+            return RedirectResponse("/", status_code=302,
+                                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         return HTMLResponse(SIGNIN_HTML.read_text(), headers={
             "Cache-Control": "no-cache",
             "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; "

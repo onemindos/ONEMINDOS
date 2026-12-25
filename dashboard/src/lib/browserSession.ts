@@ -3,7 +3,7 @@
 //
 // A person signs in as a browser: the hub sets a cookie no script can read, and a second, readable one whose value
 // the page repeats in the OneMind-CSRF header on every change. So this app holds no credential of theirs. Its own
-// token string is '' then; only a token sign-in ("Other ways to sign in", the demo, a contact's or a recovery's own
+// token string is '' then; only a token sign-in ("Need help?" on the sign-in page, the demo, a contact's or a recovery's own
 // key) still sends an Authorization header, and such a request never carries the CSRF header.
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;

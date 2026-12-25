@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: Apache-2.0
+// The sign-in page (WO-77): a name and a password. The second step opens on the hub's own word only; everything else a
+// person needs now and then is under "Need help?". The page is the real App over a small hub that answers by path.
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import axe from 'axe-core';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import * as webauthn from '../lib/webauthn';
+import { takeInvite } from '../lib/invite';
+import { writeLastUse } from '../lib/browserSession';
+import { SessionProvider } from '../session';
+
+interface Sent { method: string; path: string; body: Record<string, unknown> }
+type Answer = Response | (() => Response) | 'down';
+const no = (status: number, error: string, reason?: string, message = 'the hub said no', headers?: Record<string, string>) =>
+  Response.json({ error, message, ...(reason ? { reason } : {}) }, { status, headers });
+
+let sent: Sent[];
+let hub: { setup: object; signedIn: boolean; down: boolean; screenLocked: boolean; answers: Record<string, Answer[]> };
+const of = (path: string) => sent.filter((s) => s.path === path);
+
+/** What a right sign-in, invite or rescue code gets: the browser's cookie and its CSRF value. */
+const comeIn = () => {
+  hub.signedIn = true;
+  document.cookie = 'onemind_csrf=csrf-1; path=/';
+  return Response.json({ expires_at: '2030-01-01T00:00:00Z', csrf_token: 'csrf-1', principal: { id: 'u-bea', kind: 'person' }, session: { id: 's', expires_at: '2030-01-01T00:00:00Z' } });
+};
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  document.cookie = 'onemind_csrf=; path=/; max-age=0';
+  sent = [];
+  hub = { setup: { state: 'ready', screen: true }, signedIn: false, down: false, screenLocked: false, answers: {} };
+  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+    const path = new URL(String(input), window.location.origin).pathname;
+    const method = init?.method ?? 'GET';
+    sent.push({ method, path, body: typeof init?.body === 'string' ? JSON.parse(init.body) : {} });
+    if (hub.down) throw new TypeError('Failed to fetch');
+    const next = hub.answers[path]?.shift();
+    if (next === 'down') throw new TypeError('Failed to fetch');
+    if (next) return typeof next === 'function' ? next() : next;
+    if (path === '/v1/instance/name') return Response.json({ name: 'Home Hub' });
+    if (path === '/v1/auth/setup/status') return Response.json(hub.setup);
+    if (path === '/v1/auth/logout') { hub.signedIn = false; document.cookie = 'onemind_csrf=; path=/; max-age=0'; return new Response(null, { status: 204 }); }
+    if (!hub.signedIn) return no(401, 'unauthenticated');
+    if (path === '/v1/me') return Response.json({ principal: { id: 'u-bea', kind: 'person', role: 'adult', username: 'bea', display_name: 'Bea' }, token: null, session: null, passkeys: 0, scopes: ['*'], capabilities: [], step_up: {} });
+    if (path === '/v1/onboarding/state') return Response.json({ complete: true });
+    return no(404, 'not_found');
+  }));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+  document.cookie = 'onemind_csrf=; path=/; max-age=0';
+});
+
+const open = () => render(<MemoryRouter><SessionProvider deps={{ mock: false }}><App mock={false} /></SessionProvider></MemoryRouter>);
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const title = (name: string) => screen.findByRole('heading', { level: 1, name });
+const desktop = () => screen.findByRole('navigation', { name: 'Main' }, { timeout: 8_000 });
+async function tryPassword(...answers: Answer[]) {
+  hub.answers['/v1/auth/login'] = answers;
+  open();
+  await title('Sign in to OneMind');
+  type('Name', 'bea');
+  type('Password', 'a long passphrase');
+  press('Sign in');
+}
+const violations = async () => (await axe.run(document.querySelector('main')!, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })).violations.map((v) => v.id);
+
+describe('a name and a password', () => {
+  it('is all the page asks for, under the box\'s name, in fields a password manager knows', async () => {
+    open();
+    await title('Sign in to OneMind');
+    expect(await screen.findByText('Home Hub')).toBeVisible();
+    const fields = [...document.querySelectorAll('input')];
+    expect(fields.map((f) => [f.name, f.type, f.autocomplete])).toEqual([['username', 'text', 'username'], ['password', 'password', 'current-password']]);
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveAttribute('type', 'submit');
+    expect(fields[0]!.form).toBe(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign in' }).form);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Sign in', 'Need help?']); // no passkey here: this browser has none
+    expect(await violations()).toEqual([]);
+  });
+
+  it('opens the desktop, with no word about a code', async () => {
+    await tryPassword(comeIn);
+    expect(await desktop()).toBeVisible();
+    expect(of('/v1/auth/login')).toHaveLength(1);
+    expect(of('/v1/auth/login')[0]!.body).toEqual({ username: 'bea', password: 'a long passphrase', client: 'browser', client_name: 'dashboard' });
+  });
+
+  it('a wrong name and a wrong password get the same sentence, whatever the hub says', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'bad_credentials', 'no such user'), no(401, 'unauthenticated', undefined, 'wrong password'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^That name and password do not match\. Try again\.$/);
+    press('Sign in');
+    await waitFor(() => expect(of('/v1/auth/login')).toHaveLength(2));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^That name and password do not match\. Try again\.$/);
+    expect(screen.getByLabelText('Password')).toHaveAccessibleDescription('That name and password do not match. Try again.');
+  });
+
+  it('a passkey prompt that was closed is no fault of the hub', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    vi.spyOn(webauthn, 'getPasskey').mockRejectedValue(new DOMException('closed', 'NotAllowedError'));
+    hub.answers['/v1/auth/login/options'] = [Response.json({ challenge_id: 'c', expires_at: '2030-01-01T00:00:00Z', publicKey: {} })];
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No passkey was used. Try again, or use your name and password.');
+  });
+});
+
+describe('the second step', () => {
+  const steps = ['Enter the code from your phone', 'You are away from home'];
+  const onStep = () => steps.filter((name) => screen.queryByRole('heading', { name }));
+
+  it('asks for the code alone, and signs in with the password typed before', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'totp_required'), comeIn);
+    await title('Enter the code from your phone');
+    expect(screen.queryByRole('alert')).toBeNull(); // nothing went wrong
+    const field = screen.getByLabelText('Code from your phone');
+    expect([...document.querySelectorAll('input')]).toEqual([field]);
+    expect(field).toHaveFocus();
+    expect(field).toHaveAttribute('autocomplete', 'one-time-code');
+    expect(await violations()).toEqual([]);
+    type('Code from your phone', '012345');
+    press('Continue');
+    expect(await desktop()).toBeVisible();
+    expect(of('/v1/auth/login')[1]!.body).toEqual({ username: 'bea', password: 'a long passphrase', totp: '012345', client: 'browser', client_name: 'dashboard' });
+  });
+
+  it('a wrong code says so and stays; the password is not asked again', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'totp_required'), no(401, 'unauthenticated', 'totp_invalid'), comeIn);
+    await title('Enter the code from your phone');
+    type('Code from your phone', '000000');
+    press('Continue');
+    expect(await screen.findByRole('alert')).toHaveTextContent('That code is not right, or it was used already.');
+    expect(onStep()).toEqual([steps[0]]);
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    expect(screen.getByLabelText('Code from your phone')).toHaveValue('');
+    expect(screen.getByLabelText('Code from your phone')).toHaveFocus();
+    type('Code from your phone', '012345');
+    press('Continue');
+    expect(await desktop()).toBeVisible();
+  });
+
+  it('takes a saved recovery code when the phone is not there', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'totp_required'), no(401, 'unauthenticated', 'totp_invalid'), comeIn);
+    await title('Enter the code from your phone');
+    press('I do not have my phone');
+    await title('Enter a recovery code');
+    type('Recovery code', 'made-up-code');
+    press('Continue');
+    expect(await screen.findByRole('alert')).toHaveTextContent('That recovery code is not right, or it was used already.');
+    type('Recovery code', 'made-up-spare');
+    press('Continue');
+    expect(await desktop()).toBeVisible();
+    expect(of('/v1/auth/login')[2]!.body).toMatchObject({ totp: 'made-up-spare' });
+  });
+
+  it('away from home without an authenticator there is no code to ask for: it says what does work', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    await tryPassword(no(401, 'unauthenticated', 'remote_factor_required', 'Away from home, use an authenticator or passkey.'));
+    await title('You are away from home');
+    expect(screen.getByRole('alert')).toHaveTextContent(/^Away from home, use an authenticator or passkey\.$/);
+    expect(document.querySelectorAll('input')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+    expect(await violations()).toEqual([]);
+    press('Back to sign in');
+    expect(await screen.findByLabelText('Password')).toHaveValue('');
+  });
+
+  it('offers no passkey there in a browser that has none', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'remote_factor_required'));
+    await title('You are away from home');
+    expect(screen.queryByRole('button', { name: 'Use a passkey' })).toBeNull();
+  });
+
+  it('going back forgets the password and the code', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'totp_required'), no(401, 'unauthenticated', 'totp_required'));
+    await title('Enter the code from your phone');
+    type('Code from your phone', '012345');
+    press('Back to sign in');
+    expect(await screen.findByLabelText('Password')).toHaveValue('');
+    expect(screen.getByLabelText('Name')).toHaveValue('bea');
+    press('Sign in');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter your name and your password.');
+    expect(of('/v1/auth/login')).toHaveLength(1);
+    type('Password', 'a long passphrase');
+    press('Sign in');
+    expect(await screen.findByLabelText('Code from your phone')).toHaveValue('');
+  });
+
+  it('a password that is not right any more leads back to it', async () => {
+    await tryPassword(no(401, 'unauthenticated', 'totp_required'), no(401, 'unauthenticated', 'bad_credentials'));
+    await title('Enter the code from your phone');
+    type('Code from your phone', '012345');
+    press('Continue');
+    await title('Sign in to OneMind');
+    expect(screen.getByRole('alert')).toHaveTextContent('That name and password do not match. Try again.');
+    expect(screen.getByLabelText('Password')).toHaveValue('');
+  });
+
+  const others: Array<[string, () => Answer]> = [
+    ['a wrong password', () => no(401, 'unauthenticated')],
+    ['a wrong password, with its reason', () => no(401, 'unauthenticated', 'bad_credentials')],
+    ['a reason this page does not know', () => no(401, 'unauthenticated', 'something_new')],
+    ['too many wrong tries', () => no(429, 'rate_limited', 'too_many_failures', 'wait', { 'Retry-After': '300' })],
+    ['too many tries from this address', () => no(429, 'rate_limited', 'auth_backoff', 'wait', { 'Retry-After': '30' })],
+    ['too many requests', () => no(429, 'rate_limited', 'rate')],
+    ['too many sign-ins at once', () => no(429, 'rate_limited', 'too_many_pending')],
+    ['a request the hub cannot read', () => no(422, 'invalid_request')],
+    ['a refusal', () => no(403, 'permission_denied')],
+    ['a fault in the hub', () => no(500, 'internal')],
+    ['no answer', () => 'down'],
+  ];
+  it.each(others)('never opens on %s', async (_, answer) => {
+    await tryPassword(answer());
+    expect(await screen.findByRole('alert')).toBeVisible();
+    expect(onStep()).toEqual([]);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+  });
+});
+
+describe('when the hub makes a person wait, or does not answer', () => {
+  it('says how long after too many tries, counts it down, and stops saying it', async () => {
+    vi.useFakeTimers();
+    const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+    hub.answers['/v1/auth/login'] = [no(429, 'rate_limited', 'too_many_failures', 'wait', { 'Retry-After': '300' })];
+    open();
+    await settle();
+    type('Name', 'bea');
+    type('Password', 'a long passphrase');
+    press('Sign in');
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent('Too many tries. Wait 5 minutes.');
+    await settle(241_000);
+    expect(screen.getByRole('alert')).toHaveTextContent('Too many tries. Wait 1 minute.');
+    await settle(60_000);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(of('/v1/auth/login')).toHaveLength(1);
+  });
+
+  it('a busy hub is nobody\'s mistake', async () => {
+    await tryPassword(no(429, 'rate_limited', 'rate'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('OneMind is busy. Try again in a moment.');
+  });
+
+  it('no answer: says so, asks again by itself, never sends the password by itself, and keeps what was typed', async () => {
+    vi.useFakeTimers();
+    const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+    open();
+    await settle();
+    type('Name', 'bea');
+    type('Password', 'a long passphrase');
+    hub.down = true;
+    press('Sign in');
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent('OneMind does not answer. This page tries again by itself.');
+    const asked = of('/v1/instance/name').length;
+    await settle(60_000);
+    expect(of('/v1/instance/name').length).toBeGreaterThan(asked + 3);
+    expect(of('/v1/instance/name').length).toBeLessThan(asked + 12); // not a storm
+    expect(of('/v1/auth/login')).toHaveLength(1);
+    hub.down = false;
+    await settle(10_000);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/^OneMind answers again\./)).toHaveAttribute('role', 'status');
+    expect(screen.getByLabelText('Password')).toHaveValue('a long passphrase');
+    expect(of('/v1/auth/login')).toHaveLength(1);
+    const heard = of('/v1/instance/name').length;
+    await settle(60_000);
+    expect(of('/v1/instance/name')).toHaveLength(heard); // and it stops asking
+  });
+
+  it('a hub that was away when the page opened still tells the page what it offers', async () => {
+    vi.useFakeTimers();
+    const settle = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+    hub.down = true;
+    hub.setup = { state: 'unclaimed', screen: true };
+    open();
+    await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent('OneMind does not answer.');
+    hub.down = false;
+    await settle(5_000);
+    expect(screen.getByRole('heading', { name: 'Set up this box' })).toBeVisible();
+  });
+});
+
+describe('Need help?', () => {
+  const rows = () => within(screen.getByRole('list')).getAllByRole('button').map((b) => {
+    expect(b).toHaveAccessibleDescription(/\.$/); // each says in one line when to use it
+    return document.getElementById(b.getAttribute('aria-labelledby')!)!.textContent;
+  });
+
+  it('holds everything that was on the page, each with one line that says when', async () => {
+    open();
+    await title('Sign in to OneMind');
+    await screen.findByText('Home Hub');
+    press('Need help?');
+    expect(await title('Need help?')).toHaveFocus();
+    await screen.findByRole('button', { name: 'I forgot my password' });
+    expect(rows()).toEqual(['I forgot my password', 'I am locked out', 'I have a code from the box', 'I have an invite code', 'Trust this box', 'Sign in with an access token']);
+    expect(await violations()).toEqual([]);
+  });
+
+  it.each([
+    ['I forgot my password', 'Reset your password at the box'],
+    ['I am locked out', 'Recover your account'],
+    ['I have a code from the box', 'Use the code from the box'],
+    ['I have an invite code', 'Welcome to OneMind'],
+    ['Trust this box', 'Trust this box'],
+    ['Sign in with an access token', 'Sign in with an access token'],
+  ])('%s opens its page and has a way back', async (row, heading) => {
+    open();
+    await title('Sign in to OneMind');
+    press('Need help?');
+    fireEvent.click(await screen.findByRole('button', { name: row }));
+    expect(await title(heading)).toBeVisible();
+    expect(await violations()).toEqual([]);
+    press(/^Back/);
+    expect(await title('Sign in to OneMind')).toBeVisible();
+  });
+
+  it('a password typed before is gone afterwards', async () => {
+    open();
+    await title('Sign in to OneMind');
+    type('Password', 'a long passphrase');
+    press('Need help?');
+    press('Back to sign in');
+    expect(await screen.findByLabelText('Password')).toHaveValue('');
+  });
+
+  it('offers first setup only while nobody owns the box, and no reset where there is no screen', async () => {
+    hub.setup = { state: 'unclaimed', screen: false };
+    open();
+    await title('Sign in to OneMind');
+    press('Need help?');
+    expect(await screen.findByRole('button', { name: 'First time on this box' })).toBeVisible();
+    expect(rows()).not.toContain('I forgot my password');
+    press('First time on this box');
+    expect(await title('Set up this box')).toBeVisible();
+    expect(screen.getByLabelText('Setup token')).toBeVisible();
+  });
+});
+
+describe('an invite', () => {
+  const invited = async () => {
+    window.history.replaceState(null, '', '/#enrol=made-up-invite');
+    const view = open();
+    return view;
+  };
+
+  it('from the link to the desktop: welcome, a name and a password, and the code is seen nowhere', async () => {
+    hub.answers['/v1/auth/enrol'] = [comeIn];
+    await invited();
+    expect(window.location.href).not.toContain('made-up-invite');
+    await title('Welcome to OneMind');
+    expect([...document.querySelectorAll('input')].map((f) => [f.name, f.autocomplete])).toEqual([['username', 'username'], ['password', 'new-password']]);
+    expect(document.documentElement.outerHTML).not.toContain('made-up-invite');
+    expect(await violations()).toEqual([]);
+    type('Name', 'Bea Example');
+    expect(screen.getByText('You will sign in as bea-example.')).toBeVisible();
+    type(/^Password/, 'a long passphrase');
+    press('Join');
+    await title('Set up your sign-in methods');
+    expect(of('/v1/auth/enrol')[0]!.body).toEqual({ code: 'made-up-invite', username: 'bea-example', password: 'a long passphrase', client: 'browser' });
+    expect(await screen.findByText('You sign in with the name bea.')).toBeVisible();
+    expect(screen.getByText(/your password does not sign you in away from home/)).toBeVisible();
+    press('Go to your dashboard'); // one press, nothing else to do first
+    expect(await desktop()).toBeVisible();
+    expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }])).not.toContain('made-up-invite');
+  });
+
+  it('a code typed by hand has its field, and the same page', async () => {
+    hub.answers['/v1/auth/enrol'] = [comeIn];
+    open();
+    await title('Sign in to OneMind');
+    press('Need help?');
+    press('I have an invite code');
+    type('Invite code', ' made-up-invite ');
+    type('Name', 'bea');
+    type(/^Password/, 'a long passphrase');
+    press('Join');
+    await title('Set up your sign-in methods');
+    expect(of('/v1/auth/enrol')[0]!.body).toMatchObject({ code: 'made-up-invite', username: 'bea' });
+  });
+
+  it.each([
+    ['a used code', no(401, 'unauthenticated', 'code_used'), 'This invite is not valid any more, or was used already.'],
+    ['a name somebody has', no(409, 'conflict', 'username_taken'), 'Somebody here has that name already.'],
+    ['a name the hub cannot use', no(422, 'invalid_request'), 'Choose a name of 2 to 32 letters'],
+    ['a place outside the home network', no(403, 'permission_denied', 'home_network_required'), 'Open this invite on the home network of the box.'],
+  ])('%s is said in plain words, and the page stays', async (_, answer, words) => {
+    hub.answers['/v1/auth/enrol'] = [answer];
+    await invited();
+    await title('Welcome to OneMind');
+    type('Name', 'bea');
+    type(/^Password/, 'a long passphrase');
+    press('Join');
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(screen.getByRole('heading', { name: 'Welcome to OneMind' })).toBeVisible();
+  });
+
+  it('opened where somebody is signed in: it asks, and the invite is not lost', async () => {
+    comeIn();
+    writeLastUse(Date.now());
+    await invited();
+    await title('This browser is signed in already');
+    expect(screen.getByText(/You are signed in as Bea/)).toBeVisible();
+    expect(await violations()).toEqual([]);
+    press('Sign out and use the invite');
+    await title('Welcome to OneMind');
+    expect(of('/v1/auth/logout')).toHaveLength(1);
+    expect(screen.queryByLabelText('Invite code')).toBeNull();
+  });
+
+  it('and staying signed in goes on to the desktop', async () => {
+    comeIn();
+    writeLastUse(Date.now());
+    await invited();
+    await title('This browser is signed in already');
+    press('Stay signed in');
+    expect(await desktop()).toBeVisible();
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+  });
+
+  it('the address keeps everything else it had', () => {
+    window.history.replaceState(null, '', '/files?x=1#a=b&enrol=made-up-invite');
+    expect(takeInvite()).toBe('made-up-invite');
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe('/files?x=1#a=b');
+    expect(takeInvite()).toBe('');
+    expect(window.location.hash).toBe('#a=b');
+  });
+});
+
+describe('the code from the box\'s rescue screen', () => {
+  const useCode = async (answer: Answer) => {
+    hub.answers['/v1/auth/recovery/kit/redeem'] = [answer];
+    open();
+    await title('Sign in to OneMind');
+    press('Need help?');
+    press('I have a code from the box');
+    type('Code from the box', ' made-up-rescue ');
+    press('Sign in');
+  };
+
+  it('signs the owner in and asks for a new passkey', async () => {
+    await useCode(comeIn);
+    await title('Set up your sign-in methods');
+    expect(screen.getByText(/Add a passkey now/)).toBeVisible();
+    expect(of('/v1/auth/recovery/kit/redeem')[0]!.body).toEqual({ code: 'made-up-rescue', client: 'browser' });
+    press('Go to your dashboard');
+    expect(await desktop()).toBeVisible();
+  });
+
+  it('is refused away from home, in the hub\'s own words', async () => {
+    await useCode(no(401, 'unauthenticated', 'home_network_required', 'Use this code on the box\'s home network.'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Use this code on the box's home network\.$/);
+    expect(screen.getByRole('heading', { name: 'Use the code from the box' })).toBeVisible();
+  });
+});
+
+it('the whole way in works with the keyboard alone', async () => {
+  hub.answers['/v1/auth/login'] = [no(401, 'unauthenticated', 'totp_required'), comeIn];
+  open();
+  await title('Sign in to OneMind');
+  const u = userEvent.setup();
+  await u.tab();
+  expect(screen.getByLabelText('Name')).toHaveFocus();
+  await u.keyboard('bea');
+  await u.tab();
+  await u.keyboard('a long passphrase{Enter}');
+  await title('Enter the code from your phone');
+  await u.keyboard('012345{Enter}');
+  expect(await desktop()).toBeVisible();
+});
