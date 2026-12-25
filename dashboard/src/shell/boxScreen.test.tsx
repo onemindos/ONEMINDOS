@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/types';
 import { renderApp } from '../test/helpers';
-import { ASK_MS, OPEN_TIMEOUT_MS, failureSentence } from './boxScreen';
+import { ASK_ELSEWHERE_MS, ASK_MS, OPEN_TIMEOUT_MS, failureSentence } from './boxScreen';
 
 type Hub = {
   /** What GET /v1/instance/screen says: a body, a status, or nothing yet. */
@@ -110,6 +110,28 @@ it('puts the Browser into a dock that was arranged before, and keeps it out once
   expect(within(nav).queryByText('Browser')).toBeNull();
 });
 
+it('gives OneMind\'s own Terminal page a tile of its own while it is open, so it can be brought back', async () => {
+  const user = userEvent.setup();
+  const nav = await dock({ route: '/terminal' });
+  const page = await within(nav).findByRole('link', { name: 'Terminal page' });
+  expect(page).toHaveAttribute('aria-current', 'page');
+  await user.click(await screen.findByRole('button', { name: 'Minimise Terminal' }));
+  expect(within(nav).getByRole('link', { name: 'Terminal page' })).toHaveAttribute('href', '/terminal');
+  expect(within(nav).getByRole('button', { name: 'Terminal' })).toBeInTheDocument(); // the box's own
+  await user.click(within(nav).getByRole('link', { name: 'Terminal page' }));
+  await user.click(await screen.findByRole('button', { name: 'Close Terminal' }));
+  await waitFor(() => expect(within(nav).queryByText('Terminal page')).toBeNull());
+  expect(store.getItem(DOCK) ?? '').not.toContain('terminal-page');
+  expect(hub.opened).toEqual([]);
+});
+
+it('calls that page simply Terminal on another device', async () => {
+  hub.screen = 404;
+  const nav = await dock({ route: '/terminal' });
+  expect(await within(nav).findByRole('link', { name: 'Terminal' })).toHaveAttribute('data-open', 'true');
+  expect(within(nav).queryByText('Terminal page')).toBeNull();
+});
+
 it('leaves the terminal to owners', async () => {
   const nav = await dock({ token: 'adult-demo' });
   expect(await within(nav).findByRole('button', { name: 'Browser' })).toBeInTheDocument();
@@ -122,7 +144,8 @@ it('lists the three programs under "On this computer", and a removed Browser com
   const nav = await dock({ route: '/spaces-apps' });
   const group = await screen.findByRole('list', { name: 'On this computer' }, { timeout: 4000 });
   expect(within(group).getAllByRole('button').map((b) => b.querySelector('strong')!.textContent)).toEqual(['Browser', 'Terminal', 'Files on this computer']);
-  // The page "Terminal" would be a second entry with the same name.
+  // The page "Terminal" would be a second entry with the same name. It is in the hub's list, so wait for that.
+  await waitFor(() => expect(screen.queryByText('Checking available apps…')).toBeNull());
   expect(within(screen.getByRole('list', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
   await user.click(within(group).getByRole('button', { name: /^Files on this computer/ }));
   await user.click(within(group).getByRole('button', { name: 'Browser' }));
@@ -198,4 +221,40 @@ it('asks again while the page is visible, and not while it is hidden', async () 
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(50); });
   expect(within(nav).getByRole('button', { name: 'Browser' })).toBeInTheDocument();
   state.mockRestore();
+});
+
+it('drops battery and network when the hub stops answering, and the tiles when it says the page is elsewhere', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const nav = await dock();
+  await within(nav).findByRole('button', { name: 'Browser' });
+  const place = screen.getByRole('group', { name: 'Your place' });
+  hub.screen = 503;
+  await act(() => vi.advanceTimersByTimeAsync(ASK_MS * 2 + 1000));
+  expect(place).toHaveTextContent('82%');
+  await act(() => vi.advanceTimersByTimeAsync(ASK_MS * 2)); // 61 seconds: it looks only when it asks
+  expect(place).not.toHaveTextContent('82%');
+  expect(within(place).queryAllByRole('img')).toEqual([]);
+  expect(within(nav).getByRole('button', { name: 'Browser' })).toBeInTheDocument();
+  hub.screen = 404;
+  await act(() => vi.advanceTimersByTimeAsync(ASK_MS));
+  expect(within(nav).queryByText('Browser')).toBeNull();
+});
+
+it('asks only every five minutes on another device', async () => {
+  hub.screen = 404;
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  await dock();
+  const first = hub.asked;
+  await act(() => vi.advanceTimersByTimeAsync(ASK_ELSEWHERE_MS - 5000));
+  expect(hub.asked).toBe(first);
+  await act(() => vi.advanceTimersByTimeAsync(6000));
+  expect(hub.asked).toBe(first + 1);
+});
+
+it('signs out when a press finds that the sign-in has ended', async () => {
+  hub.open = () => Response.json({ error: 'unauthenticated', message: 'x' }, { status: 401 });
+  const nav = await dock();
+  fireEvent.click(await within(nav).findByRole('button', { name: 'Browser' }));
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
+  expect(screen.queryByText(/did not open/)).toBeNull();
 });

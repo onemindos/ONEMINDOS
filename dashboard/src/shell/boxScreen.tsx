@@ -21,7 +21,7 @@ const SUBJECT: Record<BoxProgram, string> = { browser: 'The browser', terminal: 
 export const ASK_MS = 15_000;
 /** Everywhere else the answer hardly ever changes. */
 export const ASK_ELSEWHERE_MS = 5 * 60_000;
-/** Without a new answer for this long, the last battery and network are no longer shown. */
+/** Without a new answer for this long, the last battery and network are no longer shown. The page looks when it asks: 45 to 60 seconds. */
 export const TOO_OLD_MS = 45_000;
 /** The hub says within 4.5 seconds that a program did not open; a hub that says nothing gets no longer than this. */
 export const OPEN_TIMEOUT_MS = 4_800;

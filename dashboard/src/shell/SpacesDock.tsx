@@ -53,6 +53,8 @@ const appDockId = (id: string) => (id === 'notes' ? id : `app:${id}`);
 const dockId = (item: DockLink) => (item.app ? appDockId(item.app.id) : item.id);
 /** Where the box's own programs sit in the dock. OneMind's `browser` screen is another thing: a Market browser's window. */
 const PROGRAM_TILES: Partial<Record<BoxProgram, string>> = { browser: 'box-browser', terminal: 'terminal' };
+/** OneMind's own Terminal page, while it is open where the tile `terminal` is the box's program. No place to remember. */
+const TERMINAL_PAGE = 'terminal-page';
 /** The window every app opens in. It is one app's tile once the name is known; by itself it is no place to remember. */
 const APP_WINDOW = 'app';
 
@@ -131,6 +133,9 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
     }
     running.filter(item => !['legacy', 'overview', 'fabric', 'apps', 'terminal'].includes(item.id))
       .forEach(item => add({ ...item, open: true }));
+    // At the box Terminal is the box's program, so an open Terminal page (a shell may run in it) needs its own tile.
+    const page = out.get('terminal')?.program ? running.find(item => item.id === 'terminal') : undefined;
+    if (page) out.set(TERMINAL_PAGE, { ...page, label: 'Terminal page', open: true });
     // The apps OneMind draws itself, so a pin or a recent place outlives the window. Those with a screen of their own are above.
     for (const app of builtins) {
       if (app.state === 'unavailable' || app.route !== `/apps/${app.id}` || appScreen(app.id, '')?.always) continue;
@@ -150,7 +155,7 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   // What the person opened shows up as recent (screens by route, apps and windows by running state).
   const seen = `${current}|${openNow.join(',')}`;
   useEffect(() => {
-    change(p => [current, ...openNow].reduce((acc, id) => (id !== APP_WINDOW && candidates.has(id) ? touch(acc, id) : acc), p));
+    change(p => [current, ...openNow].reduce((acc, id) => (id !== APP_WINDOW && id !== TERMINAL_PAGE && candidates.has(id) ? touch(acc, id) : acc), p));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
   }, [seen]);
 

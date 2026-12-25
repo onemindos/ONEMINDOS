@@ -35,7 +35,7 @@ Every window tells the desktop which program it belongs to (its *app id*): `chro
 
 Only at the box's own screen, and only after the hub has said that the page is there. A `?kiosk=1` in the address changes nothing.
 
-- **The dock** has a tile "Browser", also for a person who arranged their dock earlier. They can take it out; the page remembers that. The tile "Terminal" opens the box's terminal there, and OneMind's Terminal page everywhere else.
+- **The dock** has a tile "Browser", also for a person who arranged their dock earlier. They can take it out; the page remembers that. The tile "Terminal" opens the box's terminal there, and OneMind's Terminal page everywhere else. If that page is open at the box, it has a tile of its own, "Terminal page".
 - **The Apps list** starts with "On this computer": Browser, Terminal and "Files on this computer" (USB sticks and the folders of the machine). OneMind's own Files is something else and keeps its name.
 - **The bar** shows the network as an icon and the battery as an icon with its percentage, where "Online" stands on other devices. Below 15 percent the battery turns red and says "Battery low, plug in". A PC without a battery shows none. When the hub stops answering, the bar says so there too.
 - **When a program does not open**, one sentence says so within five seconds, for example "The browser did not open."
