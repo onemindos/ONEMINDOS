@@ -2,6 +2,7 @@
 <!-- WO-87: the menus of the box's own screen. labwc, Debian's window manager, draws them; this file only names what is
      in them. client-menu comes up on a program's title bar (right-click, its icon at the left end, or Alt+Space),
      root-menu on the bare desktop behind the windows. labwc reads this file when the session starts.
+     Chromium draws its own title bar with its own menu on a right-click; there Alt+Space opens client-menu.
      Three things to know before changing it:
      1. A menu that is missing, empty or not valid XML brings back labwc's own, with Exit and Reconfigure in it.
      2. labwc joins these lines without a space, so a tag stays on one line; an action's name comes before the rest.
