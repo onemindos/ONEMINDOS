@@ -763,6 +763,7 @@ APPROVAL_EQUIVALENTS = {
     "builtinapps.create_record": "builtinapps.request_record_change",
     "builtinapps.update_record": "builtinapps.request_record_change",
     "builtinapps.delete_record": "builtinapps.request_record_change",
+    "builtinapps.restore_record": "builtinapps.request_record_change",
 }
 
 

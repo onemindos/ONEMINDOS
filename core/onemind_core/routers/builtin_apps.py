@@ -16,9 +16,11 @@ from ..apimodels import Action
 from ..auth import Principal
 from ..builtin_apps import READ_SCOPE, REQUEST_SCOPE, BuiltinAppEntry, load_registry
 from ..builtin_apps.notes.attachments import NoteAttachment, NoteAttachmentData, NoteUpload, load_attachment, save_attachment
+from ..builtin_apps.listing import MAX_CURSOR, Order, RecordCounts, cursor_of
 from ..builtin_apps.records import (
-    BuiltinRecord, CreateRecordRequest, DeleteRecordRequest, LinkID, RecordChange, SmallText,
-    RecordInput, RecordSettings, RecordUpdate, Records, UpdateRecordRequest, atomic_write, managed_records, missing, private_records, validate_record,
+    BringBack, BuiltinRecord, ChangeAnswer, CreateRecordRequest, DeleteRecordRequest, LinkID, ManyChanges, RecordChange,
+    RecordInput, RecordSettings, RecordUpdate, Records, RestoreRecordRequest, SmallText, UpdateRecordRequest, asked_version,
+    atomic_write, managed_records, missing, private_records, stale, validate_record,
 )
 from ..context import Gateway
 from ..errors import ApiError, error_responses
@@ -33,6 +35,9 @@ BASE = "/v1/builtin-apps"
 COLLECTION = BASE + "/{app_id}/records"
 ITEM = COLLECTION + "/{record_id}"
 REQUEST = BASE + "/{app_id}/record-requests"
+COUNTS = BASE + "/{app_id}/record-counts"
+MANY = BASE + "/{app_id}/record-changes"
+DELETED = BASE + "/{app_id}/deleted-records"
 PROPOSAL = REQUEST + "/{action_id}"
 NOTE_ATTACHMENTS = BASE + "/notes/records/{record_id}/attachments"
 SECURITY = {"security": [{"bearer": [READ_SCOPE]}]}
@@ -41,12 +46,17 @@ RECORD_SCOPE = r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/records(/.*)?"
 CHANGE = TypeAdapter(RecordChange)
 ACTION_TYPE = "builtin_record.change"
 IdempotencyKey = Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
+Cursor = Annotated[str, Query(max_length=MAX_CURSOR, description="From the Link header of the page before; hand it back as it is")]
+ORDERS = "The last change first, the newest made first, or by title from A to Z"
 EXPIRY = timedelta(hours=24)
 PAGE_HEADERS = {"Link": {"description": 'Next page (rel="next")', "schema": {"type": "string"}}}
 
 register_route_scope("GET,HEAD", r"/v1/builtin-apps", ("apps:read",))
 register_route_scope("GET,HEAD", RECORD_SCOPE, (READ_SCOPE,))
 register_route_scope("POST,PUT,DELETE", RECORD_SCOPE, ("builtin-records:write",))
+register_route_scope("GET,HEAD", r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/(record-counts|deleted-records)", (READ_SCOPE,))
+register_route_scope("POST,DELETE", r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/(record-changes|deleted-records/[^/]+)",
+                     ("builtin-records:write",))
 register_route_scope("GET,HEAD", r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/record-requests/[^/]+", ("actions:approve",))
 register_route_scope("POST", r"/v1/builtin-apps/[a-z][a-z0-9_]{0,39}/record-requests",
                      ("actions:request", REQUEST_SCOPE))
@@ -88,6 +98,13 @@ class BuiltinApps:
         self.gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
         return ApiError(403, "permission_denied", message)
 
+    def person_entry(self, id: str, request: Request, p: Principal, what: str) -> BuiltinAppEntry:
+        """What a person does with their own items and no agent ever may, not even as a request."""
+        entry = self.entry(id, request, p)
+        if p.kind != "person":
+            raise self.refuse(p, what, "only a person can do this")
+        return entry
+
     def writable(self, id: str, request: Request, p: Principal) -> BuiltinAppEntry:
         entry = self.entry(id, request, p)
         if p.kind != "person" or p.role == "guest":
@@ -124,17 +141,18 @@ class BuiltinApps:
         with self.records.locked(entry):
             existing = gw.actions.repo.get_by_idempotency_key(ledger_key)
             if existing is None:
-                if change.change != "create":
+                if change.change == "restore":
+                    self.records.restorable(entry, p, change)
+                elif change.change != "create":
                     current = self.records.current(entry, change.record_id, p)
                     if p.is_owner and current.author != p.id:
                         raise missing()
-                    version = change.version if change.change == "delete" else change.record.version
-                    if version != current.version:
-                        raise ApiError(409, "stale_precondition", "record changed; reload it and try again")
-                if change.change != "delete":
+                    if asked_version(change) != current.version:
+                        raise stale()
+                if change.change in ("create", "update"):
                     validate_record(entry, change.record)
-                if p.kind == "agent" and change.change != "delete" and (change.record.shared_roles or change.record.shared_agents):
-                    raise ApiError(403, "permission_denied", "an agent request cannot grant sharing")
+                    if p.kind == "agent" and (change.record.shared_roles or change.record.shared_agents):
+                        raise ApiError(403, "permission_denied", "an agent request cannot grant sharing")
                 atomic_write(self.draft_path(params), draft)
             try:
                 return gw.actions.request_feature(p, ACTION_TYPE, params, idempotency_key=ledger_key,
@@ -200,13 +218,50 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get(COLLECTION, operation_id="builtinapps.list_records", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)
     def list_records(app_id: str, request: Request, response: Response, p: Principal = principal,
-                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: UUID | None = None,
+                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: Cursor = "",
+                     order: Order = Query("changed", description=ORDERS), kind: SmallText | None = None,
+                     shared_with_me: bool = Query(False, description="Only items someone else wrote and shared with the caller"),
                      place_id: LinkID | None = None, tag: SmallText | None = None):
         entry = svc.entry(app_id, request, p)
         if private_records(entry):
             response.headers["Cache-Control"] = "no-store"
-        rows = svc.records.list(entry, p, q, str(cursor or ""), place_id=place_id, tag=tag)
-        return page(request, response, rows, limit, lambda r: str(r.id))
+        rows = svc.records.list(entry, p, q, cursor, order=order, kind=kind, shared_with_me=shared_with_me,
+                                place_id=place_id, tag=tag)
+        return page(request, response, rows, limit, lambda r: cursor_of(order, r))
+
+    @app.get(COUNTS, operation_id="builtinapps.record_counts", tags=["apps"], openapi_extra=SECURITY,
+             response_model=RecordCounts, responses=errors)
+    def record_counts(app_id: str, request: Request, response: Response, p: Principal = principal):
+        entry = svc.entry(app_id, request, p)
+        if private_records(entry):
+            response.headers["Cache-Control"] = "no-store"
+        return svc.records.counts(entry, p)
+
+    @app.post(MANY, operation_id="builtinapps.change_records", tags=["apps"], openapi_extra=WRITE_SECURITY,
+              response_model=list[ChangeAnswer], responses=errors)
+    def change_records(app_id: str, request: Request, body: ManyChanges, p: Principal = principal):
+        """Delete, bring back or tag up to 100 items. The answers come in the order of the changes, one for each;
+        a change that is refused stops none of the others."""
+        return svc.records.change_many(svc.writable(app_id, request, p), p, body.changes)
+
+    @app.get(DELETED, operation_id="builtinapps.list_deleted_records", tags=["apps"], openapi_extra=SECURITY,
+             response_model=list[BuiltinRecord], responses=paging)
+    def list_deleted(app_id: str, request: Request, response: Response, p: Principal = principal,
+                     q: str = Query("", max_length=200), limit: int = Query(50, ge=1, le=100), cursor: Cursor = "",
+                     order: Order = Query("changed", description=ORDERS)):
+        """The caller's own deleted items, the last deleted first. They stay until the person deletes them for good."""
+        entry = svc.person_entry(app_id, request, p, "see deleted items")
+        response.headers["Cache-Control"] = "no-store"
+        rows = svc.records.list(entry, p, q, cursor, order=order, deleted=True)
+        return page(request, response, rows, limit, lambda r: cursor_of(order, r))
+
+    @app.delete(DELETED + "/{record_id}", operation_id="builtinapps.purge_record", tags=["apps"],
+                openapi_extra=WRITE_SECURITY, status_code=204, responses=errors)
+    def purge_record(app_id: str, record_id: UUID, request: Request, version: Annotated[int, Query(ge=1)],
+                     p: Principal = principal):
+        """Delete one of the caller's own deleted items for good, with its history and its files. The box cannot bring
+        it back afterwards; a backup made before keeps its copy."""
+        svc.records.purge(svc.writable(app_id, request, p), p, record_id, version)
 
     @app.post(COLLECTION, operation_id="builtinapps.create_record", tags=["apps"], openapi_extra=WRITE_SECURITY, response_model=BuiltinRecord,
               status_code=201, responses={200: {"model": BuiltinRecord}, **errors})
@@ -235,6 +290,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
                       p: Principal = principal):
         svc.records.change(svc.writable(app_id, request, p), p,
                            DeleteRecordRequest(change="delete", record_id=record_id, version=version))
+
+    @app.post(ITEM + "/restore", operation_id="builtinapps.restore_record", tags=["apps"], openapi_extra=WRITE_SECURITY,
+              response_model=BuiltinRecord, responses=errors)
+    def restore_record(app_id: str, record_id: UUID, request: Request, body: BringBack, p: Principal = principal):
+        """Bring a deleted item back, or make an earlier version of an item its newest one."""
+        change = RestoreRecordRequest(change="restore", record_id=record_id, **body.model_dump())
+        return svc.records.change(svc.writable(app_id, request, p), p, change)[0]
 
     @app.get(ITEM + "/history", operation_id="builtinapps.record_history", tags=["apps"], openapi_extra=SECURITY,
              response_model=list[BuiltinRecord], responses=paging)

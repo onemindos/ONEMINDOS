@@ -64,7 +64,7 @@ class RecordProvider(Provider):
         """On only once the app holds a record: a record app has no descriptor to switch search on,
         so an app nobody has used is not a search provider (and a store that is not there is off)."""
         try:
-            return bool(self.records.paths(self.entry))
+            return bool(self.records.stamps(self.entry))
         except (ApiError, OSError):
             return False
 
@@ -82,20 +82,13 @@ class RecordProvider(Provider):
                 self._reread(writer, record_id)
             return
         self._walked_at = now
-        paths = self.records.paths(self.entry)
-        stamp = sha256()
-        for path in paths:
-            try:
-                stat = path.stat()
-            except FileNotFoundError:
-                continue
-            stamp.update(f"{path.name}:{stat.st_mtime_ns}:{stat.st_size}:{stat.st_ino}\n".encode())
-        signature = stamp.hexdigest()
+        stamps = self.records.stamps(self.entry)
+        signature = sha256(repr(stamps).encode()).hexdigest()
         if writer.cursor("files") == signature:
             return
         writer.clear()
-        for path in paths:
-            self._put(writer, self.records.read_revisions(self.records.path(self.entry, path.stem)))
+        for record_id in stamps:
+            self._put(writer, self.records.versions(self.entry, record_id))
         writer.set_cursor("files", signature)
 
     def _put(self, writer, rows):
@@ -110,7 +103,7 @@ class RecordProvider(Provider):
     def _reread(self, writer, record_id):
         """Re-read one changed record file; a record that is gone or deleted leaves the index."""
         try:
-            rows = self.records.read_revisions(self.records.path(self.entry, record_id))
+            rows = self.records.versions(self.entry, record_id)
         except (ApiError, OSError):
             with self._lock:
                 self._overflow = True   # cannot trust this one: the next refresh walks everything

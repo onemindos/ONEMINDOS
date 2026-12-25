@@ -338,3 +338,12 @@ dashboard geo.set_position asset-position-cli
 group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
 dashboard tak.bridge.enroll tak-link-dashboard
 dashboard tak.markers.list tak-link-dashboard
+group app-frame-screens issue=#1874 WO-103 is split as its order asks: part 1 is the gateway's half (order, numbers, recently deleted, bring back, several at once). The callers are part 2, the one frame every built-in app is drawn in. Delete these lines there.
+dashboard builtinapps.record_counts app-frame-screens
+dashboard builtinapps.list_deleted_records app-frame-screens
+dashboard builtinapps.restore_record app-frame-screens
+dashboard builtinapps.purge_record app-frame-screens
+dashboard builtinapps.change_records app-frame-screens
+group records-person-in-the-app issue=#1874 Deleting for good is a person's own act in the app, behind one question. An agent can drive the command line with its owner's token, and an agent must have no way to delete for good (WO-103), so there is no command. Several at once is the bar over a list a person ticks in the app; on the command line each record's delete, restore and tag change is its own request that an owner approves. Founder to confirm.
+cli builtinapps.purge_record records-person-in-the-app
+cli builtinapps.change_records records-person-in-the-app

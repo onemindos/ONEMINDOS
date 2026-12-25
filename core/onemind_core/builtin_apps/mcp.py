@@ -3,6 +3,7 @@
 
 from contextvars import ContextVar
 from itertools import islice
+from typing import get_args
 from uuid import UUID, uuid4
 
 from fastapi import Request
@@ -14,7 +15,8 @@ from ..mcp.read_tools import redact
 from ..mcp.tools import INVALID_PARAMS, RpcError, app_in_grant, refusal, result
 from ..surfaces.core import obj
 from . import READ_SCOPE, REQUEST_SCOPE
-from .records import managed_records, missing
+from .listing import MAX_CURSOR, Order, cursor_of
+from .records import asked_version, managed_records, missing, stale
 
 MESSAGES_STATUS = "get_messages_status"
 
@@ -59,15 +61,18 @@ class RecordTools:
     def _check_change(self, p, entry, change):
         if not isinstance(p, JoinedAgent) or p.places is None:
             return
-        if change.change != "create":
+        if change.change == "restore":
+            # Both the item as it is and what would come back must lie in a place the agent may see.
+            if not all(self._place_in_grant(p, row) for row in self.service.records.restorable(entry, p, change)):
+                raise missing()
+        elif change.change != "create":
             current = self.service.records.current(entry, change.record_id, p)
             if not self._place_in_grant(p, current):
                 raise missing()
-            version = change.version if change.change == "delete" else change.record.version
             # Bind the check to the version that request_change verifies again under the record lock.
-            if version != current.version:
-                raise ApiError(409, "stale_precondition", "record changed; reload it and try again")
-        if change.change != "delete" and not self._place_in_grant(p, change.record):
+            if asked_version(change) != current.version:
+                raise stale()
+        if change.change in ("create", "update") and not self._place_in_grant(p, change.record):
             raise ApiError(403, "permission_denied", "this place is outside the agent's approved places")
 
     def list(self, p):
@@ -88,13 +93,19 @@ class RecordTools:
                 continue
             args = {
                 "list": obj({"q": {"type": "string", "maxLength": 200},
-                             "after": {"type": "string", "format": "uuid"}}),
+                             "order": {"enum": list(get_args(Order)), "description": "Default: the last change first"},
+                             "kind": {"enum": entry.kinds},
+                             "counts": {"type": "boolean",
+                                        "description": "Also give the numbers: all, each kind, tag and place"},
+                             "after": {"type": "string", "maxLength": MAX_CURSOR,
+                                       "description": "The `after` of the page before, handed back as it is"}}),
                 "get": obj({"id": {"type": "string", "format": "uuid"}}, ["id"]),
                 "request": {"type": "object", **self.change_type.json_schema()},
             }
             yield {"name": name, "title": f"{verb.title()} {entry.name} records",
                    "description": f"{verb.title()} {entry.name} records" if verb != "request" else
-                                  f"Propose a change to {entry.name}; an owner must approve it.",
+                                  f"Propose a change to {entry.name}; an owner must approve it. `restore` brings back "
+                                  "an item you deleted, or makes an earlier version the newest one.",
                    "inputSchema": args[verb],
                    "annotations": {"readOnlyHint": verb != "request", "destructiveHint": verb == "request",
                                    "openWorldHint": False}}
@@ -132,12 +143,19 @@ class RecordTools:
             q = args.get("q", "")
             if not isinstance(q, str) or len(q) > 200:
                 raise ValueError
-            after = str(UUID(args["after"])) if "after" in args else ""
-            matches = (row for row in records.list(entry, p, q, after) if self._place_in_grant(p, row))
+            after, order, kind, counts = (args.get(name, default) for name, default in
+                                          (("after", ""), ("order", "changed"), ("kind", None), ("counts", False)))
+            if (not isinstance(after, str) or order not in get_args(Order) or kind not in (None, *entry.kinds)
+                    or not isinstance(counts, bool)):
+                raise ValueError
+            matches = (row for row in records.list(entry, p, q, after, order=order, kind=kind) if self._place_in_grant(p, row))
             rows = list(islice(matches, 21))
             items = [row.model_dump(mode="json", exclude={"body", "shared_roles", "shared_agents"}) for row in rows[:20]]
-            return result({"items": redact(items), "after": str(rows[19].id) if len(rows) > 20 else None},
-                          ["items.*.title", "items.*.tags.*"])
+            out = {"items": redact(items), "after": cursor_of(order, rows[19]) if len(rows) > 20 else None}
+            if counts:
+                numbers = records.counts(entry, p, lambda row: self._place_in_grant(p, row))
+                out["counts"] = redact(numbers.model_dump(mode="json", include={"all", "kinds", "tags", "places"}))
+            return result(out, ["items.*.title", "items.*.tags.*", "counts.tags.*.id"])
         except ApiError as exc:
             return refusal(exc.error, exc.message)
         except (ValidationError, AttributeError, ValueError, KeyError, TypeError):
