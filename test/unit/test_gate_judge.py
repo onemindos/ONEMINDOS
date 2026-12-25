@@ -3,7 +3,6 @@
 import importlib.util
 import json
 import os
-import re
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -372,13 +371,6 @@ class Workflows(unittest.TestCase):
         self.assertEqual(list(d["jobs"]), ["signal"])
         self.assertNotIn("uses", json.dumps(d["jobs"]))
         self.assertNotIn("permissions", d["jobs"]["signal"])
-
-    def test_one_image_run_at_a_time_on_main(self):
-        c = load("image.yml")[0]["concurrency"]
-        push = re.search(r"\(github\.event_name == 'push' && github\.ref == 'refs/heads/main' && 'main'\)", c["group"])
-        self.assertTrue(push)
-        self.assertTrue(c["group"].endswith("|| github.run_id }}"))      # nightly and manual runs keep their own group
-        self.assertNotIn("main", c["cancel-in-progress"])                # the one that runs goes on to its end
 
 
 if __name__ == "__main__":

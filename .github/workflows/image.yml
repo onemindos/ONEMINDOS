@@ -73,12 +73,10 @@ permissions:
 # A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
 # runs (tier 1 only) do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
-# they never cancel each other); a newer push to release/next cancels the superseded release/next run. On main one run
-# goes at a time (WO-85): the one that runs goes on to its end, and of those that wait only the newest stays, so a commit
-# that was already replaced may have no run of its own. The nightly schedule and manual dispatches are never cancelled or
-# held (each gets its own group).
+# they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
+# main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).
 concurrency:
-  group: image-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
+  group: image-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/release/next') }}
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
