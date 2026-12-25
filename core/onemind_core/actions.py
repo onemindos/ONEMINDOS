@@ -1054,13 +1054,13 @@ class ActionService:
     ) -> tuple[dict, bool]:
         if not principal.is_owner:
             raise self._deny(principal, "request app.configure with secrets")
+
+        def same(stored: Action) -> bool:
+            return stored.type == "app.configure" and stored.params == params and stored.is_from(principal)
+
         existing = self.repo.get_by_idempotency_key(idempotency_key)
         if existing is not None:
-            same = (
-                existing.type == "app.configure" and existing.params == params
-                and existing.requested_by.get("id") == principal.id and existing.expires_at == utc(expires_at)
-            )
-            if not same:
+            if not same(existing) or existing.expires_at != utc(expires_at):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(existing).to_json(), False
         now = self.clock()
@@ -1080,7 +1080,9 @@ class ActionService:
             created_at=now, updated_at=now, expires_at=expires, risk=lc.TYPES["app.configure"].risk,
         )
         stored, created = self.repo.create(action)
-        if not created:  # lost an insert race on the same idempotency key
+        if not created:  # lost an insert race on the same key; two equal taps may differ in their default expiry
+            if not same(stored):
+                raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(stored).to_json(), False
         self.audit.append(
             "action.requested", principal.as_dict(), stored.id,
@@ -1407,7 +1409,7 @@ class ActionService:
         same = (
             existing.type == req.type
             and existing.params == params
-            and existing.requested_by.get("id") == principal.id
+            and existing.is_from(principal)
             and existing.expires_at == utc(req.expires_at)
         )
         if not same:
@@ -2106,7 +2108,7 @@ class ActionService:
             raise self._deny(principal, f"request physical action {action_type}")
         existing = self.repo.get_by_idempotency_key(idempotency_key)
         if existing is not None:
-            if existing.type != action_type or existing.params != params or existing.requested_by.get("id") != principal.id:
+            if existing.type != action_type or existing.params != params or not existing.is_from(principal):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(existing).to_json(), False
         if pending_cap:
@@ -2152,7 +2154,7 @@ class ActionService:
         stored, created = self.repo.create(action)
         if not created:
             if (stored.type != action_type or stored.params != params
-                    or stored.requested_by.get("id") != principal.id):
+                    or not stored.is_from(principal)):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(stored).to_json(), False
         self.audit.append("action.requested", principal.as_dict(), stored.id, {

@@ -37,7 +37,7 @@ from ..appsecrets.store import NewValue, StagedValue
 from ..auth import Principal
 from ..errors import ApiError
 from ..executors import ExecResult
-from ..ledger import TERMINAL
+from ..ledger import TERMINAL, same_requester
 from .model import LegacySettings, ModelError, Ollama
 from .provider import DEFAULT_MODEL, MODEL_RE, PROVIDERS, client_for
 
@@ -155,7 +155,7 @@ class AIKeyStore:
                 raise ApiError(409, "stale_precondition", "The AI settings changed; reload and try again")
             action, created = self.gw.actions.request_feature(p, TYPE, params, idempotency_key=ledger_key,
                                                               expires_at=now + DEFAULT_TTL)
-            if action["type"] != TYPE or action["params"] != params or action["requested_by"]["id"] != p.id:
+            if action["type"] != TYPE or action["params"] != params or not same_requester(action["requested_by"], p):
                 raise ApiError(409, "conflict", "Idempotency-Key was used for a different AI settings request")
             if value is not None and action["state"] == "awaiting_approval" and not self.repo.staged(action["id"]):
                 nonce, ciphertext = self.secrets.key.encrypt(value.encode(), self._staged_aad(action["id"], change.provider))
