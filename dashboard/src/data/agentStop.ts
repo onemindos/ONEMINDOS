@@ -16,6 +16,7 @@ export const STOP_NOT_TAKEN = 'The agents are still running. The box did not tak
 
 /** Stop every agent, once: resolves only when the box answers that they are stopped. Never sent again by itself. */
 export async function stopAllAgents(sdk: OneMind, reason?: string): Promise<void> {
-  const state = await agentKillSwitch(sdk, 'PUT', { on: true, ...(reason ? { reason } : {}) });
-  if (!state.on) throw new Error('The hub did not confirm the stop.');
+  const body: KillSwitchBody = { on: true, ...(reason ? { reason } : {}) };
+  const state = await viaSdk(() => sdk.call<KillSwitch>({ method: 'PUT', path: '/v1/agents/kill-switch', body }));
+  if (state?.on !== true) throw new Error('The hub did not confirm the stop.');
 }
