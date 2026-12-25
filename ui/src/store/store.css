@@ -66,7 +66,7 @@
 }
 .om-store-filters fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-1); }
 .om-store-filters legend { font-size: var(--om-font-size-xs); text-transform: uppercase; letter-spacing: 0.04em; color: var(--om-color-text-muted); font-weight: var(--om-font-weight-semibold); margin-bottom: var(--om-space-1); }
-.om-store-check { display: flex; gap: var(--om-space-2); align-items: center; min-height: 32px; font-size: var(--om-font-size-sm); cursor: pointer; }
+.om-store-check { display: flex; gap: var(--om-space-2); align-items: center; min-height: var(--om-layout-touch-target); font-size: var(--om-font-size-sm); cursor: pointer; }
 .om-store-select { display: flex; flex-direction: column; gap: var(--om-space-1); font-size: var(--om-font-size-sm); }
 
 /* ---------- hero ---------- */

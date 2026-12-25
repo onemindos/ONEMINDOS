@@ -19,7 +19,7 @@
 .dash-identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); }
 .dash-identity-factors, .dash-invite { display: grid; gap: var(--om-space-2); }
 .dash-identity-factors h3 { margin: var(--om-space-2) 0 var(--om-space-1); font-size: var(--om-font-size-md); }
-.dash-identity-check { display: flex; align-items: baseline; gap: var(--om-space-2); }
+.dash-identity-check { display: flex; align-items: center; gap: var(--om-space-2); min-height: var(--om-layout-touch-target); }
 .dash-kit-sheet dd { margin: 0 0 var(--om-space-2); overflow-wrap: anywhere; }
 @media print {
   body:has(.dash-kit-sheet) * { visibility: hidden; }

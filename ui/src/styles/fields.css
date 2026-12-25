@@ -71,11 +71,10 @@
   vertical-align: middle;
   accent-color: var(--om-color-accent);
 }
-/* The words belong to it: they are as easy to hit as a button. */
-:where(label:has(> input[type='checkbox'], > input[type='radio']), input[type='checkbox'] + label, input[type='radio'] + label):where(:not([hidden], .om-visually-hidden, .excalidraw *)) {
+/* The words belong to it: they are as easy to hit as a button. A label with a class (a card, a swatch) draws its own box. */
+:where(label:not([class]):has(> input[type='checkbox'], > input[type='radio']), input[type='checkbox'] + label:not([class]), input[type='radio'] + label:not([class])):where(:not([hidden], .excalidraw *)) {
   display: inline-block;
-  margin-inline-end: var(--om-space-3); /* two choices beside each other stay apart */
-  padding-block: calc((var(--om-layout-touch-target) - 1.5em) / 2);
+  padding: calc((var(--om-layout-touch-target) - 1.5em) / 2) var(--om-space-3) calc((var(--om-layout-touch-target) - 1.5em) / 2) 0; /* room at the end: two choices beside each other stay apart */
   cursor: pointer;
 }
 

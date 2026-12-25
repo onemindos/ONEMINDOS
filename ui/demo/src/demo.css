@@ -4,6 +4,7 @@
 .d-grid-2 { display: grid; gap: var(--om-space-4); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
 .d-stack { display: flex; flex-direction: column; gap: var(--om-space-4); }
 .d-row { display: flex; flex-wrap: wrap; gap: var(--om-space-2); align-items: center; }
+label.d-row { min-height: var(--om-layout-touch-target); }
 .d-stats { display: grid; gap: var(--om-space-3); grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); }
 .d-stat { display: flex; flex-direction: column; gap: var(--om-space-1); padding: var(--om-space-4); border-radius: var(--om-radius-lg); background: var(--om-color-surface); border: 1px solid var(--om-color-border); color: inherit; text-decoration: none; box-shadow: var(--om-shadow-1); }
 .d-stat-link:hover { border-color: var(--om-color-border-strong); }
