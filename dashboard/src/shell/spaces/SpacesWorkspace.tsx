@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
+import { useWindowNames } from '../windowIdentity';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
@@ -30,6 +31,7 @@ function panelTitle(id: string) {
 
 function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
   const navigate = useNavigate();
+  const { identify } = useWindowNames();
   const style = { gridTemplateAreas: LAYOUTS[space.layout].areas, '--space-split': `${space.split * 100}%` } as CSSProperties;
   function setTab(slotIndex: number, tabIndex: number) {
     update({ ...space, slots: space.slots.map((slot, i) => i === slotIndex ? { ...slot, active_tab: tabIndex } : slot) });
@@ -46,7 +48,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
             {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
           </div>
           <Button variant="ghost" size="sm" aria-label={`Add tab to panel ${index + 1}`} onClick={() => pick(index)}><Icon name="plus" size={16} /></Button>
-          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
+          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${identify(path).title}`} onClick={() => {
             update(removePanelTab(space, index));
             navigate(path);
           }}><Icon name="external" size={16} /></Button>}
