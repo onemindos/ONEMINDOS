@@ -10,6 +10,7 @@ log; a box without a kit answers 409; and nothing here removes a disk or backup 
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,7 +60,9 @@ def test_only_the_box_console_reaches_the_kit_routes(client, box):
     assert local.post("/v1/auth/recovery/kit", json=body).status_code == 403, "loopback without the console key"
     proxied = console.post("/v1/auth/recovery/kit", json=body, headers={"X-Forwarded-For": "203.0.113.9"})
     assert proxied.status_code == 403, "a request a proxy forwarded is a network request"
-    assert "/v1/auth/recovery/kit" not in json.dumps(client.get("/openapi.json").json()), "not in the API schema"
+    schema = json.dumps(client.get("/openapi.json").json())
+    named = set(re.findall(r"/v1/auth/recovery/kit[\w/-]*", schema))
+    assert named == {"/v1/auth/recovery/kit/redeem"}, "no console route is in the API schema, only the sign-in page's (WO-77)"
 
 
 def test_the_right_kit_key_gives_owner_access_back(client, box, home, settings):
