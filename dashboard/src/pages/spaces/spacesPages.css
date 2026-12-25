@@ -35,3 +35,7 @@ button.dsk-apps-tile { width: 100%; font: inherit; cursor: pointer; }
 .dsk-health-row-note { display: block; font-size: var(--om-font-size-xs); font-weight: normal; }
 .dsk-health-services { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
 .dsk-health-services li { display: flex; justify-content: space-between; align-items: center; gap: var(--om-space-2); }
+/* The reason under an app that does not simply open from here (WO-115). */
+.dsk-apps-grid > li { display: flex; flex-direction: column; gap: var(--om-space-1); min-width: 0; }
+.dsk-apps-grid > li > .dsk-apps-tile { flex: 1; height: auto; }
+.dsk-apps-grid > li > .om-hint { text-align: center; overflow-wrap: anywhere; }

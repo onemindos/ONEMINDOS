@@ -214,7 +214,7 @@ class Moments(SqlRepository):
                     return False
                 return True
             records = self.app.state.builtin_apps.records
-            rows = records.revisions(records.path(entry, ref.id))
+            rows = records.versions(entry, ref.id)
             return bool(rows) and not rows[-1].deleted
         if ref.kind == "action":
             try:

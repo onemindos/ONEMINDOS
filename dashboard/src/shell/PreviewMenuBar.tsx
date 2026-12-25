@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { BrandMark, Button, Dialog, Icon } from '@onemind/ui';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
@@ -35,6 +35,8 @@ interface PreviewMenuBarProps {
   canStop?: boolean;
   onSearch: () => void;
   front?: FrontWindow;
+  /** Receives the place in the bar where the current Space puts its name and menu. */
+  spaceSlot?: Ref<HTMLDivElement>;
 }
 
 type Sheet = 'spaces' | 'voice' | 'stop';
@@ -42,7 +44,7 @@ const titles: Record<Sheet, string> = { spaces: 'Spaces', voice: 'Voice', stop: 
 
 export function PreviewMenuBar({
   workspace, onSwitchWorkspace, clock, controlCentre, notifications, account,
-  demo, attention, canStop, onSearch, front,
+  demo, attention, canStop, onSearch, front, spaceSlot,
 }: PreviewMenuBarProps) {
   const [sheet, setSheet] = useState<Sheet>();
   const close = () => setSheet(undefined);
@@ -58,7 +60,7 @@ export function PreviewMenuBar({
   const ask = routeFor('/ask') ? '/ask' : undefined;
   const stop = routeFor('/stop') ? '/stop' : undefined;
 
-  // The active Space stays beside the window menu. Other shortcuts live in Control Centre.
+  // The current Space, with everything a person can do with it, stays beside the window menu. Other shortcuts live in Control Centre.
   const shortcuts = <section className="qs-sec dsk-quick-links" aria-labelledby="qs-places">
     <h3 id="qs-places" className="qs-title">Go to</h3>
     <ul className="dsk-quick-list">
@@ -82,10 +84,8 @@ export function PreviewMenuBar({
         <span className="dsk-preview-wide-text">OneMind</span>
         {attention && <span className="dsk-preview-attention" aria-hidden="true" />}
       </a>
-      {spaces && savedSpaceName && <a className="dsk-preview-control dsk-preview-current" href={spaces}
-        aria-label={`Switch Spaces, current Space: ${savedSpaceName}`} aria-haspopup="dialog" title={savedSpaceName}>
-        <span>{savedSpaceName}</span><Icon name="apps" size={14} aria-hidden="true" />
-      </a>}
+      {/* The Space's name and its menu: the Space draws them here (spaces/SpaceMenu.tsx). */}
+      {spaces && <div className="dsk-space-slot" ref={spaceSlot} />}
       <ModeChip className="dsk-preview-control dsk-preview-chip dsk-preview-mode" />
       {front && <AppMenu key={front.id} {...front} />}
     </div>

@@ -24,8 +24,8 @@ def sweep(builtins, notify, now) -> None:
     if app is None or app.state != "records" or app.id in builtins.gw.disabled_apps():
         return
     records = builtins.records
-    for path in records.paths(app):
-        rows = records.revisions(path)
+    for id in records.stamps(app):
+        rows = records.versions(app, id)
         if not rows or (row := rows[-1]).deleted:
             continue
         try:

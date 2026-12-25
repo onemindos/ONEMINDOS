@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { DisplayView, SpacesDocument } from '@onemind/sdk';
+import { screen, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 
 /** The Spaces document a new person gets from the box: the Spaces desktop is on. */
 export function newSpacesDocument(overrides: Partial<SpacesDocument> = {}): SpacesDocument {
@@ -30,3 +32,20 @@ export const sameModelDisplays: DisplayView = {
   ...reportedDisplays,
   monitors: reportedDisplays.monitors.map(monitor => monitor.enabled ? { ...monitor, name: 'Wall TV' } : monitor),
 };
+
+/** The Space's name in the menu bar. */
+export const spaceName = (name: string) => screen.getByRole('button', { name: `Space menu, current Space: ${name}` });
+
+/** Open the menu under the Space's name with one click, the way a person does, and look inside it. */
+export async function openSpaceMenu(user: UserEvent) {
+  const name = await screen.findByRole('button', { name: /^Space menu, current Space: / });
+  if (name.getAttribute('aria-expanded') !== 'true') await user.click(name);
+  return within(screen.getByRole('group', { name: 'Space menu' }));
+}
+
+/** The chooser with the pictures of the layouts, from the link in the Control Centre (/spaces?chooser=1). */
+export async function openSpaceChooser(user: UserEvent) {
+  await user.click(screen.getByRole('button', { name: 'Control centre' }));
+  await user.click(await screen.findByRole('link', { name: /^Spaces: / }));
+  return within(await screen.findByRole('dialog', { name: 'Spaces' }));
+}
