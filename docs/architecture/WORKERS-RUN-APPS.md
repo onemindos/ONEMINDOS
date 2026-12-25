@@ -33,7 +33,7 @@ Code: origin/main `1b652841e`. k3s facts: its own source at our pinned version v
 
 **Node password.** k3s keeps it in `/etc/rancher/node` (already on `/data`). The hub stores only a hash, tied to the machine's entry, and k3s deletes it with that entry (`pkg/nodepassword/controller.go`).
 
-**What expires.** k3s certificates last 365 days and renew at any start inside the last 120. A machine that is off for a year must be approved again. OneMind's own machine certificate also lasts 365 days and **its renewal is not built** (`core/onemind_core/ca.py:48`); the lab worker's ends on December 13, 2027.
+**What expires.** k3s certificates last 365 days and renew at any start inside the last 120. A machine that is off for a year must be approved again. OneMind's own machine certificate also lasts 365 days and **its renewal is not built** (`core/onemind_core/ca.py:48`).
 
 **How the all-in-one changes over, without a reinstall.** It is already joined, so it cannot join again. Instead:
 1. You approve "Let this machine run apps" on the hub. The card says both machines restart once.
@@ -149,10 +149,3 @@ No open pull request does this work (searched: k3s agent, worker cluster, flanne
 | WO-55 | The worker's k3s agent and the changeover (skipped until told) | nothing |
 | WO-56 | The health gate accepts an agent | WO-55 |
 | WO-57 | Your approval, the ticket, and the switch on | all of them |
-
-## 10. Questions only Zeus can answer
-1. **Which machine is the hub when this lands?** Your December 23 sketch moves it to the R530. Workers belong to one hub, and leave-and-rejoin is not built. *Recommendation:* decide first. Prove it on two lab VMs, then do it once, on the final hub.
-2. **May a critical job depend on two machines?** An app on a worker needs the hub to be opened, and to start after a power cut. *Recommendation:* yes for apps you can miss for an hour; no for the house's DNS filter or anything needed while the hub is down.
-3. **Is it acceptable that a stolen worker gives away the apps placed on it?** *Recommendation:* yes for machines in your home; machines anywhere else stay a leaf. Keep Vault, Photos and sign-in on the hub, as a fixed rule.
-
-Before step 1 on the real hub: it has no backup destination today. Give it a USB disk first.
