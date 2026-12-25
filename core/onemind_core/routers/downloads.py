@@ -78,7 +78,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     downloads = Downloads(app.state.files_service, gw.settings.section(DownloadSettings))
     app.state.downloads = downloads
 
-    def screen_person() -> Callable[[datetime], list[str]] | None:
+    def screen_person() -> Callable[[datetime], set[str]] | None:
         """The box screen's downloads go to whoever was signed in there when the file was finished (worklist 60, WO-98)."""
         identity = getattr(app.state, "identity", None)
         return (lambda when: people_at(identity, when)) if identity is not None else None

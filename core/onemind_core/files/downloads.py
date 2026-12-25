@@ -22,8 +22,9 @@ The box's own screen (worklist 60) has one more intake folder outside Files, `sc
 (/data/onemind/screen-downloads): its regular browser saves there (Chromium policy onemind-downloads.json), as the
 screen's Unix account, and the folder is group-readable by the gateway. The hub looks there about once a second. Each
 finished file is taken in the same way and belongs to the person whose session was open on the screen when the file
-was finished (identity/screenpeople.py), so it lands in their Downloads or waits in their quarantine. When no session
-was open then, or more than one, nobody gets it: it stays where it is, unread, and the audit chain says so once.
+was finished (identity/screenpeople.py), so it lands in their Downloads or waits in their quarantine. When nobody
+was signed in there then, or more than one person, nobody gets it: it stays where it is, unread, and the audit chain
+says so once. The owners get one Inbox line without its name, at most one an hour, and never the file.
 
 A download that left quarantine is remembered for a day (`left/`), so a message can lead to where the file is now.
 
@@ -75,6 +76,8 @@ READ_CHUNK = 1024 * 1024
 SCREEN_LOOK_S, SCREEN_REST_S = 1.0, 1.0
 REMEMBER = timedelta(days=1)      # how long the hub knows where a download that left quarantine went
 NOT_CHECKED = "Not checked for viruses."
+NOBODYS = "nobodys.json"          # the screen's files nobody could be given, and when the owners last heard of one
+TELL_OWNERS = timedelta(hours=1)  # at most one such Inbox line in this time
 
 EXECUTABLE_EXT = frozenset({
     "exe", "dll", "msi", "msix", "com", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "wsf", "hta", "lnk", "jar",
@@ -195,6 +198,11 @@ def _reason(verdict: str, detail: str) -> str:
     }.get(verdict, detail)
 
 
+def _file_key(st: os.stat_result) -> str:
+    """One file as it is now: a changed or renamed file has another ctime, so it is looked at afresh."""
+    return f"{st.st_ino}:{st.st_ctime_ns}"
+
+
 def _candidates(name: str) -> list[str]:
     stem, dot, ext = name.rpartition(".") if "." in name.strip(".") else (name, "", "")
     return [name] + [f"{stem} ({i}){dot}{ext}" for i in range(1, 1000)]
@@ -209,8 +217,12 @@ class Downloads:
         self._thread: threading.Thread | None = None
         # Who the box screen's downloads belong to: a function from the moment a file was finished to the people signed
         # in there then (routers/downloads.py wires identity/screenpeople.py in), or one person for every file, or None.
-        self.screen_person: Callable[[], str | Callable[[datetime], list[str]] | None] = lambda: None
-        self._unclaimed: set[tuple[str, int]] = set()  # files nobody could be given, already in the audit chain
+        self.screen_person: Callable[[], str | Callable[[datetime], set[str]] | None] = lambda: None
+        # The screen's files nobody could be given (_file_key), and whether an Inbox line to the owners covered each.
+        # The answer is about a past moment, so it is asked once and kept on disk (NOBODYS), over a restart too.
+        self._nobodys: dict[str, bool] = {}
+        self._owners_told_at: datetime | None = None
+        self._nobodys_on_disk: dict | None = None
 
     # ---- the worker ----------------------------------------------------------------------------
     async def start(self) -> None:
@@ -282,17 +294,21 @@ class Downloads:
             return 0  # no screen on this box, or the folder is not made yet
         try:
             with self._lock:
-                return self._take_in_dir(inc, self._screen_people, min(self.cfg.settle_s, SCREEN_REST_S), "screen")
+                self._load_nobodys()
+                n = self._take_in_dir(inc, self._screen_people, min(self.cfg.settle_s, SCREEN_REST_S), "screen")
+                self._tell_owners()
+                return n
         finally:
             os.close(inc)
 
-    def _screen_people(self, st: os.stat_result) -> list[str]:
-        """The person of each session open on the screen when this file was finished. That moment is its ctime: the kernel sets it at
-        the last write and at Chromium's final rename, and no program can set it to another time."""
+    def _screen_people(self, st: os.stat_result) -> set[str] | None:
+        """The people signed in on the screen when this file was finished. That moment is its ctime: the kernel sets it at
+        the last write and at Chromium's final rename, and no program can set it to another time. None: nobody can say
+        yet (no accounts service), which is no answer about the file, so it is asked again."""
         who = self.screen_person()
         if callable(who):
             return who(datetime.fromtimestamp(st.st_ctime_ns / 1e9, UTC))
-        return [who] if who else []
+        return {who} if who else None
 
     def _take_in(self, person_id: str, top: int) -> int:
         try:
@@ -300,13 +316,13 @@ class Downloads:
         except OSError:
             return 0
         try:
-            return self._take_in_dir(inc, lambda _st: [person_id], self.cfg.settle_s, "browser")
+            return self._take_in_dir(inc, lambda _st: {person_id}, self.cfg.settle_s, "browser")
         finally:
             os.close(inc)
 
-    def _take_in_dir(self, inc: int, people_of: Callable[[os.stat_result], list[str]], settle_s: float, source: str) -> int:
+    def _take_in_dir(self, inc: int, people_of: Callable[[os.stat_result], set[str] | None], settle_s: float, source: str) -> int:
         n = 0
-        unclaimed: set[tuple[str, int]] = set()
+        present: set[str] = set()
         try:
             names = os.listdir(inc)
             for name in names:
@@ -317,33 +333,79 @@ class Downloads:
                 except FileNotFoundError:
                     continue
                 if stat_mod.S_ISLNK(st.st_mode):  # never followed: removed, and the attempt is audited
-                    people = people_of(st)
+                    people = people_of(st) or set()
                     os.unlink(name, dir_fd=inc)
-                    self._event("download.refused", {"person_id": people[0] if len(people) == 1 else None,
+                    self._event("download.refused", {"person_id": next(iter(people)) if len(people) == 1 else None,
                                                      "reason": "symlink", "source": source}, "warning")
                     continue
                 if name.startswith("."):  # a browser's helper file, never a download
+                    continue
+                key = _file_key(st)
+                present.add(key)
+                if source == "screen" and key in self._nobodys:  # known to be nobody's: not asked again
                     continue
                 if not stat_mod.S_ISREG(st.st_mode) or time.time() - max(st.st_mtime, st.st_ctime) < settle_s:
                     continue
                 try:
                     people = people_of(st)
-                    if len(people) != 1:  # no single session proves whose it is: nobody gets it, and it stays unread
-                        unclaimed.add((name, st.st_ctime_ns))
+                    if people is None:
+                        continue
+                    if len(people) != 1:  # nothing proves one person: nobody gets it, and it stays unread
+                        self._nobodys[key] = False
                         self._tell_unclaimed(name, st, people, source)
                         continue
-                    n += self._process(people[0], inc, name, st, source)
+                    n += self._process(next(iter(people)), inc, name, st, source)
                 except (OSError, FilesError):  # one unreadable file never stops the others
                     log.exception("could not take in a download")
+            if source == "screen":
+                self._nobodys = {k: told for k, told in self._nobodys.items() if k in present}
         except OSError:
             log.exception("could not read a download intake folder")
-        if source == "screen":
-            self._unclaimed = unclaimed
         return n
 
-    def _tell_unclaimed(self, name: str, st: os.stat_result, people: list[str], source: str) -> None:
-        if (name, st.st_ctime_ns) in self._unclaimed:
+    def _tell_owners(self) -> None:
+        """One Inbox line for the owners when a file waits that no earlier line covered, at most one an hour. It names no
+        file. The record goes to disk first, so a restarted hub does not say it again."""
+        now, last = self.files.clock(), self._owners_told_at
+        tell = not all(self._nobodys.values()) and (last is None or not timedelta(0) <= now - last < TELL_OWNERS)
+        if tell:
+            self._nobodys, self._owners_told_at = dict.fromkeys(self._nobodys, True), now
+        self._save_nobodys()
+        if tell:
+            self._event("download.ownerless", {"source": "screen"})
+
+    def _load_nobodys(self) -> None:
+        if self._nobodys_on_disk is not None:
             return
+        self._nobodys_on_disk = {}
+        try:
+            with self.files._system(DOWNLOADS) as top, os.fdopen(os.open(NOBODYS, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=top)) as f:
+                got = json.load(f)
+            files, at = {str(k): bool(v) for k, v in got["files"].items()}, got["owners_told_at"]
+            self._nobodys, self._owners_told_at = files, datetime.fromisoformat(at) if at else None
+            self._nobodys_on_disk = got
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            log.warning("unreadable record of the files nobody could be given")
+
+    def _save_nobodys(self) -> None:
+        told = self._owners_told_at
+        now = {"files": self._nobodys, "owners_told_at": told.isoformat() if told else None}
+        if now == (self._nobodys_on_disk or {"files": {}, "owners_told_at": None}):
+            return
+        try:
+            with self.files._system(DOWNLOADS) as top:
+                tmp = f".{NOBODYS}.{secrets.token_hex(4)}.tmp"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=top)
+                with os.fdopen(fd, "w") as f:
+                    json.dump(now, f)
+                os.rename(tmp, NOBODYS, src_dir_fd=top, dst_dir_fd=top)
+        except OSError:
+            log.exception("could not keep the record of the files nobody could be given")
+        self._nobodys_on_disk = {**now, "files": dict(self._nobodys)}
+
+    def _tell_unclaimed(self, name: str, st: os.stat_result, people: set[str], source: str) -> None:
         try:
             shown = paths.validate_name(name)
         except FilesError:
@@ -351,7 +413,7 @@ class Downloads:
         self._event("download.unclaimed", {
             "name": shown, "size": st.st_size, "source": source,
             "finished_at": iso(datetime.fromtimestamp(st.st_ctime_ns / 1e9, UTC)),
-            "reason": "several_sessions_open" if people else "no_session_open"}, "warning")
+            "reason": "several_people_signed_in" if people else "nobody_signed_in"}, "warning")
 
     def _process(self, person_id: str, inc: int, name: str, seen: os.stat_result, source: str = "browser") -> bool:
         """Copy the file into a new one the gateway owns (mode 0640: never executable, never a link

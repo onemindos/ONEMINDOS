@@ -322,6 +322,9 @@ _SPECS = [
     Spec("files.download.delivered", "inbox", "storage", "info", "Downloaded: {name}",
          "{message}", audience=PERSON, link="/files",  # where it was saved, and "Not checked for viruses." when nobody did
          resolves=("download:{download_id}",)),
+    # A file from the box's screen that nothing proves to be one person's: no name, and nobody gets it (WO-98).
+    Spec("files.download.ownerless", "inbox", "storage", "info", "A download on the box's screen is waiting.",
+         "The box could not tell whose it is."),
     Spec("files.download.discarded", "resolve", "security", resolves=("download:{download_id}",)),
     # ---- the notifier itself -------------------------------------------------------------
     # ---- recovery contacts (gateway permissions design 25d, D-028): ids only in the event --------------
