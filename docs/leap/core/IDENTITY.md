@@ -52,6 +52,7 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - **The lock of the box's screen** (`screen_locked`) is not a sign-out: the page waits and comes back by itself, with the open work as it was.
 - **Signing out** ends the session at the hub and closes the page in every tab. If the hub does not answer, the page stays signed out and tells it later.
 - **Installed apps:** while the page is open and not locked, it renews the pass after 45 minutes.
+- **Signing in again after the page's lock** starts a new sign-in and ends the old, locked one. What an app still had open under the old one stops within about a second: a running download or upload, a playing film. The page asks for a new pass at once, so the app opens again without a sign-in; the transfer or the film has to be started again.
 
 ### Installed apps, and a page that locks itself
 
