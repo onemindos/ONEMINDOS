@@ -7,6 +7,8 @@ As root in the guest it reads the kernel's process and socket tables and the hub
 prints one line, SCREENBROWSER={json}. It asks the hub for nothing itself.
 
   screen_browser.py look SECONDS           until the browser reached the dashboard, at most SECONDS
+  screen_browser.py younger SINCE SECONDS  F96: until the old session's browser is gone and one that was started after
+                                           SINCE runs, at most SECONDS after SINCE (seconds since boot)
   screen_browser.py watch HUB_S PAGE_S GO  F96: make the file GO (the hub may start), then until the hub's first answer
                                            (HUB_S at most) and until the browser opened the dashboard (PAGE_S at most)
 """
@@ -26,6 +28,11 @@ def browsers(processes):
     main = {p["pid"]: p for p in processes
             if p["argv"] and p["argv"][0] == CHROMIUM and not any(a.startswith("--type=") for a in p["argv"])}
     return [p for p in main.values() if p["ppid"] not in main]
+
+
+def all_younger(found, since):
+    """A browser runs, and none of them is older than `since`: the old session's browser never counts."""
+    return bool(found) and all(b["start"] > since for b in found)
 
 
 def requests(log):
@@ -131,6 +138,15 @@ def look(uid, seconds):
         time.sleep(2)
 
 
+def younger(uid, since, seconds):
+    """F96: the new session's browser. The screen starts again on its own time, so the old browser may still run."""
+    while True:
+        found = browsers(processes(uid))
+        if all_younger(found, since) or now() >= since + seconds:
+            return {"browsers": found}
+        time.sleep(1)
+
+
 def watch(uid, hub_s, page_s, go):
     """F96: which connections the session's browser holds, sampled from before the hub answers until it opened the
     dashboard. A connection stays open some seconds after its last answer, so a sample every 0.2 s sees each one."""
@@ -152,7 +168,12 @@ def watch(uid, hub_s, page_s, go):
 def main(argv):
     import pwd
     uid = pwd.getpwnam(USER).pw_uid
-    answer = look(uid, float(argv[1])) if argv[0] == "look" else watch(uid, float(argv[1]), float(argv[2]), argv[3])
+    if argv[0] == "look":
+        answer = look(uid, float(argv[1]))
+    elif argv[0] == "younger":
+        answer = younger(uid, float(argv[1]), float(argv[2]))
+    else:
+        answer = watch(uid, float(argv[1]), float(argv[2]), argv[3])
     print("SCREENBROWSER=" + json.dumps(answer), flush=True)
 
 

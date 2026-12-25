@@ -3,7 +3,8 @@
 
 The rule under test: a browser that never leaves the "OneMind is starting" page is a FAIL in all three.
 """
-import contextlib, hashlib, importlib.util, io, os, sys, tempfile, unittest
+import contextlib, hashlib, importlib.util, io, os, subprocess, sys, tempfile, unittest
+from unittest import mock
 from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -241,13 +242,63 @@ class F96TheStartingPageMovesOn(unittest.TestCase):
     def test_the_hub_is_held_by_its_own_start_and_the_image_starts_the_screen(self):
         hold = fb.F96_HOLD
         self.assertLess(hold.index("systemctl restart --no-block onemind-gateway.service"), hold.index("ok HELD"))
-        self.assertLess(hold.index("ok HELD"), hold.index("systemctl start onemind-kiosk-apply.service"))
+        self.assertLess(hold.index("ok HELD"), hold.index("systemctl start --no-block onemind-kiosk-apply.service"))
         self.assertIn("until [ -e /run/f96-go ]", hold)
         self.assertNotIn("onemind-desktop dashboard", hold)       # the session starts its browser, not the harness
         import inspect
         src = inspect.getsource(fb.f96)
         self.assertLess(src.index("f96-hub-held"), src.index("watch 300 60 /run/f96-go"))
         self.assertLess(src.index("watch 300 60"), src.index("f96-hub-answered"))
+
+    def test_starting_the_screen_does_not_wait_for_the_hub_that_is_held(self):
+        # The apply unit restarts onemind-kiosk.service, which is ordered after the hub. This stand-in for systemctl
+        # refuses every start or restart that would wait; the script itself runs, in a folder of its own.
+        with tempfile.TemporaryDirectory() as d:
+            calls, stub = os.path.join(d, "calls"), os.path.join(d, "systemctl")
+            with open(stub, "w") as f:
+                f.write(f"""#!/bin/sh
+echo "$*" >> {calls}
+case "$*" in
+  *--no-block*|daemon-reload) exit 0 ;;
+  show*) echo activating ;;
+  *) echo "this would wait: $*" >&2; exit 1 ;;
+esac
+""")
+            os.chmod(stub, 0o755)
+            env = {"PATH": d + ":/usr/bin:/bin", "LC_ALL": "C"}
+            r = subprocess.run(["bash", "-c", fb.F96_HOLD.replace("/run/", d + "/run/")], env=env, timeout=90,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.assertIn("APPLY=0", r.stdout.splitlines(), r.stderr)
+            with open(calls) as f:
+                self.assertIn("start --no-block onemind-kiosk-apply.service", f.read().splitlines())
+
+    def wait_for_the_new_browser(self, *rounds):
+        """younger(uid, since=100, seconds=180) with one list of processes a second, from second 105 on; the last stays."""
+        clock, seen = [105.0], list(rounds)
+        with mock.patch.object(sb, "processes", lambda uid: seen.pop(0) if len(seen) > 1 else seen[0]), \
+             mock.patch.object(sb, "now", lambda: clock[0]), \
+             mock.patch.object(sb.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
+            return [b["pid"] for b in sb.younger(1000, 100.0, 180.0)["browsers"]], clock[0]
+
+    def test_the_old_sessions_browser_does_not_end_the_wait(self):
+        old, new = browser(DASHBOARD_ARG, pid=400, start=60.0), browser(pid=700, start=170.0)
+        self.assertEqual(self.wait_for_the_new_browser([old], [old], [], [new]), ([700], 108.0))
+        self.assertEqual(self.wait_for_the_new_browser([old], [old, new], [new]), ([700], 107.0))
+        # Only the old one, or none, until 180 s after the hold: the wait ends there, and (a) is a FAIL.
+        self.assertEqual(self.wait_for_the_new_browser([old]), ([400], 280.0))
+        self.assertEqual(self.wait_for_the_new_browser([]), ([], 280.0))
+        self.assertIn("a", self.failed(held=100.0, before={"browsers": [old]}))
+
+    def test_f96_waits_for_a_browser_younger_than_the_hold(self):
+        asked = []
+        def stop_there(vm, args, timeout):
+            asked.append(args)
+            raise RuntimeError("far enough")
+        with mock.patch.object(fb, "run_probe", lambda *a, **k: "HELD=812.50\nAPPLY=0\n"), \
+             mock.patch.object(fb, "screen_browser_run", stop_there), \
+             mock.patch.object(fb, "record", lambda *a: None):
+            fb.f96(mock.Mock(), "/nowhere")
+        self.assertEqual(asked, ["younger 812.5 180"])
 
     def test_f96_runs_last(self):
         import inspect

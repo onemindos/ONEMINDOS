@@ -3280,6 +3280,8 @@ def f85(vm, work):
 
 # F96 (section 74, WO-135): the hub is held back, the image starts its screen again, and the starting page that the
 # session's own browser then shows opens the dashboard once the hub answers. The last check: it ends F84's session.
+# --no-block: the apply unit also restarts onemind-kiosk.service, which is ordered after the hub, so its end waits for
+# the hub that is held here. APPLY therefore only says that the start was queued; screen_browser.py waits for the browser.
 F96_HOLD = SCREEN_ENV + r"""
 drop=/run/systemd/system/onemind-gateway.service.d
 mkdir -p $drop; rm -f /run/f96-go
@@ -3288,9 +3290,8 @@ systemctl daemon-reload
 systemctl restart --no-block onemind-gateway.service
 wait_for '[ "$(systemctl show -p ActiveState --value onemind-gateway.service)" = activating ]' 60
 ok HELD "$(cut -d' ' -f1 /proc/uptime)"
-systemctl start onemind-kiosk-apply.service
+systemctl start --no-block onemind-kiosk-apply.service
 ok APPLY "$?"
-wait_for "pgrep -u $u -f '[/]usr/lib/chromium/chromium.*--app='" 180
 """
 F96_LIFT = SCREEN_ENV + r"""
 locks() { pgrep -u $u -x 'onemind-sign-in|swaylock'; }
@@ -3360,9 +3361,9 @@ def f96_judge(held, before, picture, after, last):
 def f96(vm, work):
     try:
         vm.mark("F96 the hub is slow: the starting page opens the dashboard once it answers (WO-135)")
-        got = probe_facts(run_probe(vm, F96_HOLD, timeout=420), ("HELD", "APPLY"))
+        got = probe_facts(run_probe(vm, F96_HOLD, timeout=120), ("HELD", "APPLY"))
         held = float(got["HELD"]) if re.fullmatch(r"\d+\.\d+", got.get("HELD", "")) else None
-        before = screen_browser_run(vm, "look 0", 120)
+        before = screen_browser_run(vm, f"younger {held or 0} 180", 300)
         end = time.time() + 60
         picture = f96_picture(vm, work, "f96-hub-held")
         while not picture["starting"] and time.time() < end:
