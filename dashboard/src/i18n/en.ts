@@ -70,6 +70,8 @@ export const en = {
   'setup.username': 'Username',
   'setup.displayName': 'Your name',
   'setup.password': 'Password (at least 12 characters)',
+  'setup.confirmPassword': 'Confirm password',
+  'setup.passwordMismatch': 'Passwords do not match.',
   'setup.submit': 'Create the owner',
   'setup.done': 'This box already has an owner. Sign in instead.',
   'setup.badToken': 'That setup token was not accepted.',
