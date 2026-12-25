@@ -331,7 +331,7 @@ impl<'a> Play<'a> {
     }
 
     pub fn round(&mut self, who: usize, plan: Option<(usize, Event)>) -> Told {
-        let quiet = plan.is_none();
+        let planned = plan.is_some();
         let now = {
             let mut w = self.world.borrow_mut();
             (w.calls, w.changing, w.plan, w.instant) = (0, 0, plan, None);
@@ -346,6 +346,8 @@ impl<'a> Play<'a> {
             now,
         );
         let mut w = self.world.borrow_mut();
+        // An event planned for a call that never came disturbed nothing.
+        let quiet = !planned || w.plan.is_some();
         (w.plan, w.instant) = (None, None);
         if w.computers[who].dead {
             w.computers[who].dead = false;

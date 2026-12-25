@@ -51,13 +51,13 @@ The engine will see the box (`Hub`), the synced folder (`Folder`) and what it re
 One pretend box and two pretend computers. People save, change, delete and move files on all three, also between any two calls of the engine and in the very last instant before it moves a file. Then everybody is connected, rounds run until nothing changes, and the judge compares what people did with what is there:
 
 - **Lost:** a save that nobody who had it in front of them changed or deleted is not a normal file on every machine. Found only in the kept folder, the Trash or an old version counts as lost.
-- **Returned:** a deleted file is there again, and nobody put it there.
+- **Returned:** a deleted file is there again, and nobody put it there. Two cases are no fault: the same content was put there twice and whoever deleted it had not heard of both, and a conflict copy that was renamed back and clashed again.
 - **Apart, restless:** the machines do not end with the same files, or the rounds never come to rest.
 - **Out of bounds:** a call for the engine's own folder in any spelling, a change on another box, or a change after the engine was told that it is signed out.
 
 A path may stay different only where the design parks it: names this disk sees as one, the engine's own folder, a file against a folder, or a clash with no free name.
 
-**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
+**There is no engine yet.** `support/rough.rs` is a rough one with switches. Each switch is one fault (the newest wins; only size and time are compared; no second look before replacing; "missing" means deleted; no brake; a deletion that is never passed on), and the judge must catch each. With every switch off, thousands of random stories must raise no alarm.
 
 **To plug in an engine,** implement `support::Engine` for it and pass it on: `must_hold(&story, &|| Box::new(MyEngine::new()))`. A failure prints the shortest story that shows it.
 

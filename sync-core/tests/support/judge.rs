@@ -44,7 +44,8 @@ pub struct Notes {
     pub saves: BTreeMap<Vec<u8>, bool>,
     pub puts: Vec<Note>,
     pub gone: Vec<Note>,
-    /// When a computer finished a round: from then on it knew what the hub knew.
+    /// When a computer finished a round that nothing disturbed: from then on it knew what the
+    /// hub knew.
     pub rounds: Vec<(usize, i64)>,
 }
 
@@ -71,15 +72,17 @@ impl Notes {
         if put.who == gone.who || put.at > gone.at {
             return put.at <= gone.at;
         }
-        let round = |who: Who, from: i64| match who {
+        // When this machine has gone through that many rounds. The box needs none.
+        let after = |who: Who, from: i64, rounds: usize| match who {
             Who::Box => Some(from),
             Who::Computer(i) => {
-                let mut rounds = self.rounds.iter();
-                rounds.find(|(c, at)| *c == i && *at >= from).map(|r| r.1)
+                let own = self.rounds.iter().filter(|(c, at)| *c == i && *at >= from);
+                own.map(|r| r.1).nth(rounds - 1)
             }
         };
-        round(put.who, put.at)
-            .and_then(|sent| round(gone.who, sent))
+        // Sending can take two: after a clash one round renames the file and the next sends it.
+        after(put.who, put.at, 2)
+            .and_then(|sent| after(gone.who, sent, 1))
             .is_some_and(|heard| heard <= gone.at)
     }
 }
@@ -193,10 +196,24 @@ pub fn judge(w: &World, story: &Story, ended: bool) -> Vec<Finding> {
             let again = trees
                 .iter()
                 .any(|t| t.get(&gone.path) == Some(&Body::File(gone.bytes.clone())));
-            let mut puts = puts.get(gone.bytes.as_slice()).into_iter().flatten();
-            let put_back = puts.any(|p| {
-                let newer = p.at >= gone.at || !w.notes.heard_of(p, gone);
-                newer && (p.path == gone.path || is_copy_of(&gone.path, &p.path))
+            let puts = puts.get(gone.bytes.as_slice()).into_iter().flatten();
+            let there: Vec<_> = puts
+                .filter(|p| p.path == gone.path || is_copy_of(&gone.path, &p.path))
+                .collect();
+            // Whoever deletes a file that was put there once had that one in front of them.
+            let twice = there.iter().filter(|p| p.at < gone.at).count() > 1;
+            let still_at = |path: &str| {
+                let file = Body::File(gone.bytes.clone());
+                trees.iter().any(|t| t.get(path) == Some(&file))
+            };
+            let put_back = there.iter().any(|p| {
+                if p.at < gone.at {
+                    twice && !w.notes.heard_of(p, gone)
+                } else {
+                    // Renamed back to the old name: only a second clash moves it away again,
+                    // and then something else is at that name.
+                    p.path == gone.path || !still_at(&p.path)
+                }
             });
             if again && !put_back {
                 let detail = format!("{:?} with {:?}", gone.path, show(&gone.bytes));

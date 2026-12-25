@@ -24,6 +24,8 @@ pub struct Rough {
     pub no_brake: bool,
     /// Two copies that go together vouch for each other, so neither counts for the brake.
     pub twins_vouch: bool,
+    /// Counts a file as deleted on the other side without deleting it there.
+    pub skips_deletes: bool,
 }
 
 /// One round at work.
@@ -328,6 +330,7 @@ impl Work<'_> {
             self.save(&[Change::Deleted(self.now)])?;
         }
         let gone = match action {
+            Action::DeleteOnHub | Action::SetAsideHere if self.rules.skips_deletes => true,
             Action::SetAsideHere => {
                 let Some(stamp) = self.stamp(path) else {
                     return Ok(());
