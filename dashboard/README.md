@@ -98,6 +98,31 @@ or a path is claimed twice, or a folder name differs from its id. Pages load laz
 Routes: `/`, `/market`, `/market/<app>`, `/installed`, `/installed/<app>`, `/approvals?highlight=<id>`,
 `/activity`, `/nodes`, `/settings/<section>`.
 
+## What a window is called
+Every app opens at `/apps/<id>`, and to the router that is one screen, titled "App". So a window never uses the
+screen's title directly: `src/shell/windowIdentity.tsx` has one function, `identifyWindow`, that turns an address into
+a name and an icon. The title bar, the window menu, the dock, the "Closed ... to make room" message and a panel that is
+taken out into a window all ask it. For an app it looks in the two lists the hub already filters for this person
+(built-in apps, then Market apps), in the same order as the app page. The classic desktop asks for the
+built-in list only while an app window is open. Until the names are loaded the name is empty; an app
+that is in neither reads "App not found", so the name of an app someone may not see is never shown.
+
+## The one bar, and the menu under the Space's name
+
+There is one bar at the top. The name of the Space you are in stands in it, and that name is a menu: every Space
+with its shortcut, New Space, and for this Space its panels, its saved layouts and Customize. Overview has only the
+first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` decides what is in it.
+
+- **Why it works while an app is in front.** The Space's page is then locked (`inert`), so nothing on it can be
+  clicked. The Space draws its name, its menu and its messages somewhere else: into two places the desktop frame
+  keeps for it, in the bar and right under it. What you choose acts on the Space behind; the app stays open. A saved
+  layout is the exception it always was: it brings back the windows it was saved with.
+- **Saving is quiet.** A screen reader hears every step. The eye sees "Saving…" only when the hub takes longer than a
+  second. When the hub refuses, the name turns red with a mark, a line under the bar says why, and the menu starts
+  with "Try again" and "Reload from hub".
+- **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
+  their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.
