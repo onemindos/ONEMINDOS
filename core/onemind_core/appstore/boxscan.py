@@ -142,7 +142,7 @@ class BoxScans:
         return bool(problems) or any((row := rows.get((_digest(ref), arch))) is None or now - row.scanned_at > MAX_AGE
                                      for ref in images)
 
-    def needs_scan(self, app: AppEntry, now: datetime, arch: str | None = None) -> bool:
+    def _can_scan(self, app: AppEntry) -> bool:
         gw = self.store.gw
         if gw.skip_scan or type(app) is not AppEntry or app.id in gw.catalog.system_ids():
             return False  # community and custom apps have their own records; system apps ship scanned
@@ -150,6 +150,11 @@ class BoxScans:
             return False  # only a human lifts it (contract 9.4); a scan never does
         if not callable(getattr(self.store.image_scanner, "scan_digest", None)):
             return False  # no on-box scanner: exactly the behaviour before
+        return True
+
+    def needs_scan(self, app: AppEntry, now: datetime, arch: str | None = None) -> bool:
+        if not self._can_scan(app):
+            return False
         current = app.scan
         if scan_problem(app.id, current, now) is None:
             # A fresh pass already. A box pass covers this box's CPU only, so the owner's machine's build is looked at too.
@@ -158,6 +163,20 @@ class BoxScans:
             # A repository fail stays (pick_scan). A box fail stands for 7 days, then the box looks again.
             return current.origin == "box" and now - current.scanned_at > MAX_AGE
         return True
+
+    def rescan_on_request(self, app: AppEntry, scan: dict | None, now: datetime) -> bool:
+        """Only offer a stale pass when approval cannot fall back to the offline release scan."""
+        # Use the same summary the Market sees. Reading app.scan again can reparse every manifest.
+        if not scan or scan["result"] != "pass" or not self._can_scan(app):
+            return False
+        if now - datetime.fromisoformat(scan["scanned_at"]) <= MAX_AGE:
+            return False
+        problems, images = static_scan(app)
+        if problems or not images:
+            return False
+        preloaded = self.store.gw.actions.preloaded
+        facts = preloaded.facts(app.id, images, now) if preloaded else None
+        return not (facts and facts.get("installs_offline"))
 
     def ensure(self, action_type: str, app: AppEntry, phase: str, arch: str | None = None) -> None:
         """Scan what needs it before a request or approval. `arch` is the CPU of the machine the owner

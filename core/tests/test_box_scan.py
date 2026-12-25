@@ -96,6 +96,17 @@ def iso(dt):
     return dt.isoformat().replace("+00:00", "Z")
 
 
+def test_market_only_offers_a_stale_request_with_a_box_scanner(client, stale):
+    def eligible():
+        apps = client.get("/v1/apps", headers=OWNER).json()
+        return next(a for a in apps if a["id"] == "uptime-kuma")["rescan_on_request"]
+
+    assert eligible() is False
+    scanner = use(client, FakeScanner())
+    assert eligible() is True
+    assert not scanner.calls  # browsing never starts a scan
+
+
 def test_stale_ci_scan_no_longer_blocks_after_a_box_pass(client, clock, executor, settings, stale):
     scanner = use(client, FakeScanner())
     action_id = request(client, clock)

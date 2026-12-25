@@ -29,13 +29,13 @@ export const SCAN_MAX_AGE_MS = 7 * 86_400_000;
 const FUTURE_SKEW_MS = 5 * 60_000;
 
 /** Why Install is not offered, or undefined when it is. */
-export function installBlockReason(scan: ScanSummary | null | undefined, tier: AppTier | null | undefined, now: number): string | undefined {
+export function installBlockReason(scan: ScanSummary | null | undefined, tier: AppTier | null | undefined, now: number, rescanOnRequest = false): string | undefined {
   if (tier === 'blocked') return 'Blocked by the Market (licence, malware or a failed check). It cannot be installed.';
   if (!scan) return 'Not scanned yet. Only apps with a passing security scan from the last 7 days can be installed.';
   const t = Date.parse(scan.scanned_at);
   if (Number.isNaN(t) || t - now > FUTURE_SKEW_MS) return 'The scan record has an invalid date, so it cannot be trusted.';
   if (scan.result !== 'pass') return 'Failed its last security scan.';
-  if (now - t > SCAN_MAX_AGE_MS) return 'The last scan is more than 7 days old. Waiting for a new scan.';
+  if (!rescanOnRequest && now - t > SCAN_MAX_AGE_MS) return 'The last scan is more than 7 days old. Waiting for a new scan.';
   return undefined;
 }
 

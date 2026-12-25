@@ -275,6 +275,8 @@ def test_requesting_a_preloaded_app_does_not_wait_on_the_box_scan_and_the_approv
                      executor=ScriptedExecutor())
     with TestClient(app) as c:
         scanner = app.state.appstore.image_scanner = CountingScanner()
+        apps = c.get("/v1/apps", headers=OWNER).json()
+        assert next(a for a in apps if a["id"] == APP)["rescan_on_request"] is False
         aid = file_install(c, clock)
         assert scanner.calls == 0
         r = approve(c, aid)

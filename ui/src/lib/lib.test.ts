@@ -41,6 +41,20 @@ describe('install gate (§10.3 / §11.1)', () => {
     expect(installBlockReason({ scanned_at: ago(-3600), result: 'pass' }, 'verified', NOW)).toMatch(/invalid date/);
     expect(installBlockReason({ scanned_at: ago(60), result: 'pass' }, 'blocked', NOW)).toMatch(/Blocked/);
   });
+  it('only makes an exception for a stale pass when the box requires a rescan', () => {
+    const scan = { scanned_at: ago(8 * 86_400), result: 'pass' as const };
+    expect(installBlockReason(scan, 'verified', NOW, true)).toBeUndefined();
+    expect(installBlockReason(scan, 'verified', NOW, false)).toMatch(/7 days/);
+    expect(installBlockReason(scan, 'blocked', NOW, true)).toMatch(/Blocked/);
+    expect(installBlockReason(null, 'verified', NOW, true)).toMatch(/Not scanned/);
+    expect(installBlockReason({ ...scan, result: 'fail' }, 'verified', NOW, true)).toMatch(/Failed/);
+    for (const scanned_at of ['bad', ago(-301)]) {
+      expect(installBlockReason({ ...scan, scanned_at }, 'verified', NOW, true)).toMatch(/invalid date/);
+    }
+    for (const scanned_at of [ago(-300), ago(7 * 86_400)]) {
+      expect(installBlockReason({ ...scan, scanned_at }, 'verified', NOW)).toBeUndefined();
+    }
+  });
   it('renders only http(s) links', () => {
     expect(safeHttpUrl('javascript:alert(1)')).toBeUndefined();
     expect(safeHttpUrl('data:text/html,x')).toBeUndefined();
