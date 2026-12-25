@@ -166,6 +166,9 @@ POLICY |= {
                                           w.p_static("/v1/auth/screen/lock"), "worklist 60: an owner, or the box itself", ID),
     ("POST", "/v1/auth/screen/unlock"): Row(cells(403), lambda world: w.Req("/v1/auth/screen/unlock", json={"password": "probe"}),
                                             "worklist 60: at the box only, by password", ID),
+    # WO-72: the names on the box's sign-in screen reach only that screen's own program (screenpeer.py).
+    ("GET", "/v1/auth/screen/people"): Row(cells(404), w.p_static("/v1/auth/screen/people"),
+                                           "WO-72: the box's own sign-in screen only; 404 to every caller elsewhere", ID),
     ("DELETE", "/v1/auth/sessions/{session_id}"): Row(others_objects(owner=204), w.p_session_delete, "§12.6 own; owner all", ID),
     ("POST", "/v1/auth/passkeys/register/options"): Row(own_credentials(200), w.p_static("/v1/auth/passkeys/register/options"),
                                                         "§12.6 a signed-in person", ID, UNAUDITED),

@@ -18,11 +18,19 @@ A locked session is refused (401 screen_locked) on every route but sign-out and 
 unlocked with the password of the person it belongs to or of an owner: swaylock asks PAM, PAM's pam_exec runs
 onemind-screen-unlock, which posts the typed password to POST /v1/auth/screen/unlock over loopback. That route is
 loopback only, rate limited like sign-in, and audited either way. One unlock opens the screen and its sessions.
+
+WO-72, one sign-in screen: the box's sign-in screen shows who can open it (GET /v1/auth/screen/people: an id and a name
+each, the person who used the screen last first) and sends the chosen person, or a typed sign-in name, with the
+password. Then only that person's password is checked. Without either (swaylock, the fallback) the password is tried
+against everyone who may open the screen, as before. Who may open it is one rule for all of it (`_may_open`), and
+every wrong try counts on one limit for the whole screen, so trying several names gives nobody more tries. The names go
+to OneMind's own program on the box's screen and to nothing else (screenpeer.from_box_screen_program).
 Nothing here ever creates a session; it only locks and unlocks ones that exist.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -42,7 +50,9 @@ if TYPE_CHECKING:
 # Routes a locked screen session may still call: signing out, and the lock itself.
 OPEN_WHEN_LOCKED = {("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock")}
 LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows swaylock when it changes
+LAST_PERSON = "last-person.json"  # in the display folder, for the gateway only: who opened the screen last, and when
 LIMIT_KEY = "screen-unlock"
+OWNER_ONLY = "Only an owner can open this screen after a restart."
 
 
 class ScreenLock:
@@ -110,9 +120,56 @@ class ScreenLock:
         except OSError:
             pass  # no screen session on this box: the gateway's own lock still holds
 
-    def unlock(self, request: Request, password: str) -> dict:
+    # ---- who may open the screen ------------------------------------------------------------------------
+    @staticmethod
+    def _may_open(u: UserRow, holders: set[str]) -> bool:
+        """An owner, or a person with a live screen session (`holders`); active and with a password."""
+        return not u.disabled and u.password_hash is not None and (u.role == "owner" or u.id in holders)
+
+    @staticmethod
+    def _name(u: UserRow) -> str:
+        return u.profile_name or u.display_name or u.username or ""
+
+    def people(self) -> list[dict]:
+        """The sign-in screen's tiles: who could open the screen now, the person who used it last first, the others by
+        name. An id and a name each, nothing else."""
+        sessions = self._live_screen_sessions(self.svc.now())
+        holders = {s.user_id for s in sessions}
+        users = [u for u in self.svc.repo.all(select(UserRow)) if self._may_open(u, holders)]
+        # When each of them last opened this screen or signed in on it. Not last_seen_at: an open dashboard keeps
+        # asking the gateway, also when somebody else opened the screen.
+        used = [(utc(s.created_at), s.user_id) for s in sessions]
+        opened = self._last_opened()
+        if opened:
+            used.append(opened)
+        last = max((u for u in used if u[1] in {x.id for x in users}), default=(None, None))[1]
+        users.sort(key=lambda u: (u.id != last, self._name(u).casefold(), u.id))
+        return [{"id": u.id, "name": self._name(u)} for u in users]
+
+    def _last_opened(self) -> tuple[datetime, str] | None:
+        folder, _ = self._display()
+        try:
+            doc = json.loads((Path(folder) / LAST_PERSON).read_text())
+            return utc(datetime.fromisoformat(doc["at"])), str(doc["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _remember(self, user_id: str, now: datetime) -> None:
+        folder, _ = self._display()
+        tmp = Path(folder) / f".{LAST_PERSON}.tmp"
+        try:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            tmp.unlink(missing_ok=True)
+            with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+                json.dump({"id": user_id, "at": iso(now)}, f)
+            os.replace(tmp, Path(folder) / LAST_PERSON)
+        except OSError:
+            pass  # only the order of the tiles depends on it
+
+    def unlock(self, request: Request, password: str, person_id: str | None = None, username: str | None = None) -> dict:
         """Loopback only. The password of an owner, or of a person whose screen session is locked, unlocks: an owner
-        every screen session, anyone else their own. Exit 0 of onemind-screen-unlock (PAM) means this answered 200."""
+        every screen session, anyone else their own. With person_id or username (the sign-in screen, WO-72) only that
+        person's password is checked. Exit 0 of onemind-screen-unlock (PAM) means this answered 200."""
         svc, now = self.svc, self.svc.now()
         if not svc._from_this_box(request):
             svc.deny(None, "unlock the box's screen away from the box", reason="screen_not_at_box")  # audits the refusal
@@ -120,19 +177,37 @@ class ScreenLock:
         svc.limiter.check(LIMIT_KEY, now)
         sessions = self._live_screen_sessions(now)
         holders = {s.user_id for s in sessions}
-        users = svc.repo.all(select(UserRow).where(UserRow.disabled.is_(False), UserRow.password_hash.is_not(None)))
-        who = next((u for u in users if (u.role == "owner" or u.id in holders)
-                    and verify_password(password or "", u.password_hash)), None)
+        named = person_id is not None or username is not None
+        asked = None
+        if named:
+            asked = svc.repo.one(select(UserRow).where(
+                UserRow.id == person_id if person_id is not None
+                else UserRow.username == (username or "").strip().lower()))
+            # Always one password check, also for a name nobody has, so the time taken does not tell the two apart.
+            right = verify_password(password or "", asked.password_hash if asked is not None else None)
+            who = asked if right and asked is not None and not asked.disabled else None
+        else:
+            who = next((u for u in svc.repo.all(select(UserRow)) if self._may_open(u, holders)
+                        and verify_password(password or "", u.password_hash)), None)
         if who is None:
             svc.limiter.fail(LIMIT_KEY, now)
-            svc.emit("auth", "screen.unlock_failed", {"reason": "bad_credentials"}, severity="warning")
-            raise ApiError(401, "unauthenticated", "wrong password", reason="bad_credentials")
+            tried = {"reason": "bad_credentials"}
+            if named:
+                # A typed name that is nobody's is not written down: people type their password into the wrong field.
+                tried["user_id"] = asked.id if asked is not None else None
+            svc.emit("auth", "screen.unlock_failed", tried, severity="warning")
+            raise ApiError(401, "unauthenticated", "wrong name or password" if named else "wrong password",
+                           reason="bad_credentials")
+        if not self._may_open(who, holders):
+            svc.emit("auth", "screen.unlock_failed", {"reason": "owner_only", "user_id": who.id}, severity="warning")
+            raise ApiError(403, "permission_denied", OWNER_ONLY, reason="owner_only")
         ids = [s.id for s in sessions if s.locked_at is not None and (who.role == "owner" or s.user_id == who.id)]
         if ids:
             # last_seen_at moves too, so the idle fallback does not lock the session again on its next request.
             svc.repo.update(SessionRow, [SessionRow.id.in_(ids)], {"locked_at": None, "last_seen_at": now})
+        self._remember(who.id, now)
         svc.emit("auth", "screen.unlocked", {"session_ids": ids, "user_id": who.id}, svc.principal_for(who))
-        return {"unlocked_sessions": len(ids), "person": who.profile_name or who.display_name or who.username}
+        return {"unlocked_sessions": len(ids), "person": self._name(who)}
 
     def person_id(self) -> str | None:
         """Who the box's screen belongs to now (worklist 60, "tie the screen session to a person"): the person of the

@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from fastapi import Depends, FastAPI, Header, Request, Security
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 
 from ..apimodels import Action
 from ..auth import Principal
@@ -23,6 +23,7 @@ from ..identity.approver_keys import KeyKind
 from ..identity.family_invites import FamilyInvites
 from ..jsonbody import JsonBody
 from ..permissions.remember import RememberChoice
+from ..screenpeer import from_box_screen_program
 
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
@@ -196,6 +197,24 @@ class LoginBody(BaseModel):
 
 class ScreenUnlockBody(BaseModel):
     password: str = Field(min_length=1, max_length=1024, description="the password of an owner, or of the person whose box screen session is locked")
+    # WO-72: who is signing in. At most one of the two; with neither, the password is tried for everyone who may open the screen.
+    person_id: str | None = Field(default=None, min_length=1, max_length=40, description="an id from GET /v1/auth/screen/people: only this person's password is checked")
+    username: str | None = Field(default=None, min_length=1, max_length=64, description="a typed sign-in name: only this person's password is checked")
+
+    @model_validator(mode="after")
+    def _one_person(self):
+        if self.person_id is not None and self.username is not None:
+            raise ValueError("give person_id or username, not both")
+        return self
+
+
+class ScreenPerson(BaseModel):
+    id: str = Field(description="what POST /v1/auth/screen/unlock takes as person_id")
+    name: str
+
+
+class ScreenPeople(BaseModel):
+    people: list[ScreenPerson] = Field(description="who could open the box's screen now, the person who used it last first")
 
 
 class ScreenLockResult(BaseModel):
@@ -686,9 +705,21 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/auth/screen/unlock", operation_id="auth.screen.unlock", tags=["auth"], response_model=ScreenUnlockResult,
               responses=R(401, 403, 422, 429))
     def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
-        """At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's
-        password unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited."""
-        return svc.screen.unlock(request, body.password)
+        """At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with
+        the password, and only that person's password is checked; the fallback lock's PAM helper sends the password
+        alone. An owner's password unlocks every screen session; anyone else's their own. 403 owner_only: the password
+        is right, but this person may not open the screen now. One limit for the whole screen; audited."""
+        return svc.screen.unlock(request, body.password, body.person_id, body.username)
+
+    @app.get("/v1/auth/screen/people", operation_id="auth.screen.people", tags=["auth"], response_model=ScreenPeople,
+             responses=R(404))
+    def screen_people(request: Request):
+        """The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers
+        only OneMind's own program on that screen, over loopback; 404 to everyone else (the home network, apps, other
+        local accounts, and web pages in the box's own browser), so it is no oracle."""
+        if not from_box_screen_program(request):
+            raise ApiError(404, "not_found", "not found")
+        return JSONResponse({"people": svc.screen.people()}, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))
     def sessions(request: Request, p: Principal = Depends(principal)):

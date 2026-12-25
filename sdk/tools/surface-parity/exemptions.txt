@@ -328,6 +328,9 @@ cli vault.request_import client-apps-own-routes
 group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
 dashboard auth.screen.unlock screen-unlock-at-box
 
+group screen-people-at-box issue=#1232 WO-72: the names on the box's own sign-in screen go to that screen's program only (loopback, the screen's account, no web page). The route answers 404 to a dashboard tab on purpose, so no dashboard caller can exist.
+dashboard auth.screen.people screen-people-at-box
+
 # ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
 group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
 dashboard sync.reminders.changes sync-reminders-devices
