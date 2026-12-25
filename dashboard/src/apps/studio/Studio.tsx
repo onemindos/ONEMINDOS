@@ -46,10 +46,10 @@ export function Studio() {
         <p><code style={{ overflowWrap: 'anywhere' }}>{template.image}</code></p>
         {owner && <form className="dash-form" onSubmit={(event) => submit(event, template)}>
           <label htmlFor={`${id}-${template.id}-app`}>App ID</label>
-          <input id={`${id}-${template.id}-app`} className="om-input" name="app_id" required maxLength={59}
+          <input id={`${id}-${template.id}-app`} name="app_id" required maxLength={59}
             pattern="[a-z](?:[a-z0-9\-]{0,57}[a-z0-9])?" />
           <label htmlFor={`${id}-${template.id}-name`}>App name</label>
-          <input id={`${id}-${template.id}-name`} className="om-input" name="name" required maxLength={80} />
+          <input id={`${id}-${template.id}-name`} name="name" required maxLength={80} />
           <div><Button type="submit" busy={busy}>Check template</Button></div>
         </form>}
       </Card>)}

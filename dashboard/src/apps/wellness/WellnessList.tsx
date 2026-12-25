@@ -75,7 +75,7 @@ export function WellnessList({ app, onNew }: { app: BuiltinApp; onNew?: () => vo
     {canImport && <Card title="Import wellness entries" as="section">
       <form className="dash-form" onSubmit={submit}>
         <label htmlFor={id}>JSON file</label>
-        <input id={id} name="file" className="om-input" type="file" accept=".json,application/json" disabled={busy}
+        <input id={id} name="file" type="file" accept=".json,application/json" disabled={busy}
           onChange={(event) => { setFile(event.currentTarget.files?.[0]); setResult(''); }} />
         <details>
           <summary>File format</summary>

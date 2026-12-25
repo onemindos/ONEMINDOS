@@ -124,8 +124,8 @@ function Browser(p: RewindProps & { snap: Snapshot }) {
                   <a className="omb-link" href={p.fileHref(snap, e.path)} download={e.name}>Download</a>
                 )}
                 {(e.type === 'file' || e.type === 'dir') && (
-                  <Button size="sm" variant="ghost" onClick={() => p.onRestorePath(snap, e.path)} aria-label={`Put ${e.name} back`}>
-                    Put back…
+                  <Button size="sm" variant="ghost" onClick={() => p.onRestorePath(snap, e.path)}>
+                    <span>Put <span className="om-visually-hidden">{e.name} </span>back<span aria-hidden="true">…</span></span>
                   </Button>
                 )}
               </span>

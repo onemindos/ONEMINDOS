@@ -107,6 +107,52 @@ taken out into a window all ask it. For an app it looks in the two lists the hub
 built-in list only while an app window is open. Until the names are loaded the name is empty; an app
 that is in neither reads "App not found", so the name of an app someone may not see is never shown.
 
+## The one bar, and the menu under the Space's name
+
+There is one bar at the top. The name of the Space you are in stands in it, and that name is a menu: every Space
+with its shortcut, New Space, and for this Space its panels, its saved layouts and Customize. Overview has only the
+first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` decides what is in it.
+
+- **Why it works while an app is in front.** The Space's page is then locked (`inert`), so nothing on it can be
+  clicked. The Space draws its name, its menu and its messages somewhere else: into two places the desktop frame
+  keeps for it, in the bar and right under it. What you choose acts on the Space behind; the app stays open. A saved
+  layout is the exception it always was: it brings back the windows it was saved with.
+- **Saving is quiet.** A screen reader hears every step. The eye sees "Saving…" only when the hub takes longer than a
+  second. When the hub refuses, the name turns red with a mark, a line under the bar says why, and the menu starts
+  with "Try again" and "Reload from hub".
+- **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
+  their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
+
+## A page fits its window
+
+A page asks how wide its own window is, not how wide the screen is. So the same page can stand in three columns in a
+large window and in one column in a small one, on the same screen. The browser does this by itself, without a script; it
+is called a container query.
+
+- **Who tells the page.** Five places carry the name `om-page`: a window, a panel of a Space, the desktop layer, the
+  Console view and a panel on a display. In a page's CSS write `@container om-page (max-width: 720px)`, not `@media`,
+  and `cqw` or `cqh` instead of `vw` or `vh`. The number is the room inside the padding, not the outer size.
+- **What stays on the screen's width:** the frame around the pages (bar, dock, side menu) and full-screen pages such as
+  sign-in. The note beside `.om-main` in `ui/src/styles/components.css` says which is which.
+- **A wide table** goes into `TableScroll` from `@onemind/ui`: it scrolls inside itself, with the keyboard too.
+- **No `position: fixed` inside a page.** Some browsers then measure it from the page and not from the screen. Draw it
+  into `<body>` with a portal, as a dialog does.
+- **The test** is `ui/test/e2e/pages-fit.spec.ts`. It opens every page and pulls its window from 1600 to 480 px. A new
+  page needs one line there, or the test fails.
+
+## A field needs no class
+
+Write a plain `<input>`, `<select>` or `<textarea>` with a label. It gets the height, edge, letters and focus ring of
+every other field, in both themes, from `ui/src/styles/fields.css`.
+
+- **How it works.** The rules there name the elements themselves and stand in `:where()`, which gives them no weight.
+  So any rule of your page wins, and a special field (a search bar, a sign-in code) keeps its own drawing.
+- **In your page's CSS** write only what is different, most often a width. Do not repeat the edge or the height.
+- **Wrong answers:** set `aria-invalid` and say in words beside the field what is wrong. The red edge and the sign come
+  by themselves.
+- **The test** is `ui/test/e2e/fields.spec.ts`. It opens every page in a real browser and names the field that looks
+  otherwise.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.

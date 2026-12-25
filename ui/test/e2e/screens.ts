@@ -3,6 +3,8 @@
 // A new demo route or dashboard page gets a line here, so axe and the console check cover it.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, type TestInfo } from '@playwright/test';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { KnownFinding } from './known-a11y';
 
 export const UI_URL = 'http://127.0.0.1:4173/';
@@ -56,7 +58,17 @@ export const UI_SCREENS: Screen[] = [
   // Shell: command palette, notifications, toasts, shared states, onboarding (ui/demo/src/shell/ShellScreens.tsx)
   ...['palette', 'palette-search', 'notifications', 'toasts', 'states'].map((a) => ui(`shell/${a}`)),
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => ui(`shell/onboarding-${n}`)),
+  // Network, app keys and the backup kit (ui/demo/src/network, secrets, backups)
+  ...['network', 'network/add', 'secrets', 'secrets/override', 'backup', 'backup/kit', 'backup/restore'].map((r) => ui(r)),
 ];
+
+/** The routes of the ui demo that no line above opens. e2e/fields.spec.ts fails on them. */
+export function missingUiRoutes(): string[] {
+  const demo = readFileSync(fileURLToPath(new URL('../../demo/src/DemoApp.tsx', import.meta.url)), 'utf8');
+  const routes = [...demo.matchAll(/^\s*case '([a-z-]+)':/gm)].map((m) => m[1]!);
+  if (!routes.length) throw new Error('no route found in ui/demo/src/DemoApp.tsx: change missingUiRoutes()');
+  return routes.filter((r) => !UI_SCREENS.some((s) => s.route.split('/')[0] === r));
+}
 
 // dashboard/src/App.tsx routes. The dashboard has one (light) theme today.
 export const DASH_SCREENS: Screen[] = [
@@ -72,6 +84,46 @@ export const DASH_SCREENS: Screen[] = [
   { name: 'dash-files', target: 'dashboard', route: 'files', signedIn: true },
   { name: 'dash-lock', target: 'dashboard', route: '', locked: true },
 ];
+
+/** A page of the dashboard, found in its source: nobody keeps this list, so a new page is on it by itself. */
+export interface DashPage {
+  name: string;
+  path: string;
+  /** It exists only on the Spaces desktop. */
+  spaces?: boolean;
+  /** An app the dashboard draws itself (dashboard/src/apps). It needs a hub that lists it. */
+  app?: string;
+}
+
+/** What stands for the parameter of a path. A path with a parameter that is not here has no page to open: add one. */
+const PARAMETERS: Record<string, string> = { appId: 'uptime-kuma', kitId: 'home', tipId: 'first-steps', name: 'test-machine', displayId: 'HDMI-A-1' };
+
+export function dashPages(): DashPage[] {
+  const src = fileURLToPath(new URL('../../../dashboard/src/', import.meta.url));
+  const folders = (dir: string) => readdirSync(src + dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+  const pages: DashPage[] = [];
+  for (const id of folders('screens').filter((d) => d !== 'settings-pages')) {
+    const text = readFileSync(`${src}screens/${id}/screen.ts`, 'utf8');
+    const paths = [...text.matchAll(/(?:\bpath: |_PATH = )'([^']+)'/g)].map((m) => m[1]!).filter((p) => !p.startsWith('/settings/') && !p.endsWith('*'));
+    if (!paths.length) throw new Error(`${id}: no path found in its screen.ts`);
+    for (const path of paths) {
+      const open = path.replace(/:(\w+)/g, (_, p: string) => {
+        if (!PARAMETERS[p]) throw new Error(`${id}: ${path} needs an example for "${p}" in PARAMETERS (e2e/screens.ts)`);
+        return PARAMETERS[p];
+      });
+      pages.push({ name: path === paths[0] ? id : `${id} ${path}`, path: open, spaces: /\bspacesOnly: true/.test(text) });
+    }
+  }
+  for (const file of readdirSync(`${src}screens/settings-pages`).filter((f) => f.endsWith('.ts'))) {
+    // A line with `to:` is another page of this list.
+    if (!/\bto: '/.test(readFileSync(`${src}screens/settings-pages/${file}`, 'utf8'))) pages.push({ name: `settings/${file.slice(0, -3)}`, path: `/settings/${file.slice(0, -3)}` });
+  }
+  // Apps the dashboard draws itself: those with a presentation, and those named in AppRoute.tsx.
+  const named = [...readFileSync(`${src}pages/AppRoute.tsx`, 'utf8').matchAll(/app\.id === '([a-z-]+)'/g)].map((m) => m[1]!);
+  const drawn = folders('apps').filter((d) => existsSync(`${src}apps/${d}/presentation.tsx`));
+  for (const app of new Set([...drawn, ...named])) pages.push({ name: `app ${app}`, path: `/apps/${app}`, app });
+  return pages;
+}
 
 export function urlFor(s: Screen, theme: Theme): string {
   if (s.target === 'dashboard') return DASH_URL + s.route;

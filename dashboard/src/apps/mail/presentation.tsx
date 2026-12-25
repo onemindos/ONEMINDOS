@@ -87,18 +87,18 @@ function MailForm({ accounts }: { accounts?: Account[] }) {
     <form className="dash-form" onSubmit={submit} onChange={() => { attempt.current = uuid4(); }}>
       {accounts ? <>
         <label htmlFor={id}>From</label>
-        <select className="om-input" name="account" id={id}>
+        <select name="account" id={id}>
           {accounts.map((row) => <option key={row.account_id} value={row.account_id}>{row.address}</option>)}
         </select>
-        <label htmlFor={`${id}-to`}>To</label><input className="om-input" name="recipient" id={`${id}-to`} type="email" required />
-        <label htmlFor={`${id}-subject`}>Subject</label><input className="om-input" name="subject" id={`${id}-subject`} maxLength={200} />
-        <label htmlFor={`${id}-body`}>Message</label><textarea className="om-input" name="body" id={`${id}-body`} maxLength={16000} required />
+        <label htmlFor={`${id}-to`}>To</label><input name="recipient" id={`${id}-to`} type="email" required />
+        <label htmlFor={`${id}-subject`}>Subject</label><input name="subject" id={`${id}-subject`} maxLength={200} />
+        <label htmlFor={`${id}-body`}>Message</label><textarea name="body" id={`${id}-body`} maxLength={16000} required />
       </> : <>
-        <label htmlFor={id}>Email address</label><input className="om-input" name="address" id={id} type="email" required />
-        <label htmlFor={`${id}-imap`}>IMAP host (TLS on port 993)</label><input className="om-input" name="imap" id={`${id}-imap`} required />
-        <label htmlFor={`${id}-smtp`}>SMTP host (TLS on port 465)</label><input className="om-input" name="smtp" id={`${id}-smtp`} required />
+        <label htmlFor={id}>Email address</label><input name="address" id={id} type="email" required />
+        <label htmlFor={`${id}-imap`}>IMAP host (TLS on port 993)</label><input name="imap" id={`${id}-imap`} required />
+        <label htmlFor={`${id}-smtp`}>SMTP host (TLS on port 465)</label><input name="smtp" id={`${id}-smtp`} required />
         <label htmlFor={`${id}-password`}>Mail password or app password</label>
-        <input className="om-input" name="password" id={`${id}-password`} type="password" autoComplete="new-password" maxLength={1024} required />
+        <input name="password" id={`${id}-password`} type="password" autoComplete="new-password" maxLength={1024} required />
       </>}
       <Button type="submit" busy={busy}>{accounts ? 'Request send' : 'Request account setup'}</Button>
     </form>
@@ -130,8 +130,8 @@ function MessageBody({ record }: { record: BuiltinRecord }) {
       <summary>Agent access</summary>
       <p>{record.shared_agents?.length ? record.shared_agents.join(', ') : 'Only you can read this message.'}</p>
       <form className="dash-form" onSubmit={submit}>
-        <label>Agent ID<input className="om-input" name="agent" placeholder="agent:name" pattern="agent:[A-Za-z0-9_-]+" required /></label>
-        <label>Access<select className="om-input" name="access"><option value="grant">Allow this agent to read</option><option value="revoke">Revoke access</option></select></label>
+        <label>Agent ID<input name="agent" placeholder="agent:name" pattern="agent:[A-Za-z0-9_-]+" required /></label>
+        <label>Access<select name="access"><option value="grant">Allow this agent to read</option><option value="revoke">Revoke access</option></select></label>
         <Button type="submit" busy={busy}>Request access change</Button>
       </form>
     </details>

@@ -33,9 +33,14 @@
 /* A QR code must stay dark-on-light in both themes, or phone cameras cannot read it. */
 .om-net-qr-bg { fill: #ffffff; }
 .om-net-qr-on { fill: #000000; }
-@media (max-width: 640px) {
+@container om-page (max-width: 640px) {
   .om-net-ticket { grid-template-columns: 1fr; }
   .om-net-qr { width: 180px; height: 180px; justify-self: center; }
+}
+/* Outside any window (a dialog, the first setup) only the screen has a width. */
+@media (max-width: 640px) {
+  .om-dialog .om-net-ticket { grid-template-columns: 1fr; }
+  :is(.om-dialog, .dash-signin) .om-net-qr { width: 180px; height: 180px; justify-self: center; }
 }
 
 .om-net-pairing-text { overflow-wrap: anywhere; }

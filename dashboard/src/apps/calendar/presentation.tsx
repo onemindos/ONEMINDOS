@@ -40,16 +40,16 @@ function CalendarFields({ id, record }: { id: string; record?: BuiltinRecord }) 
   const details = event(record);
   return <>
     <label htmlFor={`${id}-start`}>Starts</label>
-    <input className="om-input" id={`${id}-start`} name="starts_at" type="datetime-local"
+    <input id={`${id}-start`} name="starts_at" type="datetime-local"
       defaultValue={localInput(details?.starts_at)} required />
     <label htmlFor={`${id}-end`}>Ends</label>
-    <input className="om-input" id={`${id}-end`} name="ends_at" type="datetime-local"
+    <input id={`${id}-end`} name="ends_at" type="datetime-local"
       defaultValue={localInput(details?.ends_at)} required />
     <label htmlFor={`${id}-reminder`}>Remind me minutes before the start</label>
-    <input className="om-input" id={`${id}-reminder`} name="reminder_minutes" type="number"
+    <input id={`${id}-reminder`} name="reminder_minutes" type="number"
       min="0" max="10080" step="1" defaultValue={details?.reminder_minutes ?? ''} />
     <label htmlFor={`${id}-notes`}>Notes</label>
-    <textarea className="om-input" id={`${id}-notes`} name="notes" maxLength={60_000}
+    <textarea id={`${id}-notes`} name="notes" maxLength={60_000}
       defaultValue={details?.notes ?? record?.body ?? ''} />
   </>;
 }
@@ -112,7 +112,7 @@ function CalendarList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
         e.preventDefault();
         setQuery(String(new FormData(e.currentTarget).get('q') ?? '').trim());
       }}>
-        <input className="om-input" name="q" type="search" maxLength={200} aria-label="Find events" />
+        <input name="q" type="search" maxLength={200} aria-label="Find events" />
         <Button type="submit">Search</Button>
       </form>
     </Card>

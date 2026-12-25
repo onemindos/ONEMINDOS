@@ -84,7 +84,7 @@ function LiveFleet({ token }: { token: string }) {
         <p className="om-note">{f.counts.total ?? f.members.length} in all, {f.counts.online ?? 0} online.{f.versions.length > 0 && ` OS versions: ${f.versions.map((v) => `${String(v.version)} on ${String(v.count)}`).join(', ')}.`}</p>
         {kinds.length > 1 && <p>
           <label htmlFor="fleet-kind">Show</label>{' '}
-          <select id="fleet-kind" className="om-input" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select id="fleet-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="all">Everything</option>
             {kinds.map((k) => <option key={k} value={k}>{KIND_WORDS[k] ?? k}</option>)}
           </select>
@@ -115,7 +115,7 @@ function LiveFleet({ token }: { token: string }) {
       actions={<Button disabled={busy || (!!confirming?.action.confirm && typed !== confirming.member.name)} onClick={() => confirming && void run(confirming.member, confirming.action, typed)}>{busy ? 'Working…' : confirming?.action.kind === 'request' ? 'Ask for it' : 'Yes, do it'}</Button>}>
       {confirming?.action.confirm
         ? <><p>This erases it for good once an owner approves. Type its name to ask.</p>
-          <label htmlFor="fleet-confirm">Name</label>{' '}<input id="fleet-confirm" className="om-input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></>
+          <label htmlFor="fleet-confirm">Name</label>{' '}<input id="fleet-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></>
         : <p>{confirming?.action.kind === 'direct' ? 'This happens now.' : 'This files a request in Approvals.'}</p>}
       {error && <p role="alert">{error}</p>}
     </Dialog>

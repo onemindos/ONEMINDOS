@@ -26,7 +26,7 @@
 .omb-badge-name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 
 .omb-rewind-cols { display: grid; grid-template-columns: minmax(220px, 1fr) 3fr; gap: var(--om-space-5); }
-@media (max-width: 760px) { .omb-rewind-cols { grid-template-columns: 1fr; } }
+@container om-page (max-width: 760px) { .omb-rewind-cols { grid-template-columns: 1fr; } }
 .omb-points, .omb-browser { min-width: 0; }
 .omb-days, .omb-days ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--om-space-2); }
 .omb-point {
@@ -37,7 +37,7 @@
 .omb-point:focus-visible, .omb-link:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .omb-browser-head { display: flex; flex-wrap: wrap; gap: var(--om-space-3); justify-content: space-between; align-items: center; margin-bottom: var(--om-space-3); }
 .omb-crumbs { overflow-wrap: anywhere; }
-.omb-link { all: unset; cursor: pointer; color: var(--om-color-accent-text); text-decoration: underline; text-underline-offset: 2px; display: inline-flex; gap: var(--om-space-1); align-items: center; }
+.omb-link { all: unset; cursor: pointer; color: var(--om-color-accent); text-decoration: underline; text-underline-offset: 2px; display: inline-flex; gap: var(--om-space-1); align-items: center; }
 .omb-entries { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--om-color-border); }
 .omb-entries li { display: flex; flex-wrap: wrap; gap: var(--om-space-3); align-items: center; padding: var(--om-space-2) 0; border-bottom: 1px solid var(--om-color-border); }
 .omb-entries li > :first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
@@ -46,13 +46,8 @@
 .omb-plan, .omb-steps { margin: 0 0 var(--om-space-4); padding-left: var(--om-space-5); display: flex; flex-direction: column; gap: var(--om-space-1); }
 .omb-form { display: flex; flex-direction: column; gap: var(--om-space-3); }
 .omb-kinds { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--om-space-3); }
-.omb-kind, .omb-check { display: inline-flex; gap: var(--om-space-2); align-items: center; }
+.omb-kind, .omb-check { display: inline-flex; gap: var(--om-space-2); align-items: center; min-height: var(--om-layout-touch-target); }
 .omb-field { display: flex; flex-direction: column; gap: var(--om-space-1); margin-bottom: var(--om-space-3); }
-.omb-field input {
-  font: inherit; color: var(--om-color-text); background: var(--om-color-surface);
-  border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-sm); padding: var(--om-space-2) var(--om-space-3);
-}
-.omb-field input:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 1px; }
 .omb-error { color: var(--om-color-bad-fg); margin: 0; }
 .omb-equivalent pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--om-font-mono); font-size: var(--om-font-size-sm); }
 

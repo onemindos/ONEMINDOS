@@ -147,8 +147,8 @@ export function Market() {
           requestBlocked={blockedForYou ?? (waiting ? `An ${waiting.type === 'app.update' ? 'update' : 'install'} request for this app is already waiting for approval.` : undefined)}
         />
         {appJob && appJob !== waiting && <ActionStatus action={appJob} label="App request progress" now={hub.now} />}
-        {app && shell.view === "pro" && <AppMachineFit key={appId} appId={appId} />}
-        {app && <AppDepth key={appId} appId={appId} />}
+        {app && shell.view === "pro" && <AppMachineFit key={`fit-${appId}`} appId={appId} />}
+        {app && <AppDepth key={`more-${appId}`} appId={appId} />}
         {blockedForYou && <p className="om-note om-tone-info">{blockedForYou}</p>}
         {askParent}
       </MarketLayout>

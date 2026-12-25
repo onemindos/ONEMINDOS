@@ -92,7 +92,7 @@ function MessagesView({ room, before, setRoom, setBefore }: {
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{message.text}</p>
         </Card>)}
         <form onSubmit={(event) => void send(event)} className="dash-stack">
-          <label>Message<textarea className="om-input" name="text" required maxLength={4000} /></label>
+          <label>Message<textarea name="text" required maxLength={4000} /></label>
           <div><Button type="submit" disabled={pending}>Send</Button></div>
         </form>
       </>;
@@ -107,8 +107,8 @@ function MessagesView({ room, before, setRoom, setBefore }: {
           </Button> : <Button onClick={() => setRoom(item.id)}>Open conversation</Button>}
         </Card>)}
         <form onSubmit={(event) => void newRoom(event)} className="dash-stack">
-          <label>Conversation name<input className="om-input" name="name" required maxLength={80} /></label>
-          <label>Invite addresses, separated by spaces<input className="om-input" name="invite" required /></label>
+          <label>Conversation name<input name="name" required maxLength={80} /></label>
+          <label>Invite addresses, separated by spaces<input name="invite" required /></label>
           <div><Button type="submit" disabled={pending}>Create private conversation</Button></div>
         </form>
       </>;

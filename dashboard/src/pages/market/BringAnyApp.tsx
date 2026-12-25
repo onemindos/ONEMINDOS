@@ -6,7 +6,7 @@
 // reviewed here and approved by a person in Approvals; an agent may ask, never approve.
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { Button, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, PageHeader, StatusPill, TableScroll } from '@onemind/ui';
 import type { DeployPlan } from '../../api/types';
 import { errorText, useHub } from '../../data/hub';
 import { useGateway } from '../../lib/gateway';
@@ -35,8 +35,8 @@ export function PlanView({ plan }: { plan: DeployPlan }) {
     {plan.problems.length > 0 && <ul aria-label="Problems">{plan.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
     {workloads.length > 0 && <section aria-label="What will run">
       <h3>What will run</h3>
-      <table><thead><tr><th>Name</th><th>Kind</th><th>Image</th><th>Ports</th></tr></thead>
-        <tbody>{workloads.map((w, i) => <tr key={i}><td>{w.name}{w.container && w.container !== w.name ? ` / ${w.container}` : ''}</td><td>{w.kind}</td><td><code>{w.image}</code></td><td>{list(w.ports)}</td></tr>)}</tbody></table>
+      <TableScroll label="What will run"><table><thead><tr><th>Name</th><th>Kind</th><th>Image</th><th>Ports</th></tr></thead>
+        <tbody>{workloads.map((w, i) => <tr key={i}><td>{w.name}{w.container && w.container !== w.name ? ` / ${w.container}` : ''}</td><td>{w.kind}</td><td><code>{w.image}</code></td><td>{list(w.ports)}</td></tr>)}</tbody></table></TableScroll>
     </section>}
     {(services.length > 0 || workloads.length > 0) && <section aria-label="Ports">
       <h3>Ports</h3>

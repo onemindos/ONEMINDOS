@@ -27,9 +27,9 @@ export function Feed() {
         }
         setFilter(query.toString());
       }}>
-        <label>Kind <input className="om-input" name="event" maxLength={100} /></label>
-        <label>Place ID <input className="om-input" name="place_id" maxLength={100} /></label>
-        <label>Node ID <input className="om-input" name="node_id" maxLength={100} /></label>
+        <label>Kind <input name="event" maxLength={100} /></label>
+        <label>Place ID <input name="place_id" maxLength={100} /></label>
+        <label>Node ID <input name="node_id" maxLength={100} /></label>
         <Button type="submit">Apply filters</Button>
       </form>
     </Card>

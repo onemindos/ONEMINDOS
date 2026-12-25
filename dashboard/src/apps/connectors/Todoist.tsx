@@ -52,7 +52,7 @@ export function TodoistConnect() {
       <Card title="Todoist API key" as="section">
         <form className="dash-form" onSubmit={start}>
           <label htmlFor={id}>API key</label>
-          <input id={id} name="key" type="password" autoComplete="off" required maxLength={4096} className="om-input" />
+          <input id={id} name="key" type="password" autoComplete="off" required maxLength={4096} />
           <Button type="submit" busy={busy}>Test connection and import</Button>
         </form>
         <p>OneMind imports active tasks and keeps an offline copy in your Files.</p>

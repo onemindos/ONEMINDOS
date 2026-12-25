@@ -48,6 +48,6 @@
   color: var(--om-color-text);
   overflow-wrap: anywhere;
 }
-@media (max-width: 800px) {
+@container om-page (max-width: 800px) {
   .om-overview-grid { grid-template-columns: minmax(0, 1fr); }
 }

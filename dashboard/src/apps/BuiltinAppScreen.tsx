@@ -87,10 +87,10 @@ export function BuiltinRecordList({ app, label: given, presentation = {}, onNew 
       setSearch({ q: String(fields.get('q') ?? '').trim(), place: String(fields.get('place') ?? ''),
         tag: String(fields.get('tag') ?? '').trim() });
     }}>
-      <input aria-label={`Search ${label}s`} className="om-input" name="q" type="search" maxLength={200} />
+      <input aria-label={`Search ${label}s`} name="q" type="search" maxLength={200} />
       {filterByPlaceAndTag && <>
         {PlaceField && <PlaceField id={placeId} label="Filter by place" />}
-        <input aria-label="Filter by tag" className="om-input" name="tag" type="search" maxLength={64} />
+        <input aria-label="Filter by tag" name="tag" type="search" maxLength={64} />
       </>}
       <Button type="submit">Search</Button>
     </form>
@@ -257,26 +257,26 @@ function RecordEditor({ app, client, record, presentation, onCancel, onSave }: {
     <form className="dash-form" onSubmit={save}>
       {app.kinds.length > 1 ? <>
         <label htmlFor={`${label}-kind`}>Kind</label>
-        <select id={`${label}-kind`} className="om-input" name="kind" defaultValue={record?.kind} required>
+        <select id={`${label}-kind`} name="kind" defaultValue={record?.kind} required>
           {app.kinds.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
         </select>
       </> : <input type="hidden" name="kind" value={app.kinds[0] ?? ''} />}
       <label htmlFor={`${label}-title`}>{presentation?.titleLabel ?? "Title"}</label>
-      <input id={`${label}-title`} className="om-input" name="title" maxLength={200} defaultValue={record?.title} required />
+      <input id={`${label}-title`} name="title" maxLength={200} defaultValue={record?.title} required />
       {BodyField ? <BodyField id={`${label}-body`} record={record} /> : <>
         <label htmlFor={`${label}-body`}>{app.id === 'notes' ? 'Markdown' : 'Body'}</label>
-        <textarea id={`${label}-body`} className="om-input" name="body" rows={6} maxLength={65_536} defaultValue={record?.body} />
+        <textarea id={`${label}-body`} name="body" rows={6} maxLength={65_536} defaultValue={record?.body} />
       </>}
       <details className="builtin-advanced" open={!!(record?.place_id || record?.node_id || record?.tags?.length || record?.shared_roles?.length || record?.shared_agents?.length)}>
         <summary>Advanced: place, tags and sharing</summary>
         {PlaceField ? <PlaceField id={`${label}-place`} value={record?.place_id} /> : <>
           <label htmlFor={`${label}-place`}>Place</label>
-          <input id={`${label}-place`} className="om-input" name="place" maxLength={100} defaultValue={record?.place_id ?? ''} />
+          <input id={`${label}-place`} name="place" maxLength={100} defaultValue={record?.place_id ?? ''} />
         </>}
         <label htmlFor={`${label}-node`}>Device</label>
-        <input id={`${label}-node`} className="om-input" name="node" maxLength={100} defaultValue={record?.node_id ?? ''} />
+        <input id={`${label}-node`} name="node" maxLength={100} defaultValue={record?.node_id ?? ''} />
         <label htmlFor={`${label}-tags`}>Tags (comma separated)</label>
-        <input id={`${label}-tags`} className="om-input" name="tags" defaultValue={record?.tags?.join(', ')} />
+        <input id={`${label}-tags`} name="tags" defaultValue={record?.tags?.join(', ')} />
         <fieldset>
           <legend>Share with roles</legend>
           {app.roles.map((role) => <label key={role}>
@@ -284,7 +284,7 @@ function RecordEditor({ app, client, record, presentation, onCancel, onSave }: {
           </label>)}
         </fieldset>
         <label htmlFor={`${label}-agents`}>Share with AI agents (agent IDs, comma separated)</label>
-        <input id={`${label}-agents`} className="om-input" name="agents" defaultValue={record?.shared_agents?.join(', ')} />
+        <input id={`${label}-agents`} name="agents" defaultValue={record?.shared_agents?.join(', ')} />
       </details>
       <div className="dash-row">
         <Button disabled={busy} onClick={onCancel}>Cancel</Button>
