@@ -40,7 +40,7 @@ func backupCommands(a *App) []*cobra.Command {
 					pairs = append(pairs, [2]string{"reason", r})
 				}
 				if k := str(obj(m["kit"])["state"]); k != "" {
-					pairs = append(pairs, [2]string{"emergency kit", k})
+					pairs = append(pairs, [2]string{"Recovery kit", k})
 				}
 				return kv(w, pairs)
 			})

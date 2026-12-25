@@ -80,7 +80,7 @@ export function EmergencyKit(p: EmergencyKitProps) {
 
   if (phase === 'done') {
     return (
-      <Card title="Emergency kit saved" level={2} aside={<StatusPill tone="ok" label="Confirmed" />}>
+      <Card title="Recovery kit saved" level={2} aside={<StatusPill tone="ok" label="Confirmed" />}>
         <p>Keep it offline. With it and a backup disk, your data can be restored on any computer, with or without OneMind.</p>
         <DiskKeyPointer kit={kit} here={false} />
         <Button variant="primary" onClick={p.onDone}>Continue</Button>
@@ -90,7 +90,7 @@ export function EmergencyKit(p: EmergencyKitProps) {
 
   if (phase === 'start') {
     return (
-      <Card title="Make your emergency kit" level={2} aside={<StatusPill tone="warn" label="Required" />}>
+      <Card title="Make your recovery kit" level={2} aside={<StatusPill tone="warn" label="Required" />}>
         <p>
           Your backups are encrypted. The kit holds a recovery key that only you will have. If this box is lost or broken, the
           kit and a backup disk bring everything back. OneMind does not keep a copy, so nobody else can open your backups.

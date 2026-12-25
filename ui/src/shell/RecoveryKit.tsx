@@ -71,7 +71,7 @@ export function RecoveryKit({ kit, onConfirmed, onSkip, allowReplacement }: {
     <section className="oms-kit" aria-labelledby={`${id}-t`}>
       <div className="oms-kit-art" aria-hidden="true"><ShellIcon name="key" size={30} /></div>
       <div className="oms-kit-text">
-        <h2 id={`${id}-t`} className="oms-kit-title">Emergency kit {!allowReplacement && <span className="oms-req">Required</span>}</h2>
+        <h2 id={`${id}-t`} className="oms-kit-title">Recovery kit {!allowReplacement && <span className="oms-req">Required</span>}</h2>
         {confirmed ? (
           <p className="om-hint" role="status"><ShellIcon name="check" size={16} /> Your kit is confirmed. The gateway keeps no copy of the key.</p>
         ) : (
@@ -81,14 +81,14 @@ export function RecoveryKit({ kit, onConfirmed, onSkip, allowReplacement }: {
         )}
         {confirmed && allowReplacement && (
           <div className="oms-kit-actions">
-            <button type="button" className="om-btn om-btn-secondary" disabled={busy} onClick={issue}>Replace emergency kit</button>
+            <button type="button" className="om-btn om-btn-secondary" disabled={busy} onClick={issue}>Replace recovery kit</button>
             <p className="om-hint">Your current kit opens the rescue console until you confirm its replacement.</p>
           </div>
         )}
         {!confirmed && !issued && kit.state === 'missing' && (
           <div className="oms-kit-actions">
             <button type="button" className="om-btn om-btn-primary" disabled={busy} onClick={issue}>
-              <ShellIcon name="key" size={18} /> Create my emergency kit
+              <ShellIcon name="key" size={18} /> Create my recovery kit
             </button>
           </div>
         )}
@@ -128,7 +128,7 @@ export function RecoveryKit({ kit, onConfirmed, onSkip, allowReplacement }: {
             <p className="om-hint">Lost every passkey? Stand at the box, open its rescue console and type the owner recovery key. Nothing is deleted and the disk stays encrypted.</p>
             <div className="oms-kit-actions">
               <button type="button" className={cx('om-btn', saved ? 'om-btn-secondary' : 'om-btn-primary')} onClick={download}>
-                <ShellIcon name={saved ? 'check' : 'download'} size={18} /> {saved ? 'Saved · download again' : 'Download emergency kit'}
+                <ShellIcon name={saved ? 'check' : 'download'} size={18} /> {saved ? 'Saved · download again' : 'Download recovery kit'}
               </button>
               <button type="button" className="om-btn om-btn-secondary" onClick={() => { window.print(); setSaved(true); }}>Print</button>
             </div>

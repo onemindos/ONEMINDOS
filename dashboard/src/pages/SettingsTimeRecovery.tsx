@@ -142,10 +142,10 @@ export function SettingsRecoveryReset() {
     <PageHeader title="Recovery and reset" />
     <Card title="Recovery">
       <dl>
-        <dt>Emergency Kit</dt><dd>{kit.error ? failure(kit.error) : kitLabel}</dd>
+        <dt>Recovery kit</dt><dd>{kit.error ? failure(kit.error) : kitLabel}</dd>
         <dt>Last verified restore</dt><dd>{backup.error ? failure(backup.error) : typeof last === 'string' ? last : last === null ? 'No verified restore' : 'Unknown'}</dd>
       </dl>
-      <div className="dash-actions"><Link to="/backups">Backups and Emergency Kit</Link><Link to="/settings/storage">Storage recovery key</Link></div>
+      <div className="dash-actions"><Link to="/backups">Backups and recovery kit</Link><Link to="/settings/storage">Storage recovery key</Link></div>
     </Card>
     <SettingsConfig />
     <Card title="Restart, shutdown and reset">
