@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The judge: what people saved and deleted, against what is there when everything is quiet.
+
+use super::folder::{fold, OWN};
+use super::people::clash;
+use super::{Answer, Body, Story, Who, World};
+use onemind_sync_core::conflict::conflict_name;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum What {
+    /// A save that nobody who had it in front of them changed or deleted is not a normal file
+    /// on every machine. The kept folder, the Trash and old versions do not count.
+    Lost,
+    /// A deleted file is there again, and nobody put it there.
+    Returned,
+    /// The machines do not end with the same files.
+    Apart,
+    /// The rounds never come to rest.
+    Restless,
+    /// A call for the engine's own folder, on another box, or a change after the sign-out.
+    OutOfBounds,
+}
+
+#[derive(Clone, Debug)]
+pub struct Finding {
+    pub what: What,
+    pub detail: String,
+}
+
+/// A person put this content at this path, or took it away.
+#[derive(Clone, Debug)]
+pub struct Note {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub at: i64,
+    pub who: Who,
+}
+
+#[derive(Debug, Default)]
+pub struct Notes {
+    /// Every content that was saved, and whether somebody who had it in front of them has
+    /// changed or deleted it since.
+    pub saves: BTreeMap<Vec<u8>, bool>,
+    pub puts: Vec<Note>,
+    pub gone: Vec<Note>,
+    /// When a computer finished a round: from then on it knew what the hub knew.
+    pub rounds: Vec<(usize, i64)>,
+}
+
+impl Notes {
+    fn note(path: &str, bytes: &[u8], at: i64, who: Who) -> Note {
+        Note {
+            path: path.into(),
+            bytes: bytes.into(),
+            at,
+            who,
+        }
+    }
+
+    pub fn put(&mut self, path: &str, bytes: &[u8], at: i64, who: Who) {
+        self.puts.push(Self::note(path, bytes, at, who));
+    }
+
+    pub fn take(&mut self, path: &str, bytes: &[u8], at: i64, who: Who) {
+        self.gone.push(Self::note(path, bytes, at, who));
+    }
+
+    /// Had the person who took the file away heard of this put by then?
+    fn heard_of(&self, put: &Note, gone: &Note) -> bool {
+        if put.who == gone.who || put.at > gone.at {
+            return put.at <= gone.at;
+        }
+        let round = |who: Who, from: i64| match who {
+            Who::Box => Some(from),
+            Who::Computer(i) => {
+                let mut rounds = self.rounds.iter();
+                rounds.find(|(c, at)| *c == i && *at >= from).map(|r| r.1)
+            }
+        };
+        round(put.who, put.at)
+            .and_then(|sent| round(gone.who, sent))
+            .is_some_and(|heard| heard <= gone.at)
+    }
+}
+
+fn above(path: &str) -> impl Iterator<Item = &str> {
+    let ends = path.match_indices('/').map(|(i, _)| i);
+    ends.chain([path.len()]).map(|end| &path[..end])
+}
+
+/// May this path differ between the box and this computer for good? Only when it is parked by
+/// the design: names this disk sees as one, its own folder, a file against a folder, or a clash
+/// that has no free name.
+pub fn parked(w: &World, computer: usize, path: &str) -> bool {
+    let (hub, disk) = (&w.hub, &w.computers[computer].disk);
+    let body = |b: Option<&Body>| b.map(|b| matches!(b, Body::File(_)));
+    if disk.folds && fold(path.split('/').next().unwrap()) == OWN {
+        return true;
+    }
+    for part in above(path) {
+        let theirs = hub.live.keys().map(String::as_str);
+        let mine = disk.nodes.values().map(|n| n.path.as_str());
+        if disk.folds && theirs.chain(mine).any(|other| clash(part, other)) {
+            return true;
+        }
+        let here = disk.get(part).map(|n| &n.body);
+        let there = hub.get(part).map(|r| &r.body);
+        if here == Some(&Body::Other) || there == Some(&Body::Other) {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (body(here), body(there)) {
+            if a != b {
+                return true;
+            }
+        }
+    }
+    let name = path.rsplit('/').next().unwrap();
+    let both = disk.get(path).is_some() && hub.get(path).is_some();
+    both && conflict_name(name, "x", "2027-01-15 08.00", |_| false).is_none()
+}
+
+pub fn judge(w: &World, story: &Story, ended: bool) -> Vec<Finding> {
+    let mut found = w.findings.clone();
+    let mut find = |what, detail| found.push(Finding { what, detail });
+    if !ended {
+        find(What::Restless, "still changing after 40 rounds".into());
+    }
+    let waits = story.answer == Answer::Wait && w.computers.iter().any(|c| c.memory.held.is_some());
+    let machines = [Who::Box, Who::Computer(0), Who::Computer(1)];
+    let trees = machines.map(|m| w.tree(m).into_iter().collect::<BTreeMap<String, Body>>());
+    let show = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+
+    for bytes in w.notes.saves.iter().filter(|s| !*s.1).map(|s| s.0) {
+        let places: Vec<Vec<&String>> = trees
+            .iter()
+            .map(|t| {
+                let same = t
+                    .iter()
+                    .filter(|(_, b)| matches!(b, Body::File(x) if x == bytes));
+                same.map(|(p, _)| p).collect()
+            })
+            .collect();
+        let everywhere: Vec<&&String> = places.iter().flatten().collect();
+        let excused = |at: usize| {
+            let side = |c: usize| everywhere.iter().any(|p| parked(w, c, p));
+            // What waits on the way to the box, or is parked there, cannot reach the others.
+            match at {
+                0 => side(0) || side(1),
+                _ => side(at - 1) || (places[0].is_empty() && side(2 - at)),
+            }
+        };
+        for at in 0..3 {
+            let nowhere = everywhere.is_empty();
+            if places[at].is_empty() && (nowhere || !(waits || excused(at))) {
+                let detail = format!("{:?} is not on {:?}: {places:?}", show(bytes), machines[at]);
+                find(What::Lost, detail);
+            }
+        }
+    }
+
+    if !waits {
+        for i in 0..2 {
+            let mut all: Vec<&String> = trees[0].keys().chain(trees[i + 1].keys()).collect();
+            all.dedup();
+            for path in all {
+                let (hub, here) = (trees[0].get(path), trees[i + 1].get(path));
+                if hub != here && !parked(w, i, path) {
+                    let detail = format!("{path:?}: box {hub:?}, computer {i} {here:?}");
+                    find(What::Apart, detail);
+                }
+            }
+        }
+    }
+
+    if !waits && !story.returns {
+        for gone in &w.notes.gone {
+            let again = trees
+                .iter()
+                .any(|t| t.get(&gone.path) == Some(&Body::File(gone.bytes.clone())));
+            let mut puts = w.notes.puts.iter();
+            let put_back = puts.any(|p| {
+                p.path == gone.path && p.bytes == gone.bytes && !w.notes.heard_of(p, gone)
+            });
+            if again && !put_back {
+                let detail = format!("{:?} with {:?}", gone.path, show(&gone.bytes));
+                find(What::Returned, detail);
+            }
+        }
+    }
+    found
+}
