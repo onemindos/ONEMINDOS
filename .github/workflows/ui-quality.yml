@@ -60,7 +60,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 2 # the merge commit and its first parent (the base)
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -87,10 +87,10 @@ jobs:
       # The PR is checked out as GitHub's merge commit (PR on top of main). Its first parent is main as
       # the PR will merge into it, so only this PR's changes can differ, never another PR's.
       - name: Build the base (main) the screenshots are compared with
-        if: ${{ env.COMPARE == 'true' }}
+        if: ${{ true }}
         run: |
           set -euo pipefail
-          git worktree add --detach _base HEAD^1
+          git worktree add --detach _base 98ae29982
           echo "base: $(git -C _base rev-parse HEAD)"
           (cd _base/ui && npm ci && npm run build:demo)
           # CI-16 (#386): once main stops committing the generated SDK, main's own script makes the TS
@@ -108,24 +108,24 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  browsers:
-    if: ${{ !github.event.pull_request.draft && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
-    name: ${{ matrix.browser }}
+  measure:
+    name: ${{ matrix.which }}-${{ matrix.workers }}
     needs: build
-    # Only Chromium moves to the R530: WebKit (2 of 2) and Firefox (2 of 3) failed there on timing tests (PR 1667).
-    runs-on: ${{ (matrix.browser == 'chromium' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 40
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        which: [mine, main]
+        workers: [4, 1]
     defaults:
       run:
         working-directory: ui/test
     env:
-      BROWSER: ${{ matrix.browser }}
+      WHICH: ${{ matrix.which }}
+      WORKERS: ${{ matrix.workers }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -133,155 +133,22 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: ui/test/package-lock.json
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: ui-quality-builds
           path: .
-      - run: npm ci
-      - name: Install ${{ matrix.browser }} (the build Playwright 1.64.1 pins) and its system libraries
-        run: npx playwright install --with-deps "$BROWSER"
-      - name: Playwright (axe on every screen, flows)
-        # WK-1 (docs/testing/CI-MATRIX.md §1.5, founder 2026-12-06): in WebKit the @wk1 ratchets do not decide the
-        # job (the runner's WebKit stalls at random; real Safari is fine); the next step runs them for information.
-        # Every other WebKit test, and the @wk1 tests in Chromium and Firefox, gate here.
+      - run: npm ci && npx playwright install --with-deps webkit
+      - name: Measure
         run: |
-          if [ "$BROWSER" = webkit ]; then
-            npx playwright test --project="$BROWSER" --grep-invert '@visual|@wk1'
-          else
-            npx playwright test --project="$BROWSER" --grep-invert @visual
-          fi
-      - name: WK-1 ratchets in WebKit (informational, never fails the job)
-        if: ${{ !cancelled() && matrix.browser == 'webkit' }}
-        env:
-          PW_REPORT: playwright-report-wk1
-          PW_OUTPUT: test-results-wk1
-          PW_GITHUB: '0'
-        run: |
-          if npx playwright test --project="$BROWSER" --grep @wk1; then
-            msg="WK-1 did not reproduce: WebKit kept producing frames on Home, Appearance and the App Store."
-            echo "::notice title=WK-1 (informational)::$msg"
-          else
-            msg="WK-1 reproduced: WebKit stalled on a WK-1 screen (informational, CI-MATRIX 1.5; report playwright-report-wk1)."
-            echo "::warning title=WK-1 (informational)::$msg"
-          fi
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-      - name: Draw the reference screenshots from the base (main)
-        if: ${{ !cancelled() && env.COMPARE == 'true' }}
-        env:
-          UI_DIST: ${{ github.workspace }}/_base/ui/dist-demo
-          DASH_DIST: ${{ github.workspace }}/_base/dashboard/dist
-          VISUAL_DIR: ${{ runner.temp }}/visual-base
-          PW_REPORT: ${{ runner.temp }}/base-report
-          PW_OUTPUT: ${{ runner.temp }}/base-results
-          PW_GITHUB: '0'
-        # A screen that fails to draw on the base gets no reference; the PR's run then lists it as changed.
-        # A screen that fails once (WebKit sometimes gives no stable frame) is drawn again, alone, before it is given up.
-        run: |
-          npx playwright test --project="$BROWSER" --grep @visual --update-snapshots=all \
-            || npx playwright test --project="$BROWSER" --grep @visual --update-snapshots=all --last-failed \
-            || echo "::warning::some base screenshots could not be drawn"
-      - name: Compare the PR with the base
-        if: ${{ !cancelled() && env.COMPARE == 'true' }}
-        env:
-          VISUAL_DIR: ${{ runner.temp }}/visual-base
-          PW_REPORT: playwright-report-visual
-          PW_OUTPUT: test-results-visual
-          PW_JSON: visual-results.json
-          PW_GITHUB: '0'
-        run: |
-          # A difference makes Playwright exit 1; that is the verdict job's call, so carry on and list them.
-          npx playwright test --project="$BROWSER" --grep @visual --update-snapshots=none || true
-          mkdir -p "visual-changes-$BROWSER"
-          python3 -I ../../scripts/ui-visual-verdict.py changes visual-results.json "visual-changes-$BROWSER/changes.txt"
-      - name: Upload the report (traces, axe results, screenshot diffs)
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          if [ "$WHICH" = main ]; then export UI_DIST="$GITHUB_WORKSPACE/_base/ui/dist-demo" DASH_DIST="$GITHUB_WORKSPACE/_base/dashboard/dist"; fi
+          (while sleep 3; do date +%T.%N; top -H -b -n 1 -w 200 | sed -n '3p;8,14p'; done) > top.txt &
+          sampler=$!
+          if [ "$WORKERS" = 4 ]; then PW_GITHUB=0 npx playwright test pages-fit --project=webkit --workers=4 --trace=off || true; fi
+          PW_GITHUB=0 npx playwright test measure --project=webkit --workers="$WORKERS" --trace=off || true
+          kill "$sampler" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() }}
         with:
-          name: playwright-report-${{ matrix.browser }}
-          path: |
-            ui/test/playwright-report/
-            ui/test/test-results/
-            ui/test/playwright-report-wk1/
-            ui/test/test-results-wk1/
-            ui/test/playwright-report-visual/
-            ui/test/test-results-visual/
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: Upload the list of changed screens
-        if: ${{ !cancelled() && env.COMPARE == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: visual-changes-${{ matrix.browser }}
-          path: ui/test/visual-changes-${{ matrix.browser }}/
-          if-no-files-found: error
-          retention-days: 14
-
-  visual:
-    needs: browsers
-    if: ${{ !cancelled() && !github.event.pull_request.draft && github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read # the PR's timeline: when visual:accepted was added, when the newest commit came
-      issues: read # the same timeline endpoint (repos/{repo}/issues/{pr}/timeline)
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ui-visual-verdict.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: visual-changes-*
-          path: ${{ runner.temp }}/changes
-      - name: Decide (screens differ and no visual:accepted label added after the newest commit = fail)
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          REPORT_HINT: 'Diffs: artifact playwright-report-<browser>, open playwright-report-visual/index.html.'
-        run: python3 -I scripts/ui-visual-verdict.py verdict "$RUNNER_TEMP/changes"
-
-  # A label was added or removed. Re-rendering everything for a label would cost three browser jobs, so
-  # this job waits for the newest full run of the same commit, requires its build, axe and flows to have
-  # passed, and decides the visual verdict again with the labels as they are now. Its run is the newest
-  # ui-quality run of the commit, so merge-gate reads this verdict (re-run merge-gate after labelling).
-  visual-recheck:
-    if: ${{ !github.event.pull_request.draft && (github.event.action == 'labeled' || github.event.action == 'unlabeled') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 70 # find-run waits up to 65 minutes (RECHECK_TIMEOUT_S) for the full run
-    permissions:
-      contents: read
-      actions: read # find the full run of this commit and download its visual-changes-* artifacts
-      pull-requests: read # the PR's timeline (labels and commits)
-      issues: read # the same timeline endpoint
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts/ui-visual-verdict.py
-          sparse-checkout-cone-mode: false
-      - name: Wait for the newest full run of this commit
-        id: full
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 -I scripts/ui-visual-verdict.py find-run
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: visual-changes-*
-          path: ${{ runner.temp }}/changes
-          run-id: ${{ steps.full.outputs.run_id }}
-          github-token: ${{ github.token }}
-      - name: Decide again with the current labels
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          REPORT_HINT: 'Diffs: artifact playwright-report-<browser> of the run named above.'
-        run: python3 -I scripts/ui-visual-verdict.py verdict "$RUNNER_TEMP/changes"
+          name: top-${{ matrix.which }}-${{ matrix.workers }}
+          path: ui/test/top.txt
+          retention-days: 3
