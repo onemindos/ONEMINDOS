@@ -213,7 +213,7 @@ test('the check notices a page that is too wide, and a button that is cut', asyn
   expect(await place.evaluate(findCut), 'a part that scrolls by itself is fine').toEqual([]);
 });
 
-test('Home in the Console view: three app columns on a small phone, and its wallpaper covers the screen @fit', async ({ page }) => {
+test('Home in the Console view: as many columns as before at every screen width, and its wallpaper covers the screen @fit', async ({ page }) => {
   await page.setViewportSize({ width: 400, height: 900 });
   await page.addInitScript((token) => {
     window.sessionStorage.setItem('onemind.token', token);
@@ -231,6 +231,14 @@ test('Home in the Console view: three app columns on a small phone, and its wall
     columns[width] = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
   }
   expect(columns).toEqual({ 400: 3, 401: 4, 412: 4, 430: 4 });
+  const cards = page.locator('.om-main .omh-grid').first();
+  const across: Record<number, number> = {};
+  for (const width of [1100, 1101, 1280, 1380]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+    across[width] = await cards.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  }
+  expect(across).toEqual({ 1100: 2, 1101: 4, 1280: 4, 1380: 4 });
   await page.setViewportSize({ width: 1600, height: 900 });
   expect(await page.locator('.omh-wall').evaluate((el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width >= document.documentElement.clientWidth, b.height >= window.innerHeight]; })).toEqual([0, 0, true, true]);
 });

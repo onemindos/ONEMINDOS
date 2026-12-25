@@ -124,7 +124,9 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn' }
   let switched = 0;
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
     const answer = await route.fetch();
-    const body = (await answer.text()).replace(DEMO_SWITCH, () => (switched++, 'mock:!1,makeApi:void 0'));
+    let inFile = 0;
+    const body = (await answer.text()).replace(DEMO_SWITCH, () => (inFile++, 'mock:!1,makeApi:void 0'));
+    switched = inFile; // per file: WebKit asks for the same file twice
     await route.fulfill({ response: answer, body });
   });
   await page.route('**/v1/**', async (route) => {

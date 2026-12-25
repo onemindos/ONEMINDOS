@@ -33,7 +33,7 @@ export interface TableProps<T> {
  * one: `Table` brings its own, a hand-made <table> is wrapped in this.
  */
 export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="om-table-wrap" tabIndex={0} role="region" aria-label={label}>{children}</div>;
+  return <div className="om-table-wrap" tabIndex={0} role="group" aria-label={label}>{children}</div>;
 }
 
 export function Table<T>({ caption, hideCaption, columns, rows, rowKey, empty, initialSort }: TableProps<T>) {
