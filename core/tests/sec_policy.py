@@ -1627,6 +1627,17 @@ POLICY |= {
                                               f"{_KIOSK}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
+# ---- the box's own programs on its own screen (WO-75: core/onemind_core/routers/screen_programs.py) -----------
+_SCREEN = "core/onemind_core/routers/screen_programs.py"
+POLICY |= {
+    ("GET", "/v1/instance/screen"): Row(cells(404), w.p_static("/v1/instance/screen"),
+                                        f"{_SCREEN}: OneMind's page on the box's own screen only; 404 to every caller elsewhere"),
+    # At the screen it also needs a person's own unlocked session there, and an owner for the terminal
+    # (test_screen_programs.py); from anywhere else a caller with no live credential gets 401, everyone else the same 404.
+    ("POST", "/v1/instance/screen/open"): Row(cells(404, **GONE), lambda world: w.Req("/v1/instance/screen/open", json={"program": "terminal"}),
+                                              f"{_SCREEN}: 404 to every caller away from the box's screen, owners too"),
+}
+
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
 _DISPLAY = "core/onemind_core/routers/display.py"
 POLICY |= {

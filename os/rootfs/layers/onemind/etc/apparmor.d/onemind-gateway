@@ -94,6 +94,8 @@ profile onemind-gateway flags=(attach_disconnected) {
   /run/cups/cups.sock rw,
   /run/clamav/clamd.ctl rw,
   /run/onemind-phone-pair/{,**} rw,
+  # WO-75: what the desktop session says about the box's own programs (which it offers, and whether one opened). Read only.
+  /run/onemind-session/{programs,program-answer} r,
 
   # PrivateTmp=yes: its own /tmp and /var/tmp.
   owner /tmp/{,**} rwk,

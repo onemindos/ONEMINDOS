@@ -5517,6 +5517,58 @@
         "title": "BoxPosition",
         "type": "object"
       },
+      "BoxScreen": {
+        "properties": {
+          "battery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBattery"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: no battery, or its state is not known now"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wired",
+                  "wifi",
+                  "offline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the box is connected; null when it is not known now",
+            "title": "Network"
+          },
+          "programs": {
+            "description": "the box's own programs this screen can open now",
+            "items": {
+              "enum": [
+                "browser",
+                "terminal",
+                "files"
+              ],
+              "type": "string"
+            },
+            "title": "Programs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "programs",
+          "battery",
+          "network"
+        ],
+        "title": "BoxScreen",
+        "type": "object"
+      },
       "BrandView": {
         "additionalProperties": false,
         "properties": {
@@ -27228,6 +27280,49 @@
         "title": "PrincipalRef",
         "type": "object"
       },
+      "ProgramOpen": {
+        "additionalProperties": false,
+        "properties": {
+          "program": {
+            "enum": [
+              "browser",
+              "terminal",
+              "files"
+            ],
+            "title": "Program",
+            "type": "string"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "title": "ProgramOpen",
+        "type": "object"
+      },
+      "ProgramOpened": {
+        "properties": {
+          "came_forward": {
+            "description": "true when it was open already and came to the front",
+            "title": "Came Forward",
+            "type": "boolean"
+          },
+          "program": {
+            "enum": [
+              "browser",
+              "terminal",
+              "files"
+            ],
+            "title": "Program",
+            "type": "string"
+          }
+        },
+        "required": [
+          "program",
+          "came_forward"
+        ],
+        "title": "ProgramOpened",
+        "type": "object"
+      },
       "Project": {
         "additionalProperties": false,
         "properties": {
@@ -30942,6 +31037,27 @@
           }
         },
         "title": "SceneDocument",
+        "type": "object"
+      },
+      "ScreenBattery": {
+        "properties": {
+          "charging": {
+            "description": "true while the box runs on its charger",
+            "title": "Charging",
+            "type": "boolean"
+          },
+          "percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "percent",
+          "charging"
+        ],
+        "title": "ScreenBattery",
         "type": "object"
       },
       "ScreenBoxCode": {
@@ -68349,6 +68465,157 @@
           }
         ],
         "summary": "Rename",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/screen": {
+      "get": {
+        "description": "What OneMind's page on the box's own screen shows there and nowhere else. It names no address, network or\nmachine. 404 to everyone else, so a page can also learn from it where it runs.",
+        "operationId": "instance.screen.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Get Screen",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/screen/open": {
+      "post": {
+        "description": "Open one of the box's own programs on the box's screen, or bring it to the front when it is open already.\nAnswers within five seconds, also when it did not open.",
+        "operationId": "instance.screen.open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgramOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramOpened"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Open Program",
         "tags": [
           "instance"
         ]
