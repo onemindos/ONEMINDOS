@@ -30970,6 +30970,46 @@
         "title": "ScreenBoxCode",
         "type": "object"
       },
+      "ScreenKey": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "which key was pressed; a closed list",
+            "enum": [
+              "brighter",
+              "dimmer"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "description": "the level in percent this press leads to",
+            "maximum": 100.0,
+            "minimum": 5.0,
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "level"
+        ],
+        "title": "ScreenKey",
+        "type": "object"
+      },
+      "ScreenKeyAnswer": {
+        "properties": {
+          "allowed": {
+            "const": true,
+            "default": true,
+            "description": "yes; a no is an error answer, and then nothing may change",
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "title": "ScreenKeyAnswer",
+        "type": "object"
+      },
       "ScreenLockResult": {
         "properties": {
           "lock_screen": {
@@ -90119,6 +90159,68 @@
           }
         ],
         "summary": "System Position",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/screen-keys": {
+      "post": {
+        "description": "May this press of a brightness key change the panel (WO-71)? Asked by OneMind's program on the box's own\nscreen, also while it is locked; 404 to everyone else (the home network, an owner's token, apps, other local\naccounts, web pages in the box's browser). Changes nothing; one audit line for one hold of a key.",
+        "operationId": "system.screen_keys.press",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenKeyAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Screen Key",
         "tags": [
           "system"
         ]

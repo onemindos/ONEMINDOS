@@ -714,6 +714,36 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertFalse(all(self.fb.f84_judge(True, good, (0.40, False))[1].values()))   # the desktop shows
         self.assertFalse(self.fb.f84_judge(False, good, (0.99, False))[0])
 
+    def test_f86_the_brightness_keys_work_at_the_lock_and_nothing_else_does(self):
+        good = {"LOCKA": "1690 1702", "BEFORE": "0", "UP": "31", "DOWN": "29", "OTHER": "0", "LOCKB": "1690 1702", "LOG": "0"}
+        pre, checks = self.fb.f86_judge(True, good, (0.99, False))
+        self.assertTrue(pre and all(checks.values()), checks)
+        for key, value in (("BEFORE", "1"), ("UP", "0"), ("DOWN", "0"), ("OTHER", "2"), ("LOCKB", "1702"), ("LOCKB", ""),
+                           ("LOG", "1")):
+            self.assertFalse(all(self.fb.f86_judge(True, {**good, key: value}, (0.99, False))[1].values()), (key, value))
+        for key in good:                                                             # an unreadable value never passes
+            pre, checks = self.fb.f86_judge(True, {k: v for k, v in good.items() if k != key}, (0.99, False))
+            self.assertFalse(pre and all(checks.values()), key)
+        for shot in (None, (0.40, False)):                                           # the desktop shows
+            self.assertFalse(all(self.fb.f86_judge(True, good, shot)[1].values()))
+        self.assertFalse(self.fb.f86_judge(True, {**good, "LOCKA": "", "LOCKB": ""}, (0.99, False))[0])    # not locked
+        self.assertFalse(self.fb.f86_judge(False, good, (0.99, False))[0])
+
+    def test_f86_presses_the_kernels_keys_after_f84_and_looks_for_the_shipped_command(self):
+        import inspect
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f84(vm, args.work, owner)"), src.index("f86(vm, args.work, owner)"))
+        self.assertLess(src.index("f86(vm, args.work, owner)"), src.index("vm.poweroff()"))
+        script = self.fb.F86_KEYS
+        compile(script, "f86-keys.py", "exec")
+        self.assertIn('hold(225, "brightness-up")', script)                          # linux/input-event-codes.h
+        self.assertIn('hold(224, "brightness-down")', script)
+        with open(os.path.join(ROOT, "os/rootfs/layers/onemind/usr/lib/onemind/onemind-display")) as f:
+            wrapper = f.read()
+        for part in ("/usr/lib/onemind/gateway/venv/bin/python3", "/usr/lib/onemind/onemind_display.py"):
+            self.assertIn(part, script)
+            self.assertIn(part, wrapper)
+
     def test_f85_a_fresh_box_shows_the_setup_page_and_never_locks(self):
         good = {"A": "812:ready", "B": "open: the box has no role yet", "CMODE": "711",
                 "CSTAT": "No such file or directory", "D": "0", "ECODE": "yes", "E": "1"}

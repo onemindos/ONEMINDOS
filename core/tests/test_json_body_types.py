@@ -17,15 +17,18 @@ import typing
 
 import pytest
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from conftest import OWNER
+from onemind_core import screenpeer
 from onemind_core.app import create_app
 from onemind_core.config import Settings
 from onemind_core.family import AppClassification, FamilyProfile
 from onemind_core.jsonbody import JsonBody, scalar_check
 from onemind_core.machines.spec import MachineCreateParams
 from onemind_core.smbshares import CreateParams as ShareCreateParams
+from test_screen_keys import GATEWAY, SCREEN, SCREEN_UID
 
 # Wrong JSON for each declared type: what lax mode used to convert.
 WRONG = {"bool": [0, 1, 0.0, "true", "false"], "int": [False, True, "5"], "float": [False, True, "1.5"]}
@@ -43,6 +46,9 @@ CHANGED_ROUTES = {
     ("PUT", "/v1/agents/kill-switch"), ("PUT", "/v1/family/apps/{app_id}"), ("PUT", "/v1/family/profiles/{user_id}"),
     ("PUT", "/v1/update-policy"),
 }
+# Routes that answer only OneMind's own program on the box's screen (screenpeer.py). Everyone else, an owner too, gets
+# 404 whatever the body holds, so the sweep asks these as that program.
+BOX_SCREEN_ROUTES = {("POST", "/v1/system/screen-keys")}
 
 
 def _kind(annotation) -> str | None:
@@ -167,14 +173,45 @@ def test_the_sweep_covers_the_routes_api_fuzz_found():
     assert routes >= CHANGED_ROUTES, sorted(CHANGED_ROUTES - routes)
 
 
+def _box_screen(client, monkeypatch):
+    """(client, uid): the gateway asked over loopback by the box screen's account, as in test_screen_keys.py. Only the
+    kernel's answer is stood in for; the route's own check runs. Set uid["value"] to be another local account."""
+    uid = {"value": SCREEN_UID}
+    monkeypatch.setattr(screenpeer, "screen_uid", lambda: SCREEN_UID)
+    monkeypatch.setattr(screenpeer, "peer_uid", lambda _client, _server: uid["value"])
+    return TestClient(client.app, client=SCREEN, base_url=GATEWAY), uid      # `client` already started the app
+
+
 @pytest.mark.parametrize("method,path,body,field", ROUTE_CASES)
-def test_wrong_json_type_is_refused_at_the_route(client, method, path, body, field):
+def test_wrong_json_type_is_refused_at_the_route(client, monkeypatch, method, path, body, field):
     url = re.sub(r"\{[^}]+\}", "fuzz-x", path)
-    r = client.request(method, url, json=body, headers=OWNER)
+    if (method, path) in BOX_SCREEN_ROUTES:
+        screen, _ = _box_screen(client, monkeypatch)
+        r = screen.request(method, url, json=body)      # that program sends no token
+    else:
+        r = client.request(method, url, json=body, headers=OWNER)
     assert r.status_code == 422, (r.status_code, r.text)
     body = r.json()
     assert body["error"] == "conflict" and body.get("reason") is None  # a schema violation, not a semantic refusal
     assert f"{field} should be a JSON " in body["message"], body["message"]
+
+
+@pytest.mark.parametrize("method,path,body,field", [p for p in ROUTE_CASES if p.values[:2] in BOX_SCREEN_ROUTES])
+def test_wrong_json_type_is_a_plain_404_to_everyone_but_the_box_screen(client, monkeypatch, method, path, body, field):
+    """The other half of the sweep's exception: no other caller learns that the route exists or what it takes."""
+    screen, uid = _box_screen(client, monkeypatch)
+    answers = [client.request(method, path, json=body, headers=h) for h in ({}, OWNER)]       # not over loopback
+    for header in ({"X-Forwarded-For": "192.0.2.7"}, {"Origin": "https://elsewhere.example"},
+                   {"Sec-Fetch-Site": "same-origin"}, {"Host": "rebound.example:8080"}):
+        answers += [screen.request(method, path, json=body, headers={**h, **header}) for h in ({}, OWNER)]
+    for other in (0, 1000, None):                                    # another local account, or none found
+        uid["value"] = other
+        answers += [screen.request(method, path, json=body, headers=h) for h in ({}, OWNER)]
+    assert [(a.status_code, a.json()) for a in answers] == [(404, {"error": "not_found", "message": "not found"})] * 16
+
+
+def test_the_box_screen_routes_are_in_the_sweep():
+    assert BOX_SCREEN_ROUTES <= {p.values[:2] for p in ROUTE_CASES}
 
 
 @pytest.mark.parametrize("model", sorted(
