@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68 and F81-F84 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F81-F84 and F96 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -26,6 +26,9 @@ _spec.loader.exec_module(netset)         # NS1-NS3, CRITERIA-NETWORK-SET.md
 _spec = importlib.util.spec_from_file_location("recoveryconsole", os.path.join(HERE, "recoveryconsole.py"))
 recoveryconsole = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
+_spec = importlib.util.spec_from_file_location("screen_browser", os.path.join(HERE, "screen_browser.py"))
+screen_browser = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(screen_browser)   # the box screen's browser, for F36, F44 (g) and F96 (section 74)
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -2557,6 +2560,26 @@ def desktop_display(vm, socket_path):
         vm.extra_args.extend(("-device", DISPLAY_DEVICE, "-qmp", qmp))
 
 
+def screen_browser_run(vm, args, timeout):
+    """Section 74: screen_browser.py in the guest, as root. Its answer, or {} (which no verdict takes for a yes)."""
+    with open(os.path.join(HERE, "screen_browser.py"), encoding="utf-8") as f:
+        send_file(vm, "/run/f8x-screen-browser.py", f.read())
+    _, out = vm.run(f"{PY} -I /run/f8x-screen-browser.py {args}; rm -f /run/f8x-screen-browser.py", timeout)
+    found = re.findall(r"^SCREENBROWSER=(\{.*\})\s*$", out, re.M)
+    try:
+        return json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+
+
+def f36_judge(checks, look):
+    """F36's session checks (a pure function: test/unit tests it). `look` counts only when no browser was started with
+    the dashboard's address (section 74)."""
+    started = int(checks.get("CHROMIUM", "0")) > 0
+    return (checks.get("GREETD") == "active" and checks.get("LABWC") == "1" and checks.get("CHOICES") == "2"
+            and (started or screen_browser.reached(look)))
+
+
 def f36(vm, work):
     socket_path = os.path.abspath(os.path.join(work, "f36.qmp"))
     image = os.path.abspath(os.path.join(work, "f36-desktop.ppm"))
@@ -2583,8 +2606,10 @@ def f36(vm, work):
                        "[ $((SECONDS - s)) -lt 240 ]; do sleep 2; done; "
                        "echo STARTLOCK=$(pgrep -u onemind-kiosk -x swaylock | wc -l)", 260)
     checks = dict(re.findall(r"^(GREETD|LABWC|CHROMIUM|CHOICES)=(\S+)\s*$", out, re.M))
-    ok = (checks.get("GREETD") == "active" and checks.get("LABWC") == "1"
-          and int(checks.get("CHROMIUM", "0")) > 0 and checks.get("CHOICES") == "2")
+    look = {}
+    if checks.get("CHROMIUM") == "0":   # section 74: after a slow start it was started with the starting page
+        look = screen_browser_run(vm, "look 60", 180)
+    ok = f36_judge(checks, look)
     if not ok:
         _, journal = vm.run("journalctl -b -u greetd.service -n 30 --no-pager -o cat", 30)
         print("F36 greetd journal: " + journal[-2200:], flush=True)
@@ -2597,7 +2622,8 @@ def f36(vm, work):
     except (OSError, ValueError, RuntimeError) as exc:
         ok, screenshot = False, f"unavailable: {exc}"
     startlock = (re.findall(r"^STARTLOCK=(\d+)\s*$", lifted, re.M) or ["?"])[-1]
-    record("F36", ok, f"session={checks} screenshot={screenshot} start_lock_processes_before_shot={startlock}")
+    record("F36", ok, f"session={checks} screenshot={screenshot} start_lock_processes_before_shot={startlock}"
+           + (f" after_a_slow_start={look}" if look else ""))
 
 
 # F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
@@ -2618,10 +2644,23 @@ ok E "$(tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -x 'HOME=.*' | head -
 s=$SECONDS; until [ -f $h/.config/gtk-3.0/bookmarks ] || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/bookmarks 2>/dev/null && ok F ok || ok F bad
 d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | head -n1)
+# Section 74: none after a slow start of the hub; then the one that was started with the starting page is asked.
+[ -n "$d" ] && ok GB dashboard || { ok GB starting; d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=file:///usr/share/onemind/screen/starting[.]html' | head -n1); }
 grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
 grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
 ok G "$in/$out"
 """
+
+
+def f44_judge(got, look):
+    """F44's checks (a pure function: test/unit tests it). `look` counts only when no browser was started with the
+    dashboard's address (section 74)."""
+    src, part = got.get("DSRC", ""), got.get("DPART", "")
+    on_data = bool(src) and (src.startswith("/data") or "/state/home" in src or (bool(part) and src.startswith(part)))
+    return {"a": got.get("A") == "ok", "b": got.get("B") == "ok", "c": got.get("C") == "ok",
+            "d": got.get("D") == "onemind-kiosk:700" and on_data, "e": got.get("E") == "HOME=/home/onemind-kiosk",
+            "f": got.get("F") == "ok",
+            "g": got.get("G") == "locked/open" and (got.get("GB") == "dashboard" or screen_browser.reached(look))}
 
 
 def f44(vm):
@@ -2629,13 +2668,10 @@ def f44(vm):
     # One line on the serial console: the probe goes over base64, so no line of it is echoed as a result.
     script = base64.b64encode(F44_PROBE.strip().encode()).decode()
     _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
-    got = dict(re.findall(r"^(A|B|C|D|DSRC|DPART|E|F|G)=(.*?)\s*$", out, re.M))
-    src, part = got.get("DSRC", ""), got.get("DPART", "")
-    on_data = bool(src) and (src.startswith("/data") or "/state/home" in src or (bool(part) and src.startswith(part)))
-    checks = {"a": got.get("A") == "ok", "b": got.get("B") == "ok", "c": got.get("C") == "ok",
-              "d": got.get("D") == "onemind-kiosk:700" and on_data, "e": got.get("E") == "HOME=/home/onemind-kiosk",
-              "f": got.get("F") == "ok", "g": got.get("G") == "locked/open"}
-    record("F44", all(checks.values()), f"checks={checks} facts={got}")
+    got = dict(re.findall(r"^(A|B|C|D|DSRC|DPART|E|F|G|GB)=(.*?)\s*$", out, re.M))
+    look = screen_browser_run(vm, "look 0", 120) if got.get("GB") == "starting" else {}
+    checks = f44_judge(got, look)
+    record("F44", all(checks.values()), f"checks={checks} facts={got}" + (f" after_a_slow_start={look}" if look else ""))
 
 
 # F68 (CRITERIA-FIRSTBOOT.md section 49): the desktop bar is decluttered, its icons are on the image and its launchers
@@ -3242,6 +3278,111 @@ def f85(vm, work):
             os.replace(aside, seed)
 
 
+# F96 (section 74, WO-135): the hub is held back, the image starts its screen again, and the starting page that the
+# session's own browser then shows opens the dashboard once the hub answers. The last check: it ends F84's session.
+F96_HOLD = SCREEN_ENV + r"""
+drop=/run/systemd/system/onemind-gateway.service.d
+mkdir -p $drop; rm -f /run/f96-go
+printf '[Service]\nTimeoutStartSec=1200\nExecStartPre=+/bin/sh -c "until [ -e /run/f96-go ]; do sleep 0.2; done"\n' > $drop/96-f96.conf
+systemctl daemon-reload
+systemctl restart --no-block onemind-gateway.service
+wait_for '[ "$(systemctl show -p ActiveState --value onemind-gateway.service)" = activating ]' 60
+ok HELD "$(cut -d' ' -f1 /proc/uptime)"
+systemctl start onemind-kiosk-apply.service
+ok APPLY "$?"
+wait_for "pgrep -u $u -f '[/]usr/lib/chromium/chromium.*--app='" 180
+"""
+F96_LIFT = SCREEN_ENV + r"""
+locks() { pgrep -u $u -x 'onemind-sign-in|swaylock'; }
+for p in $(locks); do
+  [ "$(cat /proc/$(ps -o ppid= -p $p | tr -d ' ')/comm 2>/dev/null)" = swaylock ] || kill -USR1 $p
+done
+wait_for "! locks" 10
+sleep 2
+ok LOCKS "$(locks | wc -l)"
+ok HEALTH "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/healthz)"
+"""
+F96_EVIDENCE = SCREEN_ENV + r"""
+echo "== F96 evidence"
+ps -o pid,ppid,etimes,args -u $u | grep -E '[c]hromium/chromium|[l]abwc|[s]waylock|[s]ign-in' | grep -v -- --type= | cut -c1-300
+journalctl -b -u onemind-gateway.service --no-pager -o short-monotonic 2>/dev/null | grep -a 'GET /' | tail -n 15
+e=$(readlink /proc/$(pgrep -u $u -x labwc | head -n1)/fd/2)
+echo "stderr=$e"
+case "$e" in /dev/tty[0-9]*) fold -w 160 "/dev/vcs${e#/dev/tty}" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 ;; esac
+echo "== F96 evidence end"
+"""
+STARTING_RING = (0x24, 0x37, 0x3B)
+
+
+def shows_starting_page(image):
+    """Section 74: the ring of starting.html is on the screenshot (a pure function: test/unit tests it)."""
+    with open(image, "rb") as f:
+        if f.readline() != b"P6\n":
+            raise ValueError("screenshot is not a binary PPM")
+        width, _ = map(int, f.readline().split())
+        f.readline()
+        pixels = f.read()
+    ring = [i // 3 for i in range(0, len(pixels) - 2, 3)
+            if all(abs(pixels[i + k] - STARTING_RING[k]) <= 3 for k in range(3))]
+    if not 150 <= len(ring) <= 700:
+        return False
+    xs, ys = [i % width for i in ring], [i // width for i in ring]
+    return all(70 <= max(v) - min(v) + 1 <= 100 for v in (xs, ys))
+
+
+def f96_picture(vm, work, name):
+    """Lift the lock, take the screenshot, and say what is on it: {starting, flat, locked, locks, health}."""
+    got = probe_facts(run_probe(vm, F96_LIFT, timeout=60), ("LOCKS", "HEALTH"))
+    share, flat = f8x_shot(work, name)[:2]
+    return {"starting": shows_starting_page(os.path.join(work, f"{name}.ppm")), "flat": flat,
+            "locked": round(share, 4), "locks": got.get("LOCKS"), "health": got.get("HEALTH")}
+
+
+def f96_judge(held, before, picture, after, last):
+    """F96's checks (a pure function: test/unit tests it). before: screen_browser.py's answer while the hub is held,
+    after: its answer to `watch`; picture and last: f96_picture's before and after the hub was let go."""
+    ours = before.get("browsers") or []
+    ours = ours[0] if len(ours) == 1 else {}
+    first, asked = after.get("first"), after.get("asked") or []
+    moved = screen_browser.opened(asked, first, after.get("ports") or []) if first is not None else None
+    ends = [(b["pid"], b["start"]) for b in after.get("browsers") or []]
+    return {
+        "a_started_with_the_starting_page": (held is not None and ours.get("start", 0) > (held or 0)
+                                             and screen_browser.STARTING_ARG in ours.get("argv", [])),
+        "b_the_starting_page_shows": (picture.get("starting") is True
+                                      and picture.get("health") not in (None, "", "200")),
+        "c_it_asked_for_the_dashboard": moved is not None and moved - first <= 60,
+        "d_the_same_browser": bool(ours) and ends == [(ours.get("pid"), ours.get("start"))],
+        "e_the_starting_page_is_gone": (last.get("starting") is False and last.get("flat") is False
+                                        and last.get("locked", 1) < LOCKED_SHARE and last.get("locks") == "0")}
+
+
+def f96(vm, work):
+    try:
+        vm.mark("F96 the hub is slow: the starting page opens the dashboard once it answers (WO-135)")
+        got = probe_facts(run_probe(vm, F96_HOLD, timeout=420), ("HELD", "APPLY"))
+        held = float(got["HELD"]) if re.fullmatch(r"\d+\.\d+", got.get("HELD", "")) else None
+        before = screen_browser_run(vm, "look 0", 120)
+        end = time.time() + 60
+        picture = f96_picture(vm, work, "f96-hub-held")
+        while not picture["starting"] and time.time() < end:
+            time.sleep(3)
+            picture = f96_picture(vm, work, "f96-hub-held")
+        after = screen_browser_run(vm, "watch 300 60 /run/f96-go", 480)   # makes the file: the hub may start
+        time.sleep(10)
+        last = f96_picture(vm, work, "f96-hub-answered")
+        vm.run("rm -f /run/systemd/system/onemind-gateway.service.d/96-f96.conf /run/f96-go; systemctl daemon-reload", 60)
+        checks = f96_judge(held, before, picture, after, last)
+        ok = all(checks.values())
+        detail = f"checks={checks} hold={got} before={before} picture={picture} after={after} last_picture={last}"
+        if not ok:
+            evidence = run_probe(vm, F96_EVIDENCE, timeout=60)
+            print("F96 evidence:\n" + evidence[-6000:], flush=True)
+        record("F96", ok, detail)
+    except Exception as exc:  # noqa: BLE001
+        record("F96", False, str(exc))
+
+
 def desktop_firstboot(vm, args, env):
     f85(vm, args.work)   # section 57: first, on a boot without the seed; F36 then configures the box from it
     try:
@@ -3267,6 +3408,7 @@ def desktop_firstboot(vm, args, env):
         tokens = TOKEN.findall(vm.since(0))
         owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
         f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
+        f96(vm, args.work)   # section 74: last, it starts the screen again
         vm.poweroff()
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
@@ -3886,7 +4028,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F81-F84, F96)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")
