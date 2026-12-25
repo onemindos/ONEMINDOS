@@ -111,6 +111,7 @@ CATALOG_KEYS = {
     "id", "name", "version", "description", "category", "age_rating", "age_reason", "icon", "license", "source",
     "archs", "requires", "web_port", "installed", "status", "data_kept",
     "links", "tier", "scan",  # §11.4
+    "rescan_on_request",  # WO-07
     "build",  # app factory provenance
     "custom_source",  # PLG-GIT-01
     "catalog_source",  # §12.22
@@ -130,6 +131,7 @@ def test_apps_catalog_shape(client):
     assert set(apps) == VALID_APPS  # broken + wrong-folder are skipped
     ku = apps["uptime-kuma"]
     assert set(ku) == CATALOG_KEYS
+    assert ku["rescan_on_request"] is False
     assert ku["version"] == "2.0.2" and ku["web_port"] == 3001
     assert ku["archs"] == ["amd64", "arm64"]
     assert ku["requires"] == {"gpu": False, "minMemoryMb": 256}

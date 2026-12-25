@@ -27,8 +27,10 @@ from fastapi.testclient import TestClient
 
 from conftest import OWNER, ScriptedExecutor, action_body, write_scan
 from onemind_core.app import create_app
+from onemind_core.appstore import boxscan
 from onemind_core.appstore import preloaded as pre
 from onemind_core.appstore.imagescan import host_arch
+from onemind_core.appstore.sources import static_scan
 from onemind_core.catalog import Catalog
 from onemind_core.lifecycle import plan_images
 
@@ -60,8 +62,8 @@ def load_fetcher():
     return mod
 
 
-def give_image(settings, image=IMAGE):
-    mdir = settings.apps_dir / APP / "manifests"
+def give_image(settings, image=IMAGE, app_id=APP):
+    mdir = settings.apps_dir / app_id / "manifests"
     (mdir / "deployment.yaml").write_text(DEPLOYMENT.replace(IMAGE, image))
     (mdir / "kustomization.yaml").write_text("resources: [deployment.yaml]\n")
 
@@ -275,11 +277,40 @@ def test_requesting_a_preloaded_app_does_not_wait_on_the_box_scan_and_the_approv
                      executor=ScriptedExecutor())
     with TestClient(app) as c:
         scanner = app.state.appstore.image_scanner = CountingScanner()
+        apps = c.get("/v1/apps", headers=OWNER).json()
+        assert next(a for a in apps if a["id"] == APP)["rescan_on_request"] is False
         aid = file_install(c, clock)
         assert scanner.calls == 0
         r = approve(c, aid)
     assert r.status_code == 200 and r.json()["state"] == "succeeded", r.text
     assert scanner.calls >= 1  # the approval scanned first, then the release scan decided
+
+
+def test_listing_the_apps_reads_no_manifests_of_an_app_outside_the_preloaded_index(
+        settings, clock, tmp_path, stale, monkeypatch):
+    # The dashboard polls GET /v1/apps; parsing the manifests of every app with an old scan made each read slow.
+    give_image(settings, app_id="whoami")
+    write_scan(settings.apps_dir / "whoami", clock.now - timedelta(days=20))
+    read = []
+
+    def spy(entry):
+        read.append(entry.id)
+        return static_scan(entry)
+
+    monkeypatch.setattr(boxscan, "static_scan", spy)
+
+    def offered(index):
+        read.clear()
+        with client_for(settings, clock, index) as c:
+            c.app.state.appstore.image_scanner = CountingScanner()
+            return {a["id"]: a["rescan_on_request"] for a in c.get("/v1/apps", headers=OWNER).json()}
+
+    flags = offered(ship(tmp_path, clock))  # the index lists uptime-kuma only
+    assert read == [APP]
+    assert flags[APP] is False and flags["whoami"] is True
+    flags = offered(None)  # an OS image that ships no starter images
+    assert read == []
+    assert flags[APP] is True and flags["whoami"] is True
 
 
 def test_requesting_a_downloaded_app_still_scans_on_the_box(settings, clock, tmp_path, stale):

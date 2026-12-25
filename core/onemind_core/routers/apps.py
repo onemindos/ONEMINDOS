@@ -27,6 +27,7 @@ def app_rows(gw: Gateway) -> list[dict]:
     store = getattr(gw, "appstore", None)
     attention = store.recheck.attention() if store is not None else {}
     rows = []
+    now = gw.clock()
     off = gw.disabled_apps()
     for app_id, entry in gw.catalog.load().items():
         if app_id in off:
@@ -37,7 +38,10 @@ def app_rows(gw: Gateway) -> list[dict]:
         data_kept = status == "removed"
         if data_kept:
             status = "not_installed"
-        rows.append({**entry.summary(), "installed": status == "installed", "status": status, "data_kept": data_kept,
+        summary = entry.summary()
+        rescan = status == "not_installed" and store is not None and store.box.rescan_on_request(entry, summary["scan"], now)
+        rows.append({**summary, "installed": status == "installed", "status": status, "data_kept": data_kept,
+                     "rescan_on_request": rescan,
                      "attention": [{**a, "since": iso(a["since"])} for a in attention.get(app_id, [])]})
     return rows
 

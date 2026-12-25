@@ -31,7 +31,8 @@ Motion: hover lift, filter and job panels fade in, skeleton shimmer, progress fl
 
 ## Rules the code keeps
 - Community apps are hidden by default; core apps never appear in browsing; list-only apps offer only "Get it upstream".
-- Install is disabled, with the reason as the button's description, when the scan is missing, failing or older than 7 days, the tier is blocked, no node fits, the hub is stale, or a request is already in flight.
+- After 7 days a passing scan blocks requests unless the gateway says the box will scan again and require a fresh pass. Preloaded apps stay blocked because offline approval can use the release scan.
+- Install is disabled, with the reason as the button's description, when the scan is missing or failing, the tier is blocked, no node fits, the hub is stale, or a request is already in flight.
 - A node with a stale report is never shown as a live fit. An installed app's state older than 30 s shows "Stale · last known running …"; older than 120 s shows "Unknown".
 - Remove keeps data by default. Deleting data is a second `app.delete_data` request and needs the app name typed.
 - Credentials are shown only to the owner, masked until revealed.

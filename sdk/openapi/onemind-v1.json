@@ -6925,6 +6925,12 @@
             "title": "Requires",
             "type": "object"
           },
+          "rescan_on_request": {
+            "default": false,
+            "description": "A stale pass can be requested because the box requires a fresh scan before install.",
+            "title": "Rescan On Request",
+            "type": "boolean"
+          },
           "scan": {
             "anyOf": [
               {

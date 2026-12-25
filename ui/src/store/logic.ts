@@ -180,13 +180,13 @@ export type PrimaryAction =
 
 /**
  * Exactly one primary action per app (TAXONOMY §4.5). Install is offered only when the hub would
- * accept it: scan fresh and passing (contract §10.3, §11.4) and some node fits (TAXONOMY §3.3).
+ * accept it: passing scan, fresh or due for a mandatory rescan (contract §10.3, §11.4) and some node fits (TAXONOMY §3.3).
  */
 export function primaryAction(app: CatalogApp, now: number): PrimaryAction {
   if (app.deploy_class === 'core') return { kind: 'none', reason: 'Part of OneMind. It updates with the system.' };
   if (app.installed) return { kind: 'open' };
   if (app.deploy_class === 'list-only') return { kind: 'upstream', href: safeHttpUrl(app.links?.website ?? app.links?.github ?? app.source) };
-  const block = installBlockReason(app.scan, app.tier, now);
+  const block = installBlockReason(app.scan, app.tier, now, app.rescan_on_request);
   if (block) return { kind: 'blocked', reason: block };
   if (doesNotFit(app)) return { kind: 'blocked', reason: app.fit?.reason ? `No node can run it: ${app.fit.reason}` : 'No node can run it.' };
   return app.deploy_class === 'private' ? { kind: 'request-deploy' } : { kind: 'request-install' };
