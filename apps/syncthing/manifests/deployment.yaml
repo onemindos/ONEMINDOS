@@ -42,7 +42,7 @@ spec:
         # `syncthing generate --gui-user --gui-password=-` (cmd/syncthing/generate at v2.1.7).
         # It runs only while config.xml does not exist, so a password the owner set is never touched.
         - name: gui-auth
-          image: ghcr.io/onemindos/apps/syncthing:2.1.7-om1@sha256:5dd38f5c044b6dffa330471932f51e006359fdb2ebb2b1fe4e8c7e69b93867a5
+          image: ghcr.io/onemindos/apps/syncthing:2.2.0-om1@sha256:7bd2cc1f556b45f8cc6885e13ee5801850ba4a36084d071b5846466c2d8975c1
           command:
             - sh
             - -c
@@ -72,7 +72,7 @@ spec:
               mountPath: /var/syncthing
       containers:
         - name: syncthing
-          image: ghcr.io/onemindos/apps/syncthing:2.1.7-om1@sha256:5dd38f5c044b6dffa330471932f51e006359fdb2ebb2b1fe4e8c7e69b93867a5
+          image: ghcr.io/onemindos/apps/syncthing:2.2.0-om1@sha256:7bd2cc1f556b45f8cc6885e13ee5801850ba4a36084d071b5846466c2d8975c1
           ports:
             - name: http
               containerPort: 8384
