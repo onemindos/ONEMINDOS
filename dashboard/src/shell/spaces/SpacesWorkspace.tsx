@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
+import { useWindowNames } from '../windowIdentity';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
+import { MenuItem, MenuSection, SpaceMenu } from './SpaceMenu';
 import { downloadSpaceKit, NewSpacePicker } from './SpaceKits';
 import { LayoutPreview, SpaceLayoutPicker, SpaceWallpaperPicker } from './SpaceAppearance';
 import { displayLabel, displayOption, kioskHref, useDisplayTargets, type DisplayTargets } from './displayTargets';
@@ -30,6 +33,7 @@ function panelTitle(id: string) {
 
 function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
   const navigate = useNavigate();
+  const { identify } = useWindowNames();
   const style = { gridTemplateAreas: LAYOUTS[space.layout].areas, '--space-split': `${space.split * 100}%` } as CSSProperties;
   function setTab(slotIndex: number, tabIndex: number) {
     update({ ...space, slots: space.slots.map((slot, i) => i === slotIndex ? { ...slot, active_tab: tabIndex } : slot) });
@@ -46,7 +50,7 @@ function Panels({ space, update, pick }: { space: Space; update: (space: Space) 
             {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
           </div>
           <Button variant="ghost" size="sm" aria-label={`Add tab to panel ${index + 1}`} onClick={() => pick(index)}><Icon name="plus" size={16} /></Button>
-          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${screen.title}`} onClick={() => {
+          {screen && path && <Button variant="ghost" size="sm" aria-label={`Pop out ${identify(path).title}`} onClick={() => {
             update(removePanelTab(space, index));
             navigate(path);
           }}><Icon name="external" size={16} /></Button>}
@@ -121,7 +125,15 @@ function Customize({ space, sites, displays, open, close, update, duplicate, rem
   </Dialog>;
 }
 
-export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: NavItem[] } & LayoutWindows) {
+/** Where the parts of a Space that must work while an app is in front are drawn, outside the inert page. */
+export interface SpaceSlots {
+  /** In the menu bar: the Space's name and its menu. */
+  menuSlot: HTMLElement | null;
+  /** Under the menu bar: what a person must see without opening the menu. */
+  messageSlot: HTMLElement | null;
+}
+
+export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot, messageSlot }: { nav: NavItem[] } & LayoutWindows & SpaceSlots) {
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
@@ -134,19 +146,21 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const show = options.get('show');
   const chooser = options.get('chooser');
   const target = sites.data?.find(site => site.id === place);
-  const [menu, setMenu] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [layoutPicker, setLayoutPicker] = useState(false);
   const [picker, setPicker] = useState<number | null>(null);
   const [issue, setIssue] = useState('');
+  const nameButton = useRef<HTMLButtonElement>(null);
+  const takeFocus = useRef(false);
   const { doc, update } = store;
   const space = doc?.spaces.find(s => s.id === doc.active_space_id);
   const choice = APPEARANCE_WALLPAPER_IDS.find(id => id === space?.wallpaper);
 
   useEffect(() => {
     if (!doc) return;
-    if (chooser) { setMenu(true); navigate('/', { replace: true }); }
+    if (chooser) { setChoosing(true); navigate('/', { replace: true }); }
     else if (show) {
       update(current => selectSpace(current, show));
       navigate('/', { replace: true });
@@ -194,21 +208,28 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
 
   if (mock) return <p role="status">Spaces are not connected yet. Connect to your hub to open saved spaces.</p>;
   if (!doc || !space) return store.error
-    ? <div><p role="alert">Could not open Spaces. {store.error}</p><Button onClick={store.reload}>Try again</Button></div>
+    // Under the bar, not on this page: a reload can fail while an app is in front, and then this page is inert.
+    ? messageSlot && createPortal(<aside className="spaces-messages" aria-label="Space messages">
+      <p role="alert">Could not open Spaces. {store.error} <Button size="sm" variant="secondary" onClick={reload}>Try again</Button></p>
+    </aside>, messageSlot)
     : <StateView state="loading" what="Your spaces" />;
 
   function switchTo(id: string) {
     update(current => selectSpace(current, id));
-    setMenu(false);
+    setChoosing(false);
   }
   function openNewSpace() {
-    setMenu(false);
+    setChoosing(false);
     setCreating(true);
   }
   function append(next: Space) {
     update(current => current.spaces.length >= MAX_SPACES ? current
       : { ...current, active_space_id: next.id, spaces: [...current.spaces, next] });
-    setMenu(false);
+    setChoosing(false);
+  }
+  function reload() {
+    takeFocus.current = true;
+    store.reload();
   }
   const change = (next: Space) => update(current => editSpace(current, next));
   const changeLayout = (layout: Layout) => {
@@ -219,6 +240,9 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   };
   const overview = space.id === 'overview';
   const pinnedDisplays = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id);
+  // Nothing is said about the place while the hub is still being asked for it.
+  const placeName = space.place_id && !(sites.loading && !sites.data)
+    ? sites.data?.find(site => site.id === space.place_id)?.name ?? 'Unknown place' : undefined;
   const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
     const screen = panelScreen(id);
     return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
@@ -228,28 +252,36 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
   } as CSSProperties : undefined;
   return <section className="spaces-workspace" style={background} aria-label="Spaces desktop" data-wallpaper={choice}>
-    <header className="spaces-toolbar">
-      <Button variant="secondary" size="sm" onClick={() => setMenu(true)}>Spaces</Button>
-      {overview && routeFor('/overview') ? <strong>{space.name}</strong> : <h1>{overview ? 'This is your OneMind' : space.name}</h1>}
-      {!overview && <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} />}
-      <span>{sites.data?.find(site => site.id === space.place_id)?.name ?? (space.place_id ? 'Unknown place' : 'All places')}</span>
-      {space.display_id && <span>Layout display · {displayLabel(displays, space.display_id)}</span>}
-      {pinnedDisplays.map(([id]) => <span key={id}>Pinned to <a href={kioskHref(id)} target="_blank" rel="noopener">{displayLabel(displays, id)}</a></span>)}
-      <span className="spaces-save-status" role="status">{store.error ? 'Changes not saved' : store.pending ? 'Saving…' : 'Saved on hub'}</span>
-      {overview && <Button variant="secondary" size="sm" disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>}
-      {!overview && space.kind === 'panels' && <>
-        <Button variant="secondary" size="sm" onClick={() => setPicker(-1)}>+ Panel</Button>
-        <Button variant="secondary" size="sm" onClick={() => setLayoutPicker(true)}>Layout · {LAYOUTS[space.layout].label}</Button>
-      </>}
-      {!overview && <Button variant="secondary" size="sm" onClick={() => setCustomize(true)}>Customize</Button>}
-    </header>
-    {store.error && <p role="alert">{store.error} <Button size="sm" variant="secondary" onClick={store.retry}>Retry save</Button> <Button size="sm" variant="secondary" onClick={store.reload}>Reload from hub</Button></p>}
-    {issue && <p role="alert">{issue}</p>}
+    {(!overview || !routeFor('/overview')) && <h1 className="om-visually-hidden">{overview ? 'This is your OneMind' : space.name}</h1>}
+    {menuSlot && createPortal(<SpaceMenu name={space.name} state={store} retry={store.retry} reload={reload} trigger={nameButton} takeFocus={takeFocus}>{(open, run) => <>
+      {open && <MenuSection title="Spaces">
+        {doc.spaces.map((item, index) => <MenuItem key={item.id} chosen={item.id === space.id} shortcut={`Alt+${index}`} onClick={() => run(() => switchTo(item.id))}>{item.name}</MenuItem>)}
+        <MenuItem disabled={doc.spaces.length >= MAX_SPACES} onClick={() => run(openNewSpace)}>New Space</MenuItem>
+      </MenuSection>}
+      {!overview && <div className="dsk-space-section" role="group" aria-label="This Space">
+        {open && space.kind === 'panels' && <>
+          <MenuItem onClick={() => run(() => setPicker(-1))}>Add a panel</MenuItem>
+          <MenuItem hint={LAYOUTS[space.layout].label} onClick={() => run(() => setLayoutPicker(true))}>Arrange panels</MenuItem>
+        </>}
+        <SavedLayouts key={space.id} space={space} change={change} captureWindows={captureWindows} restoreWindows={restoreWindows} open={open} run={run} />
+        {open && <MenuItem onClick={() => run(() => setCustomize(true))}>Customize this Space</MenuItem>}
+      </div>}
+      {open && (placeName || space.display_id || pinnedDisplays.length > 0) && <div className="dsk-space-section dsk-space-facts">
+        {placeName && <p>Place · {placeName}</p>}
+        {space.display_id && <p>Layout display · {displayLabel(displays, space.display_id)}</p>}
+        {pinnedDisplays.map(([id]) => <p key={id}>Pinned to <a href={kioskHref(id)} target="_blank" rel="noopener">{displayLabel(displays, id)}</a></p>)}
+        {pinnedDisplays.length > 0 && <p><Link to="/settings/desktop" onClick={() => run(() => {})}>Manage display pins</Link></p>}
+      </div>}
+    </>}</SpaceMenu>, menuSlot)}
+    {messageSlot && (store.error || issue) && createPortal(<aside className="spaces-messages" aria-label="Space messages">
+      {store.error && <p role="alert">Your last change was not saved. {store.error} <Button size="sm" variant="secondary" onClick={() => { nameButton.current?.focus(); store.retry(); }}>Try again</Button> <Button size="sm" variant="secondary" onClick={reload}>Reload from hub</Button></p>}
+      {issue && <p role="alert">{issue} <Button size="sm" variant="secondary" onClick={() => { nameButton.current?.focus(); setIssue(''); }}>Close this message</Button></p>}
+    </aside>, messageSlot)}
     {overview ? (routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>)
       : space.kind === 'desktop' ? <ScreenRoutes location="/" />
         : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
-    <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>
+    <Dialog open={choosing} title="Spaces" onClose={() => setChoosing(false)}>
       <div className="spaces-thumbnails">
         {doc.spaces.map((item, index) => <button type="button" aria-pressed={item.id === space.id} key={item.id} onClick={() => switchTo(item.id)}>
           <LayoutPreview layout={item.kind === 'desktop' ? 'one' : item.layout} />
@@ -258,7 +290,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
       </div>
       <div className="spaces-actions">
         <Button disabled={doc.spaces.length >= MAX_SPACES} onClick={openNewSpace}>New space</Button>
-        <Link to="/settings/desktop" onClick={() => setMenu(false)}>Manage display pins</Link>
+        <Link to="/settings/desktop" onClick={() => setChoosing(false)}>Manage display pins</Link>
       </div>
     </Dialog>
     {creating && <NewSpacePicker close={() => setCreating(false)} install={next => {

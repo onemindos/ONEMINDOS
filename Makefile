@@ -23,6 +23,7 @@
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28, F33 and F39, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36)
 #   make edge      BOARD=x86_64-efi                     -> out/edge-<board>/ (EG1-EG7, CRITERIA-EDGE.md; fixtures with EDGE=1)
+#   make worker    BOARD=x86_64-efi                     -> out/worker-<board>/ (WK1-WK5, CRITERIA-WORKER.md; fixtures with EDGE=1)
 #   make sysextguard BOARD=x86_64-efi                   -> out/sysextguard-<board>/ (T-W19-01 X0-X7, CRITERIA-SYSEXT.md)
 #   make update-signed BOARD=x86_64-efi                 -> out/updatesigned-<board>/ (US0-US6, CRITERIA-UPDATE-SIGNED.md; remakes fixtures)
 #   make convert BOARD=vm                               -> qcow2 / vhdx / vmdk / vdi / ova next to the image
@@ -220,6 +221,17 @@ edge:
 	  --fixtures /out/fx-$(BOARD) --work /out/edge-$(BOARD)/work \
 	  --log /out/edge-$(BOARD)/serial.log --results /out/edge-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/edge-$(BOARD)/work/disk.img; exit $$rc
+
+# A worker that runs the hub's k3s agent (test/qemu/worker.py, CRITERIA-WORKER.md, WO-56): its hub does not exist; a good
+# and a bad update through the gate's agent check. Same fixtures and order as `edge`: EDGE=1, fresh, before `make battery`.
+.PHONY: worker
+worker:
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) EDGE=1
+	mkdir -p $(OUT)/worker-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/worker.py --board $(BOARD) \
+	  --fixtures /out/fx-$(BOARD) --work /out/worker-$(BOARD)/work \
+	  --log /out/worker-$(BOARD)/serial.log --results /out/worker-$(BOARD)/results.json; \
+	  rc=$$?; rm -f $(OUT)/worker-$(BOARD)/work/disk.img; exit $$rc
 
 # Power cut in the first minute (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36, F26-F28, F33 and F39; VM 501 bug 1, #1649):
 # QEMU is killed 25 s after first boot, then again after k3s's files were emptied (with and without an owner's

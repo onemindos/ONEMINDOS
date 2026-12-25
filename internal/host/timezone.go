@@ -28,11 +28,14 @@ import (
 // for the update window and the backup schedule (final review 2, C-07). timedatectl gives the kernel sync
 // verdict. chronyc and timesyncd report the selected source.
 //
-// UNVERIFIED (needs a trixie box): systemd-timedated reads /etc/localtime one step and only recognises a
-// target under /usr/share/zoneinfo/, so with /etc/localtime -> /data/state/localtime `timedatectl` probably
-// prints "Time zone: n/a" and D-Bus readers of the Timezone property get "". This code never asks timedated
-// for the zone: Current() reads the /data link itself, and the dashboard, API and CLI use that. Anything
-// else on the box that needs the zone name must read /etc/localtime (libc does) or GET /v1/system/time.
+// Programs that want the zone's name read it in one of two ways. Many read /etc/localtime one step and expect a
+// path under /usr/share/zoneinfo; ours is a link to a link, so they find no name there. Measured on a Latitude
+// (release 0.1.20261225025652, 2026-12-25): `date` was right, the desktop bar (Waybar 0.12.0, which asks the C++
+// library) showed UTC, and `timedatectl` said "Time zone: n/a (UTC, +0000)". By their source the C++ library, GLib and Flatpak look in
+// /etc/timezone next, so the image ships that as a link to /data/state/timezone: one line with the name. The
+// localtime link stays the one truth. Set changes both, onemind-data-layout writes the name again from the link at
+// every start, and Current() reads only the link. timedatectl keeps saying "n/a", because systemd accepts only a
+// direct link: nothing of ours may ask it for the zone's name.
 
 // TimeSchema names GET /v1/time's shape.
 const TimeSchema = "onemind.host.time/v1"
@@ -42,6 +45,8 @@ const (
 	DefaultZoneDir = "/usr/share/zoneinfo"
 	// DefaultZoneLink is the symlink /etc/localtime points at; it lives on the data partition.
 	DefaultZoneLink = "/data/state/localtime"
+	// DefaultZoneNameFile is what /etc/timezone points at: one line with the zone's name, for programs that ask for it.
+	DefaultZoneNameFile = "/data/state/timezone"
 	// DefaultSyncStamp is touched by systemd-timesyncd each time it adjusts the clock.
 	DefaultSyncStamp = "/run/systemd/timesync/synchronized"
 	// DefaultChronyDir is chrony's run folder. chronyc asks chronyd over the Unix socket there and first makes its own
@@ -74,6 +79,7 @@ func ZoneName(s string) bool {
 type Timezone struct {
 	ZoneDir   string // default DefaultZoneDir
 	Link      string // default DefaultZoneLink
+	NameFile  string // default DefaultZoneNameFile
 	SyncStamp string // default DefaultSyncStamp
 	ChronyDir string // default DefaultChronyDir
 	// MayCreateIn reports whether this process may make a file in a folder (default: access(2) with W_OK|X_OK).
@@ -95,6 +101,13 @@ func (t *Timezone) link() string {
 		return t.Link
 	}
 	return DefaultZoneLink
+}
+
+func (t *Timezone) nameFile() string {
+	if t.NameFile != "" {
+		return t.NameFile
+	}
+	return DefaultZoneNameFile
 }
 
 func (t *Timezone) chronyDir() string {
@@ -180,22 +193,56 @@ func leavesDir(dir, zone string) bool {
 	return true
 }
 
-// Set makes zone the box's zone: one atomic swap of the symlink on /data.
+// Set makes zone the box's zone: the name in the name file and the symlink on /data, both or neither. Everything
+// that can run out of room is written beside its place first, so the change itself, and taking it back, is renames.
+// The link goes last because it is the truth: a power cut between the two leaves the old zone, and the next start
+// writes the name from the link again.
 func (t *Timezone) Set(_ context.Context, zone string) error {
 	if err := t.Check(zone); err != nil {
 		return err
 	}
-	link := t.link()
-	tmp := link + ".new"
-	_ = os.Remove(tmp)
-	if err := os.Symlink(filepath.Join(t.zoneDir(), zone), tmp); err != nil {
+	link, name := t.link(), t.nameFile()
+	newLink, newName, oldName := link+".new", name+".new", name+".old"
+	cleanup := func() {
+		for _, p := range []string{newLink, newName, oldName} {
+			_ = os.Remove(p)
+		}
+	}
+	cleanup()
+	defer cleanup()
+	if err := os.Symlink(filepath.Join(t.zoneDir(), zone), newLink); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, link); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeZoneName(newName, []byte(zone+"\n")); err != nil {
 		return err
+	}
+	old, err := os.ReadFile(name)
+	had := err == nil
+	if had {
+		if err := writeZoneName(oldName, old); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(newName, name); err != nil {
+		return err
+	}
+	if err := os.Rename(newLink, link); err != nil {
+		if had {
+			return errors.Join(err, os.Rename(oldName, name))
+		}
+		return errors.Join(err, os.Remove(name))
 	}
 	return nil
+}
+
+// writeZoneName writes a file every program on the box may read, whatever this process's umask is.
+func writeZoneName(path string, body []byte) error {
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o644)
 }
 
 // Current is the zone the symlink names, or "" when it names nothing in the zone directory.

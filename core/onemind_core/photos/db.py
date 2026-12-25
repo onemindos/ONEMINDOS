@@ -363,14 +363,13 @@ class PhotosRepository(SqlRepository):
         return asset_id, deduped
 
     # ---- coverage and receipt levels ---------------------------------------------------------
-    def snapshot_cuts(self) -> tuple[datetime | None, datetime | None]:
-        """Start time of the newest kept snapshot, and of the newest kept verified one."""
+    def snapshot_cuts(self, places: Iterable[str]) -> tuple[datetime | None, datetime | None]:
+        """Start time of the newest kept snapshot in one of these backup places, and of the newest kept verified one."""
         S = PhotoSnapshotRow
+        kept = (S.removed_at.is_(None), S.target_id.in_(list(places)))
         with self.db.session() as s:
-            backed = s.execute(select(func.max(S.started_at)).where(S.removed_at.is_(None))).scalar_one()
-            verified = s.execute(
-                select(func.max(S.started_at)).where(S.removed_at.is_(None), S.verified_at.is_not(None))
-            ).scalar_one()
+            backed = s.execute(select(func.max(S.started_at)).where(*kept)).scalar_one()
+            verified = s.execute(select(func.max(S.started_at)).where(*kept, S.verified_at.is_not(None))).scalar_one()
         return _opt_utc(backed), _opt_utc(verified)
 
     def coverage(self, source_id: str, backed: datetime | None, verified: datetime | None) -> tuple[int, int, int]:
@@ -450,9 +449,12 @@ class PhotosRepository(SqlRepository):
             if verified_at is not None:
                 self._set_verified(s, target_id, snapshot_id, verified_at)
 
-    def mark_verified(self, target_id: str, snapshot_id: str, at: datetime) -> bool:
+    def mark_verified(self, snapshot_id: str, at: datetime) -> None:
+        """A restore check names the snapshot, not its target. The id is a hash of that one snapshot, so it
+        cannot mean another one; an id Photos never recorded matches nothing."""
+        S = PhotoSnapshotRow
         with self.db.session.begin() as s:
-            return self._set_verified(s, target_id, snapshot_id, at)
+            s.execute(update(S).where(S.snapshot_id == snapshot_id, S.verified_at.is_(None)).values(verified_at=at))
 
     @staticmethod
     def _set_verified(s, target_id: str, snapshot_id: str, at: datetime) -> bool:

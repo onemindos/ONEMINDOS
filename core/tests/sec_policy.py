@@ -83,6 +83,8 @@ POLICY: dict[tuple[str, str], Row] = {
     ("HEAD", "/openapi.json"): Row(OPEN, w.p_static("/openapi.json"), "§3 OpenAPI is published"),
     ("GET", "/{full_path:path}"): Row(OPEN, w.p_static("/"), "§3 static dashboard with SPA fallback"),
     # ---- reads (§3) ---------------------------------------------------------------------------------
+    ("GET", "/v1/instance/address"): Row(ANY_PRINCIPAL, w.p_static("/v1/instance/address"),
+                                         "the box's own .local name and nothing else, for every role: instance:read, like /v1/instance"),
     ("GET", "/v1/instance"): Row(ANY_PRINCIPAL, w.p_static("/v1/instance"), "§3; §12.6 instance:read for all"),
     ("GET", "/v1/nodes"): Row(CHILD_CANNOT, w.p_static("/v1/nodes"), "§3; §12.6 child has no nodes:read"),
     ("GET", "/v1/nodes/{node_id}"): Row(CHILD_CANNOT, w.p_node, "§3; §12.6 child has no nodes:read"),
@@ -158,6 +160,9 @@ POLICY |= {
     ("POST", "/v1/auth/logout"): Row(cells(409, **GONE, child=204, plugin=NOT_2XX | {409}, automation=NOT_2XX | {409},
                                            node=NOT_2XX | {409}), w.p_static("/v1/auth/logout"),
                                      "§12.6 the session; a token is not a session (409 not_a_session)", ID),
+    ("POST", "/v1/auth/session/lock"): Row(cells(409, **GONE, plugin=NOT_2XX | {409}, automation=NOT_2XX | {409},
+                                                 node=NOT_2XX | {409}), w.p_static("/v1/auth/session/lock"),
+                                           "§12.6 a browser session locks itself; a bearer is not one (409)", ID),
     ("GET", "/v1/auth/sessions"): Row(SIGNED_IN, w.p_static("/v1/auth/sessions"), "§12.6 own; owner all", ID),
     # Worklist 60: the box screen's lock. The probes come from the LAN, not the box: locking takes an owner there
     # (the screen's own idle timer locks over loopback with no credential), and unlocking is refused away from the box
@@ -967,6 +972,9 @@ POLICY |= {
         "root": "shared", "path": "/no-such-folder/probe", "size": 0,
         "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "chunks": []}),
         f"{_FILES}: chunked commits are owner-scoped for sessions and need write access; the probe folder is missing"),
+    ("POST", "/v1/sync/delete"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/sync/delete", json={
+        "root": "shared", "path": "/no-such-folder/probe", "type": "dir", "base_revision": 1}),
+        f"{_FILES}: a conditional delete needs exactly what a commit needs; the probe folder is missing"),
     ("POST", "/v1/sync/locks"): Row(grid(404, 404, 403, 403, 403), w.p_missing("/v1/sync/locks", json={"root": "shared", "path": "/no-such-file"}),
                                    f"{_FILES}: an advisory lock (#699) is a write intent; the probe's file is missing (404)"),
     ("GET", "/v1/sync/locks"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/sync/locks?root=shared"),
@@ -1201,7 +1209,7 @@ POLICY |= {
                                      "NETWORKING §9.3: forward-auth for the app proxy, loopback only (the test client is not loopback: 404)"),
     ("POST", "/v1/auth/app-session"): Row(
         cells(403, **GONE, owner=204, adult=204, guest=204, child=204, **PENDING_DENY), w.p_static("/v1/auth/app-session"),
-        "NETWORKING §9: a person's own bearer becomes the app-host cookie; agents are not people (refusal audited)"),
+        "NETWORKING §9: a person's own sign-in becomes the app-host cookie; agents are not people (refusal audited)"),
     ("DELETE", "/v1/auth/app-session"): Row(cells(204), w.p_static("/v1/auth/app-session"),
                                             "NETWORKING §9: only clears the caller's own cookie; no data, so no credential"),
 }
@@ -1865,6 +1873,19 @@ POLICY |= {
                                           "records: an owner or adult updates their own (the probed record is missing: 404); a guest never writes (403)"),
     ("DELETE", f"{_BA}/{{app_id}}/records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(f"{_REC}/{_NO_RECORD}?version=1"),
                                              "records: an owner or adult deletes their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("POST", f"{_BA}/{{app_id}}/records/{{record_id}}/restore"): Row(grid(404, 404, 403, 404, 404), w.p_missing(
+        f"{_REC}/{_NO_RECORD}/restore", json={"version": 1}),
+        "records: an owner or adult brings back their own (the probed record is missing: 404); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/record-counts"): Row(RECORD_READ, w.p_static(f"{_BA}/notes/record-counts"),
+        "record numbers: whoever may list the records, over what they may read; a child or an unscoped agent sees no such app (404)"),
+    ("POST", f"{_BA}/{{app_id}}/record-changes"): Row(grid(200, 200, 403, 404, 404), w.p_missing(
+        f"{_BA}/notes/record-changes", json={"changes": [{"change": "delete", "record_id": _NO_RECORD, "version": 1}]}),
+        "several at once: an owner or adult, on their own items (200, and the missing one is refused in its own answer); a guest never writes (403)"),
+    ("GET", f"{_BA}/{{app_id}}/deleted-records"): Row(RECORD_READ, w.p_static(f"{_BA}/notes/deleted-records"),
+        "deleted items: a person sees only their own; an agent never does (404 without the scope, 403 with it)"),
+    ("DELETE", f"{_BA}/{{app_id}}/deleted-records/{{record_id}}"): Row(grid(404, 404, 403, 404, 404), w.p_static(
+        f"{_BA}/notes/deleted-records/{_NO_RECORD}?version=1"),
+        "deleting for good: an owner or adult, their own deleted item (the probed one is missing: 404); a guest never writes (403)"),
     ("GET", f"{_BA}/{{app_id}}/records/{{record_id}}/history"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/history"),
                                                   "records: the history of one of the caller's own records; missing is 404"),
     ("GET", f"{_BA}/notes/records/{{record_id}}/attachments"): Row(RECORD_ITEM_404, w.p_static(f"{_REC}/{_NO_RECORD}/attachments"),

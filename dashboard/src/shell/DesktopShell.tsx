@@ -20,7 +20,7 @@ import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
 import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { AppIcon, BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
@@ -28,7 +28,7 @@ import type { LauncherMachine } from './launcher';
 import { dockOrder, dockSplit } from './dock';
 import { orderDock } from './dockOrder';
 import { DockApps } from './DockApps';
-import { SpacesDock, SPACES_DOCK_ORDER } from './SpacesDock';
+import { SpacesDock, SPACES_DOCK_ORDER, type DockLink } from './SpacesDock';
 import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
@@ -43,6 +43,7 @@ import { formatDate } from '../i18n';
 import './desktop.css';
 import './spacesDock.css';
 import './space-panel-style.css';
+import { useWindowNames, WindowNamesProvider } from './windowIdentity';
 import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
@@ -214,11 +215,11 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 
 export function DesktopShell(props: DesktopShellProps) {
   const desktop = <DesktopShellContent {...props} />;
-  return <SpacesController>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</SpacesController>;
+  return <SpacesController><WindowNamesProvider>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</WindowNamesProvider></SpacesController>;
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
-  const { boxName, status, bell, nav, current, pinned = [], apps = [], now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
@@ -226,6 +227,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
+  const { identify, marketRefused } = useWindowNames();
+  const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
   const managed = current !== 'spaces' && !!routeFor(location.pathname);
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
@@ -241,18 +244,19 @@ function DesktopShellContent(props: DesktopShellProps) {
   }
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const [menuSlot, setMenuSlot] = useState<HTMLElement | null>(null);
+  const [messageSlot, setMessageSlot] = useState<HTMLElement | null>(null);
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, spacesOn ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesOn]);
   const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
-    const screen = routeFor(w.path)!.screen;
-    return { id: w.id, label: screen.title, icon: screen.icon, href: w.path } as NavItem;
+    const { title, icon, app } = identify(w.path);
+    return { id: w.id, label: title, icon, href: w.path, app };
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
   const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
-  const frontTitle = front ? routeFor(front.path)?.screen.title : undefined;
   const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
@@ -321,8 +325,10 @@ function DesktopShellContent(props: DesktopShellProps) {
             attention={props.knownAttention}
             canStop={props.canStop}
             onSearch={onSearch}
-            front={front && frontTitle ? {
-              title: frontTitle,
+            spaceSlot={setMenuSlot}
+            front={front ? {
+              id: front.id,
+              title: identify(front.path).title,
               maximised: front.maximised,
               onMinimise: () => wm.dismiss(front.id, true),
               onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
@@ -379,6 +385,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         </>}
       </header>
       {current !== 'stop' && <StopNotice />}
+      {spacesOn && <div ref={setMessageSlot} />}
       </div>
 
       {/* The desktop (Home) stays painted under the windows, so a window opens over the wallpaper and the
@@ -386,7 +393,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
@@ -415,7 +422,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
         })}
         running={openExtras.map(item => {
-          const app = apps.find(entry => entry.href === item.href);
+          const app = item.app ?? apps.find(entry => entry.href === item.href);
           return { ...item, label: app?.name ?? item.label, open: true, app };
         })}
         more={more.map(item => {
@@ -440,10 +447,10 @@ function DesktopShellContent(props: DesktopShellProps) {
         </button>
         <span className="dsk-dock-sep" aria-hidden="true" />
         <ul className="dsk-dock-group">
-          {[...dock, ...openExtras].map((item) => (
+          {[...dock, ...openExtras].map((item: DockLink) => (
             <li key={item.id}>
-              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === current ? 'page' : undefined}>
-                <ScreenTile id={item.id} icon={item.icon} />
+              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === current ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
+                {item.app ? <AppIcon app={item.app} size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
                 <span className="dsk-dock-label">{item.label}</span>
                 <Badge item={item} />
               </a>

@@ -7,6 +7,7 @@
   position: static;
   width: auto;
   height: auto;
+  min-height: 1lh; /* keeps its line while an app's name is still loading */
   clip: auto;
 }
 .dsk-dock-spaces .dsk-tile-mark { background: white; }

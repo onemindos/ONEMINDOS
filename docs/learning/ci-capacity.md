@@ -21,6 +21,7 @@ On 2026-11-15 the gate measured 88 runs queued and 10 running; an approved PR wa
 | **`ready_for_review` starts the full set.** Each PR workflow listens to `opened`, `synchronize`, `reopened` and `ready_for_review`. | The heavy jobs run once when the PR is ready, not on every WIP push. |
 | **A newer push cancels the older run of the same PR.** Every PR workflow has a `concurrency` group per PR with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. | A push 5 minutes after the last one no longer leaves a 60-minute image battery running for code that is already out of date. |
 | **Nothing is cancelled on `main`, in the merge queue, nightly or by hand.** Those runs get a group of their own (their run id), and `cancel-in-progress` is false for them. | Before, `ci`, `e2e`, `api-fuzz`, `ci-mobile` and others shared one group per ref with cancel switched on for every event, so two quick merges to `main` could cancel the first one's checks. |
+| **One `image` run at a time on `main`** (WO-85, 2026-12-25). The one that runs goes on to its end; of those that wait only the newest stays. Nightly and manual runs keep their own group. | Runs for commits that were already replaced went on side by side on our own build server. Each change ran `image` on its own pull request. The merge queue does not run it, so on `main` some merges in between never get an image of the combined code; the newest run speaks for them. A release is not affected: it builds its own image from its own exact commit. |
 | **Informational workflows leave the pull request.** `perf-smoke`, `api-fuzz`, `go-fuzz` and `net-2vm` run on a schedule, on a push to `main` and by hand. A PR runs one only when it changes that workflow's own harness (`test/perf/**`, `core/tests/api_fuzz_check.py`, a `*fuzz*_test.go` file, `test/net/**`, or the workflow file). `security-nightly` and `apps-gate-all` already ran on a PR only for their own files (`os/update/**`, `sdk/tools/ci/**`) and stay as they were. `merge-gate`'s `INFORMATIONAL` list is unchanged. | They never decide a merge, yet the six made 394 PR runs in one week. See the numbers below. |
 
 Numbers to hold us to (the issue asks for them over one working day): runs queued before and after. They are posted on [#298](https://github.com/onemindos/ONEMINDOS/issues/298).
@@ -39,8 +40,21 @@ In the merge queue (`merge_group`), no job is a draft, so every job runs and the
 **How it works.** A *commit status* is a small named mark on a commit (`pending`, `success` or `failure`). It needs no machine, and GitHub counts it for a required check just like a job.
 
 1. [`gate-signal.yml`](../../.github/workflows/gate-signal.yml) runs when a pull request is opened, gets a push, is reopened, leaves draft or goes back to draft. It has no rights and decides nothing. It marks the moment and whether the pull request was a draft.
-2. [`gate-judge.yml`](../../.github/workflows/gate-judge.yml) starts a short job each time a check of a pull request starts, runs or ends. The job looks at all of them once, writes the status and leaves. It uses the same rules as the waiting gate (`verdict()` in `scripts/ci-gate.py`) and always runs `main`'s code, never the pull request's.
+2. [`gate-judge.yml`](../../.github/workflows/gate-judge.yml) starts a short job, a *look*, at the events in the table below. The job looks at all checks of the commit once, writes the status and leaves. It uses the same rules as the waiting gate (`verdict()` in `scripts/ci-gate.py`) and always runs `main`'s code, never the pull request's.
 3. The merge queue is not touched. Its own waiting `merge-gate` job is still the last word before `main`, and no status is ever written on a queue commit.
+
+| Event | A look? | Why |
+|---|---|---|
+| Any event of `gate-signal` | Yes | The pull request opened, got a push, was reopened, left draft or went back to draft. Writes `pending` first. |
+| A check ended, and was not skipped | Yes | It may be the last one, or a red one. A cancelled check counts as ended. |
+| A check that was started again now runs | Yes | It may take back a green. |
+| A label starts the re-check of `ui-quality` | Yes | `gate-signal` does not hear labels. Without this look a green would stay while the re-check runs. |
+| A check is created, or runs for the first time | No | It began with an event of `gate-signal`, so the status is `pending` already. |
+| A check was skipped | No | It never decides anything. If it ends last, the status stays `pending` (see *A lost event*). |
+
+Until December 25, 2026 every start and end got a look. Of 715 looks that morning 487 were replaced by a newer one while they still waited for a machine. An event without a look takes no machine: GitHub [checks a job's `if` itself and sends the job to a runner only when it is true](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#example-usage-of-the-github-context). It also cannot replace a look that waits, because its concurrency group is its own.
+
+The looks run on `ubuntu-24.04-arm` as a trial. On December 25 between 10 AM and noon ET, jobs with that label waited 0.1 to 3.4 minutes for a machine (16 jobs), and the looks, then on `ubuntu-24.04`, 13 (the middle). None of those 16 was started by another workflow as the looks are, so it is not proven yet that this makes them faster.
 
 `success` needs every check ended, a run of each that started with the newest of these events, and 45 seconds without a new or restarted one. So the green or skipped checks from before a pull request left draft or was reopened are never enough. A draft stays `pending`. So does anything GitHub does not answer clearly.
 
@@ -52,7 +66,11 @@ In the merge queue (`merge_group`), no job is a draft, so every job runs and the
 | Live | `merge-gate` | Both: when a job and a status share a required name, GitHub wants both green. |
 | Step 2, a later pull request | `merge-gate` | The status alone. `gate.yml` starts only in the merge queue. From here no machine waits. |
 
-**What can lag.** GitHub sends no event at the moment a check is started again, only when it runs. The judge then needs a machine too. Until then an earlier `success` stays on the commit, and the pull request can enter the merge queue. For a check that was started again, the waiting gate had the same gap and never closed it: once green, it stayed green. A pull request that goes back to draft turns `pending`, so it is not green when it is made ready again. One that was green, was closed and is reopened on the same commit keeps its green until the judge has looked; the waiting gate turned yellow at once. The commit did pass every check before, but the new runs may not have ended.
+**What can lag.** GitHub sends no event at the moment a check is started again, only when it runs. The judge then needs a machine too, also after a label. Until then an earlier `success` stays on the commit, and the pull request can enter the merge queue. For a check that was started again, the waiting gate had the same gap and never closed it: once green, it stayed green. A pull request that goes back to draft turns `pending`, so it is not green when it is made ready again. One that was green, was closed and is reopened on the same commit keeps its green until the judge has looked; the waiting gate turned yellow at once. The commit did pass every check before, but the new runs may not have ended.
+
+Labels: the waiting gate did not hear them at all. Once green it stayed green, even when the re-check of `ui-quality` failed after `visual:accepted` was removed. The judge turns `pending` when the re-check starts and red when it fails.
+
+If GitHub created a check long after the others of the same event, and all others had already ended well for 45 seconds, the status would be green until that check ends. The waiting gate had the same gap and never looked again. In 155 events of December 2026 the runs of one event were created at most 3 seconds apart.
 
 The merge queue is only a partly closed door behind this. It repeats `ci-core`, `ci`, `hygiene`. It does not repeat `brand`, `ci-dashboard`, `ci-deploy`, `ci-desktop`, `ci-mobile`, `ci-onemindd`, `ci-sdk`, `ci-sync-core`, `ci-ui`, `cli-packages`, `e2e`, `image`, `net-mesh`, `reproducible`, `site`, `tailscale-build`, `ui-quality`, `xr-emulator`, so for those the answer on the pull request is the last one.
 

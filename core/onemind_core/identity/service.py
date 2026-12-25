@@ -26,6 +26,7 @@ from fastapi import Request
 from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.orm import Session
 
+from ..appsession import SealedSession
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError
@@ -311,8 +312,30 @@ class IdentityService:
             ctx = self._api_token(token, now)
         else:
             return None
-        if ctx is None:
+        return self._admit(request, ctx) if ctx is not None else None
+
+    def app_session(self, request: Request, sealed: SealedSession) -> Principal | None:
+        """Who a browser session is to an installed app, or None (or a refusal). The app proxy asks this for every use:
+        the sign-in, the per-app sharing check, and connections that are already open. `sealed` comes out of a
+        credential the box sealed (appsession.py); an id from anywhere else never gets here.
+
+        The checks are those of the session's own requests: signed in, not idle, account active, credentials
+        unchanged, the box screen's lock, then _admit. Two things differ. It is no use of the session: an app that
+        asks every few seconds must not keep a forgotten sign-in alive, so last_seen_at stays. And a page that locked
+        itself leaves the apps it opened alone until their hour is over, except on the box's own screen."""
+        now = self.now()
+        s = self.repo.get(SessionRow, sealed.id)
+        user = self._browser_user(s, now)
+        if user is None:
             return None
+        if s.screen:
+            self.screen.refuse_if_locked(request, s, user, now)
+        if s.screen or sealed.hour_over:
+            self.screen.refuse_if_page_locked(request, s)
+        return self._admit(request, AuthContext(self.principal_for(user), self._session_scopes(user), user=user, session=s))
+
+    def _admit(self, request: Request, ctx: AuthContext) -> Principal:
+        """The rules every credential meets once it is known: the network path, setup finished, and its scopes."""
         ctx.home = self.is_home(request)
         if ctx.session is not None:
             self._require_session_path(request, ctx.session)
@@ -406,15 +429,22 @@ class IdentityService:
                                        UserRow.last_seen_at.is_(None) | (UserRow.last_seen_at < now)],
                              {"last_seen_at": now})
 
-    def _cookie_session(self, request: Request, raw: str, now: datetime) -> AuthContext | None:
-        s = self.repo.one(select(SessionRow).where(SessionRow.secret_hash == sha256_hex(raw)))
+    def _browser_user(self, s: SessionRow | None, now: datetime) -> UserRow | None:
+        """Whose browser session this is, while it holds: not ended, not idle, the account active and its credentials
+        unchanged since the sign-in."""
         if s is None or s.transport != "cookie" or not self._session_live(s, now):
             return None
         user = self._live_user(s.user_id)
-        if user is None or s.credential_revision != user.credential_revision:
+        return user if user is not None and s.credential_revision == user.credential_revision else None
+
+    def _cookie_session(self, request: Request, raw: str, now: datetime) -> AuthContext | None:
+        s = self.repo.one(select(SessionRow).where(SessionRow.secret_hash == sha256_hex(raw)))
+        user = self._browser_user(s, now)
+        if user is None:
             return None
         if s.screen:
             self.screen.refuse_if_locked(request, s, user, now)  # worklist 60: the box screen's lock
+        self.screen.refuse_if_page_locked(request, s)
         # H-16: a cookie rides along with cross-site requests, so every unsafe method must also
         # carry the session's CSRF token in a header a cross-site form or image cannot set.
         if request.method not in SAFE_METHODS:
@@ -423,7 +453,8 @@ class IdentityService:
                 self.emit("authz", "denied", {"attempted": f"{request.method} {request.url.path}", "reason": "csrf"},
                           self.principal_for(user), severity="warning")
                 raise ApiError(403, "permission_denied", "missing or wrong OneMind-CSRF header", reason="csrf")
-        self._touch_session(s, user, now)
+        if s.page_locked_at is None:  # signing out or locking again is no use of a locked session
+            self._touch_session(s, user, now)
         return AuthContext(self.principal_for(user), self._session_scopes(user), user=user, session=s)
 
     def _session_live(self, s: SessionRow, now: datetime) -> bool:
@@ -505,6 +536,7 @@ class IdentityService:
         now = self.now()
         sid = new_id("ses")
         out: dict = {}
+        ended = None if bearer else self._locked_in_this_browser(request, user)
         cred_id = getattr(request.state, "onemind_passkey_id", None) if passkey else None
         common = dict(id=sid, user_id=user.id, client=self._client_label(request, client), auth_method=method,
                       passkey_at=now if passkey else None, totp_at=now if method == "password+totp" else None,
@@ -537,16 +569,28 @@ class IdentityService:
                 raise ApiError(401, "unauthenticated", "credentials changed; sign in again",
                                reason="credentials_changed")
             db.add(row)
+            if ended is not None:
+                db.execute(update(SessionRow).where(SessionRow.id == ended, SessionRow.revoked_at.is_(None))
+                           .values(revoked_at=now))
         p = self.principal_for(user)
+        if ended is not None:
+            self.emit("auth", "session.revoked", {"session_id": ended, "user_id": user.id, "reason": "signed_in_again"}, p)
         self.emit("auth", "login.succeeded", {"user_id": user.id, "method": method, "session_id": sid,
                                               "transport": row.transport, "source": source_of(request)}, p)
         out.update(session={"id": sid, "expires_at": iso(exp)},
                    principal={**p.as_dict(), "display_name": user.display_name})
         return out
 
+    def _locked_in_this_browser(self, request: Request, user: UserRow) -> str | None:
+        """The id of this person's own session that the page in this browser locked: signing in again ends it."""
+        raw = request.cookies.get(self.cookie)
+        s = self.repo.one(select(SessionRow).where(SessionRow.secret_hash == sha256_hex(raw))) if raw else None
+        mine = s is not None and s.transport == "cookie" and s.user_id == user.id
+        return s.id if mine and s.page_locked_at is not None and s.revoked_at is None else None
+
     def session_json(self, s: SessionRow, current: SessionRow | None) -> dict:
         return {"id": s.id, "principal_id": s.user_id, "client": s.client, "transport": s.transport,
-                "screen": bool(s.screen), "locked": s.locked_at is not None, "auth_method": s.auth_method, "created_at": iso(s.created_at), "last_seen_at": iso(s.last_seen_at),
+                "screen": bool(s.screen), "locked": (s.locked_at or s.page_locked_at) is not None, "auth_method": s.auth_method, "created_at": iso(s.created_at), "last_seen_at": iso(s.last_seen_at),
                 "expires_at": iso(s.expires_at), "current": current is not None and current.id == s.id}
 
     @staticmethod
@@ -579,6 +623,15 @@ class IdentityService:
             raise ApiError(404, "not_found", "no such session")
         self.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.revoked_at.is_(None)], {"revoked_at": self.now()})
         self.emit("auth", "session.revoked", {"session_id": s.id, "user_id": s.user_id}, p)
+
+    def lock_session(self, ctx: AuthContext | None) -> None:
+        """The signed-in page locks its own session (identity/screenlock.py). Locking twice is the same as once."""
+        if ctx is None or ctx.session is None or ctx.session.transport != "cookie":
+            raise ApiError(409, "conflict", "only a browser's sign-in locks itself", reason="not_a_browser_session")
+        if ctx.session.page_locked_at is None:
+            self.repo.update(SessionRow, [SessionRow.id == ctx.session.id, SessionRow.page_locked_at.is_(None)],
+                             {"page_locked_at": self.now()})
+            self.emit("auth", "session.locked", {"session_id": ctx.session.id, "user_id": ctx.session.user_id}, ctx.principal)
 
     def logout(self, ctx: AuthContext | None) -> None:
         if ctx is None or ctx.session is None:
