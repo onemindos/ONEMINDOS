@@ -36,10 +36,9 @@ export const COLLECTIONS: Collection[] = [
 export const FEATURED = { app_id: 'vaultwarden', headline: 'Your passwords, on your own box', blurb: 'Vaultwarden works with the Bitwarden apps you already know, and nothing leaves home.' };
 
 /** A poll's answer as the store's load state: stale data is kept and labelled, never shown as live. */
-export function loadState<T>(p: Polled<T>, hub: Pick<Hub, 'freshness' | 'asOf'>): LoadState {
+export function loadState<T>(p: Polled<T>, hub: Pick<Hub, 'freshness' | 'timeOf'>): LoadState {
   if (p.data === undefined) return p.error ? { kind: 'error', code: p.error.code, message: p.error.message } : { kind: 'loading' };
-  const fetched = hub.asOf ?? new Date().toISOString();
-  return { kind: 'ready', fetched_at: fetched, stale: hub.freshness === 'stale' || hub.freshness === 'offline' || !!p.error };
+  return { kind: 'ready', fetched_at: hub.timeOf(p), stale: hub.freshness === 'stale' || hub.freshness === 'offline' || !!p.error };
 }
 
 /** Explains the v0 placement rule wherever a node would be chosen. */
@@ -136,7 +135,7 @@ export function Market() {
         <AppDetail
           app={app}
           state={state}
-          planState={{ kind: 'ready', fetched_at: hub.asOf ?? new Date().toISOString() }}
+          planState={{ kind: 'ready', fetched_at: hub.timeOf(hub.apps) }}
 
           now={hub.now}
           backHref={href.market}

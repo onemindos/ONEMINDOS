@@ -87,6 +87,8 @@
 a.om-set-chip { text-decoration: none; }
 a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); color: var(--om-color-accent); border-color: var(--om-color-accent); font-weight: var(--om-font-weight-semibold); }
 .dash-stack { display: flex; flex-direction: column; gap: var(--om-space-4); }
+/* The line about the hub keeps its place, so nothing below moves when it appears. */
+.dash-hubline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-3); min-height: 1.5em; margin: 0; }
 .dash-config-diff {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));

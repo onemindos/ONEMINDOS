@@ -2,12 +2,11 @@
 // Home's Storage widget, fed by GET /v1/storage (read-only; owner and admin screens only). Every
 // field is checked here and nothing is invented: member capacity is a raw device value, so Home
 // shows used data and the disk count, never a "free space" figure.
-import { OneMindError } from '@onemind/sdk';
 import type { HomeLoadable, StorageStatus } from '@onemind/ui';
-import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
-import { useGateway } from '../lib/gateway';
+import { useGateway, viaSdk } from '../lib/gateway';
+import { loadable } from './loadable';
 
 /** The widget's shape from the gateway's answer; throws when the answer is not a storage status. */
 export function toStorageStatus(raw: unknown, observedAt: string): StorageStatus {
@@ -34,16 +33,7 @@ export function useHomeStorage(enabled: boolean): { value: HomeLoadable<StorageS
   const sdk = useGateway(token);
   const p = usePoll(async () => {
     if (mock || !enabled) return NO_STORAGE(new Date().toISOString());
-    try {
-      return toStorageStatus(await sdk.call<unknown>({ method: 'GET', path: '/v1/storage' }), new Date().toISOString());
-    } catch (e) {
-      if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason);
-      throw e;
-    }
+    return toStorageStatus(await viaSdk(() => sdk.call<unknown>({ method: 'GET', path: '/v1/storage' })), new Date().toISOString());
   }, 30_000);
-  let value: HomeLoadable<StorageStatus>;
-  if (p.data !== undefined) value = { state: 'ready', data: p.data };
-  else if (p.error) value = { state: 'error', error: p.error.code, message: p.error.message };
-  else value = { state: 'loading' };
-  return { value, reload: p.reload };
+  return { value: loadable(p), reload: p.reload };
 }

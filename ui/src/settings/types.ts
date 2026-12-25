@@ -20,7 +20,7 @@ export interface GatewayError {
 export type Loadable<T> =
   | { status: 'loading' }
   | { status: 'error'; error: GatewayError }
-  | { status: 'ready'; data: T; asOf: string; stale?: boolean };
+  | { status: 'ready'; data: T; /** Absent when the time is not known. */ asOf?: string; stale?: boolean };
 
 /** Contract §3 principal, with the proposed `device` and `system:*` families. */
 export interface Principal {
@@ -277,7 +277,8 @@ export interface ActionPlan {
   action_id: string;
   /** Approving signs this exact hash (SECURITY §3.2). */
   plan_hash: string;
-  computed_at: string;
+  /** Absent when the hub did not say. */
+  computed_at?: string;
   app?: { id: string; name: string; category: CategorySlug; deploy_class: DeployClass; plugin: boolean };
   placement?: { node: string; fits: boolean; reason: string; stale?: boolean };
   effects: Effect[];

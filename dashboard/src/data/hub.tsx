@@ -6,11 +6,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, type Action, type ActionType, type CatalogApp, type MachineActionType, type MachineParams, type Instance, type NodeRecord, type NodeStatus } from '../api/types';
 import { approveWithStepUp, type ApproveOpts } from '../lib/approve';
-import { usePoll, useNow, type Polled } from '../lib/hooks';
+import type { HubState } from '@onemind/ui';
+import { usePoll, type Polled } from '../lib/hooks';
 import { effectiveStatus, OFFLINE_AFTER_S, STALE_AFTER_S } from '../lib/time';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn, type DecideAbility } from '../session';
 import { isActive } from './adapters';
+import { CONNECT_MS, hubState, latest, PAUSE_MS, QUIET_MS, type Asked, type Watch } from './hubState';
 import type { AppParams } from '../api/types';
 
 /** How long an owner has to decide on a request (§11.3 and §12.1 use 24 h). */
@@ -32,11 +34,22 @@ export interface Hub {
   actionList: Action[];
   /** Node status aged on the hub clock: never shown as live after the answer gets old. */
   nodeStatus: (n: NodeRecord) => NodeStatus;
+  /** How the hub is (data/hubState.ts): the one answer every Home and "Installed" use. */
+  state: HubState;
+  /** The first second of connecting, in which nobody says anything about it. */
+  quiet: boolean;
+  /**
+   * Set just after a pause (a laptop that slept, a page that was in the background): the hub time of the last
+   * answer before it. What was on the screen keeps showing as it was then until each list has a new answer.
+   */
+  heldAt: number | undefined;
+  /** When this list's own answer came, on the hub clock (ISO); undefined before the first. */
+  timeOf: (list: Pick<Polled<unknown>, 'fetchedAt'>) => string | undefined;
   /** How fresh the hub's answers are, from the oldest of the polls. */
   freshness: HubFreshness;
   /** Age (s) of the oldest answer, undefined before the first. */
   ageS: number | undefined;
-  /** When the oldest answer was fetched, on the hub clock (ISO), for "as of". */
+  /** When the oldest list on the screen was fetched, on the hub clock (ISO); undefined while there is none. */
   asOf: string | undefined;
   appName: (id: string) => string;
   canDecide: DecideAbility;
@@ -64,9 +77,47 @@ function newest(a: Action, b: Action): Action {
   return tb > ta ? b : a;
 }
 
+/**
+ * The page's clock, which also notices a pause: the last answer is then old because nobody asked, so the page
+ * asks again before it says anything about the hub. `news` is the last answer or failure, `heard` the last answer.
+ */
+function useWatch(last: { current: { news?: number; heard?: number } }): Watch & { held?: number } {
+  const [watch, setWatch] = useState<Watch & { held?: number }>(() => ({ now: Date.now(), since: Date.now(), woke: false }));
+  const ticked = useRef(watch.now);
+  const woken = useRef(0);
+  useEffect(() => {
+    const wake = (t: number) => {
+      if (t - woken.current < 1000) return; // the clock and the page can both report the same wake-up
+      woken.current = t;
+      setWatch({ now: t, since: t, woke: true, held: last.current.heard });
+    };
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      const slept = t - ticked.current > PAUSE_MS;
+      ticked.current = t;
+      if (slept && document.visibilityState !== 'hidden') wake(t);
+      else setWatch((w) => ({ ...w, now: t }));
+    }, 1000);
+    const shown = () => {
+      const t = Date.now();
+      if (document.visibilityState === 'hidden' || t - (last.current.news ?? t) <= POLL_MS + PAUSE_MS) return;
+      ticked.current = t;
+      wake(t);
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [last]);
+  return watch;
+}
+
 export function HubProvider({ children }: { children: ReactNode }) {
   const { api, canDecide, canRequest, markForbidden } = useSignedIn();
-  const browserNow = useNow(1000);
+  const last = useRef<{ news?: number; heard?: number }>({});
+  const watch = useWatch(last);
+  const browserNow = watch.now;
   const [followed, setFollowed] = useState<Record<string, Action>>({});
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   // One idempotency key per (type, app) until the hub gives a definite answer (§3): a retry after
@@ -108,6 +159,18 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const fetched = answered.map((p) => p.fetchedAt);
   const oldest = fetched.length === 0 || fetched.some((f) => f === undefined) ? undefined : Math.min(...(fetched as number[]));
   const ageS = oldest === undefined ? undefined : Math.max(0, Math.floor((browserNow - oldest) / 1000));
+  const asked: Asked[] = [{ ...nodes, everyMs: POLL_MS }, { ...apps, everyMs: POLL_MS * 3 }, { ...actions, everyMs: POLL_MS }];
+  const heard = latest(asked.map((l) => l.answeredAt));
+  last.current = { heard, news: latest([heard, ...asked.map((l) => l.missedAt)]) };
+  // A request that broke off while the machine slept can report before the clock ticks again: still a pause.
+  const waking = Date.now() - watch.now > PAUSE_MS;
+  const state = waking ? 'connecting' : hubState(watch, asked);
+  const connectingFor = waking ? 0 : browserNow - watch.since;
+  const carried = watch.woke && connectingFor < CONNECT_MS
+    && asked.some((l) => l.fetchedAt !== undefined && Math.max(l.answeredAt ?? 0, l.missedAt ?? 0) < watch.since);
+  const held = waking ? heard : state === 'connecting' || carried ? watch.held : undefined;
+  const shown = asked.flatMap((l) => (l.fetchedAt === undefined ? [] : [l.fetchedAt]));
+  const timeOf = useCallback((list: Pick<Polled<unknown>, 'fetchedAt'>) => (list.fetchedAt === undefined ? undefined : new Date(list.fetchedAt + offset).toISOString()), [offset]);
   const freshness: HubFreshness = ageS === undefined ? 'unknown' : ageS >= OFFLINE_AFTER_S ? 'offline' : ageS >= STALE_AFTER_S ? 'stale' : 'live';
 
   const names = useMemo(() => new Map((apps.data ?? []).map((a) => [a.id, a.name || a.id])), [apps.data]);
@@ -185,8 +248,19 @@ export function HubProvider({ children }: { children: ReactNode }) {
     void actions.reload();
   }, [instance, nodes, apps, actions]);
 
+  // After a pause the page asks at once instead of waiting for the next poll.
+  const reload = useRef(reloadAll);
+  reload.current = reloadAll;
+  useEffect(() => {
+    if (watch.woke) reload.current();
+  }, [watch.woke, watch.since]);
+
   const value: Hub = {
     now,
+    state,
+    quiet: state === 'connecting' && connectingFor < QUIET_MS,
+    heldAt: held === undefined ? undefined : held + offset,
+    timeOf,
     instance,
     nodes,
     apps,
@@ -195,7 +269,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     nodeStatus,
     freshness,
     ageS,
-    asOf: oldest === undefined ? undefined : new Date(oldest + offset).toISOString(),
+    asOf: shown.length ? new Date(Math.min(...shown) + offset).toISOString() : undefined,
     appName,
     canDecide,
     canRequest,

@@ -13,6 +13,8 @@ export type WidgetBodyState =
   | { kind: 'ready' }
   | { kind: 'loading' }
   | { kind: 'error'; error: string; message: string }
+  /** Nobody answered this one. Quiet: the line about the hub is the one message, so no alert per tile. */
+  | { kind: 'missing' }
   | { kind: 'empty'; title: string; body?: string; /** The one thing to do about it. */ action?: { label: string; href: string } };
 
 export interface WidgetFrameProps {
@@ -77,6 +79,16 @@ export function WidgetFrame({ title, icon, glyph, size, href, hrefLabel = 'Open'
             <code className="omh-code">{state.error}</code>
             {onRetry && (
               <Button size="sm" variant="secondary" icon="updates" onClick={onRetry}>
+                Retry<span className="om-visually-hidden"> loading {title}</span>
+              </Button>
+            )}
+          </div>
+        )}
+        {state.kind === 'missing' && (
+          <div className="omh-widget-empty">
+            <p className="omh-empty-title">Not loaded yet</p>
+            {onRetry && (
+              <Button size="sm" variant="secondary" icon="updates" className="omh-again" onClick={onRetry}>
                 Retry<span className="om-visually-hidden"> loading {title}</span>
               </Button>
             )}

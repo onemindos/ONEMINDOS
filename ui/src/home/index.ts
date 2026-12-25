@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Home launcher (docs/design/IA.md §2.1; parity PU-04). Styles in home.css; tokens in homeTokens.ts.
 // Names are Home-specific so they never clash with the other ui/ areas' exports.
-export { HomeScreen, HUB_LIMITS, WEATHER_STALE_S } from './HomeScreen';
+export { HomeScreen, WEATHER_STALE_S } from './HomeScreen';
 export type { HomeScreenProps, HomeWallpaper } from './HomeScreen';
 export { DesktopHome, desktopSummary } from './DesktopHome';
 export type { DesktopHomeProps, DesktopSummary } from './DesktopHome';
+export { HubLine, NO_ANSWER, CONNECTING as HUB_CONNECTING, NEVER_HEARD as HUB_NEVER_HEARD } from './HubLine';
 export { WidgetFrame } from './WidgetFrame';
 export type { WidgetFrameProps, WidgetBodyState } from './WidgetFrame';
 export { WidgetGrid } from './WidgetGrid';
@@ -33,6 +34,7 @@ export { HOME_WALLPAPER_IDS, homeWallpapers } from './homeTokens';
 export type { HomeWallpaperId } from './homeTokens';
 export type {
   HomeData,
+  HubState,
   HomeNode,
   HomeApp,
   AppRunState,

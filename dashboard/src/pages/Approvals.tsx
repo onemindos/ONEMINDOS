@@ -62,14 +62,14 @@ export function Approvals() {
   const stale = hub.freshness === 'stale' || hub.freshness === 'offline';
   const actions: SettingsLoadable<ActionSummary[]> =
     hub.actions.data !== undefined
-      ? { status: 'ready', data: waiting, asOf: hub.asOf ?? new Date().toISOString(), stale }
+      ? { status: 'ready', data: waiting, asOf: hub.timeOf(hub.actions), stale }
       : hub.actions.error
         ? { status: 'error', error: { error: hub.actions.error.code === 'network' ? 'unavailable' : (hub.actions.error.code as 'not_found'), message: hub.actions.error.message } }
         : { status: 'loading' };
   const plans: Record<string, SettingsLoadable<ActionPlan>> = {};
   for (const a of hub.actionList) {
     const plan = a.state === 'awaiting_approval' ? toActionPlan(a) : undefined;
-    if (plan) plans[a.id] = { status: 'ready', data: plan, asOf: hub.asOf ?? new Date().toISOString(), stale };
+    if (plan) plans[a.id] = { status: 'ready', data: plan, asOf: hub.timeOf(hub.actions), stale };
   }
 
   // What the owner just decided, followed to its end. Written in words as a status line so the

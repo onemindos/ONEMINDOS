@@ -16,7 +16,8 @@ import type { Tone } from '../tokens/tokens';
 import { formatUptime } from './greeting';
 import type { WidgetInstance, WidgetSize } from './layout';
 import { AppGlyph, appState, gb, nodeFreshness, pct, tempTone } from './parts';
-import type { AppWidgetPayload, HomeApp, HomeData, HomeNode, Loadable } from './types';
+import { NO_ANSWER } from './HubLine';
+import type { AppWidgetPayload, HomeApp, HomeData, HomeNode, HubState, Loadable } from './types';
 import { WidgetFrame, type WidgetBodyState } from './WidgetFrame';
 
 export interface HomeLinks {
@@ -50,9 +51,13 @@ export type CanDecide = { allowed: true } | { allowed: false; reason: string };
 
 export interface WidgetContext {
   data: HomeData;
+  /** The clock ages are read on (HubView.tilesNow). */
   now: number;
+  /** The real time, for what runs out. */
+  clock: number;
   hubLive: boolean;
-  /** "2 min ago": age of the hub's last answer. */
+  hubState: HubState;
+  /** "2 min ago": age of the hub's last answer; empty when it never answered. */
   hubAgo: string;
   canDecide: CanDecide;
   onApprove?: (a: ActionSummary) => void;
@@ -68,15 +73,18 @@ export interface WidgetContext {
 const ROWS: Record<WidgetSize, number> = { S: 2, M: 4, L: 8 };
 const ago = (iso: string | null | undefined, now: number) => (iso ? formatAgo(secondsSince(iso, now)) : 'never');
 
-function bodyState<T>(l: Loadable<T>): WidgetBodyState {
-  if (l.state === 'loading') return { kind: 'loading' };
-  if (l.state === 'error') return { kind: 'error', error: l.error, message: l.message };
-  return { kind: 'ready' };
+/** A request nobody answered is "loading" while the page connects, and quietly missing after that. */
+export function bodyState<T>(l: Loadable<T>, { hubState }: Pick<WidgetContext, 'hubState'>): WidgetBodyState {
+  if (l.state === 'ready') return { kind: 'ready' };
+  if (l.state === 'error' && l.error !== NO_ANSWER) return { kind: 'error', error: l.error, message: l.message };
+  if (hubState === 'silent' || (l.state === 'error' && hubState !== 'connecting')) return { kind: 'missing' };
+  return { kind: 'loading' };
 }
 
 function hubStale(ctx: WidgetContext) {
   // The page banner already says when the hub last answered; each widget just marks itself.
-  return ctx.hubLive ? null : { label: 'Last known', detail: '', age: ctx.hubAgo };
+  // A hub that was never heard has nothing last known.
+  return ctx.hubLive || !ctx.hubAgo ? null : { label: 'Last known', detail: '', age: ctx.hubAgo };
 }
 
 /* ---------- System (contract §2 heartbeat) ---------- */
@@ -151,7 +159,7 @@ function SystemWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const title = w.nodeId ? (one?.hostname ?? 'Node') : 'System';
   const common = { title, icon: 'nodes' as const, size: w.size, href: ctx.links.nodes, source: w.nodeId ? `GET /v1/nodes/${w.nodeId}` : 'GET /v1/nodes', showSource: ctx.showSource, onRetry: ctx.onRetry };
 
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   if (w.nodeId && !one) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'This node has left the fabric', body: 'Remove this widget, or add one for another node.' }} />;
   if (!nodes.length) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'No nodes have reported yet', body: 'The hub lists a node after its first heartbeat.' }} />;
 
@@ -215,9 +223,9 @@ function SystemWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
 function ApprovalRow({ a, ctx, compact }: { a: ActionSummary; ctx: WidgetContext; compact: boolean }) {
   const reasonId = useId();
   const who = a.requested_by ? requesterPill(a.requested_by) : { tone: 'neutral' as Tone, label: 'Unknown' };
-  const blocked = !ctx.hubLive ? 'The hub is not answering. Decide when it is back.' : !ctx.canDecide.allowed ? ctx.canDecide.reason : null;
+  const blocked = !ctx.hubLive ? `The hub is ${ctx.hubState === 'late' ? 'slow to answer' : 'not answering'}. Decide when it is back.` : !ctx.canDecide.allowed ? ctx.canDecide.reason : null;
   const busy = ctx.busy?.has(a.id) ?? false;
-  const expires = formatIn(a.expires_at, ctx.now);
+  const expires = formatIn(a.expires_at, ctx.clock);
   return (
     <li className="omh-approval">
       <div className="omh-approval-main">
@@ -261,8 +269,12 @@ function ApprovalsWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) 
   const max = w.size === 'S' ? 1 : w.size === 'M' ? 2 : 4;
   const source = ctx.data.boxStatus ? 'GET /v1/status, GET /v1/actions?state=awaiting_approval' : 'GET /v1/actions?state=awaiting_approval';
   const common = { title: 'Needs you', icon: 'approvals' as const, size: w.size, href: ctx.links.approvals, hrefLabel: 'All', source, showSource: ctx.showSource, onRetry: ctx.onRetry };
-  const attention = ctx.data.boxStatus?.filter((row) => row.state !== 'ok' && !(row.source === 'approvals' && list.length));
-  if (l.state !== 'ready' && !attention?.length) return <WidgetFrame {...common} state={bodyState(l)} />;
+  // While the page connects, and when the hub was never heard, "not reported" says nothing about the box.
+  const early = ctx.hubState === 'connecting' || (!ctx.hubLive && !ctx.hubAgo);
+  const attention = ctx.data.boxStatus?.filter((row) => row.state !== 'ok' && !(early && row.state === 'unknown') && !(row.source === 'approvals' && list.length));
+  if (l.state !== 'ready' && !attention?.length) return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
+  // Without the box's own status "Nothing needs you" would be a guess: wait for it while the page connects.
+  if (early && !list.length && !attention?.length && ctx.data.boxStatus?.some((row) => row.state === 'unknown')) return <WidgetFrame {...common} state={{ kind: 'loading' }} />;
   if (!list.length && !attention?.length)
     return (
       <WidgetFrame {...common} stale={hubStale(ctx)} state={{ kind: 'empty', title: 'Nothing needs you', body: 'Requests from people, agents and the system wait here until you decide.' }} />
@@ -273,7 +285,7 @@ function ApprovalsWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) 
   const unknown = attention?.filter((row) => row.state === 'unknown') ?? [];
   return (
     <WidgetFrame {...common} stale={hubStale(ctx)} aside={list.length ? <StatusPill tone="warn" label={`${list.length} waiting`} /> : undefined}>
-      {l.state === 'error' && <p role="status">Approval requests are unavailable.</p>}
+      {bodyState(l, ctx).kind === 'error' && <p role="status">Approval requests are unavailable.</p>}
       <ul className="omh-approvals">
         {list.slice(0, max).map((a) => (
           <ApprovalRow key={a.id} a={a} ctx={ctx} compact={w.size === 'S'} />
@@ -312,7 +324,7 @@ const ACTOR_TONE = { person: 'neutral', agent: 'agent', system: 'info' } as cons
 function ActivityWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const l = ctx.data.activity;
   const common = { title: 'Recent activity', icon: 'activity' as const, size: w.size, href: ctx.links.activity, hrefLabel: 'Timeline', source: 'GET /v1/audit?limit=8', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   if (!l.data.length) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'Nothing has happened yet', body: 'Installs, decisions and updates appear here with who did them.' }} />;
   return (
     <WidgetFrame {...common} stale={hubStale(ctx)}>
@@ -344,7 +356,7 @@ const DEST: Record<'ok' | 'behind' | 'failing', { tone: Tone; label: string }> =
 function BackupsWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const l = ctx.data.backups;
   const common = { title: 'Backups', icon: 'backups' as const, size: w.size, href: ctx.links.backups, source: 'GET /v1/backups/status', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   const b = l.data;
   if (!b.destinations.length && !b.last_run)
     return <WidgetFrame {...common} state={{ kind: 'empty', title: 'No backup proved yet', body: 'A backup counts once a restore test has passed. Add a USB disk, another OneMind or a bucket.', action: ctx.links.backups ? { label: 'Set up backups', href: ctx.links.backups } : undefined }} />;
@@ -384,7 +396,7 @@ function BackupsWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
 function TrustWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const nodesL = ctx.data.nodes;
   const common = { title: 'Trust', icon: 'approvals' as const, size: w.size, href: ctx.links.nodes, source: 'GET /v1/nodes, /v1/backups/status, /v1/os/updates', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (nodesL.state !== 'ready') return <WidgetFrame {...common} state={bodyState(nodesL)} />;
+  if (nodesL.state !== 'ready') return <WidgetFrame {...common} state={bodyState(nodesL, ctx)} />;
   const nodes = nodesL.data;
   const online = nodes.filter((n) => nodeFreshness(n, ctx.now) === 'live').length;
   const proved = ctx.data.backups.state === 'ready' ? ctx.data.backups.data.last_verified_restore : null;
@@ -427,7 +439,7 @@ function StorageWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const l = ctx.data.storage;
   const href = ctx.links.storage ?? '';
   const common = { title: 'Storage', icon: 'storage' as const, size: w.size, href, source: 'GET /v1/storage', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (l && l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l && l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   const s = l?.data;
   if (!s || (!s.disks && s.used_bytes === null))
     return <WidgetFrame {...common} state={{ kind: 'empty', title: 'No storage reported yet', body: 'A hub lists its disks and their health once its storage service has reported.', action: href ? { label: 'Open storage', href } : undefined }} />;
@@ -460,12 +472,12 @@ function StorageWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
 function UpdatesWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const l = ctx.data.updates;
   const common = { title: 'Updates', icon: 'updates' as const, size: w.size, href: ctx.links.updates, hrefLabel: 'Review', source: 'GET /v1/os/updates', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   const u = l.data;
-  const checkAge = secondsSince(u.checked_at, ctx.now);
-  const oldCheck = checkAge > 2 * 86_400 ? { label: 'Old check', detail: `Last checked ${ago(u.checked_at, ctx.now)}; there may be newer updates.` } : null;
+  const checked = u.checked_at === undefined ? undefined : secondsSince(u.checked_at, ctx.now);
+  const oldCheck = checked !== undefined && checked > 2 * 86_400 ? { label: 'Old check', detail: `Last checked ${ago(u.checked_at, ctx.now)}; there may be newer updates.` } : null;
   const count = (u.os ? 1 : 0) + u.apps.length;
-  if (!count) return <WidgetFrame {...common} stale={hubStale(ctx) ?? oldCheck} state={{ kind: 'empty', title: 'Everything is up to date', body: `Checked ${ago(u.checked_at, ctx.now)}.` }} />;
+  if (!count) return <WidgetFrame {...common} stale={hubStale(ctx) ?? oldCheck} state={{ kind: 'empty', title: 'Everything is up to date', body: checked === undefined ? 'The box has not said when it last checked.' : `Checked ${formatAgo(checked)}.` }} />;
   const appName = (id: string) => (ctx.data.apps.state === 'ready' ? ctx.data.apps.data.find((a) => a.id === id)?.name : undefined) ?? id;
   return (
     <WidgetFrame {...common} stale={hubStale(ctx) ?? oldCheck} aside={<StatusPill tone="info" label={`${count} available`} />}>
@@ -504,7 +516,7 @@ const REMOTE = { off: 'Remote access is off', mesh: 'Reachable on your mesh', pu
 function MeshWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const l = ctx.data.mesh;
   const common = { title: 'Network', icon: 'link' as const, size: w.size, href: ctx.links.mesh, source: 'GET /v1/fabric', showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   const m = l.data;
   if (!m.links.length) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'Only the hub so far', body: 'Add a node to see its link here.' }} />;
   const up = m.links.filter((x) => x.state === 'up').length;
@@ -599,11 +611,11 @@ function AppWidget({ w, ctx }: { w: WidgetInstance; ctx: WidgetContext }) {
   const glyph = app ? <AppGlyph app={app} size={20} /> : undefined;
   const title = app && decl ? `${app.name} · ${decl.title}` : app?.name ?? appLabel(w.appId);
   const common = { title, icon: 'apps' as const, glyph, size: w.size, href: app ? ctx.links.app(app.id) : undefined, source: decl ? `GET /v1/apps/${app!.id}/widgets/${decl.id}` : undefined, showSource: ctx.showSource, onRetry: ctx.onRetry };
-  if (ctx.data.apps.state !== 'ready') return <WidgetFrame {...common} state={bodyState(ctx.data.apps)} />;
+  if (ctx.data.apps.state !== 'ready') return <WidgetFrame {...common} state={bodyState(ctx.data.apps, ctx)} />;
   if (!app || !app.installed) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'This app is no longer installed', body: 'Remove this widget from Home.' }} />;
   if (!decl) return <WidgetFrame {...common} state={{ kind: 'empty', title: 'The app no longer offers this widget', body: 'Its new version dropped it. Remove this widget.' }} />;
   const l = ctx.data.appWidgets[`${app.id}/${decl.id}`] ?? { state: 'loading' as const };
-  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l)} />;
+  if (l.state !== 'ready') return <WidgetFrame {...common} state={bodyState(l, ctx)} />;
   if (l.data.template !== decl.template)
     return <WidgetFrame {...common} state={{ kind: 'error', error: 'template_mismatch', message: `The app sent a ${l.data.template} payload for a ${decl.template} widget, so it is not shown.` }} />;
   const age = secondsSince(l.data.updated_at, ctx.now);

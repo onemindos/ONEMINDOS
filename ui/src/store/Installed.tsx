@@ -37,7 +37,7 @@ const RUN_VIEW: Record<InstalledApp['state'], { tone: Tone; label: string }> = {
 
 /** A state is live only while the hub's health check is fresh; otherwise say what was last known. */
 export function appStateView(inst: Pick<InstalledApp, 'state' | 'checked_at'>, now: number): { tone: Tone; label: string; detail?: string; live: boolean } {
-  const age = secondsSince(inst.checked_at, now);
+  const age = inst.checked_at === undefined ? Number.NaN : secondsSince(inst.checked_at, now);
   const f = freshness(age);
   const v = RUN_VIEW[inst.state];
   if (f === 'live') return { ...v, live: true };
@@ -505,7 +505,7 @@ export function ManageApp({ inst, state, now, isOwner, job, logs, logState, back
                                 </div>
                                 <div>
                                   <dt>Health checked</dt>
-                                  <dd>{formatAgo(secondsSince(inst.checked_at, now))}</dd>
+                                  <dd>{inst.checked_at === undefined ? 'unknown' : formatAgo(secondsSince(inst.checked_at, now))}</dd>
                                 </div>
                               </dl>
                               {storeHref && <a href={storeHref(app.id)}>Market page, trust and licence</a>}

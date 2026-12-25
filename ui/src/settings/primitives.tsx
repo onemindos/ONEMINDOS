@@ -84,7 +84,7 @@ export function Async<T>({ value, label, now, rows, onRetry, isEmpty, empty, chi
     <div className={cx('om-set-async', !live && 'om-set-stale')}>
       {!live && (
         <p className="om-set-stale-note" role="status">
-          <StatusPill tone="warn" label="Last known" detail={formatAgo(secondsSince(value.asOf, now))} />
+          <StatusPill tone="warn" label="Last known" detail={value.asOf && formatAgo(secondsSince(value.asOf, now))} />
           <span>The hub is not answering. This is the last copy it sent, not live. Changes are paused.</span>
         </p>
       )}
