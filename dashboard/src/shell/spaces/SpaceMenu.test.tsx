@@ -16,11 +16,12 @@ afterEach(() => {
 });
 
 type Save = () => Response | undefined | Promise<Response | undefined>;
-/** A hub that keeps the Spaces document. `answer` may hold a save back, or refuse it with its own response. */
+/** A hub that keeps the Spaces document. `answer` may hold a save back, or refuse it with its own response. While it is `down` it gives the document to nobody. */
 function hub(space: Partial<Space> = {}, over: Partial<SpacesDocument> = {}) {
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work', display_pins: {}, spaces: [overview, { ...work, ...space }], ...over };
   let revision = 0;
   let answer: Save = () => undefined;
+  let down = false;
   const asked: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname;
@@ -34,10 +35,10 @@ function hub(space: Partial<Space> = {}, over: Partial<SpacesDocument> = {}) {
       if (new Headers(init.headers).get('if-match') !== `"${revision}"`) return Response.json({ error: 'stale_precondition' }, { status: 412 });
       doc = JSON.parse(String(init.body)) as SpacesDocument;
       revision += 1;
-    }
+    } else if (down) return Response.json({ error: 'unavailable', message: 'The hub is not ready.' }, { status: 503 });
     return Response.json(doc, { headers: { etag: `"${revision}"` } });
   }));
-  return { asked, get doc() { return doc; }, set answer(next: Save) { answer = next; } };
+  return { asked, get doc() { return doc; }, set answer(next: Save) { answer = next; }, set down(next: boolean) { down = next; } };
 }
 const refuse = () => Response.json({ error: 'permission_denied', message: 'This account cannot save Spaces.' }, { status: 403 });
 const saves = (asked: string[]) => asked.filter(call => call.startsWith('PUT')).length;
@@ -151,6 +152,14 @@ it('offers only what fits: panels, a free desktop, and Overview', async () => {
   expect(document.querySelector('.spaces-toolbar')).toBeNull();
 });
 
+it('says nothing about a place when the Space has a display but no place', async () => {
+  hub({ display_id: 'HDMI-A-1' });
+  const user = await start();
+  const menu = await openSpaceMenu(user);
+  expect(menu.getByText(/^Layout display · /)).toBeVisible();
+  expect(menu.queryByText(/^Place/)).toBeNull();
+});
+
 it('is quiet while saving, says "Saving…" only after a second, and goes quiet again', async () => {
   const box = hub({ slots: [{ tabs: ['files'], active_tab: 0 }] });
   const user = await start();
@@ -217,6 +226,35 @@ it('marks the name when the hub refuses, says why where it is seen, and tries ag
   await waitFor(() => expect(spaceName('Work')).toHaveFocus());
   expect((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels Grid' })).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('can be tried again over the app in front when the reload fails too', async () => {
+  const box = hub();
+  const user = await start('/approvals');
+  const app = await screen.findByRole('region', { name: 'Approvals' });
+  box.answer = refuse;
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels One' }));
+  await user.click(within(screen.getByRole('dialog', { name: 'Space layout' })).getByRole('button', { name: 'Grid' }));
+  await screen.findByRole('button', { name: 'Space menu, current Space: Work, changes not saved' });
+
+  box.down = true;
+  await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Reload from hub' }));
+  const message = await screen.findByText(/^Could not open Spaces\./);
+  expect(message).toHaveAttribute('role', 'alert');
+  expect(message).toHaveTextContent('Could not open Spaces. The hub is not ready.');
+  // There is no Space to name now, and the page behind the app is locked: the way out is not on it.
+  expect(screen.queryByRole('button', { name: /^Space menu, / })).toBeNull();
+  expect(document.querySelector('.dsk-desktop')).toHaveAttribute('inert');
+  expect(message.closest('[inert]')).toBeNull();
+  expect(app).toBeVisible();
+
+  box.down = false;
+  await user.click(within(message).getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(spaceName('Work')).toHaveFocus());
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(app).toBeVisible();
+  expect(app.isConnected).toBe(true);
+  expect(screen.getByRole('button', { name: 'Approvals window menu' })).toBeVisible();
 });
 
 it('shows a message about the Space over the app in front, until it is closed', async () => {

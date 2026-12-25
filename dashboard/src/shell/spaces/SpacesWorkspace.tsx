@@ -208,7 +208,10 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot,
 
   if (mock) return <p role="status">Spaces are not connected yet. Connect to your hub to open saved spaces.</p>;
   if (!doc || !space) return store.error
-    ? <div><p role="alert">Could not open Spaces. {store.error}</p><Button onClick={store.reload}>Try again</Button></div>
+    // Under the bar, not on this page: a reload can fail while an app is in front, and then this page is inert.
+    ? messageSlot && createPortal(<aside className="spaces-messages" aria-label="Space messages">
+      <p role="alert">Could not open Spaces. {store.error} <Button size="sm" variant="secondary" onClick={reload}>Try again</Button></p>
+    </aside>, messageSlot)
     : <StateView state="loading" what="Your spaces" />;
 
   function switchTo(id: string) {
