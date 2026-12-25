@@ -48,7 +48,7 @@ The engine will see the box (`Hub`), the synced folder (`Folder`) and what it re
 
 ## The loss test (`tests/loss.rs`, `tests/support/`)
 
-One pretend box and two pretend computers. People save, change, delete and move files on all three, also between any two calls of the engine and in the very last instant before it moves a file. Then everybody is connected, rounds run until nothing changes, and the judge compares what people did with what is there:
+One pretend box and two pretend computers. People save, change, delete and move files on all three, also between any two calls of the engine and in the very last instant before it moves a file. Then a day goes by, everybody is connected, rounds run until nothing changes, and the judge compares what people did with what is there:
 
 - **Lost:** a save that nobody who had it in front of them changed or deleted is not a normal file on every machine. Found only in the kept folder, the Trash or an old version counts as lost.
 - **Returned:** a deleted file is there again, and nobody put it there. Two cases are no fault: the same content was put there twice and whoever deleted it had not heard of both, and a conflict copy that was renamed back and clashed again.

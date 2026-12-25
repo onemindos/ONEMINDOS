@@ -16,7 +16,7 @@ use support::people::{stories, Do};
 use support::rough::Rough;
 use support::{
     accidents, contract, hash, must_hold, shortest, tell, Act, Answer, Body, Engine, Event, Play,
-    Story, Told, Who, World,
+    Story, Told, Who, World, HOUR,
 };
 
 const ONE: Who = Who::Computer(0);
@@ -186,8 +186,15 @@ fn a_return_after_planned_rounds_is_caught() {
     }
 }
 
-/// Changes something in every round, for ever.
-struct Busy;
+/// Saves a new file on the box whenever this much time has passed, for ever.
+struct Busy {
+    every: i64,
+    last: Option<i64>,
+}
+
+fn busy(every: i64) -> Box<dyn Engine> {
+    Box::new(Busy { every, last: None })
+}
 
 impl Engine for Busy {
     fn round(
@@ -197,16 +204,19 @@ impl Engine for Busy {
         _: &mut dyn Memory,
         now: i64,
     ) -> Told {
-        let path = RelPath::new(&format!("{now}.txt")).unwrap();
-        let content = Outgoing {
-            size: 1,
-            hash: hash(b"x"),
-            bytes: &mut &b"x"[..],
-        };
-        let finished = hub.commit(&path, None, content).is_ok();
+        if now - *self.last.get_or_insert(now) >= self.every {
+            self.last = Some(now);
+            let path = RelPath::new(&format!("{now}.txt")).unwrap();
+            let content = Outgoing {
+                size: 1,
+                hash: hash(b"x"),
+                bytes: &mut &b"x"[..],
+            };
+            hub.commit(&path, None, content).unwrap();
+        }
         Told {
             held: None,
-            finished,
+            finished: true,
         }
     }
 
@@ -217,8 +227,21 @@ impl Engine for Busy {
 
 #[test]
 fn never_at_rest_is_caught() {
-    let found = tell(&Story::new(vec![]), &|| Box::new(Busy));
-    assert!(found.iter().any(|f| f.what == What::Restless), "{found:#?}");
+    // In every round, and with two quiet laps in between.
+    let story = Story::new(vec![Act::Round(0), Act::Round(1)]);
+    for every in [0, HOUR] {
+        let found = tell(&story, &|| busy(every));
+        assert!(found.iter().any(|f| f.what == What::Restless), "{found:#?}");
+    }
+}
+
+/// What an engine does once a day happens before the judge looks.
+#[test]
+fn a_day_goes_by_before_the_verdict() {
+    let story = Story::new(vec![Act::Round(0), Act::Round(1)]);
+    let found = tell(&story, &|| busy(24 * HOUR));
+    assert!(found.iter().any(|f| f.what == What::Apart), "{found:#?}");
+    assert!(found.iter().all(|f| f.what != What::Restless), "{found:#?}");
 }
 
 // ---- the judge itself ----
@@ -425,6 +448,52 @@ fn a_held_list_may_wait() {
     let mut story = then(&[Act::HubEmptied]);
     for answer in [Answer::Wait, Answer::BringBack, Answer::Delete] {
         story.answer = answer;
+        must_hold(&story, &|| Box::new(Rough::default()));
+    }
+}
+
+/// While the box has not read a file yet, the engine waits with it, so a copy takes longer.
+#[test]
+fn a_copy_that_waited_for_a_hash_may_arrive() {
+    let person = |who, act| Act::Person(who, act);
+    let delete = |file| Do::Delete { file };
+    let change = Event::LastInstant(Do::Change { file: 9 });
+    let renamed_only = Story {
+        folds: true,
+        answer: Answer::Delete,
+        ..Story::new(vec![
+            person(
+                TWO,
+                Do::New {
+                    folder: 4,
+                    name: 11,
+                },
+            ),
+            Act::Round(1),
+            person(Who::Box, Do::Quiet { file: 1 }),
+            person(TWO, delete(2)),
+            person(TWO, Do::Same { name: 3 }),
+            Act::Round(1),
+            Act::HubReads,
+            Act::Round(1),
+            Act::During(0, 13, change),
+            person(ONE, delete(6)),
+        ])
+    };
+    let two_rounds_in_vain = Story {
+        folds: true,
+        ..Story::new(vec![
+            person(TWO, Do::Same { name: 7 }),
+            Act::Round(0),
+            person(Who::Box, Do::Quiet { file: 0 }),
+            Act::During(1, 30, Event::Person(TWO, delete(5))),
+            Act::During(1, 14, Event::Person(TWO, delete(9))),
+            Act::During(0, 20, Event::Person(Who::Box, delete(9))),
+            person(Who::Box, delete(9)),
+            Act::During(0, 3, Event::Person(ONE, delete(1))),
+        ])
+    };
+    for story in [renamed_only, two_rounds_in_vain] {
         must_hold(&story, &|| Box::new(Rough::default()));
     }
 }
