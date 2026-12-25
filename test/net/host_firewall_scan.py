@@ -254,7 +254,7 @@ def away_phase():
         ns(who, "ip", "-6", "addr", "add", a + "/64", "dev", dev, "nodad")
     ns("box", "sysctl", "-qw", "net.ipv4.ip_forward=1")
     ns("box", "nft", "-f", "-", input="table ip apptest { chain pre { type nat hook prerouting priority dstnat; "
-       f"tcp dport {APP_PORT} dnat to 10.42.0.5:8080; }} }}\n")
+       f"tcp dport {APP_PORT} dnat to 10.42.0.5:8080; }}\n}}\n")
     helpers = [py("box", V6_ECHO), py("pod", SERVE_ONE % 8080), py("pub", SERVE_ONE % 7777)]
     try:
         for h in helpers:
@@ -337,7 +337,7 @@ def main():
     if os.geteuid() != 0:
         print("needs root"); return 2
     teardown()
-    ok = True
+    ok, srv = True, None
     try:
         setup()
         srv = subprocess.Popen(["ip", "netns", "exec", NS["box"], sys.executable, "-I", "-c", LISTENER % (TCP, UDP)],
@@ -354,8 +354,9 @@ def main():
         ok &= setup_wizard_phase()
         ok &= samba_phase()
         ok &= away_phase()
-        srv.kill()
     finally:
+        if srv:
+            srv.kill()
         teardown()
     return 0 if ok else 1
 
