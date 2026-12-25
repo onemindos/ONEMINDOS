@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "os/rootfs/layers"
@@ -524,6 +525,87 @@ class NativeApps(unittest.TestCase):
         go = (ROOT / "internal/flatpak/flatpak.go").read_text()
         self.assertIn('ScreenLaunch = "screen-launch"', go)
 
+
+
+class BoxMenus(unittest.TestCase):
+    """WO-87: the two menus labwc draws itself, on a program's title bar and on the bare desktop, are OneMind's own.
+    labwc 0.8.3 puts its built-in menu, with Reconfigure and Exit, wherever menu.xml is missing, broken or empty."""
+
+    FOLDER = LAYER / "etc/xdg/onemind-labwc"
+    DESKTOP = "/usr/lib/onemind/onemind-desktop "
+
+    def menus(self):
+        # labwc joins the file's lines without a space before it parses them (menu.c parse_stream), so do the same.
+        root = ElementTree.fromstring((self.FOLDER / "menu.xml").read_text().replace("\n", ""))
+        self.assertEqual(root.tag, "openbox_menu")
+        self.assertEqual([(e.tag, e.attrib) for e in root], [("menu", {"id": "client-menu"}), ("menu", {"id": "root-menu"})])
+        return root
+
+    def test_both_menus_hold_exactly_the_plain_entries(self):
+        # The whole tree is compared: one more entry, action, submenu or attribute fails here.
+        def tree(e):
+            # labwc reads an action's attributes in the order they are written: its name has to come first.
+            return e.tag, list(e.attrib.items()), [tree(c) for c in e]
+
+        def item(label, name, **more):
+            return "item", [("label", label)], [("action", [("name", name), *more.items()], [])]
+
+        title_bar, desktop = self.menus()
+        self.assertEqual([tree(e) for e in title_bar], [
+            item("Maximise or restore", "ToggleMaximize"),
+            item("Minimise", "Iconify"),
+            item("Left half", "SnapToEdge", direction="left"),
+            item("Right half", "SnapToEdge", direction="right"),
+            item("Close window", "Close"),
+        ])
+        self.assertEqual([tree(e) for e in desktop], [
+            item("Open OneMind", "Execute", command=self.DESKTOP + "dashboard"),
+            item("Programs", "Execute", command=self.DESKTOP + "launcher"),
+            # labwc fills this one itself. Without a label it would leave the entry out (labwc-menu(5)).
+            ("menu", [("id", "client-list-combined-menu"), ("label", "Open windows")], []),
+        ])
+
+    def test_nothing_in_them_ends_the_session_or_goes_past_the_launcher(self):
+        elements = list(self.menus().iter())
+        actions = {e.get("name") for e in elements if e.tag == "action"}
+        self.assertEqual(actions & {"Exit", "Reconfigure", "Kill", "Debug", "ToggleDecorations"}, set())
+        for e in elements:
+            self.assertNotIn("execute", {e.tag.lower(), *(k.lower() for k in e.attrib)})   # no menu made by a program
+            if "command" in e.attrib:
+                self.assertTrue(e.get("command").startswith(self.DESKTOP), e.get("command"))
+
+    def test_the_programs_entry_opens_nothing_until_the_screen_is_unlocked(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            launcher = runpy.run_path(str(LAUNCHER))
+        command = next(e[0].get("command") for e in self.menus().iter("item") if e.get("label") == "Programs")
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"
+            with (patch.object(sys, "argv", command.split()), patch("os.geteuid", return_value=965),
+                  patch.dict(os.environ, ONEMIND_SCREEN_READY=str(ready)),
+                  patch("os.execv", side_effect=SystemExit(0)) as execv):   # a real one never returns either
+                with self.assertRaises(SystemExit) as refused:
+                    launcher["main"]()
+                self.assertEqual(refused.exception.code, launcher["NOT_READY"])
+                execv.assert_not_called()
+                ready.write_text("locked\n")
+                with self.assertRaises(SystemExit):
+                    launcher["main"]()
+                execv.assert_called_once_with("/usr/bin/fuzzel", ["/usr/bin/fuzzel"])
+
+    def test_they_have_the_colours_of_the_box_bar(self):
+        lines = [line for line in (self.FOLDER / "themerc-override").read_text().splitlines()
+                 if line and not line.startswith("#")]
+        theme = dict(line.split(": ") for line in lines)
+        self.assertEqual(len(theme), len(lines))
+        self.assertTrue(all(key.startswith("menu.") and key.endswith(".color") for key in theme), theme)
+        self.assertEqual({k: theme[k] for k in ("menu.items.bg.color", "menu.items.text.color",
+                                                "menu.items.active.bg.color", "menu.items.active.text.color")},
+                         {"menu.items.bg.color": "#132229", "menu.items.text.color": "#eaf5f3",
+                          "menu.items.active.bg.color": "#27434c", "menu.items.active.text.color": "#eaf5f3"})
+        bar = (LAYER / "etc/xdg/waybar/onemind.css").read_text()
+        for key, colour in theme.items():
+            self.assertRegex(colour, r"\A#[0-9a-f]{6}\Z")
+            self.assertIn(colour, bar, key)
 
 
 class StartsLocked(unittest.TestCase):
