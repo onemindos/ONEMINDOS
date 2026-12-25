@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# OneMind's entry for Mousepad (same id as the package's, which it hides): a name a person knows, started through the
+# session's user manager.
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Comment=Read and change text files
+Exec=/usr/lib/onemind/onemind-desktop run /usr/bin/mousepad %U
+Icon=org.xfce.mousepad
+Terminal=false
+Categories=Utility;TextEditor;
+Keywords=edit;text;notes;script;csv;mousepad;
+StartupNotify=true
+MimeType=text/plain;application/x-zerosize;

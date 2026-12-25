@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- A script opens in the editor and never runs from a double-click. That is Thunar's default; unlocked="root" keeps it:
+     xfconf then refuses every other account's change (it knows user names and @groups, no "*"). -->
+<channel name="thunar" version="1.0">
+  <property name="misc-exec-shell-scripts-by-default" type="string" value="THUNAR_EXECUTE_SHELL_SCRIPT_NEVER" unlocked="root"/>
+</channel>

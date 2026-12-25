@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The gateway owns the wallpaper. "none" turns the Picture Viewer's "Set as Wallpaper" grey; its two other choices write
+     settings of the Xfce and GNOME desktops, which nothing on this box reads. -->
+<channel name="ristretto" version="1.0">
+  <property name="desktop" type="empty">
+    <property name="type" type="string" value="none" unlocked="root"/>
+  </property>
+</channel>

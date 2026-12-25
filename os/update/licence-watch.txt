@@ -32,3 +32,11 @@ nvme-cli
 dnsmasq-base
 modemmanager
 lisgd
+
+# The PC desktop's file programs (Debian main, x86_64-efi only).
+heif-gdk-pixbuf
+libnotify-bin
+mousepad
+mpv
+ristretto
+webp-pixbuf-loader

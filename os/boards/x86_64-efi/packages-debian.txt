@@ -21,6 +21,12 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 thunar thunar-archive-plugin tumbler ffmpegthumbnailer xarchiver xfconf gvfs gvfs-backends gvfs-daemons gvfs-fuse
 glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils xdg-utils xdg-desktop-portal-gtk
 adwaita-icon-theme unzip zip 7zip foot
+# What a double-click opens (WO-119; etc/xdg/mimeapps.list says which kind goes where): Ristretto for pictures, with the
+# gdk-pixbuf loaders for an iPhone's HEIC (heif-gdk-pixbuf, AVIF too) and for WebP, which it only suggests; Mousepad for
+# text; mpv for film and sound. PDF stays with Chromium (evince would add 20 packages for the same). notify-send
+# (libnotify-bin) says when the box has no program for an office file. None of them brings a service.
+# Measured from the trixie package index: these six add 30 packages, 33.7 MB installed, 6.8 MB as packages.
+ristretto heif-gdk-pixbuf webp-pixbuf-loader mousepad mpv libnotify-bin
 # The bar's icons (vendored Phosphor SVGs, waybar image modules) and every SVG icon GTK draws are read through the
 # gdk-pixbuf SVG loader, which librsvg2-common ships. It is only a Recommends of GTK and the icon theme, and Recommends
 # are off, so without it the bar drew no icons on the Latitude 5540 (issue #2340). The build checks the loader.

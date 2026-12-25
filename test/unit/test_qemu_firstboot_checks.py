@@ -739,6 +739,56 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertGreater(f85.index("os.replace(aside, seed)"), f85.index("finally:"))
 
 
+class F87OpensFiles(unittest.TestCase):
+    """F87 (CRITERIA-FIRSTBOOT.md section 70): the verdict read from canned guest output, and the probe's text."""
+    def setUp(self):
+        self.fb = load_firstboot()
+        self.fb.RESULTS.clear()
+
+    def good(self):
+        lines = [f"TYPE {t} {entry}" for entry, types in self.fb.F87_TYPES.items() for t in types]
+        for n in self.fb.F87_SCRIPTS:
+            lines += [f"CONTROL {n} ran", "LAUNCH ()", f"EDITOR {n} open", f"MARK {n} none"]
+        return lines + ["OFFICE 0", "MESSAGE shown"]
+
+    def test_all_met_passes_and_each_miss_fails_its_own_check(self):
+        good = self.good()
+        self.assertEqual(self.fb.f87_judge("\r\n".join(good)), ({"a": True, "b": True, "c": True, "d": True}, []))
+        for bad, now, check in (("TYPE application/pdf chromium.desktop", "TYPE application/pdf ", "a"),
+                                ("TYPE image/heif org.xfce.ristretto.desktop", "TYPE image/heif mpv.desktop", "a"),
+                                ("CONTROL mark.sh ran", "CONTROL mark.sh nothing", "b"),
+                                ("EDITOR mark open", "EDITOR mark missing", "c"),
+                                ("MARK mark.py none", "MARK mark.py ran", "c"),
+                                ("OFFICE 0", "OFFICE 1", "d"), ("MESSAGE shown", "MESSAGE missing", "d")):
+            for out in ([now if line == bad else line for line in good], [line for line in good if line != bad]):
+                with self.subTest(bad=bad, dropped=len(out) < len(good)):
+                    self.assertIn(bad, good)
+                    checks, _ = self.fb.f87_judge("\n".join(out))
+                    self.assertEqual([k for k, ok in checks.items() if not ok], [check])
+        self.assertFalse(any(self.fb.f87_judge("")[0].values()))
+        self.assertEqual(self.fb.f87_judge("\n".join(good).replace("application/pdf chromium.desktop", "application/pdf "))[1],
+                         ["application/pdf: nothing"])
+
+    def test_the_verdict_is_recorded(self):
+        quiet(self.fb.f87, type("VM", (FakeVM,), {"mark": lambda *a: None})("\n".join(self.good())))
+        self.assertEqual((self.fb.RESULTS[-1]["test"], self.fb.RESULTS[-1]["verdict"]), ("F87", "PASS"))
+
+    def test_the_probe_is_the_screens_account_and_runs_between_f68_and_f81(self):
+        import inspect, subprocess
+        script = self.fb.f87_script()
+        self.assertNotRegex(script, r"@[A-Z]+@")      # every placeholder is filled in
+        self.assertEqual(subprocess.run(["bash", "-n"], input=script, text=True).returncode, 0)
+        for part in ("pgrep -u $u -x waybar", 'setpriv --reuid=$u --regid=$u --clear-groups env -i "${senv[@]}"',
+                     "org.xfce.FileManager.LaunchFiles", 'chmod 0755 "$d/$n"', "d=/home/$u/f87"):
+            self.assertIn(part, script)
+        self.assertEqual(script.rstrip().splitlines()[-1], 'rm -rf "$d"')
+        # The control runs each script before the double-click, so a mark that never appears means something.
+        self.assertLess(script.index("CONTROL $n ran"), script.index("LaunchFiles"))
+        src = inspect.getsource(self.fb.desktop_firstboot)
+        self.assertLess(src.index("f68(vm)"), src.index("f87(vm)"))
+        self.assertLess(src.index("f87(vm)"), src.index("f81_to_f83(vm"))
+
+
 class F6SecretsEncryption(unittest.TestCase):
     """F6 (CRITERIA-FIRSTBOOT.md sections 4 and 65, #2395): the verdict read from canned guest output."""
     ENABLED = ("Encryption Status: Enabled\nCurrent Rotation Stage: start\nServer Encryption Hashes: All hashes match\n\n"

@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# One message on the box's screen: no program here opens this office file yet (onemind-no-office.desktop). It reads only
+# the ending of the first file's name, opens nothing and changes nothing; several files at once give one message.
+set -eu
+name=$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')
+case $name in
+  *.doc | *.docx | *.docm | *.dot | *.dotx | *.dotm) kind=Word ;;
+  *.xls | *.xlsx | *.xlsm | *.xlsb | *.xlt | *.xltx | *.xltm) kind=Excel ;;
+  *.ppt | *.pptx | *.pptm | *.pps | *.ppsx | *.ppsm | *.pot | *.potx | *.potm) kind=PowerPoint ;;
+  *.odt | *.ott | *.ods | *.ots | *.odp | *.otp) kind=OpenDocument ;;
+  *) kind=office ;;
+esac
+exec /usr/bin/notify-send --app-name=OneMind --expire-time=10000 "This box has no program for $kind files yet." \
+  "LibreOffice opens them. An owner can add it under Desktop apps."

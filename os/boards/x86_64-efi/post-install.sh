@@ -30,6 +30,33 @@ test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/l
 grep -qx 'org.freedesktop.impl.portal.FileChooser=gtk' /etc/xdg/xdg-desktop-portal/labwc-portals.conf
 grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list
 desktop-file-validate /usr/local/share/applications/chromium.desktop /usr/local/share/applications/foot.desktop
+# What a double-click opens (WO-119, F87). GIO, the library Thunar asks, answers here from the same files as on the box.
+test -x /usr/bin/ristretto && test -x /usr/bin/mousepad && test -x /usr/bin/mpv && test -x /usr/bin/notify-send
+test -x /usr/lib/onemind/onemind-no-office
+for type in heic avif webp tiff; do grep -q "image/$type" /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache; done
+mpv --show-profile=song 2>&1 | grep -q 'osc-visibility=always'
+own=/usr/local/share/applications
+desktop-file-validate $own/org.xfce.ristretto.desktop $own/org.xfce.mousepad.desktop $own/org.xfce.mousepad-settings.desktop \
+  $own/mpv.desktop $own/onemind-no-office.desktop
+update-desktop-database $own   # GIO reads MimeType lines from this cache only; the package trigger covers /usr/share
+opens() {   # opens TYPE ENTRY: the program GIO names for TYPE is ENTRY, and it is installed
+  got=$(LC_ALL=C.UTF-8 gio mime "$1" | sed -n '1s/^Default application for .*: //p')
+  [ "$got" = "$2" ] || { echo "a double-click on $1 opens '${got:-nothing}', not $2" >&2; exit 1; }
+}
+grep '^[a-z].*=' /etc/xdg/mimeapps.list | while IFS='=' read -r type entry; do
+  case $entry in org.libreoffice.*) entry=onemind-no-office.desktop ;; esac   # an owner adds LibreOffice later
+  opens "$type" "$entry"
+done
+opens application/zip xarchiver.desktop
+# Every type Debian's list puts below text/plain opens in the editor, except web pages, a browser's bookmark
+# file among them (browser), and SVG (pictures).
+awk '{ child[NR] = $1; parent[NR] = $2 }
+  END { text["text/plain"]; do { more = 0; for (i in child) if (parent[i] in text && !(child[i] in text)) {
+          text[child[i]]; more = 1 } } while (more); for (type in text) print type }' /usr/share/mime/subclasses |
+  grep -vxF -e text/html -e application/xhtml+xml -e application/x-mozilla-bookmarks -e image/svg+xml |
+  while read -r type; do
+  opens "$type" org.xfce.mousepad.desktop
+done
 grep -q mdns4_minimal /etc/nsswitch.conf
 getent passwd onemind-kiosk | cut -d: -f6 | grep -qx /home/onemind-kiosk
 # Chromium's kiosk lockdown is bound only into the dashboard's units; the image-wide file is an empty placeholder.
