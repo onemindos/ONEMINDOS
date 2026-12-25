@@ -17,7 +17,7 @@
 #   tuf     TUF metadata for the channel, verified by a client before anything leaves (tuf-repo.py)
 #   publish GitHub Releases on this repo, ONLY when every key secret exists, the repository
 #           variable ONEMIND_SECURITY_PUBLISH is "true", and the run is not a dry run
-# Every 6 hours: re-sign timestamp.json (1-day expiry), and snapshot/targets when near expiry.
+# Re-sign timestamp.json (1-day expiry) every 3 hours, best effort. Renew snapshot/targets near expiry.
 # Staged rollout (founder 2026-12-06, CHANNEL.md §5.1): each new bundle target carries a signed
 #   {"percent", "start", "paused"}; every box takes it on its own only while its own bucket (a hash of its machine id
 #   and the version, never sent anywhere) is below percent. New builds use the dispatch input rollout_percent, else
@@ -56,6 +56,7 @@ on:
   schedule:
     - cron: '23 2 * * *'      # security build
     - cron: '41 */6 * * *'    # timestamp re-sign
+    - cron: '11 3,9,15,21 * * *'  # timestamp re-sign between the runs above
   workflow_dispatch:
     inputs:
       force_rebuild: {type: boolean, default: false, description: 'Rebuild even if no new fix is found'}
@@ -75,6 +76,7 @@ concurrency:
   # displace a pending timestamp re-sign or nightly run.
   group: ${{ github.event_name == 'pull_request' && format('security-pr-{0}', github.ref) || 'security-channel' }}
   cancel-in-progress: false
+  queue: max
 env:
   CHANNEL: security
   CHANNEL_TAG: os-channel-security
@@ -83,7 +85,7 @@ jobs:
   # Not named `unit`: main's required checks match by job name, so a failed or cancelled job of that name
   # here would block every PR like ci's `unit` does.
   update-unit:
-    if: ${{ !github.event.pull_request.draft && github.event.schedule != '41 */6 * * *' }}
+    if: ${{ !github.event.pull_request.draft && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -919,8 +921,8 @@ jobs:
             "$d/release-ca.cert.pem" "$d/installer-SHA256SUMS" "$d/installer-SHA256SUMS.p7s"
 
   timestamp:
-    # the 6-hourly re-sign, and a dispatch that changes a published release's staged rollout (rollout_version)
-    if: github.event.schedule == '41 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.rollout_version != '')
+    # Scheduled renewals and a dispatch that changes a published release's staged rollout (rollout_version)
+    if: github.event.schedule == '41 */6 * * *' || github.event.schedule == '11 3,9,15,21 * * *' || (github.event_name == 'workflow_dispatch' && inputs.rollout_version != '')
     runs-on: ubuntu-24.04
     environment: tuf-signing
     timeout-minutes: 15
@@ -997,7 +999,7 @@ jobs:
   # REL-03 (#302): a box refuses an expired root, so the nightly goes red 60 days before the committed
   # root expires, which is the signal to arrange the offline renewal. No secrets, no environment.
   root-expiry:
-    if: github.event_name != 'pull_request' && github.event.schedule != '41 */6 * * *'
+    if: github.event_name != 'pull_request' && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
