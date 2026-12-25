@@ -5,6 +5,7 @@
 // every action is a callback the host maps to the API (P4). Layout is controlled: the host
 // stores it per person.
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import './home.css';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
@@ -152,8 +153,9 @@ export function HomeScreen({
   const docked = dockApps(layout, apps);
 
   return (
-    <div className={cx('omh-home', `omh-wall-${wallpaper}`, editing && 'omh-editing')}>
-      {wallpaper !== 'host' && <div className="omh-wall" aria-hidden="true" />}
+    <div className={cx('omh-home', editing && 'omh-editing')}>
+      {/* In <body>, not here: in some browsers a fixed layer inside the page's container (om-page) covers only the page. */}
+      {wallpaper !== 'host' && createPortal(<div className={cx('omh-wall', `omh-wall-${wallpaper}`)} aria-hidden="true" />, document.body)}
 
       <header className="omh-hero">
         <div className="omh-hero-text">

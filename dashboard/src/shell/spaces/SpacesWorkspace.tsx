@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, type NavItem } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, wallpaperMinDim, type NavItem } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
 import { useEffect, useId, useState, type CSSProperties } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -226,6 +226,9 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
   const background = choice ? {
     '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
     '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
+    // Text stands on this wallpaper, so it gets the veil the desktop's own wallpaper has: 4.5:1 in both themes.
+    '--space-light-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.light, 'light'),
+    '--space-dark-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.dark, 'dark'),
   } as CSSProperties : undefined;
   return <section className="spaces-workspace" style={background} aria-label="Spaces desktop" data-wallpaper={choice}>
     <header className="spaces-toolbar">
@@ -245,8 +248,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows }: { nav: 
     </header>
     {store.error && <p role="alert">{store.error} <Button size="sm" variant="secondary" onClick={store.retry}>Retry save</Button> <Button size="sm" variant="secondary" onClick={store.reload}>Reload from hub</Button></p>}
     {issue && <p role="alert">{issue}</p>}
-    {overview ? (routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>)
-      : space.kind === 'desktop' ? <ScreenRoutes location="/" />
+    {overview ? <div className="spaces-page">{routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>}</div>
+      : space.kind === 'desktop' ? <div className="spaces-page"><ScreenRoutes location="/" /></div>
         : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={menu} title="Spaces" onClose={() => setMenu(false)}>

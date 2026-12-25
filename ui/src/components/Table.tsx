@@ -27,6 +27,15 @@ export interface TableProps<T> {
   initialSort?: { key: string; dir: 'asc' | 'desc' };
 }
 
+/**
+ * The part around a table that scrolls sideways when the table cannot shrink, so the page never does. It can be
+ * reached with Tab and moved with the arrow keys, and `label` says what is in it. Every table on a page stands in
+ * one: `Table` brings its own, a hand-made <table> is wrapped in this.
+ */
+export function TableScroll({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="om-table-wrap" tabIndex={0} role="region" aria-label={label}>{children}</div>;
+}
+
 export function Table<T>({ caption, hideCaption, columns, rows, rowKey, empty, initialSort }: TableProps<T>) {
   const [sort, setSort] = useState(initialSort);
   const sorted = useMemo(() => {
@@ -51,7 +60,7 @@ export function Table<T>({ caption, hideCaption, columns, rows, rowKey, empty, i
   }
 
   return (
-    <div className="om-table-wrap">
+    <TableScroll label={caption}>
       <table className="om-table">
         <caption className={hideCaption ? 'om-visually-hidden' : 'om-table-caption'}>{caption}</caption>
         <thead>
@@ -92,6 +101,6 @@ export function Table<T>({ caption, hideCaption, columns, rows, rowKey, empty, i
           ))}
         </tbody>
       </table>
-    </div>
+    </TableScroll>
   );
 }

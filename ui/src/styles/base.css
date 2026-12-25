@@ -15,6 +15,11 @@ body {
   font-family: var(--om-font-sans);
   font-size: var(--om-font-size-md);
   line-height: var(--om-line-height-normal);
+  overflow-wrap: break-word; /* a long name without a space breaks instead of leaving its window */
+}
+/* A long choice never makes the page wider than its window. */
+select {
+  max-width: 100%;
 }
 h1,
 h2,
