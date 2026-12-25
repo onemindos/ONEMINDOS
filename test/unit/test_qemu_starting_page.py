@@ -166,7 +166,7 @@ class F36AndF44(unittest.TestCase):
 
 class F96TheStartingPageMovesOn(unittest.TestCase):
     HELD = 70.0
-    BEFORE = {"browsers": [browser()], "asked": []}
+    BEFORE = {"browsers": [browser()], "seen": 90.0, "in_time": True}
     SHOWN = {"starting": True, "flat": False, "locked": 0.1, "locks": "0", "health": "000"}
     LAST = {"starting": False, "flat": False, "locked": 0.02, "locks": "0", "health": "200"}
 
@@ -272,22 +272,52 @@ esac
             with open(calls) as f:
                 self.assertIn("start --no-block onemind-kiosk-apply.service", f.read().splitlines())
 
-    def wait_for_the_new_browser(self, *rounds):
-        """younger(uid, since=100, seconds=180) with one list of processes a second, from second 105 on; the last stays."""
-        clock, seen = [105.0], list(rounds)
-        with mock.patch.object(sb, "processes", lambda uid: seen.pop(0) if len(seen) > 1 else seen[0]), \
+    def younger(self, *rounds, begin=105.0, look_s=0.0):
+        """screen_browser.younger() with the hold at second 100, so the deadline is second 280. The clock stands still
+        but for its sleeps and `look_s` for each look at the processes; each look sees the next round, the last one stays."""
+        clock, rest = [begin], list(rounds)
+        def processes(uid):
+            clock[0] += look_s
+            return rest.pop(0) if len(rest) > 1 else rest[0]
+        with mock.patch.object(sb, "processes", processes), \
              mock.patch.object(sb, "now", lambda: clock[0]), \
              mock.patch.object(sb.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s)):
-            return [b["pid"] for b in sb.younger(1000, 100.0, 180.0)["browsers"]], clock[0]
+            return sb.younger(1000, 100.0, 180.0)
+
+    def wait_for_the_new_browser(self, *rounds, **clock):
+        got = self.younger(*rounds, **clock)
+        return [b["pid"] for b in got["browsers"]], got["seen"], got["in_time"]
 
     def test_the_old_sessions_browser_does_not_end_the_wait(self):
         old, new = browser(DASHBOARD_ARG, pid=400, start=60.0), browser(pid=700, start=170.0)
-        self.assertEqual(self.wait_for_the_new_browser([old], [old], [], [new]), ([700], 108.0))
-        self.assertEqual(self.wait_for_the_new_browser([old], [old, new], [new]), ([700], 107.0))
+        self.assertEqual(self.wait_for_the_new_browser([old], [old], [], [new]), ([700], 108.0, True))
+        self.assertEqual(self.wait_for_the_new_browser([old], [old, new], [new]), ([700], 107.0, True))
         # Only the old one, or none, until 180 s after the hold: the wait ends there, and (a) is a FAIL.
-        self.assertEqual(self.wait_for_the_new_browser([old]), ([400], 280.0))
-        self.assertEqual(self.wait_for_the_new_browser([]), ([], 280.0))
-        self.assertIn("a", self.failed(held=100.0, before={"browsers": [old]}))
+        self.assertEqual(self.wait_for_the_new_browser([old]), ([400], 280.0, False))
+        self.assertEqual(self.wait_for_the_new_browser([]), ([], 280.0, False))
+        self.assertIn("a", self.failed(held=100.0, before=self.younger([old])))
+
+    def test_a_browser_first_seen_after_the_deadline_is_too_late(self):
+        def verdict(new, *rounds, **clock):
+            """All of F96, with everything after (a) as it should be for this browser."""
+            before = self.younger(*rounds, **clock)
+            self.assertEqual(before["browsers"], [new])       # the list stays in the result, late or not
+            log = LOG_MOVED.replace("[  100.", "[  300.")
+            return before["in_time"], self.failed(held=100.0, before=before, after=self.after(log, found=[new]))
+
+        in_time, late = browser(start=279.0), browser(start=280.2)
+        # Controls: seen before the deadline, and exactly at it.
+        self.assertEqual(verdict(in_time, [], [in_time], begin=278.5), (True, ""))
+        self.assertEqual(verdict(in_time, [], [in_time], begin=279.0), (True, ""))
+        # The gate's case: started at 280.2 s, first seen at 280.9 s.
+        self.assertEqual(verdict(late, [], [late], begin=279.9), (False, "a"))
+        # It started in time, but the look that saw it came, or ended, too late.
+        self.assertEqual(verdict(in_time, [], [in_time], begin=279.9), (False, "a"))
+        self.assertEqual(verdict(in_time, [in_time], begin=279.5, look_s=0.75), (False, "a"))
+
+    def test_a_probe_that_does_not_say_in_time_is_no_yes(self):
+        for before in ({}, {"browsers": [browser()]}, {**self.BEFORE, "in_time": False}, {**self.BEFORE, "in_time": None}):
+            self.assertIn("a", self.failed(before=before))
 
     def test_f96_waits_for_a_browser_younger_than_the_hold(self):
         asked = []

@@ -139,11 +139,13 @@ def look(uid, seconds):
 
 
 def younger(uid, since, seconds):
-    """F96: the new session's browser. The screen starts again on its own time, so the old browser may still run."""
+    """F96: the new session's browser. The screen starts again on its own time, so the old browser may still run.
+    `in_time` is true only when the look that saw it had ended by the deadline; `browsers` is what the last look saw."""
     while True:
         found = browsers(processes(uid))
-        if all_younger(found, since) or now() >= since + seconds:
-            return {"browsers": found}
+        seen = now()                                  # after the look: a slow one may not reach back over the deadline
+        if all_younger(found, since) or seen >= since + seconds:
+            return {"browsers": found, "seen": seen, "in_time": all_younger(found, since) and seen <= since + seconds}
         time.sleep(1)
 
 

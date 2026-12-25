@@ -3340,15 +3340,16 @@ def f96_picture(vm, work, name):
 
 
 def f96_judge(held, before, picture, after, last):
-    """F96's checks (a pure function: test/unit tests it). before: screen_browser.py's answer while the hub is held,
-    after: its answer to `watch`; picture and last: f96_picture's before and after the hub was let go."""
+    """F96's checks (a pure function: test/unit tests it). before: screen_browser.py's answer to `younger`, while the hub
+    is held; after: its answer to `watch`; picture and last: f96_picture's before and after the hub was let go."""
     ours = before.get("browsers") or []
     ours = ours[0] if len(ours) == 1 else {}
     first, asked = after.get("first"), after.get("asked") or []
     moved = screen_browser.opened(asked, first, after.get("ports") or []) if first is not None else None
     ends = [(b["pid"], b["start"]) for b in after.get("browsers") or []]
     return {
-        "a_started_with_the_starting_page": (held is not None and ours.get("start", 0) > (held or 0)
+        "a_started_with_the_starting_page": (held is not None and before.get("in_time") is True
+                                             and ours.get("start", 0) > (held or 0)
                                              and screen_browser.STARTING_ARG in ours.get("argv", [])),
         "b_the_starting_page_shows": (picture.get("starting") is True
                                       and picture.get("health") not in (None, "", "200")),
