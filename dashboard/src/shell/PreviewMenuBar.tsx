@@ -14,6 +14,8 @@ import { QuickExtraContext } from './quick/quickExtra';
 import './preview-menu-bar.css';
 
 interface FrontWindow {
+  id: string;
+  /** Empty while the app's name is not known yet. */
   title: string;
   maximised: boolean;
   onMinimise: () => void;
@@ -85,7 +87,7 @@ export function PreviewMenuBar({
         <span>{savedSpaceName}</span><Icon name="apps" size={14} aria-hidden="true" />
       </a>}
       <ModeChip className="dsk-preview-control dsk-preview-chip dsk-preview-mode" />
-      {front && <AppMenu key={front.title} {...front} />}
+      {front && <AppMenu key={front.id} {...front} />}
     </div>
     <PlaceStatus demo={demo} />
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Alerts">
@@ -178,10 +180,10 @@ function AppMenu({ title, maximised, onMinimise, onMaximise, onClose }: FrontWin
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
   }}>
     <button type="button" className="dsk-preview-control dsk-preview-app-button" ref={trigger}
-      aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)} aria-label={`${title} window menu`}>
+      aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)} aria-label={title ? `${title} window menu` : 'Window menu'}>
       <span>{title}</span><Icon className="dsk-preview-chevron" name="chevron" size={13} />
     </button>
-    <div id={menuId} className="dsk-menu" role="group" aria-label={`${title} window commands`} hidden={!open}>
+    <div id={menuId} className="dsk-menu" role="group" aria-label={title ? `${title} window commands` : 'Window commands'} hidden={!open}>
       <button type="button" className="dsk-menu-item" onClick={() => run(onMinimise)}>Minimise</button>
       {onMaximise && <button type="button" className="dsk-menu-item" onClick={() => run(onMaximise)}>{maximised ? 'Restore' : 'Maximise'}</button>}
       <button type="button" className="dsk-menu-item" onClick={() => run(onClose)}>Close window</button>
