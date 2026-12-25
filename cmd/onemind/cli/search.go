@@ -16,7 +16,11 @@ import (
 )
 
 func searchCommands(a *App) []*cobra.Command {
-	var types string
+	return []*cobra.Command{newSearchCommand(a, "")}
+}
+
+func newSearchCommand(a *App, fixedTypes string) *cobra.Command {
+	types := fixedTypes
 	var semantic bool
 	var limit int
 	c := &cobra.Command{
@@ -53,8 +57,12 @@ func searchCommands(a *App) []*cobra.Command {
 			})
 		},
 	}
-	c.Flags().StringVar(&types, "types", "", "only these kinds, comma-separated (for example file,folder)")
+	if fixedTypes == "" {
+		c.Flags().StringVar(&types, "types", "", "only these kinds, comma-separated (for example file,folder)")
+	} else {
+		c.Short = "Search file and folder names and document text"
+	}
 	c.Flags().BoolVar(&semantic, "semantic", false, "re-rank the best word matches by meaning (needs an embedding model on the box; says so when it is off)")
 	c.Flags().IntVar(&limit, "limit", 20, "most results to show (1 to 100)")
-	return []*cobra.Command{c}
+	return c
 }

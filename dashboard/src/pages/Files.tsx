@@ -19,6 +19,7 @@ import { FilesDownloads } from './FilesDownloads';
 import { FilesDropZone, FilesFooter, FilesLayout, useBackupState } from './files/FilesAtlas';
 import { copiesOf } from './files/backupFacts';
 import { FileHistory } from './files/FileHistory';
+import { FileSearch } from './files/FileSearch';
 import { Load, TextField, useRun } from './parts';
 
 type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'downloads' | 'quotas';
@@ -79,6 +80,7 @@ function LiveFiles({ token, person, role, target }: {
       {(['files', ...(office ? ['documents'] : []), ...(canUseTrash ? ['trash'] : []), 'sharing', ...(role === 'guest' ? [] : ['downloads']), ...(owner ? ['quotas'] : [])] as Tab[]).map((t) => <Button key={t} variant={active === t ? 'primary' : 'secondary'} aria-pressed={active === t} onClick={() => setTab(t)}>{tabName[t]}</Button>)}
     </div>
     {owner && engine.error?.reason === 'office_engine_unavailable' && <p role="status">The configured office engine is unavailable.</p>}
+    {active === 'files' && <FileSearch key={token} token={token} />}
     <Load res={roots} what="Loading your spaces">{(rs) => rs.length === 0 ? <p>No space is available to this account.</p> : <>
       {(active === 'files' || active === 'documents') && <FilesLayout roots={rs} current={current} onPick={setRoot}>
         {current ? (showTarget && target && active === 'files'
