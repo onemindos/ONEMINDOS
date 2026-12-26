@@ -62,4 +62,3 @@ export function LockScreen({ summary, mock }: { summary: LockSummary; mock: bool
     </main>
   );
 }
-// Scratch trial.
