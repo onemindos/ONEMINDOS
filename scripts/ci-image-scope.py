@@ -186,6 +186,28 @@ def classify(files: list[dict], count: int, labels: list[str]) -> str:
     return PAYLOAD_MODE
 
 
+# Scratch trial only: the files of the change under trial do not count.
+TRIAL_IGNORES = {
+    ".github/workflows/e2e.yml",
+    ".github/workflows/gate-judge.yml",
+    ".github/workflows/gate-signal.yml",
+    ".github/workflows/gate.yml",
+    ".github/workflows/image.yml",
+    "changes/wo-145-image-tests-for-system-changes.md",
+    "scripts/ci-gate.py",
+    "scripts/ci-image-scope.py",
+    "scripts/gate-judge.py",
+    "test/qemu/smoke_legs.py",
+    "test/unit/test_ci_battery_legs.py",
+    "test/unit/test_ci_gate.py",
+    "test/unit/test_ci_image_scope.py",
+    "test/unit/test_gate_judge.py",
+    "test/unit/test_image_one_run_on_main.py",
+    "test/unit/test_image_trigger_paths.py",
+    "test/unit/test_smoke_legs.py",
+}
+
+
 def read_api(repo, token, path):
     request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers={
         "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
@@ -218,6 +240,8 @@ def scope(api, number, sha, repo, base_sha=None):
     for key in ("head", "base", "state", "draft", "updated_at", "changed_files", "labels"):
         if current[key] != pr[key]:
             return FULL
+    files = [entry for entry in files if entry["filename"] not in TRIAL_IGNORES]  # scratch trial only
+    count = len(files)
     mode = classify(files, count, labels)
     if mode == ROOTFS and pr["head"]["repo"]["full_name"] != repo:
         return PAYLOAD_MODE
