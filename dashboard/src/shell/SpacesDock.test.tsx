@@ -79,8 +79,37 @@ it('puts the Apps tile right after Legacy, and the disc ring on the OneMind tile
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
   const names = Array.from(main.querySelectorAll('.dsk-dock-label'), (l) => l.textContent);
   expect(names.indexOf('Apps')).toBe(names.indexOf('Legacy') + 1);
-  expect(within(main).getByRole('link', { name: 'Apps' })).toHaveAttribute('href', '/spaces-apps');
+  expect(within(main).getByRole('button', { name: 'Apps' })).toHaveAttribute('aria-haspopup', 'dialog');
   const disc = await within(main).findByRole('img', { name: /^OneMind\. / });
   expect(disc).toHaveAttribute('data-state');
   expect(disc.closest('a')?.textContent).toBe('OneMind');
+});
+
+it('opens one launcher from the dock and Alt+A over a focused window', async () => {
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/settings/desktop' });
+  await enablePreview(user);
+  const apps = within(await dock()).getByRole('button', { name: 'Apps' });
+  const closeSettings = await screen.findByRole('button', { name: 'Close Settings' });
+
+  await user.click(apps);
+  expect(within(screen.getByRole('dialog', { name: 'Launcher' })).getByRole('searchbox')).toHaveFocus();
+  expect(apps).toHaveAttribute('aria-expanded', 'true');
+  await user.keyboard('{Escape}');
+  expect(apps).toHaveFocus();
+  expect(closeSettings).toBeVisible();
+
+  closeSettings.focus();
+  await user.keyboard('{Alt>}[KeyA]{/Alt}');
+  const launcher = within(screen.getByRole('dialog', { name: 'Launcher' }));
+  expect(launcher.getByRole('searchbox')).toHaveFocus();
+  const recent = launcher.getByRole('region', { name: 'Recent' });
+  expect(within(recent).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
+  await user.keyboard('{Escape}');
+  expect(closeSettings).toHaveFocus();
+
+  await user.keyboard('{Alt>}[KeyA]{/Alt}');
+  await user.type(launcher.getByRole('searchbox'), 'Apps Space{Enter}');
+  expect(await screen.findByRole('button', { name: 'Close Apps' })).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: 'Launcher' })).not.toBeInTheDocument();
 });
