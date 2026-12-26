@@ -30,7 +30,7 @@ The mark for the next page says "after this item, in this order", not "from numb
 
 ## Files beside a note
 
-A file added to a note stands on the disk under its own id, never under its name. The name is only a label inside that file, so no name can lead out of the folder. That is why no name has to be refused: [`attachments.py`](../../core/onemind_core/builtin_apps/notes/attachments.py) makes it plain instead. Every kind of space becomes a normal one, a slash becomes `-`, and characters nobody can see go. (A Mac writes such an invisible space into every screenshot's name, before AM or PM.) The joiner that holds a family emoji together, or that Persian needs between two letters, stays. The answer tells the name as it was kept.
+A file added to a note stands on the disk under its own id, never under its name. The name is only a label inside that file, so no name can lead out of the folder. That is why no name has to be refused: [`attachments.py`](../../core/onemind_core/builtin_apps/notes/attachments.py) makes it plain instead. Every kind of space becomes a normal one, a slash becomes `-`, and characters nobody can see go. (A Mac writes such an invisible space into every screenshot's name, before AM or PM.) The joiner that holds a family emoji together, or that shapes the letter before it in Persian and the Indic scripts, stays. The answer tells the name as it was kept.
 
 ## What an agent can and cannot do
 

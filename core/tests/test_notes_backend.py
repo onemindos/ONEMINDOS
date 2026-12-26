@@ -73,12 +73,20 @@ FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
     ("\u2764\ufe0f\u200d\U0001f525.png", "\u2764\ufe0f\u200d\U0001f525.png"),
     ("\U0001f469\U0001f3fd\u200d\U0001f52c.png", "\U0001f469\U0001f3fd\u200d\U0001f52c.png"),
     ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt"),
+    ("\U0001f642\u200d\u2194\ufe0f.png", "\U0001f642\u200d\u2194\ufe0f.png"),
+    ("\U0001f9d1\U0001f3fb\u200d\U0001faef\u200d\U0001f9d1\U0001f3fd.png", "\U0001f9d1\U0001f3fb\u200d\U0001faef\u200d\U0001f9d1\U0001f3fd.png"),
+    ("\u0d05\u0d35\u0d28\u0d4d\u200d.txt", "\u0d05\u0d35\u0d28\u0d4d\u200d.txt"),
+    ("\u0915\u094d\u200d \u0916.txt", "\u0915\u094d\u200d \u0916.txt"),
+    ("\u0647\u200d.\u0634.txt", "\u0647\u200d.\u0634.txt"),
+    ("a\u200d\u0645.txt", "a\u0645.txt"),
     ("\u0635\u0648\u0631\u0629.png", "\u0635\u0648\u0631\u0629.png"),
     ("\u05ea\u05de\u05d5\u05e0\u05d4 \u05d7\u05d3\u05e9\u05d4.png", "\u05ea\u05de\u05d5\u05e0\u05d4 \u05d7\u05d3\u05e9\u05d4.png"),
     ("\u5199\u771f\u3000\u4e00.png", "\u5199\u771f \u4e00.png"),
     ("cafe\u0301.txt", "cafe\u0301.txt"),
     ("a" * 251 + ".png", "a" * 251 + ".png"),
     ("a" * 400 + ".png", "a" * 251 + ".png"),
+    ("a" * 400 + ".jpeg", "a" * 250 + ".jpeg"),
+    ("a" * 300 + "." + "b" * 40, "a" * 255),
     ("a" * 400, "a" * 255),
     ("../../x", "..-..-x"),
     ("..\\..\\x.txt", "..-..-x.txt"),
@@ -105,8 +113,7 @@ def test_a_file_by_any_name_is_taken_and_never_reaches_a_path(client, name, kept
     assert (again.status_code, again.json()) == (200, added.json())
     # Only a file named by its id is new, in the note's own folder; the name stands inside it.
     new = {path for path in set(folder.parent.parent.rglob("*")) - before if path.is_file()}
-    assert folder / "attachments" / item.rsplit("/", 1)[1] / f"{UUID(added.json()['id'])}.json" in new
-    assert all(path.is_relative_to(folder) for path in new if path.suffix == ".json" and "attachments" in path.parts)
+    assert new == {folder / "attachments" / item.rsplit("/", 1)[1] / f"{UUID(added.json()['id'])}.json"}
     download = client.get(f"{item}/attachments/{added.json()['id']}", headers=OWNER)
     assert download.json() == {**added.json(), "content_b64": upload["content_b64"]}
     # The name is in the answer's text only, never in a header.
