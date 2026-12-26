@@ -12,9 +12,8 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 
 | Job | Does | Code |
 |---|---|---|
-| `unit` | Unit tests for everything here (also on every PR touching `os/update/`) | `tests/` |
-| `check` (per board) | Package list of the **last published** build (channel assets `current-<board>.*`), or of a fresh rootfs build when nothing is published yet | — |
-| `rauc-keys` | Environment `rauc-signing`. Are the RAUC release keys usable: signer present, `ONEMIND_RAUC_KEYRING_CERT` is the CA and not the signer, the signer chains to it with 30+ days left (warns at 60). Its verdict feeds `decide`'s switch | `check-rauc-keys.sh` |
+| `first-checks` | The checks that need no key, on one machine. Steps named `update-unit: …`: unit tests for everything here (also on every PR touching `os/update/`). Steps named `check: …`: package list of the **last published** build (channel assets `current-<board>.*`), or of a fresh rootfs build when nothing is published yet | `tests/` |
+| `rauc-keys` (beside `first-checks`) | Environment `rauc-signing`. Are the RAUC release keys usable: signer present, `ONEMIND_RAUC_KEYRING_CERT` is the CA and not the signer, the signer chains to it with 30+ days left (warns at 60). Its verdict feeds `decide`'s switch | `check-rauc-keys.sh` |
 | `decide` | Debian security tracker JSON → per-board report; choose a newer snapshot.debian.org timestamp that carries the fixes; publish switch | `check-security.py`, `pick-snapshot.py` |
 | `build-rootfs` | The x86_64-efi rootfs from the commit plus the generated snapshot change, built once. `build` and every battery leg fetch this one file and check its SHA-256 before use. No environment, no secret | `test/qemu/built-once.py`, `test/qemu/fetch-build` |
 | `build` (tier 1 only: x86_64-efi. Since 2026-12-08, founder decision, every other board is tier 2: vm, vm-do, the cloud images, rpi5, jetson-orin and the GPU and realtime variants are built weekly and on demand by `boards-weekly.yml` and are never part of a release. ARM64 has jobs of its own, below) | The rootfs from `build-rootfs`, checksum checked before and after the image is staged from it; post-build check; OpenVEX from the tracker; SBOM (syft); CVE scan (Trivy v0.76.2 with the VEX); ClamAV with fresh signatures; scan gate; signed RAUC bundle | `scan-rootfs.sh`, `debian-vex.py`, `scan-gate.py`, `build-release.sh` |
@@ -26,6 +25,8 @@ The interface between this pipeline and the updater is **[CHANNEL.md](CHANNEL.md
 | `installer-sign`, `installer-attach` | Publishing runs only, after `publish`: sign the release stick's checksums with the RAUC signer (environment `rauc-signing`), then attach the stick, its CA and the signed sums to `os-security-<version>` (rv8 F17) | `scripts/release/installer-sums.sh` |
 | `timestamp` (every 3 hours, best effort) | Re-signs `timestamp.json` (1-day expiry), and `snapshot`/`targets` near expiry; puts a newly committed root (`<N>.root.json`) on the channel without a rebuild (rv8 F14) | `tuf-repo.py refresh`, `add-root` |
 | `root-expiry` | Red 60 days before the committed TUF root, RAUC signer or RAUC CA expires (rv8 F13) | `root-expiry.py`, `cert-expiry.sh` |
+
+**Why the first checks share a machine (WO-143).** Every job waits in line for a machine of its own, also a job that works for ten seconds. On December 25, 2026 four short jobs ran one after another before the build, and it was queued 29 minutes 41 seconds after the start; about 25 of those minutes were waiting. So the checks that need no key are steps of one job, and the build waits in line twice before it is queued (`first-checks` with `rauc-keys` beside it, then `decide`) instead of four times. `rauc-keys` and `decide` stay jobs of their own because each names a different signing environment, and a job can have only one: joining them would hand a key's environment to steps that do not need it. `decide` needs both, so a failed check still means nothing is built, signed or published. `root-expiry` is apart because no job waits for it.
 
 **Triggers and permissions:**
 - **Triggers:** cron nightly at 02:23 UTC, plus timestamp renewals every 3 hours, best effort.

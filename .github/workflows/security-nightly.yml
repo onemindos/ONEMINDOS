@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # OS security channel (poc-v0 §10.1; brief 30 B4.3, D-B1.5, BD-09, B4.6). Nightly:
-#   check   the image's packages against the Debian security tracker (os/update/check-security.py)
-#   decide  pick a newer snapshot.debian.org timestamp that carries the fixes (pick-snapshot.py)
+#   first-checks  the checks that need no key, on one machine (WO-143): `update-unit` (the unit tests of os/update) and
+#           `check` (the package list of the last published build). `rauc-keys` runs beside it, because it alone needs
+#           the environment rauc-signing. Both must be green before `decide` starts, and nothing is built without it.
+#   decide  the package list against the Debian security tracker (os/update/check-security.py); pick a newer snapshot.debian.org timestamp that carries the fixes (pick-snapshot.py)
 #   build   rootfs per board from the commit + that generated change; SBOM, Trivy + Debian VEX,
 #           ClamAV, scan gate; signed RAUC bundle (os/update/scan-rootfs.sh, build-release.sh). x86_64-efi (signed
 #           UKIs) in three jobs: build stages the tree and the UKIs unsigned, secureboot-sign signs the UKIs with the db
@@ -88,44 +90,38 @@ env:
   CHANNEL_TAG: os-channel-security
   TRACKER_URL: https://security-tracker.debian.org/tracker/data/json
 jobs:
+  # The two checks that need no key, on one machine (WO-143): each job of its own waits in line for its own machine.
+  # Every check keeps its name at the front of its steps, and a failed step ends this job, so `decide` never starts.
+  # On a pull request, and for a rollout change, only the unit tests run here.
   # Not named `unit`: main's required checks match by job name, so a failed or cancelled job of that name
   # here would block every PR like ci's `unit` does.
-  update-unit:
+  first-checks:
     if: ${{ !github.event.pull_request.draft && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # unit tests 15, as before; the fallback rootfs build of `check` 60, as before
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 75 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod          # test_tuf_hsm.py also runs the box's go-tuf verifier on a rotated root
-      - name: SoftHSM and age (a software PKCS#11 token for the hardware-root-key tests, REL-02 #272, and age for the guided ceremony's transfer drive; no real key anywhere)
+      - name: "update-unit: SoftHSM and age (a software PKCS#11 token for the hardware-root-key tests, REL-02 #272, and age for the guided ceremony's transfer drive; no real key anywhere)"
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends softhsm2 age
-      - name: Unit tests (stdlib scripts, then TUF with the pinned python-tuf and python-pkcs11)
+      - name: "update-unit: unit tests (stdlib scripts, then TUF with the pinned python-tuf and python-pkcs11)"
+        timeout-minutes: 15
         run: |
           python3 -I -m unittest discover -s os/update/tests -p 'test_*.py' -v
           python3 -m venv "$RUNNER_TEMP/tuf"
           "$RUNNER_TEMP/tuf/bin/pip" install -q --require-hashes --only-binary :all: -r os/update/requirements-tuf.txt
           # ONEMIND_TUF_REQUIRE_HSM: a missing SoftHSM or PyPKCS11 fails here instead of skipping the token tests
           ONEMIND_TUF_REQUIRE_HSM=1 "$RUNNER_TEMP/tuf/bin/python" -I -m unittest discover -s os/update/tests -p 'test_tuf_*.py' -v
-
-  check:
-    needs: update-unit
-    if: github.event_name != 'pull_request' && !inputs.rollout_version   # a rollout change builds nothing
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {board: x86_64-efi, runner: ubuntu-24.04}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Package list of the last published build (falls back to a fresh rootfs build)
+      # A rollout change (rollout_version) builds nothing, so it needs no package list.
+      - name: "check: package list of the last published build (falls back to a fresh rootfs build)"
         id: published
+        if: github.event_name != 'pull_request' && !inputs.rollout_version
         env:
           GH_TOKEN: ${{ github.token }}
-          BOARD: ${{ matrix.board }}
+          BOARD: x86_64-efi   # the board `build` builds
         run: |
           mkdir -p pk
           if gh release download "$CHANNEL_TAG" -R "$GITHUB_REPOSITORY" -D pk \
@@ -136,11 +132,11 @@ jobs:
             echo "found=false" >> "$GITHUB_OUTPUT"; echo "source: fresh rootfs build of this commit"
           fi
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-        if: steps.published.outputs.found != 'true'
-      - name: Build rootfs and extract its package lists
-        if: steps.published.outputs.found != 'true'
+        if: steps.published.outputs.found == 'false'
+      - name: "check: build the rootfs and extract its package lists"
+        if: steps.published.outputs.found == 'false'
         env:
-          BOARD: ${{ matrix.board }}
+          BOARD: x86_64-efi
         run: |
           docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
             --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
@@ -151,16 +147,20 @@ jobs:
           mv var/lib/dpkg/status "pk/current-$BOARD.dpkg-status"
           sed -n 's/^SNAPSHOT=//p' os/rootfs/debian.args > pk/current.snapshot
           rm -f rootfs.tar
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: "check: hand the package list to decide"
+        if: github.event_name != 'pull_request' && !inputs.rollout_version
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: packages-${{ matrix.board }}
+          name: packages-x86_64-efi
           path: pk/
           retention-days: 7
 
   # Are the RAUC release keys usable? Certificates are checked (os/update/check-rauc-keys.sh); the private key only for
   # presence. state: ok | absent (no signer: a dry run) | no-keyring | bad. The signer's expiry warns 60 days ahead.
+  # A job of its own: it is the only first check that names rauc-signing (one environment per job). It reads nothing from
+  # `first-checks`, so the two run side by side; `decide` needs both.
   rauc-keys:
-    needs: check
+    if: github.event_name != 'pull_request' && !inputs.rollout_version && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *'
     runs-on: ubuntu-24.04
     environment: rauc-signing   # rv8 F3: the RAUC signing secrets are Environment secrets, main only
     timeout-minutes: 10
@@ -210,7 +210,7 @@ jobs:
           echo "state=$state" >> "$GITHUB_OUTPUT"; echo "RAUC release keys: $state" | tee -a "$GITHUB_STEP_SUMMARY"
 
   decide:
-    needs: [check, rauc-keys]
+    needs: [first-checks, rauc-keys]   # both green, or nothing is built: a skipped or failed check skips every job below
     runs-on: ubuntu-24.04
     environment: tuf-signing   # D-010: the online TUF keys are Environment secrets, main only
     timeout-minutes: 30

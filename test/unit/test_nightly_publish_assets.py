@@ -115,9 +115,13 @@ class PublishAssets(unittest.TestCase):
 
     def test_the_nightly_builds_exactly_these_boards(self):
         # check and build walk the same boards; what is built is what is scanned, bundled and published.
-        for job in ("check", "build"):
-            boards = [row["board"] for row in self.jobs[job]["strategy"]["matrix"]["include"]]
-            self.assertEqual(sorted(boards), sorted(BOARDS), job)
+        boards = [row["board"] for row in self.jobs["build"]["strategy"]["matrix"]["include"]]
+        self.assertEqual(sorted(boards), sorted(BOARDS))
+        # The check is steps of first-checks (WO-143): each step that names a board names this one.
+        steps = self.jobs["first-checks"]["steps"]
+        self.assertEqual([s["env"]["BOARD"] for s in steps if "BOARD" in s.get("env", {})], ["x86_64-efi"] * 2)
+        self.assertEqual([s["with"]["name"] for s in steps if "upload-artifact" in s.get("uses", "")],
+                         ["packages-" + b for b in BOARDS])
         with open(NIGHTLY, encoding="utf-8") as f:
             code = "\n".join(line for line in f.read().splitlines() if not line.lstrip().startswith("#"))
         for board in TIER2_BOARDS:
