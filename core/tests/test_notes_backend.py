@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
+from uuid import UUID
 
+import pytest
 from conftest import OWNER, make_client
 from test_builtin_apps import KIND, NOTES, create, credentials, mcp
 
@@ -44,7 +46,7 @@ def test_attachment_shares_the_current_note_acl_and_replays_safely(settings, clo
         assert attachment == {"id": attachment["id"], "name": "diagram.txt", "size": 4}
         assert client.post(collection, json=upload, headers=headers).status_code == 200
         assert client.post(collection, json={**upload, "name": "renamed.txt"}, headers=headers).status_code == 409
-        assert client.post(collection, json={**upload, "name": "../../diagram.txt"}, headers=headers).status_code == 422
+        assert client.post(collection, json={**upload, "name": "../../diagram.txt"}, headers=headers).status_code == 409
         assert client.post(collection, json={**upload, "content_b64": "++++!"}, headers=headers).status_code == 422
         link = collection + "/" + attachment["id"]
         assert client.get(link, headers=adult).status_code == 404
@@ -60,3 +62,53 @@ def test_attachment_shares_the_current_note_acl_and_replays_safely(settings, clo
         assert client.delete(item, headers=OWNER, params={"version": 2}).status_code == 204
         assert client.get(link, headers=OWNER).status_code == 404
         assert upload["content_b64"] not in settings.audit_path.read_text()
+
+
+FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+
+
+@pytest.mark.parametrize("name, kept", [
+    ("Screenshot 2026-12-26 at 7.02.11\u202fAM.png", "Screenshot 2026-12-26 at 7.02.11 AM.png"),
+    (f"{FAMILY} at the lake.jpg", f"{FAMILY} at the lake.jpg"),
+    ("\u2764\ufe0f\u200d\U0001f525.png", "\u2764\ufe0f\u200d\U0001f525.png"),
+    ("\U0001f469\U0001f3fd\u200d\U0001f52c.png", "\U0001f469\U0001f3fd\u200d\U0001f52c.png"),
+    ("\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645.txt"),
+    ("\u0635\u0648\u0631\u0629.png", "\u0635\u0648\u0631\u0629.png"),
+    ("\u05ea\u05de\u05d5\u05e0\u05d4 \u05d7\u05d3\u05e9\u05d4.png", "\u05ea\u05de\u05d5\u05e0\u05d4 \u05d7\u05d3\u05e9\u05d4.png"),
+    ("\u5199\u771f\u3000\u4e00.png", "\u5199\u771f \u4e00.png"),
+    ("cafe\u0301.txt", "cafe\u0301.txt"),
+    ("a" * 251 + ".png", "a" * 251 + ".png"),
+    ("a" * 400 + ".png", "a" * 251 + ".png"),
+    ("a" * 400, "a" * 255),
+    ("../../x", "..-..-x"),
+    ("..\\..\\x.txt", "..-..-x.txt"),
+    ("/etc/passwd", "-etc-passwd"),
+    ("bill\u202egnp.exe", "billgnp.exe"),
+    ("pass\u200dword\u200b.txt", "password.txt"),
+    ("two\r\nlines\x00.txt", "two  lines.txt"),
+    (".gitignore", ".gitignore"),
+    ("\u202f\u200b.png", "File.png"),
+    ("   ", "File"),
+    ("", "File"),
+    (".", "File"),
+    ("..", "File"),
+])
+def test_a_file_by_any_name_is_taken_and_never_reaches_a_path(client, name, kept):
+    folder = client.app.state.builtin_apps.records.root / "notes"
+    item = f"{NOTES}/{create(client)['id']}"
+    before = set(folder.parent.parent.rglob("*"))
+    upload, headers = {"name": name, "content_b64": "AAEC/w=="}, {**OWNER, "Idempotency-Key": "any-name"}
+    added = client.post(item + "/attachments", json=upload, headers=headers)
+    assert added.status_code == 201, added.text
+    assert added.json()["name"] == kept
+    again = client.post(item + "/attachments", json=upload, headers=headers)
+    assert (again.status_code, again.json()) == (200, added.json())
+    # Only a file named by its id is new, in the note's own folder; the name stands inside it.
+    new = {path for path in set(folder.parent.parent.rglob("*")) - before if path.is_file()}
+    assert folder / "attachments" / item.rsplit("/", 1)[1] / f"{UUID(added.json()['id'])}.json" in new
+    assert all(path.is_relative_to(folder) for path in new if path.suffix == ".json" and "attachments" in path.parts)
+    download = client.get(f"{item}/attachments/{added.json()['id']}", headers=OWNER)
+    assert download.json() == {**added.json(), "content_b64": upload["content_b64"]}
+    # The name is in the answer's text only, never in a header.
+    assert "content-disposition" not in download.headers
+    assert client.get(item + "/attachments", headers=OWNER).json() == [added.json()]

@@ -28,6 +28,10 @@ The mark for the next page says "after this item, in this order", not "from numb
 
 **Bring back** adds a version too, so nothing in the history is lost. The same request can make an earlier version the newest one. It takes the text, title, tags and place from that version, but not who it was shared with: old sharing never comes back by itself.
 
+## Files beside a note
+
+A file added to a note stands on the disk under its own id, never under its name. The name is only a label inside that file, so no name can lead out of the folder. That is why no name has to be refused: [`attachments.py`](../../core/onemind_core/builtin_apps/notes/attachments.py) makes it plain instead. Every kind of space becomes a normal one, a slash becomes `-`, and characters nobody can see go. (A Mac writes such an invisible space into every screenshot's name, before AM or PM.) The joiner that holds a family emoji together, or that Persian needs between two letters, stays. The answer tells the name as it was kept.
+
 ## What an agent can and cannot do
 
 An agent sees only what is shared with it, and its numbers count only that. It never sees deleted items: not in the API, not in MCP, not on the command line. It can ask to delete or to bring back, and an owner approves each request. There is no request, no tool and no command that deletes for good.
