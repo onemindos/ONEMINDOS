@@ -4,6 +4,7 @@ import { HttpApi, type OneMindApi } from './api/client';
 import { DEMO_TOKENS } from './api/fixtures';
 import { MockApi } from './api/mock';
 import type { Principal, PrincipalRole } from './api/types';
+import { forgetOthers } from './apps/notes/kept';
 import { clearContactVault } from './data/contactVault';
 import { personKey } from './data/prefs';
 import type { PrincipalInfo } from './api/wiring';
@@ -70,7 +71,10 @@ interface SessionCtx {
   signIn(token: string): Promise<void>;
   /** A client with no credentials, for the routes that sign a person in (login, setup, enrol). */
   anon: OneMindApi;
+  /** The sign-in is over, also when the hub says it ran out. Text that was not saved waits for the same person. */
   signOut(): void;
+  /** The person pressed Sign out: as signOut, and their text that was not saved leaves the tab too. */
+  leave(): void;
   markForbidden(): void;
 }
 
@@ -124,6 +128,13 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   const authEpoch = useRef(0);
   sessionRef.current = session;
 
+  // Text that was not saved waits through the screen lock and a sign-in that ran out, for the same person. When the person
+  // presses Sign out, or somebody else signs in, it leaves the tab. An effect, because the pages hand their text over
+  // while they go away.
+  const [left, setLeft] = useState(false);
+  const personId = (session?.account ?? session?.principal)?.id;
+  useEffect(() => { if (left || personId) forgetOthers(left ? undefined : personId); }, [left, personId]);
+
   // Reuse the same lookup for role abilities and the first-run recovery-kit gate.
   const needsMe = !!session && (!session.scoped || session.setupPending === undefined);
   const meToken = session?.token;
@@ -163,6 +174,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       saveLock(null);
       writeStored(s.token);
       sessionRef.current = s;
+      setLeft(false);
       setLocked(null);
       setSession(s);
     },
@@ -183,6 +195,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   }, []);
 
   const signOut = useCallback(() => endSession(null), [endSession]);
+  const leave = useCallback(() => { setLeft(true); endSession(null); }, [endSession]);
   const lock = useCallback((summary: LockSummary) => endSession(summary), [endSession]);
 
   const markForbidden = useCallback(() => {
@@ -190,7 +203,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   }, []);
 
   const anon = useMemo(() => (deps.makeApi ? deps.makeApi('') : deps.mock ? new MockApi('') : new HttpApi({ token: '' })), [deps]);
-  const value = useMemo(() => ({ session, locked, lock, signIn, anon, signOut, markForbidden }), [session, locked, lock, signIn, anon, signOut, markForbidden]);
+  const value = useMemo(() => ({ session, locked, lock, signIn, anon, signOut, leave, markForbidden }), [session, locked, lock, signIn, anon, signOut, leave, markForbidden]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -204,5 +217,5 @@ export function useSession(): SessionCtx {
 export function useSignedIn(): Session & Omit<SessionCtx, 'session'> {
   const c = useSession();
   if (!c.session) throw new Error('not signed in');
-  return { ...c.session, locked: c.locked, lock: c.lock, signIn: c.signIn, anon: c.anon, signOut: c.signOut, markForbidden: c.markForbidden };
+  return { ...c.session, locked: c.locked, lock: c.lock, signIn: c.signIn, anon: c.anon, signOut: c.signOut, leave: c.leave, markForbidden: c.markForbidden };
 }
