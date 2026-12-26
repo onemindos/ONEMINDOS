@@ -5,7 +5,7 @@ import type { components } from '@onemind/sdk';
 import { Button, Icon, useToast } from '@onemind/ui';
 import { Bold, Copy, Download, Heading, History, Italic, Link2, List, ListChecks, ListOrdered, Quote, Users, type LucideIcon } from 'lucide-react';
 import { useSignedIn } from '../../session';
-import { DeleteRecordDialog, useRecordSave } from '../BuiltinAppScreen';
+import { DeleteRecordDialog, useRecordSave, type DeleteRequest } from '../BuiltinAppScreen';
 import { useBuiltinClient, type BuiltinApp, type BuiltinRecord, type RecordInput } from '../registry';
 import { Attachments, download, type FileDoor } from './Attachments';
 import { Chips } from './Chips';
@@ -36,8 +36,9 @@ function Tool({ label, title = label, icon: Glyph, ...rest }: { label: string; t
   return <button type="button" className="notes-tool" aria-label={label} title={title} {...rest}><Glyph size={18} aria-hidden="true" /></button>;
 }
 
+/** One kind of line end, the one a text field counts by. A note from the API, the command line or an agent can have another. */
 const fieldsOf = (app: BuiltinApp, record?: BuiltinRecord): Fields => ({
-  kind: record?.kind ?? app.kinds[0] ?? 'note', title: record?.title ?? '', body: record?.body ?? '',
+  kind: record?.kind ?? app.kinds[0] ?? 'note', title: record?.title ?? '', body: (record?.body ?? '').replace(/\r\n?/g, '\n'),
   place_id: record?.place_id ?? null, node_id: record?.node_id ?? null, tags: record?.tags ?? [],
   shared_roles: record?.shared_roles ?? [], shared_agents: record?.shared_agents ?? [],
 });
@@ -71,8 +72,10 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
   const [reading, setReading] = useState(!canEdit || (!!record?.body && !kept));
   const [open, setOpen] = useState<'history' | 'sharing' | undefined>();
   const [deleting, setDeleting] = useState(false);
+  const deleteRequest = useRef<DeleteRequest>(undefined);
   const [busy, saveRecord] = useRecordSave(app, client, 'note', kept?.record ?? record);
   const form = useRef<HTMLFormElement>(null);
+  const title = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const door = useRef<FileDoor>(null);
   const [over, setOver] = useState(false); // A file is held over the note.
@@ -134,7 +137,10 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
     if (isKey('notes-save', e.nativeEvent)) { e.preventDefault(); void saveHere(); }
     else if (writing && isKey('notes-bold', e.nativeEvent)) { e.preventDefault(); put('bold'); }
     else if (writing && isKey('notes-italic', e.nativeEvent)) { e.preventDefault(); put('italic'); }
-    else if (writing && e.key === 'Enter' && !e.shiftKey && !e.altKey && area.current!.selectionStart === area.current!.selectionEnd) {
+    else if (e.target === title.current && e.key === 'Enter') {
+      e.preventDefault(); // On to the text, as on paper; saving is Ctrl/⌘ Enter or the button.
+      if (area.current) area.current.focus(); else write();
+    } else if (writing && e.key === 'Enter' && !e.shiftKey && !e.altKey && area.current!.selectionStart === area.current!.selectionEnd) {
       const next = nextItem(fields.body, area.current!.selectionStart);
       if (next) { e.preventDefault(); apply(next); }
     }
@@ -169,7 +175,7 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
     if (!navigator.clipboard) refused();
     else void navigator.clipboard.writeText(plain).then(() => toast.show({ tone: 'ok', title: 'Note copied as text' }), refused);
   };
-  const creating = busy && !record; // Words typed while a new note is being made would stay behind.
+  const creating = busy && !record; // What is written or chosen while a new note is being made would stay behind.
   const placeName = sites.find((site) => site.id === fields.place_id)?.name ?? fields.place_id;
 
   return <div className="notes-sheet" data-history={open === 'history' || undefined} data-over={(over && canEdit) || undefined} onPaste={paste}
@@ -201,6 +207,7 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
           </span>}
         </div>
 
+        <fieldset className="notes-about" role="presentation" disabled={creating}>
         {open === 'sharing' && <div className="notes-sharing">
           <fieldset>
             <legend>Share with roles</legend>
@@ -226,9 +233,10 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
             {placeName && <span className="om-hint">Place · {placeName}</span>}
           </>}
         </div>}
+        </fieldset>
 
         {record && <time className="notes-date" dateTime={record.updated_at}>{moment(record.updated_at)}</time>}
-        {canEdit ? <input className="notes-title" aria-label="Title" placeholder="Title" maxLength={200} required readOnly={creating} autoFocus={!record}
+        {canEdit ? <input ref={title} className="notes-title" aria-label="Title" placeholder="Title" maxLength={200} required readOnly={creating} autoFocus={!record}
           value={fields.title} onChange={(e) => set({ title: e.target.value })} />
           : <h2 className="notes-title">{fields.title}</h2>}
         {reading ? <div className={canEdit ? 'notes-text notes-text-open' : 'notes-text'} onClick={canEdit ? startWriting : undefined}>
@@ -246,6 +254,6 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
     </div>
     {record && open === 'history' && <NoteHistory app={app} record={record} canRestore={canEdit} unsaved={unsaved}
       onRestored={(row) => onRestored?.(row)} onClose={() => setOpen(undefined)} />}
-    {record && deleting && <DeleteRecordDialog app={app} client={client} record={record} label="note" onClose={() => setDeleting(false)} onDeleted={() => { drop(); onDeleted?.(); }} />}
+    {record && deleting && <DeleteRecordDialog app={app} client={client} record={record} request={deleteRequest} label="note" onClose={() => setDeleting(false)} onDeleted={() => { drop(); onDeleted?.(); }} />}
   </div>;
 }

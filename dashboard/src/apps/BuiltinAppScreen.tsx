@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode, type RefObject } from 'react';
 import { uuid4 } from '@onemind/sdk';
 import { Link, useNavigate } from 'react-router';
 import { Button, Card, Dialog, EmptyState, PageHeader, type IconName } from '@onemind/ui';
@@ -167,6 +167,7 @@ function RecordDetails({ app, client, id, presentation }: {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const deleteRequest = useRef<DeleteRequest>(undefined);
   const navigate = useNavigate();
   return <>
     <Link to={app.route}>All {label}s</Link>
@@ -191,19 +192,21 @@ function RecordDetails({ app, client, id, presentation }: {
             {canEdit && <Button variant="danger" onClick={() => setDeleting(true)}>Delete {label}</Button>}
           </div>
           {history && <RecordHistory app={app} client={client} id={id} Body={HistoryBody} />}
-          {deleting && <DeleteRecordDialog app={app} client={client} record={record} label={label} onClose={() => setDeleting(false)} onDeleted={() => navigate(app.route)} />}
+          {deleting && <DeleteRecordDialog app={app} client={client} record={record} request={deleteRequest} label={label} onClose={() => setDeleting(false)} onDeleted={() => navigate(app.route)} />}
         </Card>;
     }}</Load>
   </>;
 }
 
+/** The request to Approvals. The page keeps it, so a second try after a lost answer and Cancel is still the same request. */
+export type DeleteRequest = { version: number; key: string } | undefined;
+
 /** Ask before deleting; an owner may send the request to Approvals instead. */
-export function DeleteRecordDialog({ app, client, record, label, onClose, onDeleted }: {
-  app: BuiltinApp; client: Client; record: BuiltinRecord; label: string; onClose: () => void; onDeleted: () => void;
+export function DeleteRecordDialog({ app, client, record, request, label, onClose, onDeleted }: {
+  app: BuiltinApp; client: Client; record: BuiltinRecord; request: RefObject<DeleteRequest>; label: string; onClose: () => void; onDeleted: () => void;
 }) {
   const { account, principal } = useSignedIn();
   const person = account ?? principal;
-  const request = useRef<{ version: number; key: string } | undefined>(undefined);
   const [busy, withBusy] = useBusy();
   const run = useRun();
   const navigate = useNavigate();

@@ -88,7 +88,13 @@ function OpenNote({ id, readOnly, onChanged, onDeleted, ...page }: PageProps & {
   }}</Load>;
 }
 
-export function NotesLayout({ app, recordId, presentation, canCreate }: BuiltinLayoutProps) {
+/** The hub says who is signed in a moment after the page opens. Notes starts again then, to find that person's waiting text. */
+export function NotesLayout(props: BuiltinLayoutProps) {
+  const { account, principal } = useSignedIn();
+  return <Columns key={(account ?? principal)?.id ?? ''} {...props} />;
+}
+
+function Columns({ app, recordId, presentation, canCreate }: BuiltinLayoutProps) {
   const client = useBuiltinClient();
   const navigate = useNavigate();
   const run = useRun();

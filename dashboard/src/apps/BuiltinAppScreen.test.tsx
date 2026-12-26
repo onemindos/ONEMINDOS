@@ -27,6 +27,8 @@ const MESSAGES = {
 const RECORDER = {
   id: 'recorder', name: 'Recorder', state: 'existing', route: '/apps/recorder',
 } as BuiltinApp;
+/** An app without a layout of its own, on the shared page. */
+const PLAIN = { ...NOTES, id: 'plain', name: 'Plain', route: '/apps/plain' } as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
   shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
@@ -41,7 +43,7 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, window.location.origin);
-    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES, RECORDER]);
+    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES, RECORDER, PLAIN]);
     if (url.pathname === '/v1/sites') return json([{ id: 'garden', name: 'Back garden' }]);
     if (url.pathname.endsWith('/record-counts')) return json({ all: 1, shared_with_me: 0, deleted: 0, tags: [{ id: 'planting', count: 1 }], places: [{ id: 'garden', count: 1 }] });
     return handle(url, init);
@@ -138,6 +140,28 @@ it('opens an indexed record, follows its history cursor and files deletion for a
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it.each([['Notes', '/apps/notes'], ['the shared page', '/apps/plain']])('sends one request to Approvals in %s, also after a lost answer and Cancel', async (_where, app) => {
+  let lost = true;
+  const fetch = mount(`${app}/records/${NOTE_ID}`, (url) => {
+    if (url.pathname.endsWith('/attachments')) return json([]);
+    if (!url.pathname.endsWith('/record-requests')) return json(NOTE);
+    if (lost) { lost = false; return json({ error: { code: 'internal', message: 'x' } }, 502); }
+    return json({ id: 'action-example', state: 'awaiting_approval' }, 201);
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^Delete/ }));
+  await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
+  expect(await screen.findByText('Could not request deletion')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: /^Delete/ }));
+  await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
+  expect(await screen.findByRole('heading', { name: 'Approvals' })).toBeInTheDocument();
+  const keys = fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
 });
 
 it('shows private mail setup and keeps Inbox records read-only', async () => {

@@ -6,11 +6,11 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { ToastProvider } from '@onemind/ui';
 import { MockApi } from '../../api/mock';
 import { AppRoute } from '../../pages/AppRoute';
-import { SessionProvider } from '../../session';
+import { SessionProvider, useSession } from '../../session';
 import { asksBeforeClose, WindowId } from '../../shell/wm/beforeClose';
 import { seriousViolations } from '../../test/helpers';
 import type { BuiltinRecord } from '../registry';
-import { forget } from './kept';
+import { forgetOthers, keep, keptNotes, keptText } from './kept';
 
 const RECORDS = '/v1/builtin-apps/notes/records';
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -81,7 +81,7 @@ async function change(user: ReturnType<typeof userEvent.setup>) {
 }
 
 // A page that goes away with unsaved text leaves it in memory, also at the end of a test.
-beforeEach(() => [undefined, id(1), id(2)].forEach((one) => forget('owner', one)));
+beforeEach(() => forgetOthers());
 afterEach(() => vi.unstubAllGlobals());
 
 it('writes a new note with a checklist and saves a tick at once', async () => {
@@ -214,6 +214,199 @@ describe('the question before unsaved text is lost', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('Choose a note to open it here.')).toBeInTheDocument();
   });
+});
+
+describe('text that waits, and who is signed in', () => {
+  let session: ReturnType<typeof useSession>;
+  function Gate() {
+    session = useSession();
+    return session.session ? <Routes><Route path="/apps/:appId/*" element={<AppRoute />} /></Routes> : <p>{session.locked ? 'Locked' : 'Signed out'}</p>;
+  }
+  /** As on a real hub: who is signed in is known only from the answer to /v1/me, here after the note is on the page. */
+  const makeApi = (token: string) => {
+    const api = new MockApi(token);
+    const me = api.me.bind(api);
+    return Object.assign(api, { me: async () => { await new Promise((done) => setTimeout(done, 100)); return me(); } });
+  };
+  const start = (token = 'owner-demo') => {
+    window.sessionStorage.setItem('onemind.token', token);
+    render(<MemoryRouter initialEntries={[at(1)]}>
+      <SessionProvider deps={{ mock: false, makeApi, knownPrincipal: () => undefined }}><ToastProvider><Gate /></ToastProvider></SessionProvider>
+    </MemoryRouter>);
+  };
+  afterEach(() => { vi.useRealTimers(); });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const lock = () => act(() => session.lock({ boxName: 'box', waiting: 0 }));
+
+  it('is there again after the screen lock', async () => {
+    hub([note(1, 'Garden')]);
+    start();
+    await change(userEvent.setup());
+    lock();
+    expect(screen.getByText('Locked')).toBeInTheDocument();
+    expect(keptText('owner', id(1))?.fields.title).toBe('Garden beds');
+    await act(() => session.signIn('owner-demo'));
+    expect(await screen.findByText('Kept for you, not saved yet')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Garden beds');
+  });
+
+  it('leaves the tab when the person presses Sign out, the open note and an earlier one', async () => {
+    hub([note(1, 'Garden')]);
+    start();
+    await change(userEvent.setup());
+    const fields = { kind: 'note', title: 'Kitchen', body: '', node_id: null, place_id: null, tags: [], shared_roles: [], shared_agents: [] };
+    keep('owner', { fields, record: note(2, 'Kitchen') });
+    keep('owner', { fields });
+    expect(reloadAsks()).toBe(true);
+    act(() => session.leave());
+    expect(screen.getByText('Signed out')).toBeInTheDocument();
+    expect([keptNotes('owner'), keptText('owner')]).toEqual([[], undefined]);
+    expect(reloadAsks()).toBe(false);
+  });
+
+  /** The hub answers a poll with 401 while the title is changed. */
+  const runOut = async () => {
+    let over = false;
+    hub([note(1, 'Garden')], () => (over ? json({ error: { code: 'unauthenticated', message: 'sign in again' } }, 401) : undefined));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    start();
+    await change(userEvent.setup({ advanceTimers: vi.advanceTimersByTime }));
+    over = true;
+    await act(() => vi.advanceTimersByTimeAsync(60_000)); // Past the next poll.
+    expect(screen.getByText('Signed out')).toBeInTheDocument();
+    over = false;
+    expect(reloadAsks()).toBe(true);
+  };
+
+  it('is there again when the sign-in ran out and the same person signs in', async () => {
+    await runOut();
+    await act(() => session.signIn('owner-demo'));
+    expect(await screen.findByText('Kept for you, not saved yet')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Garden beds');
+  });
+
+  it('leaves the tab when the sign-in ran out and somebody else signs in', async () => {
+    await runOut();
+    await act(() => session.signIn('adult-demo'));
+    await waitFor(() => expect(keptNotes('owner')).toEqual([]));
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('leaves the tab when somebody else signs in at the lock', async () => {
+    hub([note(1, 'Garden')]);
+    start();
+    await change(userEvent.setup());
+    lock();
+    expect(keptNotes('owner')).toHaveLength(1);
+    await act(() => session.signIn('adult-demo'));
+    await waitFor(() => expect(keptNotes('owner')).toEqual([]));
+  });
+});
+
+describe('a note with Windows line ends', () => {
+  const place = async (user: ReturnType<typeof userEvent.setup>, word: string, offset: number) => {
+    await user.click(await screen.findByRole('button', { name: 'Write' }));
+    expect(within(page()).queryByText('Not saved yet')).toBeNull();
+    const area = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Text' });
+    const cursor = area.value.indexOf(word) + offset;
+    act(() => { area.focus(); area.setSelectionRange(cursor, cursor); });
+  };
+
+  it('gets a heading on the line with the cursor', async () => {
+    const { notes } = hub([note(1, 'Win', 'one\r\ntwo\r\nthree\r\nfour')]);
+    const user = userEvent.setup();
+    open(at(1));
+    await place(user, 'three', 1);
+    await user.click(screen.getByRole('button', { name: 'Heading' }));
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(notes[0]!.body).toBe('one\ntwo\n## three\nfour'));
+  });
+
+  it('goes on with a list on Enter', async () => {
+    const { notes } = hub([note(1, 'Win', '- one\r\n- two\r\n- three\r\n- four')]);
+    const user = userEvent.setup();
+    open(at(1));
+    await place(user, 'three', 5);
+    await user.keyboard('{Enter}new');
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(notes[0]!.body).toBe('- one\n- two\n- three\n- new\n- four'));
+  });
+});
+
+it('goes from the title to the text on Enter, in a new note and in one that is being read', async () => {
+  const { notes, sent } = hub([note(1, 'Garden', 'moss')]);
+  const user = userEvent.setup();
+  open();
+  await user.click(await screen.findByRole('button', { name: 'New note' }));
+  await user.keyboard('Plan{Enter}fern');
+  expect(screen.getByRole('textbox', { name: 'Text' })).toHaveValue('fern');
+  expect(sent('POST')).toHaveLength(0);
+  await user.keyboard('{Control>}{Enter}{/Control}');
+  await waitFor(() => expect(notes[1]).toMatchObject({ title: 'Plan', body: 'fern' }));
+  act(() => goTo(at(1)));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Garden'));
+  await user.type(screen.getByRole('textbox', { name: 'Title' }), '{Enter} and fern');
+  expect(screen.getByRole('textbox', { name: 'Text' })).toHaveValue('moss and fern');
+});
+
+it('keeps place, device, tags and sharing when the title is saved', async () => {
+  const more: Partial<BuiltinRecord> = { place_id: 'garden', node_id: 'n1', tags: ['spring'], shared_roles: ['adult'], shared_agents: ['helper'] };
+  const { notes } = hub([note(1, 'Garden', 'x', more)]);
+  const user = userEvent.setup();
+  open(at(1));
+  await change(user);
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(notes[0]).toMatchObject({ ...more, kind: 'note', title: 'Garden beds', body: 'x' }));
+});
+
+it('only shows a note that somebody else wrote', async () => {
+  const { sent } = hub([note(1, 'From Sam', '- [ ] milk', { author: 'sam', shared_roles: ['owner'] })]);
+  const user = userEvent.setup();
+  open(at(1));
+  const box = await screen.findByRole('checkbox', { name: 'milk' });
+  expect(box).toBeDisabled();
+  await user.click(box);
+  await user.click(within(page()).getByText('milk'));
+  for (const name of ['Write', 'Save note', 'Delete note', 'Sharing and device', 'Add a file']) expect(screen.queryByRole('button', { name })).toBeNull();
+  for (const name of ['Title', 'Text']) expect(screen.queryByRole('textbox', { name })).toBeNull();
+  expect(sent('PUT')).toHaveLength(0);
+});
+
+it('leaves a tick for "Save note" while other changes are open', async () => {
+  const { notes, sent } = hub([note(1, 'Garden', '- [ ] milk')]);
+  const user = userEvent.setup();
+  open(at(1));
+  await change(user);
+  await user.click(screen.getByRole('checkbox', { name: 'milk' }));
+  expect(await screen.findByRole('checkbox', { name: 'milk' })).toBeChecked();
+  expect(within(page()).getByText('Not saved yet')).toBeInTheDocument();
+  expect(sent('PUT')).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  await waitFor(() => expect(notes[0]).toMatchObject({ title: 'Garden beds', body: '- [x] milk', version: 2 }));
+});
+
+it('takes no tag, place or sharing while a new note is being made', async () => {
+  const { notes } = hub([]);
+  const user = userEvent.setup();
+  open();
+  await user.click(await screen.findByRole('button', { name: 'New note' }));
+  await user.keyboard('Plan');
+  await user.click(screen.getByRole('button', { name: 'Sharing and device' }));
+  const answer = globalThis.fetch;
+  let go = () => {};
+  const held = new Promise<void>((done) => { go = done; });
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+    if (init?.method === 'POST') await held;
+    return answer(input, init);
+  });
+  const fields = () => [screen.getByRole('combobox', { name: 'Add a tag' }), screen.getByRole('combobox', { name: 'Place' }), screen.getByRole('checkbox', { name: 'adult' }), screen.getByRole('textbox', { name: 'Device' })];
+  for (const field of fields()) expect(field).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Save note' }));
+  for (const field of fields()) expect(field).toBeDisabled();
+  go();
+  await waitFor(() => expect(notes).toHaveLength(1));
+  expect(await screen.findByRole('form', { name: 'Note' })).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Add a tag' })).toBeEnabled();
 });
 
 it('changes several notes at once and says which one the hub refused', async () => {

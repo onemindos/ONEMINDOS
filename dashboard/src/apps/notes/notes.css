@@ -74,6 +74,8 @@
 .notes-text .notes-markdown > :first-child { margin-top: 0; }
 .notes-writing { display: block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: var(--om-line-height-normal); resize: vertical; field-sizing: content; }
 .notes-title:focus-visible, .notes-writing:focus-visible { outline: none; box-shadow: 0 2px 0 var(--om-color-focus); }
+/* Only switches its fields off; the sharing and tags stand in the form's own column. */
+.notes-about { display: contents; }
 .notes-sharing { display: flex; flex-direction: column; gap: var(--om-space-3); padding: var(--om-space-3); border-radius: var(--om-radius-md); background: var(--om-color-surface-sunken); font-size: var(--om-font-size-sm); }
 .notes-sharing fieldset { display: flex; flex-wrap: wrap; gap: var(--om-space-2) var(--om-space-4); margin: 0; padding: 0; border: 0; }
 .notes-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-1); min-width: 0; }

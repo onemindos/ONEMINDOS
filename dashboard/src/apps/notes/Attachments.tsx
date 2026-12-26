@@ -45,9 +45,9 @@ function Picture({ load, type }: { load: () => Promise<Data>; type: string }) {
 
 export function Attachments({ record, canEdit, door }: { record: BuiltinRecord; canEdit: boolean; door?: RefObject<FileDoor | null> }) {
   const client = useBuiltinClient();
-  const path = `/v1/builtin-apps/notes/records/${encodeURIComponent(record.id)}/attachments`;
-  const list = usePoll(() => viaSdk(() => client.call<Attachment[]>({ method: 'GET', path })), 0);
-  const read = (file: Attachment) => viaSdk(() => client.call<Data>({ method: 'GET', path: `${path}/${encodeURIComponent(file.id)}` }));
+  const noteId = encodeURIComponent(record.id);
+  const list = usePoll(() => viaSdk(() => client.call<Attachment[]>({ method: 'GET', path: `/v1/builtin-apps/notes/records/${noteId}/attachments` })), 0);
+  const read = (file: Attachment) => viaSdk(() => client.call<Data>({ method: 'GET', path: `/v1/builtin-apps/notes/records/${noteId}/attachments/${encodeURIComponent(file.id)}` }));
   const input = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const request = useRef<{ file: string; key: string; ready: Prepared } | undefined>(undefined);
@@ -61,7 +61,7 @@ export function Attachments({ record, canEdit, door }: { record: BuiltinRecord; 
       if (request.current?.file !== same) request.current = { file: same, key: uuid4(), ready: await prepare(file) };
       const { key, ready } = request.current;
       const content_b64 = await toBase64(ready.content);
-      const added = await viaSdk(() => client.call<Attachment>({ method: 'POST', path, body: { name: ready.name, content_b64 }, headers: { 'Idempotency-Key': key } }));
+      const added = await viaSdk(() => client.call<Attachment>({ method: 'POST', path: `/v1/builtin-apps/notes/records/${noteId}/attachments`, body: { name: ready.name, content_b64 }, headers: { 'Idempotency-Key': key } }));
       request.current = undefined;
       if (ready.note) setNotes((now) => ({ ...now, [added.id]: ready.note! }));
     } catch (e) {
