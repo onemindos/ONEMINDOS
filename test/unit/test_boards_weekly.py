@@ -115,8 +115,9 @@ class Tier2NeverGates(unittest.TestCase):
                     continue
                 self.assertFalse(named(board, code(wf)), f"{wf} still names {board} outside a comment")
         jobs = load("security-nightly.yml")["jobs"]
-        for job in ("check", "build"):
-            self.assertEqual([r["board"] for r in jobs[job]["strategy"]["matrix"]["include"]], ["x86_64-efi"])
+        self.assertEqual([r["board"] for r in jobs["build"]["strategy"]["matrix"]["include"]], ["x86_64-efi"])
+        self.assertEqual({s["env"]["BOARD"] for s in jobs["first-checks"]["steps"] if "BOARD" in s.get("env", {})},
+                         {"x86_64-efi"})
 
     def test_the_trial_job_only_asks_for_what_the_run_built(self):
         job = load("image.yml")["jobs"]["trial"]

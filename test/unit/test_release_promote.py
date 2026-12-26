@@ -19,7 +19,7 @@ REPO = "onemindos/ONEMINDOS"
 SHA = "a" * 40
 V = "0.1.20261203022301"
 TAG = "os-security-" + V
-JOBS = ["update-unit", "check (x86_64-efi)", "rauc-keys", "decide", "build (x86_64-efi)",
+JOBS = ["first-checks", "rauc-keys", "decide", "build (x86_64-efi)",
         "battery-x86_64-efi / battery", "installer", "tuf",
         "publish", "installer-sign", "installer-attach", "root-expiry"]
 
