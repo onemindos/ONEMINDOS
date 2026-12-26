@@ -132,7 +132,7 @@ class TheWorkflow(unittest.TestCase):
         # `only` names one of its legs.
         # !cancelled() (BUILD ONCE): a failed build job makes the legs that need it fail at their checksum step
         # instead of being skipped; the rest of the condition is the same as before.
-        self.assertEqual(legs["if"], "${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && contains(fromJSON("
+        self.assertEqual(legs["if"], "${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && contains(fromJSON("
                                      "'[\"all\",\"firstboot\",\"rollback\",\"powercut\",\"bootlock\"]'), inputs.only || 'all') }}")
         # R530 CAP (image.yml): the legs also wait for the image job (lane 4) and run two at a time on the tank pool;
         # hosted (HOSTED, image.yml) all four at once, as scope reports the route.

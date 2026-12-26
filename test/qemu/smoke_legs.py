@@ -367,7 +367,7 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
         needs = [needs] if isinstance(needs, str) else needs
         if needs != ["scope", LEG_JOB]:
             errors.append(f"{GATE_JOB} must need exactly [scope, {LEG_JOB}], has {needs}")
-        expected = ("${{ always() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true'"
+        expected = ("${{ always() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true'"
                     " && (inputs.only || 'all') == 'all' }}")
         if gate.get("if") != expected:
             errors.append(f"{GATE_JOB} must aggregate every full, non-draft smoke run with always()")

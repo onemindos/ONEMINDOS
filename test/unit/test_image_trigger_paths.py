@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """WO-145: every PR and main push reaches the image scope; every exempt path starts e2e."""
+import importlib.util
 import re
 from pathlib import Path
 import unittest
@@ -7,6 +8,16 @@ import unittest
 import yaml
 
 WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+spec = importlib.util.spec_from_file_location("ci_image_scope", WF.parents[1] / "scripts/ci-image-scope.py")
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
+
+LEGACY_PUSH_PATHS = [
+    "os/**", "test/qemu/**", "test/printing/**", "cmd/**", "internal/**", "core/**", "dashboard/**",
+    "ui/src/**", "apps/**", "go.mod", "go.sum", ".dockerignore", "Makefile",
+    ".github/workflows/image.yml", ".github/workflows/battery.yml",
+]
 
 
 def desktop_scope_errors(jobs):
@@ -43,7 +54,7 @@ class ImageTriggerPaths(unittest.TestCase):
         workflow = yaml.safe_load((WF / "image.yml").read_text())
         on = workflow[True]
         self.assertNotIn("paths", on["pull_request"])
-        self.assertNotIn("paths", on["push"])
+        self.assertEqual(on["push"]["paths"], LEGACY_PUSH_PATHS)
         self.assertIn("main", on["push"]["branches"])
         self.assertEqual(on["schedule"], [{"cron": "17 8 * * *"}])
         self.assertIn("workflow_dispatch", on)
@@ -57,10 +68,24 @@ class ImageTriggerPaths(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
         self.assertIn("mode != 'none'", jobs["scope"]["outputs"]["rootfs"])
         self.assertIn("outputs.rootfs == 'true'", jobs["build-rootfs"]["if"])
-        for job in ("image", "installer", "build-fixtures", "build-fixtures-grub", "build-secureboot-image",
-                    "battery", "battery-secureboot", "battery-secureboot-gate", "smoke", "smoke-gate"):
+        for job in ("image", "installer", "build-secureboot-image", "battery",
+                    "battery-secureboot", "battery-secureboot-gate"):
             self.assertIn("outputs.os == 'true'", jobs[job]["if"], job)
+        for job in ("smoke", "smoke-gate", "build-fixtures", "build-fixtures-grub"):
+            self.assertIn("outputs.smoke == 'true'", jobs[job]["if"], job)
+        self.assertLessEqual(jobs["scope"]["timeout-minutes"], 5)
+
+    def test_the_smoke_has_room_to_pass_on_a_busy_runner(self):
+        jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
         self.assertGreaterEqual(jobs["smoke"]["timeout-minutes"], 90)
+
+    def test_december_5_exclusions_are_pr_only(self):
+        for path in ("os/update/CEREMONY.md", "os/update/ceremony-records/root.json",
+                     "os/update/tests/test_tuf_repo.py", "os/update/rehearsal-standins.py"):
+            self.assertFalse(policy.starts_image(path), path)
+            self.assertTrue(policy.not_image(path), path)
+            self.assertTrue(any(policy.glob_re(p).match(path) for p in LEGACY_PUSH_PATHS), path)
+        self.assertTrue(policy.starts_image("os/update/nested/README.md"))
 
     def test_desktop_jobs_cannot_bypass_full_scope(self):
         jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
@@ -68,7 +93,8 @@ class ImageTriggerPaths(unittest.TestCase):
         for job, body, rejected in (
             ("desktop", {"if": "!github.event.pull_request.draft"}, True),
             ("desktop", {"needs": "build-rootfs"}, True),
-            ("desktop", {"needs": "build-fixtures"}, False),
+            ("desktop", {"needs": "build-fixtures"}, True),
+            ("desktop", {"needs": "installer"}, False),
             ("desktop", {"needs": "build-fixtures", "if": "!cancelled()"}, True),
             ("desktop", {"needs": "build-fixtures", "if": "always()"}, True),
             ("desktop", {"needs": "scope", "if": "always() && needs.scope.outputs.os == 'true'"}, False),
@@ -79,8 +105,8 @@ class ImageTriggerPaths(unittest.TestCase):
             with self.subTest(body=body):
                 self.assertEqual(desktop_scope_errors({**jobs, job: body}), [job] if rejected else [])
 
-    def test_e2e_still_runs_on_dashboard_and_also_on_fragments(self):
+    def test_e2e_runs_on_dashboard_and_shared_ui_without_requiring_fragments(self):
         on = yaml.safe_load((WF / "e2e.yml").read_text())[True]
         self.assertIn("ready_for_review", on["pull_request"]["types"])
-        self.assertLessEqual({"dashboard/**", "changes/*.md", "core/**", "tests/e2e/**"},
+        self.assertLessEqual({"dashboard/**", "ui/src/**", "core/**", "tests/e2e/**"},
                              set(on["pull_request"]["paths"]))

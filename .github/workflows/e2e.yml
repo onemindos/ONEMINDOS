@@ -7,7 +7,7 @@ run-name: "${{ github.event_name == 'pull_request' && format('e2e | {0}:{1} | {2
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["core/**", "dashboard/**", "deploy/**", "cmd/**", "internal/**", "apps/**", "tests/e2e/**", "changes/*.md", "os/versions.lock.yaml", ".github/workflows/e2e.yml"]
+    paths: ["core/**", "dashboard/**", "deploy/**", "cmd/**", "internal/**", "apps/**", "tests/e2e/**", "ui/src/**", "os/versions.lock.yaml", ".github/workflows/e2e.yml"]
   schedule:
     - cron: "17 3 * * *"   # nightly
   workflow_dispatch:
