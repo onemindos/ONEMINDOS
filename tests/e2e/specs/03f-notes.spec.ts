@@ -124,3 +124,47 @@ for (const { width, height, columns, dark } of [
   await expect(list.getByRole('link', { name: title })).toBeVisible();
   await looksRight(false);
 });
+
+test('an earlier version comes back, and several notes are changed at once, with the refused one named', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, E.ownerToken);
+  const headers = { Authorization: `Bearer ${E.ownerToken}` };
+  const records = '/v1/builtin-apps/notes/records';
+  const stamp = Date.now();
+  const [first, second] = [`Version ${stamp} a`, `Version ${stamp} b`];
+  const fields = { kind: 'note', place_id: null, node_id: null, tags: [], shared_roles: [], shared_agents: [] };
+  const made: { id: string; version: number }[] = [];
+  for (const title of [first, second]) {
+    const answer = await page.request.post(records, { headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() }, data: { ...fields, title, body: 'First words' } });
+    expect(answer.status()).toBe(201);
+    made.push(await answer.json());
+  }
+  await page.goto(`/apps/notes/records/${made[0]!.id}`);
+  await page.getByRole('button', { name: 'Maximise Notes' }).click();
+  const list = page.getByRole('region', { name: 'Notes list' });
+  const note = page.getByRole('region', { name: 'Open note' });
+  await note.getByRole('button', { name: 'Write' }).click();
+  await note.getByRole('textbox', { name: 'Text' }).fill('Second words');
+  await note.getByRole('button', { name: 'Save note' }).click();
+  await expect(note.getByText('Saved', { exact: true })).toBeVisible();
+  await note.getByRole('button', { name: 'Read' }).click();
+  await note.getByRole('button', { name: 'Earlier versions' }).click();
+  const earlier = note.getByRole('complementary', { name: 'Earlier versions' });
+  await earlier.locator('summary').first().click();
+  await expect(earlier.getByText('First words')).toBeVisible();
+  await earlier.getByRole('button', { name: 'Bring this version back' }).click();
+  await expect(note.locator('form').getByText('First words')).toBeVisible();
+
+  await list.getByRole('button', { name: 'Choose several notes' }).click();
+  for (const title of [first, second]) await list.getByRole('checkbox', { name: `Choose ${title}` }).check();
+  // Somebody saves the second one meanwhile, so the hub refuses to change the version that was chosen.
+  const newer = await page.request.put(`${records}/${made[1]!.id}`, { headers, data: { ...fields, title: second, body: 'Newer', version: made[1]!.version } });
+  expect(newer.status()).toBe(200);
+  await list.getByRole('textbox', { name: 'Tag for the chosen notes' }).fill(`t${stamp}`);
+  await list.getByRole('button', { name: 'Add tag' }).click();
+  await expect(list.getByText(/^1 of 2 notes have the tag .* 1 refused: /)).toBeVisible();
+  await expect(note.getByText(`t${stamp}`)).toBeVisible();
+  await page.getByRole('navigation', { name: 'Where to look' }).getByRole('button', { name: new RegExp(`^t${stamp}`) }).click();
+  await expect(list.getByRole('link', { name: first })).toBeVisible();
+  await expect(list.getByRole('link', { name: second })).toHaveCount(0);
+});
