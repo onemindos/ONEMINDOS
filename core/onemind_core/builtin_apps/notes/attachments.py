@@ -18,8 +18,9 @@ MAX_BYTES = 180 * 1024
 MAX_ATTACHMENTS = 10
 MAX_NAME = 255                     # letters kept; a longer name is cut before its ending
 MAX_ENDING = 16
-JOINERS = "\u200c\u200d"           # between two letters or signs they decide how these are drawn
-JOINED = {"Lo", "Mn", "Mc", "So", "Sk"}   # letters of scripts without capitals, their marks, emoji and skin tones
+JOINERS = "\u200c\u200d"           # after a letter or sign they decide how it is drawn, also at the end of a word
+# Letters of scripts without capitals, their marks, emoji and skin tones. Cn: signs newer than Python's own tables.
+JOINED = {"Lo", "Mn", "Mc", "So", "Sk", "Cn"}
 
 
 def plain_name(raw: str) -> str:
@@ -29,14 +30,13 @@ def plain_name(raw: str) -> str:
     invisible characters go, and with them a name that shows another ending than it has. A joiner stays only where it
     does its work, as in a family emoji or in Persian. The name is a label: the file itself stands under its own id."""
     kept: list[str] = []
-    for i, ch in enumerate(raw):
+    for ch in raw:
         if ch in "/\\":
             kept.append("-")
         elif ch.isspace():
             kept.append(" ")
         elif ch in JOINERS:
-            after = raw[i + 1:i + 2]
-            if kept and after and unicodedata.category(kept[-1]) in JOINED and unicodedata.category(after) in JOINED:
+            if kept and unicodedata.category(kept[-1]) in JOINED:
                 kept.append(ch)
         elif unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co"):
             kept.append(ch)
