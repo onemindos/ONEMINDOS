@@ -6,10 +6,16 @@
 # owner token once and the six-digit box code, #1724) and a serial port as a second console (`qm terminal <id>`).
 # Needs: Proxmox VE 8 or later (`import-from`), a storage for disks and, for the role, a snippets storage.
 #   proxmox-template.sh <image.qcow2> <vmid> [storage] [bridge]
+#
+#   For an existing VM with a serial-only display, select Standard VGA under Hardware > Display
+#   in Proxmox. Keep the serial port. Apply the display change at the next planned stop and start.
+#   Open Console (noVNC) to read the six-digit setup code from the OneMind screen.
 set -eu
+usage() { sed -n 's/^#   //p' "$0"; }
+case ${1:-} in -h|--help) usage; exit 0 ;; esac
+[ $# -ge 2 ] || { usage; exit 2; }
 . "$(dirname "$0")/lib.sh"
 need qm sha256sum
-[ $# -ge 2 ] || { sed -n 's/^#   //p' "$0"; exit 2; }
 IMG=$(readlink -f "$1"); ID=$2; ST=${3:-local-lvm}; BR=${4:-vmbr0}
 verify "$IMG"
 N=$(basename "$IMG" .qcow2); V=${N#onemind-cloud-proxmox-}

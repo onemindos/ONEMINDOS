@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cloud images (docs/leap/core/CLOUD-IMAGES.md): boards, datasource order, layouts, and the
 seeds and QEMU profiles of test/qemu/cloudboot.py (CRITERIA-CLOUD.md §3)."""
-import importlib.util, os, re, stat, sys, unittest
+import importlib.util, os, re, shutil, stat, subprocess, sys, tempfile, unittest
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -104,6 +104,20 @@ class Boards(unittest.TestCase):
         self.assertNotIn("--vga serial", create)
         self.assertIn("--serial0 socket", create)
         self.assertIn("console=ttyS0", assemble.render_grub_cfg(assemble.load_board("cloud-proxmox")))
+
+    def test_proxmox_help_explains_how_to_reach_setup_on_an_existing_serial_only_vm(self):
+        script = os.path.join(ROOT, "os", "cloud", "proxmox-template.sh")
+        with tempfile.TemporaryDirectory() as tools:
+            for command in ("dirname", "sed"):
+                os.symlink(shutil.which(command), os.path.join(tools, command))
+            result = subprocess.run(
+                ["/bin/sh", script, "--help"], env={"PATH": tools}, capture_output=True, text=True, timeout=5,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Hardware > Display", result.stdout)
+        self.assertIn("Standard VGA", result.stdout)
+        self.assertIn("Console (noVNC)", result.stdout)
+        self.assertIn("six-digit setup code", result.stdout)
 
     def test_scripts_are_executable(self):
         for f in ("cloud-image.sh", "package.sh", "aws-import.sh", "gcp-import.sh", "azure-import.sh",
