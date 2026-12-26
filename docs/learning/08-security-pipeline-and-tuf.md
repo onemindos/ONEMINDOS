@@ -125,6 +125,7 @@ Before installing, the updater takes a **restic snapshot of `/data`** if restic 
 ## 8. Why it is built this way
 - **Debian's own policy, at build time.** Debian installs security updates automatically and leaves feature updates to you. A read-only root cannot run `unattended-upgrades`, so the pipeline applies the same rule when it builds, and ships the result as an A/B update.
 - **Every fix goes through the same battery** as a feature release. A security fix that breaks boot is still a broken box.
+- **The battery runs in three legs side by side, on one root filesystem.** A bad update takes about 20 minutes to judge, because the box is given its full time to recover, and there are two of them. One after the other, the cases took 69 minutes. So `build-rootfs` builds the root filesystem once and publishes its SHA-256 (a fingerprint of the file). The job that makes the signed image and each leg fetch that file and stop if the fingerprint differs. Each leg boots its own box, brings it to the state its cases start from, and must record exactly its own list of cases. The channel is signed only when all three are green (`RELEASE_LEGS` in [`battery_legs.py`](../../test/qemu/battery_legs.py)).
 - **Two independent locks:** RAUC signature (who built it) and TUF (is this the newest honest list). Breaking one is not enough.
 
 ## 9. Check yourself

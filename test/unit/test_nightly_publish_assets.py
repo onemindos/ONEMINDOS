@@ -207,6 +207,11 @@ class Arm64NeverHoldsBackX86(unittest.TestCase):
         def steps(job):
             return {s["name"]: s for s in self.jobs[job]["steps"] if "name" in s}
         x86, arm = steps("build"), steps("build-arm64-efi")
+        # x86 builds its rootfs in build-rootfs and its tools image in build (WO-142); ARM64 runs both commands in one step.
+        rootfs = steps("build-rootfs")["Build rootfs"]["run"].replace("out/rootfs-debian-$BOARD.tar", "out/rootfs.tar")
+        move, tools = x86["Build tools image"]["run"].split("\n", 1)
+        self.assertEqual(move, "mv out/rootfs-debian-x86_64-efi.tar out/rootfs.tar")
+        x86["Build rootfs and tools image"] = {"name": "Build rootfs and tools image", "run": rootfs + tools}
         for name in ("Free disk space", "Apply the security snapshot (generated change)", "Build rootfs and tools image",
                      "Scan (check, VEX, SBOM, Trivy, ClamAV) and gate"):
             self.assertEqual(arm[name], {**x86[name], "run": x86[name]["run"].replace("${{ matrix.runner }}",
