@@ -180,3 +180,19 @@ the tests boot are built, in `image.yml` (pull requests, pushes and the nightly 
   assembles its own disk and matching throwaway CA and bundles. Pi 5 builds its own rootfs for its single image job.
 - **Completeness:** the smoke and Secure Boot gates still check the same suite commands and verdicts. The unit tests
   check producer wiring, sparse archives, missing and changed inputs, and the workflow-run and recipe checks.
+
+## 12. Note 2026-12-26: the arm64-efi battery is back in the security nightly, apart from x86
+
+**No criterion changes.** Sections 1–11 and every PASS/FAIL text above are unchanged. Why this note: section 8 says that
+`arm64-efi` no longer runs in the security nightly. The founder has since made ARM64 an equal target: it is built and
+tested with every release run, and a fault on it never holds back an x86 release.
+
+- **What runs again:** `arm64-efi`, T0–T1 of this file and the first-boot battery (`CRITERIA-FIRSTBOOT.md`, F4 with a
+  real update from slot A to slot B included), in the job `battery-arm64-efi` of `security-nightly.yml`, from the run's
+  own snapshot and on `ubuntu-24.04-arm`. The runner's exit rules are unchanged: a FAIL makes the job red.
+- **What its verdict decides:** nothing for `x86_64-efi`. No job that builds, signs or publishes x86 waits for an ARM64
+  job, neither directly nor through another job (`test/unit/test_nightly_publish_assets.py`). It is not a condition of
+  a release, as section 8 says. A red ARM64 job does make the run as a whole red, and `scripts/release/promote.py`
+  promotes only a run that is green as a whole.
+- **What stays as section 8 has it:** every other board of tier 2 is built weekly and on demand and has no battery here.
+  `arm64-efi` keeps its place in that weekly list.

@@ -7,6 +7,10 @@ Tier 1 is what every pull request tests and every release ships: x86_64-efi and 
 board never gates a merge or a release; boards-weekly.yml builds each one once a week, and one named
 board on demand.
 
+RELEASED_APART names the tier 2 boards that every release run (security-nightly.yml) also builds, scans and
+tests, in jobs of their own that no x86 job waits for: they never hold x86 back. They stay in the weekly list
+as well, so a development image of one can still be asked for by hand.
+
   ci-tier2-boards.py matrix [--board NAME]   # GitHub output line `matrix=<JSON list>`; all boards, or the named one
   ci-tier2-boards.py check                   # exit 1 unless every os/boards/ folder is tier 1 or listed here
 
@@ -36,6 +40,7 @@ TIER2 = [
     {"board": "cloud-hetzner", "runner": X86, "kind": "cloud", "cloud": "hetzner"},
     {"board": "cloud-proxmox", "runner": X86, "kind": "cloud", "cloud": "proxmox"},
 ]
+RELEASED_APART = ("arm64-efi",)      # each needs build-<board> and battery-<board> in security-nightly.yml
 
 
 def names():
