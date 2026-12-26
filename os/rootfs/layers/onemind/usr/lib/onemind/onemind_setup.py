@@ -19,6 +19,16 @@ The box's own monitor (kiosk, on by default since 2026-11-28) opens this page on
 the box sets it up there. For a phone or computer instead, the loopback page shows the LAN address, its QR code
 and the setup code, the same facts the text screen shows: only the box itself is ever served the code. The
 form also asks whether that monitor keeps showing the OneMind desktop after setup (`kiosk`, a hub only).
+
+A box with no network takes minutes to apply the form: first boot waits for a LAN address and for the clock before
+it makes the box's certificate, then goes on without them. No browser waits that long, so the form is applied in a
+thread of its own (Job) and the page that sent it follows along:
+  1. The form page gives the browser a random ticket (a cookie). The form is sent with it.
+  2. If the helper has not answered after PAGE_WAIT_S, the browser gets a "still setting up" page that asks again
+     every few seconds. The answer, with the owner token, goes to that ticket only, whenever it comes.
+  3. A client without a ticket (curl, cookies off) could not come back for it, so its request waits for the answer.
+  4. The port goes back to the gateway as soon as the answer was shown, or HANDOVER_S after the box got its owner
+     when nobody came for it. A setup that failed shows the form again.
 """
 from __future__ import annotations
 
@@ -27,7 +37,9 @@ import html
 import ipaddress
 import json
 import os
+import re
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -48,6 +60,13 @@ MAX_REPLY = 65536
 STATUS_TTL_S = 5.0
 MAX_WRONG = 5                 # wrong codes from the LAN (all clients together) before a back-off
 LOCK_MIN_S, LOCK_MAX_S = 60.0, 900.0   # back-off: 1 min, doubling to 15 min
+PAGE_WAIT_S = 10.0            # a browser's request waits this long for the helper, then shows "still setting up"
+# How long this process waits for the helper to apply the form: past the RuntimeMaxSec= of its unit (300 s), so the
+# helper's answer or its end decides, never a limit here. An answer nobody waits for would lose the owner token.
+APPLY_WAIT_S = 330.0
+HANDOVER_S = 120.0            # how long an answer nobody has fetched may keep the port from the gateway
+COOKIE = "onemind_setup"
+TICKET_RE = re.compile(r"[A-Za-z0-9_-]{43}")    # secrets.token_urlsafe(32)
 STYLE = ("body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.5}"
          "label{display:block;margin:.6rem 0}input[type=text]{width:100%;padding:.4rem}"
          "code{word-break:break-all;background:#eee;padding:.2rem .4rem}button{padding:.5rem 1rem}"
@@ -57,7 +76,7 @@ STYLE = ("body{font-family:system-ui,sans-serif;max-width:40rem;margin:2rem auto
 FORM = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
 <h1>Set up this OneMind box</h1>{error}{phone}
-<form method="post" action="/setup">
+<form method="post" action="/setup{marker}">
 {code_field}
 <fieldset><legend>Role</legend>
 <label><input type="radio" name="role" value="hub" checked> Hub: the box that runs the dashboard and the bus</label>
@@ -70,12 +89,24 @@ dashboard) and copy the join code. The owner then approves this box on the hub.<
 <label>Join code <input type="text" name="join_code" autocomplete="off" placeholder="onemind-join:v1?code=..."></label>
 <label>Hub IP address (optional: only if this box cannot find the hub by name) <input type="text" name="hub_addr" placeholder="192.0.2.10"></label>
 {kiosk_field}
-<button type="submit">Set up</button></form></body></html>"""
+<button type="submit">Set up</button></form>{move_on}</body></html>"""
 
 DONE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>OneMind setup</title><style>{style}</style></head><body>
 <h1>Done: this box is a {role}</h1>{token}
 <p>The OneMind services are starting. {next}</p>{cont}</body></html>"""
+
+
+WORKING = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="3;url=/{marker}"><title>OneMind setup</title><style>{style}</style></head><body>
+<h1>Still setting up this box</h1>
+<p>Keep this page open. It checks again every few seconds and shows the result here; for a hub that is also where
+your <strong>owner token</strong> appears, once.</p>
+<p>Without a network or the internet this takes a few minutes: the box first waits for a network address and for the
+right time, then goes on without them.</p></body></html>"""
+
+NO_ANSWER = ("<p>This box is set up, but this page did not get the answer, so it has no owner token to show. If the "
+             "dashboard does not open at this address in a few minutes, restart the box.</p>")
 
 
 CODE_FIELD = ('<label>Setup code shown on the box screen <input type="text" name="code" autocapitalize="characters" '
@@ -87,13 +118,25 @@ KIOSK_FIELD = """<fieldset><legend>This box's own monitor (hub only)</legend>
 <label><input type="radio" name="kiosk" value="off"> Show a text screen with the address only</label>
 </fieldset>"""
 
+# The launcher opens this page with this marker (onemind_kiosk.py KIOSK_URL), and the dashboard knows the box's own
+# screen only by it (forced idle lock, box code). Every address a page gives that screen carries it, as this fixed
+# text and never as the query that came in: anyone on the LAN can send any query.
+KIOSK_MARKER = "?kiosk=1"
+
+# Calls go() once the gateway answers on this port in place of this page (which answers "setup"). Loopback only.
+GATEWAY_READY = """function ready(go){function poll(){fetch("/healthz",{cache:"no-store"})
+.then(function(r){return r.ok?r.text():"";}).then(function(t){if(t&&t.trim()!=="setup"){go();}else{setTimeout(poll,3000);}})
+.catch(function(){setTimeout(poll,3000);});}setTimeout(poll,3000);}"""
+
 # On the box's own monitor only: once the gateway answers on this port, the button opens the desktop's sign-in.
 # It never leaves by itself, so the owner token above stays on screen until the person has copied it.
 CONTINUE = """<p><button type="button" id="go" disabled>Starting OneMind...</button></p>
-<script>(function(){var b=document.getElementById("go");function poll(){fetch("/healthz",{cache:"no-store"})
-.then(function(r){return r.ok?r.text():"";}).then(function(t){if(t&&t.trim()!=="setup"){b.disabled=false;
-b.textContent="Continue to the OneMind desktop";b.onclick=function(){location.replace("/"+location.search);};}else{setTimeout(poll,3000);}})
-.catch(function(){setTimeout(poll,3000);});}setTimeout(poll,3000);})();</script>"""
+<script>(function(){""" + GATEWAY_READY + """var b=document.getElementById("go");ready(function(){b.disabled=false;
+b.textContent="Continue to the OneMind desktop";b.onclick=function(){location.replace("/"+location.search);};});})();</script>"""
+
+# On the box's own monitor only, for the pages that hold no token: another device may have done the setup, and nobody
+# may be at the monitor to press a button, so these open the dashboard by themselves.
+MOVE_ON = """<script>(function(){""" + GATEWAY_READY + """ready(function(){location.replace("/%s");});})();</script>"""
 
 
 # The owner token on the done page is hidden again once it was copied, or after two minutes, so a monitor left
@@ -191,7 +234,7 @@ class Helper:
     def _socket_call(self, req: dict) -> dict:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-                s.settimeout(120)                         # applying a hub makes its CA and keys
+                s.settimeout(APPLY_WAIT_S if req["op"] == "apply" else 120)
                 s.connect(self.path)
                 s.sendall(json.dumps(req).encode() + b"\n")
                 s.shutdown(socket.SHUT_WR)
@@ -246,6 +289,19 @@ class Helper:
             raise err
         return False
 
+    def owner_known(self) -> bool:
+        """Whether some answer already said that the box has an owner. Never asks the helper."""
+        with self._lock:
+            return self._owner
+
+    def recheck(self) -> None:
+        """Ask once more now, whatever STATUS_TTL_S says: an apply ended badly, and the box may have an owner."""
+        try:
+            if self.call("status").get("configured") is True:
+                self._set_owner()
+        except HelperError:
+            pass
+
     def publish_code(self, code: str) -> None:
         self.call("publish-code", code=code)
 
@@ -253,6 +309,32 @@ class Helper:
         res = self.call("apply", config=cfg)
         self._set_owner()                        # the box has its owner now: no more status questions
         return res
+
+
+class Job:
+    """One form on its way through the helper, in its own thread, so the request that sent it may end first.
+    `ticket` names the browser that sent it: only that browser gets the reply, which on a hub holds the owner token."""
+
+    def __init__(self, helper: Helper, cfg: dict, ticket: str | None):
+        self.role = cfg["role"]
+        self.ticket = ticket
+        self.finished = threading.Event()
+        self.error: HelperError | None = None    # set before `finished`, None while it runs
+        self.reply: dict | None = None           # the helper's answer, until one browser got it
+        self.lock = threading.Lock()             # held while the reply is handed out: it is shown once
+        threading.Thread(target=self._run, args=(helper, cfg), daemon=True).start()
+
+    def _run(self, helper: Helper, cfg: dict) -> None:
+        error: HelperError | None = HelperError("failed", "the setup did not finish")
+        try:
+            self.reply = helper.apply(cfg)
+            error = None
+        except HelperError as exc:
+            error = exc
+            helper.recheck()
+        finally:
+            self.error = error
+            self.finished.set()
 
 
 class Gate:
@@ -312,16 +394,20 @@ class Wizard(BaseHTTPRequestHandler):
     helper: Helper = Helper()
     done = threading.Event()
     gate = Gate()
+    job: Job | None = None                       # the form being applied, or the last one
+    job_lock = threading.Lock()
 
     def log_message(self, fmt, *args):  # no client addresses in the journal
         pass
 
-    def _send(self, code: int, body: str) -> None:
+    def _send(self, code: int, body: str, ticket: str | None = None) -> None:
         b = body.encode()
         self.send_response(code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(b)))
+        if ticket:
+            self.send_header("Set-Cookie", f"{COOKIE}={ticket}; Path=/; HttpOnly; SameSite=Strict")
         self.end_headers()
         self.wfile.write(b)
 
@@ -334,6 +420,19 @@ class Wizard(BaseHTTPRequestHandler):
             return self.helper.configured()
         except HelperError:
             return None
+
+    def _marker(self) -> str:
+        """KIOSK_MARKER when the box's own screen asks with it, else "". Never anything else from the query."""
+        query = parse_qs(self.path.partition("?")[2])
+        return KIOSK_MARKER if self._local() and query.get("kiosk") == ["1"] else ""
+
+    def _move_on(self) -> str:
+        """What takes the box's own screen from a page without a token to the dashboard. The LAN gets nothing."""
+        return MOVE_ON % self._marker() if self._local() else ""
+
+    def _taken(self, text: str = "This box is already set up.") -> None:
+        """Somebody else did, or is doing, the setup."""
+        self._send(409, f"<p>{text}</p>" + self._move_on())
 
     def _refuse_lan(self) -> bool:
         """Once an owner exists the wizard answers the box itself only. True when it refused.
@@ -349,53 +448,118 @@ class Wizard(BaseHTTPRequestHandler):
         local = self._local()
         phone = phone_panel(self.gate.code, lan_address(), socket.gethostname()) if local else ""
         return FORM.format(style=STYLE, error=error, phone=phone, code_field="" if local else CODE_FIELD,
-                           kiosk_field=kiosk_field())
+                           kiosk_field=kiosk_field(), marker=self._marker(), move_on=self._move_on())
+
+    def _show_form(self, code: int, error: str = "") -> None:
+        """The form, with a ticket for this browser (the one it has, else a new one)."""
+        alert = f'<p role="alert"><strong>{html.escape(error)}</strong></p>' if error else ""
+        self._send(code, self._form(alert), self._ticket() or secrets.token_urlsafe(32))
+
+    def _ticket(self) -> str | None:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE and TICKET_RE.fullmatch(value):
+                return value
+        return None
+
+    def _my_job(self) -> Job | None:
+        """The job this browser started, if any."""
+        job, ticket = Wizard.job, self._ticket()
+        if job and job.ticket and ticket and hmac.compare_digest(job.ticket, ticket):
+            return job
+        return None
+
+    def _gone(self) -> bool:
+        """True when the browser has closed this connection (a reload, a closed tab): what is written now is lost."""
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            return bool(ready) and not self.connection.recv(1, socket.MSG_PEEK)
+        except OSError:
+            return True
+
+    def _follow(self, job: Job, wait: float | None) -> None:
+        """Answer for a job: its result when it ends within `wait` seconds (None: however long the helper takes),
+        else the page that asks again. Never "failed" while the helper is still working."""
+        if not job.finished.wait(wait):
+            return self._send(202, WORKING.format(style=STYLE, marker=self._marker()))
+        if job.error is not None:
+            return self._failed(job.error)
+        with job.lock:
+            if job.reply is None:
+                return self._taken()
+            if self._gone():
+                return                           # kept for this browser's next request
+            try:
+                self._send(200, self._done_page(job.role, job.reply))
+            except OSError:
+                return
+            job.reply = None
+        self.done.set()
+
+    def _failed(self, exc: HelperError) -> None:
+        if exc.kind == "configured":
+            return self._taken()
+        if exc.kind == "invalid":
+            return self._show_form(400, str(exc))
+        if self.helper.owner_known():            # it was applied, only the answer is missing
+            self._send(503, NO_ANSWER)
+            return self.done.set()
+        return self._show_form(503, "The setup helper could not apply this. This box is not set up yet: try again, "
+                                    "or set up on the box screen.")
 
     def do_GET(self):
+        path = self.path.split("?")[0]
+        # Only the page itself may fetch the answer: a browser also asks for /favicon.ico, which would use up the token.
+        if path in ("/", "/setup") and (job := self._my_job()):
+            return self._follow(job, 0)
         if self._refuse_lan():
             return
-        if self.path.split("?")[0] == "/healthz":
+        if path == "/healthz":
             # the box screen asks from loopback; the LAN learns nothing from this box before the code
             return self._send(200 if self._local() else 403, "setup" if self._local() else "forbidden")
-        self._send(200, self._form(""))
+        self._show_form(200)
 
     def do_POST(self):
-        if self.path != "/setup":
+        if self.path != "/setup" + self._marker():   # the marker is the only query a form is given
             return self._send(404, "not found")
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
             return self._send(413, "too large")
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
+        mine = self._my_job()
+        if mine and mine.error is None:          # sent twice (a reload): follow the first one
+            return self._follow(mine, PAGE_WAIT_S)
         if self._refuse_lan():
             return
         configured = self._configured()
         if configured is None:
             return self._send(503, "<p>The setup helper is not answering. Try again in a moment.</p>")
         if configured:
-            return self._send(409, "<p>This box is already set up.</p>")
+            return self._taken()
         if not self._local() and not self.gate.check(form.get("code", "")):
             wait = self.gate.locked()
             msg = (f"Too many wrong codes. Wait {int(wait) + 1} seconds, or set up on the box screen."
                    if wait else "Wrong setup code. Read it on the box screen.")
-            err = f'<p role="alert"><strong>{msg}</strong></p>'
-            return self._send(429 if wait else 403, self._form(err))
+            return self._show_form(429 if wait else 403, msg)
         try:
             cfg = fb.validate({k: form.get(k, "") for k in fb.WIZARD_KEYS})
         except fb.ConfigError as exc:
-            err = f'<p role="alert"><strong>{html.escape(str(exc))}</strong></p>'
-            return self._send(400, self._form(err))
-        try:
-            res = self.helper.apply(cfg)
-        except HelperError as exc:
-            if exc.kind == "configured":
-                return self._send(409, "<p>This box is already set up.</p>")
-            if exc.kind == "invalid":
-                err = f'<p role="alert"><strong>{html.escape(str(exc))}</strong></p>'
-                return self._send(400, self._form(err))
-            return self._send(503, "<p>The setup helper could not apply this. Try again, or set up on the box screen.</p>")
+            return self._show_form(400, str(exc))
+        ticket = self._ticket()
+        with Wizard.job_lock:
+            running = Wizard.job is not None and not Wizard.job.finished.is_set()
+            if not running:
+                Wizard.job = Job(self.helper, cfg, ticket)
+            job = Wizard.job
+        if running and job is not self._my_job():
+            return self._taken("This box is being set up from another page. The result, with the owner token, is "
+                               "shown there.")
+        self._follow(job, PAGE_WAIT_S if ticket else None)
+
+    def _done_page(self, role: str, reply: dict) -> str:
         token, nxt = "", "This page stops answering in a few seconds."
-        if cfg["role"] == "hub":
-            t = res.get("token")
+        if role == "hub":
+            t = reply.get("token")
             if isinstance(t, str) and t:          # the helper hands it over once and deletes its copy
                 token = ("<p>Your <strong>owner token</strong>. Copy it now: it is shown once and only its "
                          f"sha256 is kept.</p><p><code>{html.escape(t)}</code></p>" + MASK)
@@ -406,9 +570,20 @@ class Wizard(BaseHTTPRequestHandler):
             nxt = ("It now asks the hub to join: approve it on the hub's dashboard (Approvals) after checking "
                    "that the code shown there matches the one on this box's console. This page stops answering "
                    "in a few seconds.")
-        cont = CONTINUE if cfg["role"] == "hub" and self._local() else ""
-        self._send(200, DONE.format(style=STYLE, role=cfg["role"], token=token, next=nxt, cont=cont))
-        self.done.set()
+        cont = CONTINUE if role == "hub" and self._local() else ""
+        return DONE.format(style=STYLE, role=role, token=token, next=nxt, cont=cont)
+
+
+def wait_to_leave(helper: Helper, done: threading.Event) -> None:
+    """Return when this page has to give its port to the gateway: once the answer was shown (`done`), or HANDOVER_S
+    after the box got its owner. Without the second rule an answer nobody fetched kept the port until a restart."""
+    since = None
+    while not done.wait(1.0):
+        job = Wizard.job
+        if helper.owner_known() and (job is None or job.finished.is_set()):
+            since = time.monotonic() if since is None else since
+            if time.monotonic() - since >= HANDOVER_S:
+                return
 
 
 def main() -> int:
@@ -426,7 +601,7 @@ def main() -> int:
     srv = ThreadingHTTPServer((os.environ.get("ONEMIND_SETUP_BIND", "0.0.0.0"), port), Wizard)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print(f"onemind-setup: waiting on :{port}", flush=True)
-    Wizard.done.wait()
+    wait_to_leave(Wizard.helper, Wizard.done)
     srv.shutdown()
     srv.server_close()
     return 0

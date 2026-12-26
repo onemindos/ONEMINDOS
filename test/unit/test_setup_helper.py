@@ -5,7 +5,7 @@ only asks; the root helper takes three fixed requests, checks every field again 
 Runs with plain python3 (no core venv): the hub path, which needs onemind_core, is covered in
 test_firstboot.py. The unit-file checks here read the files only; the score checks need systemd-analyze.
 """
-import contextlib, io, json, os, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
+import contextlib, io, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, threading, unittest
 import urllib.error, urllib.request
 from unittest import mock
 
@@ -228,6 +228,303 @@ class OverTheSocket(Root):
         self.assertEqual(e.exception.kind, "unavailable")
 
 
+@unittest.skipUnless(hasattr(socket, "AF_UNIX"), "needs Unix sockets")
+class HelperAnswersLate(Root):
+    """Setting up a box with no network (Mac test box, 2026-12-24): first boot waits for an address and for the clock,
+    so the helper answers after the page's own limit. The page then said "could not apply", the owner token was lost,
+    and the page kept :8080 from the gateway until a restart. Here the real page (setup.main) talks to the real helper
+    over its socket; only fb.finish is a stand-in, which answers when the test says so."""
+    TOKEN = "c0ffee00" * 8
+
+    def setUp(self):
+        super().setUp()
+        self.go = threading.Event()              # the helper is late until this is set
+        self.addCleanup(self.go.set)
+        self.fail_before = self.fail_after = False
+
+        def finish(p, cfg, source):
+            self.go.wait(20)
+            if self.fail_before:
+                raise OSError("disk")
+            self.configured()
+            if self.fail_after:
+                raise OSError("disk")
+            fb.write(os.path.join(p.run, "owner-token"), self.TOKEN + "\n")
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        self.base = f"http://127.0.0.1:{self.port}"
+        path = os.path.join(self.tmp.name, "h.sock")
+        for pt in (mock.patch.object(fb, "finish", finish), mock.patch.object(setup, "PAGE_WAIT_S", 0.1),
+                   mock.patch.object(setup.Wizard, "helper", None), mock.patch.object(setup.Wizard, "job", None),
+                   mock.patch.object(setup.Wizard, "done", threading.Event()),
+                   mock.patch.object(setup.Wizard, "gate", setup.Gate()),
+                   mock.patch.dict(os.environ, {"ONEMIND_SETUP_HELPER": path, "ONEMIND_SETUP_BIND": "127.0.0.1",
+                                                "ONEMIND_SETUP_PORT": str(self.port)})):
+            pt.start()
+            self.addCleanup(pt.stop)
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(8)
+        self.addCleanup(srv.close)
+
+        def answer(conn):
+            with conn:
+                helper.serve(self.p, conn, check=lambda c: True)
+
+        def accept():
+            while True:
+                try:
+                    conn, _ = srv.accept()
+                except OSError:
+                    return
+                threading.Thread(target=answer, args=(conn,), daemon=True).start()   # Accept=yes: one each
+        threading.Thread(target=accept, daemon=True).start()
+        self.left = []
+        self.page = threading.Thread(target=lambda: self.left.append(setup.main()), daemon=True)
+        self.page.start()
+        self.addCleanup(self.page.join, 10)
+        self.addCleanup(setup.Wizard.done.set)
+        for _ in range(200):
+            if self.ask(self.browser(), "/healthz")[0] in (200, 403):
+                return
+            threading.Event().wait(0.02)
+        self.fail("the setup page did not start")
+
+    def browser(self):
+        return urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+
+    def ask(self, browser, path="/", data=None):
+        try:
+            with browser.open(self.base + path, data=data, timeout=20) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode()
+        except urllib.error.URLError:
+            return 0, ""
+
+    def answered(self):
+        self.go.set()
+        self.assertTrue(setup.Wizard.job.finished.wait(10))
+
+    def assert_port_is_free(self):
+        self.page.join(10)
+        self.assertEqual(self.left, [0])
+        with socket.socket() as s:                                     # as the gateway binds it
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", self.port))
+
+    def test_the_token_reaches_the_browser_that_sent_the_form_and_nobody_else(self):
+        with mock.patch.object(setup, "is_local", return_value=False):          # a phone on the LAN
+            me, other = self.browser(), self.browser()
+            form = f"role=hub&name=Lab&code={setup.Wizard.gate.code}".encode()
+            self.assertEqual(self.ask(me)[0], 200)
+            self.assertEqual(self.ask(other)[0], 200)
+            code, body = self.ask(me, "/setup", form)
+            self.assertEqual(code, 202)
+            self.assertIn("Still setting up", body)
+            self.assertNotRegex(body.lower(), "fail|could not|error")
+            self.assertEqual(self.ask(me)[0], 202)                              # what the page's refresh asks
+            self.assertEqual(self.ask(me, "/setup", form)[0], 202)              # a reload does not start a second one
+            self.assertEqual(self.ask(other, "/setup", form)[0], 409)           # nor does another page, code or not
+            self.answered()
+            for path, data in (("/", None), ("/setup", form)):
+                code, body = self.ask(other, path, data)
+                self.assertEqual(code, 403)
+                self.assertNotIn(self.TOKEN, body)
+            self.assertNotIn(self.TOKEN, self.ask(me, "/favicon.ico")[1])       # browsers ask for it by themselves
+            code, body = self.ask(me)
+            self.assertEqual(code, 200)
+            self.assertIn(f"<code>{self.TOKEN}</code>", body)
+        self.assert_port_is_free()
+
+    def test_a_client_that_cannot_come_back_gets_the_token_in_its_own_answer(self):
+        threading.Timer(0.5, self.go.set).start()                               # well past PAGE_WAIT_S
+        code, body = self.ask(urllib.request.build_opener(), "/setup", b"role=hub&name=Lab")
+        self.assertEqual(code, 200)
+        self.assertIn(self.TOKEN, body)
+        self.assert_port_is_free()
+
+    def test_a_reload_while_waiting_does_not_lose_the_token(self):
+        me = self.browser()
+        self.ask(me)
+        cookie = next(iter(next(h for h in me.handlers if hasattr(h, "cookiejar")).cookiejar))
+        with mock.patch.object(setup, "PAGE_WAIT_S", 20), socket.create_connection(("127.0.0.1", self.port)) as s:
+            s.sendall(f"POST /setup HTTP/1.0\r\nCookie: {cookie.name}={cookie.value}\r\nContent-Length: 8\r\n\r\n"
+                      "role=hub".encode())
+            while setup.Wizard.job is None:
+                threading.Event().wait(0.01)
+        self.answered()                                                         # the first request is closed by now
+        code, body = self.ask(me)
+        self.assertEqual(code, 200)
+        self.assertIn(self.TOKEN, body)
+
+    def test_the_port_is_given_back_when_nobody_comes_for_the_answer(self):
+        me = self.browser()
+        self.ask(me)
+        with mock.patch.object(setup, "HANDOVER_S", 0.1):
+            self.assertEqual(self.ask(me, "/setup", b"role=hub")[0], 202)
+            self.assertFalse(setup.Wizard.done.wait(1.5))                       # never while the helper works
+            self.assertEqual(self.left, [])
+            self.answered()
+            self.assert_port_is_free()
+
+    def test_a_late_failure_says_so_and_can_be_tried_again(self):
+        self.fail_before = True
+        me = self.browser()
+        self.ask(me)
+        self.assertEqual(self.ask(me, "/setup", b"role=hub")[0], 202)
+        self.answered()
+        code, body = self.ask(me)
+        self.assertEqual(code, 503)
+        self.assertIn("not set up yet: try again", body)
+        self.assertIn('action="/setup"', body)
+        self.fail_before = False
+        code, body = self.ask(me, "/setup", b"role=hub")
+        if code == 202:
+            self.answered()
+            code, body = self.ask(me)
+        self.assertEqual(code, 200)
+        self.assertIn(self.TOKEN, body)
+
+    def test_a_box_that_was_set_up_without_an_answer_still_frees_the_port(self):
+        self.fail_after = True                                                  # state.json is there, the reply is not
+        me = self.browser()
+        self.ask(me)
+        self.assertEqual(self.ask(me, "/setup", b"role=hub")[0], 202)
+        self.answered()
+        code, body = self.ask(me)
+        self.assertEqual(code, 503)
+        self.assertIn("This box is set up", body)
+        self.assert_port_is_free()
+
+
+    # Runs a page's own scripts: the port answers as the setup page, then nobody has it, then the gateway is not ready,
+    # then it answers. Prints where the page went by itself, and where its button then goes.
+    BROWSER_JS = """
+const [body, search] = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const went = [], timers = [], button = {disabled: true, onclick: null};
+const answers = [() => ({ok: true, text: () => "setup"}), () => { throw new Error("refused"); },
+                 () => ({ok: false, text: () => "starting"}), () => ({ok: true, text: () => '{"status":"ok"}'})];
+const page = {
+  location: {search, replace: (to) => went.push(to)}, navigator: {}, setTimeout: (f, ms) => timers.push([f, ms]),
+  document: {getElementById: () => button, querySelector: () => ({textContent: "x"})},
+  fetch: async (path) => { if (path !== "/healthz") throw new Error(path); return answers[0](); },
+};
+(async () => {
+  for (const [, code] of body.matchAll(/<script>([^]*?)<\\/script>/g)) new Function(...Object.keys(page), code)(...Object.values(page));
+  for (let asked = 0; asked < 6; asked++) {
+    const due = timers.filter(([, ms]) => ms <= 3000);
+    timers.length = 0;
+    for (const [f] of due) f();
+    await new Promise((done) => setImmediate(done));
+    if (answers.length > 1) answers.shift();
+  }
+  const alone = [...went];
+  if (button.onclick && !button.disabled) button.onclick();
+  console.log(JSON.stringify([alone, went.slice(alone.length)]));
+})();
+"""
+
+    def in_a_browser(self, body, address):
+        """([where the page goes by itself], [where its button goes]) once the gateway answers. The scripts run in
+        Node where there is one; the callers also read the page's text, which needs none."""
+        search = address[address.index("?"):] if "?" in address else ""
+        r = subprocess.run(["node", "-e", self.BROWSER_JS], input=json.dumps([body, search]), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return tuple(json.loads(r.stdout))
+
+    def assert_moves_on(self, body, address, to):
+        self.assertIn('fetch("/healthz"', body)
+        self.assertIn(f'ready(function(){{location.replace("{to}");}})', body)
+        if shutil.which("node"):
+            self.assertEqual(self.in_a_browser(body, address), ([to], []))
+
+    def assert_token_page_stays(self, body, address, to):
+        self.assertIn(f"<code>{self.TOKEN}</code>", body)
+        self.assertNotIn("ready(function(){location", body)                     # only the button leaves
+        self.assertNotIn("http-equiv", body)
+        self.assertIn('b.onclick=function(){location.replace("/"+location.search)', body)
+        self.assertEqual("/" + address[address.index("?"):] if "?" in address else "/", to)
+        if shutil.which("node"):
+            self.assertEqual(self.in_a_browser(body, address), ([], [to]))
+
+    def next_address(self, body):
+        """The address this page itself sends the browser to: its form, or its refresh."""
+        found = re.findall(r'<form method="post" action="([^"]*)"|http-equiv="refresh" content="3;url=([^"]*)"', body)
+        self.assertEqual(len(found), 1, body)
+        return "".join(found[0])
+
+    def test_the_box_screen_keeps_its_marker_when_the_helper_is_late(self):
+        me = self.browser()
+        address = self.next_address(self.ask(me, "/?kiosk=1")[1])               # what the launcher opens
+        code, body = self.ask(me, address, b"role=hub")
+        self.assertEqual(code, 202)
+        address = self.next_address(body)
+        self.assertEqual(self.ask(me, address)[0], 202)
+        self.answered()
+        code, body = self.ask(me, address)
+        self.assertEqual(code, 200)
+        self.assert_token_page_stays(body, address, "/?kiosk=1")
+
+    def test_the_box_screen_keeps_its_marker_when_the_helper_is_on_time_and_after_a_failure(self):
+        self.go.set()
+        self.fail_before = True
+        me = self.browser()
+        with mock.patch.object(setup, "PAGE_WAIT_S", 20):
+            address = self.next_address(self.ask(me, "/?kiosk=1")[1])
+            code, body = self.ask(me, address, b"role=hub")
+            self.assertEqual(code, 503)
+            self.fail_before = False
+            address = self.next_address(body)                                   # the form again
+            code, body = self.ask(me, address, b"role=hub")
+        self.assertEqual(code, 200)
+        self.assert_token_page_stays(body, address, "/?kiosk=1")
+
+    def test_the_box_screen_moves_on_when_another_device_did_the_setup(self):
+        screen, phone = self.browser(), self.browser()
+        _, form = self.ask(screen, "/?kiosk=1")
+        self.assert_moves_on(form, "/?kiosk=1", "/?kiosk=1")
+        with mock.patch.object(setup, "is_local", return_value=False):          # a phone on the LAN
+            _, body = self.ask(phone)
+            self.assertNotIn("<script", body)                                   # the LAN's form stays as it was
+            self.assertEqual(self.ask(phone, "/setup", f"role=hub&code={setup.Wizard.gate.code}".encode())[0], 202)
+        address = self.next_address(form)
+        code, body = self.ask(screen, address, b"role=hub")                     # the person at the screen was second
+        self.assertEqual(code, 409)
+        self.assertIn("being set up from another page", body)
+        self.assert_moves_on(body, address, "/?kiosk=1")
+        self.answered()
+        code, body = self.ask(screen, address, b"role=hub")
+        self.assertEqual(code, 409)
+        self.assertIn("already set up", body)
+        self.assertNotIn(self.TOKEN, body)
+        self.assert_moves_on(body, address, "/?kiosk=1")
+        with mock.patch.object(setup, "is_local", return_value=False):
+            _, body = self.ask(phone)
+            self.assertIn(self.TOKEN, body)
+            self.assertNotIn("location.replace", body)
+
+    def test_only_the_fixed_marker_is_carried_and_only_for_the_box_itself(self):
+        me, evil = self.browser(), "kiosk=1&x=%22%3E%3Cscript%3Ealert(1)%3C/script%3E"
+        for address, form, home in (("/", "/setup", "/"), ("/?kiosk=2", "/setup", "/"), ("/?kiosk=1&kiosk=2", "/setup", "/"),
+                                    ("/?" + evil, "/setup?kiosk=1", "/?kiosk=1")):
+            _, body = self.ask(me, address)
+            self.assertEqual(self.next_address(body), form, address)
+            self.assertIn(f'location.replace("{home}")', body)
+            self.assertNotIn("alert(1)", body)
+        self.assertEqual(self.ask(me, "/setup?" + evil, b"role=hub")[0], 404)
+        with mock.patch.object(setup, "is_local", return_value=False):
+            _, body = self.ask(me, "/?kiosk=1")
+            self.assertEqual(self.next_address(body), "/setup")
+            self.assertNotIn("kiosk=1", body)
+            self.assertEqual(self.ask(me, "/setup?kiosk=1", b"role=hub")[0], 404)
+        self.assertIsNone(setup.Wizard.job)
+
+
 class StatusIsBounded(Root):
     """Fix round 1 of PR 921: each helper connection starts a root process, and systemd fails a socket that is
     activated too often. A flood of LAN requests must cost the helper a bounded number of connections."""
@@ -428,6 +725,11 @@ class HelperUnits(unittest.TestCase):
                      ("UMask", "0077")):
             self.assertEqual(s.get(d), v, d)
         self.assertIn("@system-service", values(u, "Service", "SystemCallFilter"))
+
+    def test_the_page_waits_longer_than_the_helper_may_run(self):
+        # The helper's answer or its end must come first: an answer nobody waits for loses the owner token.
+        limit = dict(unit("onemind-setup-helper@.service")["Service"])["RuntimeMaxSec"]
+        self.assertGreater(setup.APPLY_WAIT_S, int(limit))
 
     def test_wrappers_are_executable(self):
         for name in ("onemind-setup", "onemind-setup-helper"):
