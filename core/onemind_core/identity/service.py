@@ -29,10 +29,10 @@ from sqlalchemy.orm import Session
 from ..appsession import SealedSession
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import ApiError
+from ..errors import ApiError, ValidSignInRefused
 from ..netconf import NetSettings
 from .. import screenpeer
-from ..netpath import SCOPE_PATH_KEY, PathClassifier, parse_networks
+from ..netpath import SCOPE_INNER_HOME_KEY, SCOPE_PATH_KEY, PathClassifier, parse_networks
 from ..permissions import remember as rm
 from . import approver_keys as ak
 from . import levels as lv
@@ -279,7 +279,18 @@ class IdentityService:
         if password.strip().casefold() in COMMON_PASSWORDS:
             raise ApiError(422, "conflict", "choose a password that is less common", reason="weak_password")
 
+    def place_of(self, request: Request) -> dict:
+        """The place this request proved, as scope keys for the reads the hub makes itself to answer it.
+
+        Such a read has no connection of its own, so the kernel cannot say again that the box's screen opened it and
+        a trusted proxy's word is not on it. It gets what the real request had and never more (WO-130)."""
+        path = request.scope.get(SCOPE_PATH_KEY) or self.classify_path(source_of(request), request.headers)
+        return {SCOPE_INNER_HOME_KEY: self.is_home(request), SCOPE_PATH_KEY: path}
+
     def is_home(self, request: Request) -> bool:
+        settled = request.scope.get(SCOPE_INNER_HOME_KEY)
+        if settled is not None:
+            return settled
         peer = source_of(request)
         fixed = request.scope.get(SCOPE_PATH_KEY)
         if fixed is not None:
@@ -295,8 +306,9 @@ class IdentityService:
 
     def _require_session_path(self, request: Request, session: SessionRow) -> None:
         if session.auth_method not in ("passkey", "password+totp") and not self.is_home(request):
-            raise ApiError(401, "unauthenticated", "outside your home network, sign in with an authenticator or a passkey",
-                           reason="remote_factor_required")
+            raise ValidSignInRefused(401, "unauthenticated",
+                                     "outside your home network, sign in with an authenticator or a passkey",
+                                     reason="remote_factor_required")
 
     # ---- authentication: the gateway's Authenticator hook --------------------------------------
     def authenticate(self, request: Request, token: str | None) -> Principal | None:

@@ -25,6 +25,16 @@ def pick(row, *keys):
     return {key: row[key] for key in keys if key in row}
 
 
+def at_the_same_place(app, request):
+    """The gateway for the hub's own reads: they keep the place the real request proved, settled once, here."""
+    place = app.state.identity.place_of(request)
+
+    async def inner(scope, receive, send):
+        await app({**scope, **place}, receive, send)
+
+    return inner
+
+
 class Context:
     def __init__(self, app, gw, request, principal):
         self.gw, self.principal = gw, principal
@@ -32,7 +42,8 @@ class Context:
         headers[PROTOCOL_HEADER] = str(PROTOCOL_CURRENT)
         self.http = httpx.AsyncClient(
             base_url="http://legacy.internal", headers=headers,
-            transport=httpx.ASGITransport(app=app, client=(request.client.host, 0) if request.client else ("", 0)),
+            transport=httpx.ASGITransport(app=at_the_same_place(app, request),
+                                          client=(request.client.host, 0) if request.client else ("", 0)),
         )
         self.sources = []
 
