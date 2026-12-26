@@ -363,6 +363,7 @@ HUMAN_ONLY: dict[str, str] = {
     # #1769 box-screen lock: the screen itself locks, and only a person typing a password at the box unlocks it.
     "POST /v1/auth/screen/lock": CREDENTIAL,
     "POST /v1/auth/screen/unlock": CREDENTIAL,
+    "GET /v1/auth/screen/people": CREDENTIAL,  # WO-72: the names on the box's own sign-in screen, for that screen only
     "POST /v1/auth/setup/options": CREDENTIAL,
     "POST /v1/auth/setup/kit": CREDENTIAL,
     "POST /v1/auth/setup/finish": CREDENTIAL,

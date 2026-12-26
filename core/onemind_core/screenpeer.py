@@ -29,6 +29,9 @@ SCREEN_USER_ENV = "ONEMIND_KIOSK_SCREEN_USER"
 DEFAULT_SCREEN_USER = "onemind-kiosk"
 # A request that names another client was forwarded by something on the box: never the screen itself.
 PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "x-onemind-path")
+# A browser adds these to what a web page asks for (Fetch standard, Fetch Metadata); a plain program does not.
+BROWSER_HEADERS = ("origin", "sec-fetch-site")
+LOOPBACK_NAMES = ("127.0.0.1", "localhost", "::1")
 _SCOPE_KEY = "onemind.box_screen"
 
 
@@ -110,6 +113,18 @@ def from_box_screen(request) -> bool:
     return ok
 
 
+def from_box_screen_program(request) -> bool:
+    """from_box_screen, and not a web page: for OneMind's own programs on the box's screen (the sign-in screen, WO-72).
+    The browser on that screen runs as the same account, so the socket's owner alone does not tell the two apart. A
+    browser marks what a page asks for with Origin or Sec-Fetch-Site, and OneMind's programs send neither. A page whose
+    own name was pointed at 127.0.0.1 (DNS rebinding) sends neither as well, but its Host is that name. The limit of
+    this check: any other program running as the screen's account can leave the headers out too. The account is the
+    boundary, the headers only keep web pages out."""
+    if any(h in request.headers for h in BROWSER_HEADERS) or request.url.hostname not in LOOPBACK_NAMES:
+        return False
+    return from_box_screen(request)
+
+
 def encode(addr: str, port: int) -> str:
     """The table's spelling of addr:port (the tests write synthetic tables with it)."""
     ip = ipaddress.ip_address(addr)
@@ -119,4 +134,4 @@ def encode(addr: str, port: int) -> str:
     return f"{raw.hex().upper()}:{port:04X}"
 
 
-__all__ = ["from_box_screen", "peer_uid", "screen_uid", "encode", "PROC_NET"]
+__all__ = ["from_box_screen", "from_box_screen_program", "peer_uid", "screen_uid", "encode", "PROC_NET"]
