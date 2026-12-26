@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """CRITERIA-DATAFAIL.md section 5 (founder decision 2026-12-19, epic #2454): only image.yml's pull_request and
-merge_group runs split TD1-TD3 into their own datafail leg. The nightly, pushes, dispatches and the release path
-(nightly.yml, security-nightly.yml) keep the section 1 full order: T0-T5, then TD1-TD3 on the same disk and VM."""
+merge_group runs split TD1-TD3 into their own datafail leg. The nightly, pushes and dispatches keep the section 1 full
+order: T0-T5, then TD1-TD3 on the same disk and VM. The release run (security-nightly.yml) has legs of its own since
+section 6 (WO-142): test_release_legs.py."""
 import hashlib
 import importlib.util
 import re
@@ -125,7 +126,7 @@ class BatteryWorkflow(unittest.TestCase):
                 checked, _ = resolved("pull_request", {"part": part, "datafail": value})
                 self.assertFalse(accepted(checked, part))
 
-    def test_nightly_and_release_callers_never_split(self):
+    def test_nightly_and_release_callers_never_use_this_split(self):
         for name in ("nightly.yml", "security-nightly.yml"):
             for job_name, job in wf(name)["jobs"].items():
                 if str(job.get("uses", "")).endswith("workflows/battery.yml"):
@@ -192,7 +193,12 @@ class Criteria(unittest.TestCase):
         self.assertIn("pull_request", amendment)
         self.assertIn("merge_group", amendment)
         self.assertIn("A release needs a green full-order run", amendment)
-        self.assertIsNone(re.search(r"\n## [6-9]\.", text))
+        # Section 5 is exactly the text registered on 2026-12-19; section 6 (WO-142) only adds to it.
+        before, sep, release = text.partition("\n## 6. Amendment 2026-12-26")
+        self.assertTrue(sep)
+        self.assertIn(hashlib.sha256(before.encode()).hexdigest() + "  CRITERIA-DATAFAIL.md", reg)
+        self.assertIn("battery-x86_64-efi", release)
+        self.assertIsNone(re.search(r"\n## [7-9]\.", text))
 
 
 if __name__ == "__main__":

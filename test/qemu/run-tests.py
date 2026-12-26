@@ -13,11 +13,14 @@ state is read and how many trial boots a new slot gets.
 Power cut = SIGKILL of the QEMU process. Runs in the tools container (QEMU + firmware pinned):
 
   python3 -I run-tests.py --board x86_64-efi --fixtures DIR --log serial.log [--upto T5] [--results r.json]
-                         [--datafail after|skip|only]
+                         [--datafail after|skip|only] [--release-leg updates|stale-ready|datafail]
 
 --datafail (CRITERIA-DATAFAIL.md section 5): `after` (the default, section 1) runs TD1..TD3 after the last test the
 run selected, on the same disk and VM. Only image.yml's pull_request and merge_group runs split them: `skip` there runs
 everything except TD1..TD3, and `only`, the separate datafail leg, runs T0 and T1 and then TD1..TD3, nothing else.
+
+--release-leg (CRITERIA.md section 13): one of the three legs of the release run's battery. battery_legs.py RELEASE_LEGS
+names its cases; the leg fails unless it recorded exactly those, each once. Without it nothing changes.
 """
 import argparse, importlib.util, json, os, platform, re, shutil, subprocess, sys, threading, time
 import urllib.error, urllib.request
@@ -31,6 +34,9 @@ _nas.loader.exec_module(nasmount)
 _ss = importlib.util.spec_from_file_location("slotstate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "slotstate.py"))
 slotstate = importlib.util.module_from_spec(_ss)
 _ss.loader.exec_module(slotstate)
+_bl = importlib.util.spec_from_file_location("battery_legs", os.path.join(os.path.dirname(os.path.abspath(__file__)), "battery_legs.py"))
+battery_legs = importlib.util.module_from_spec(_bl)
+_bl.loader.exec_module(battery_legs)
 
 ANSI = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-B]|\r")
 # Escape sequences that can sit in front of a command's first output line on the serial console.
@@ -111,6 +117,14 @@ def plan(upto, datafail):
             raise ValueError("--datafail only needs --upto T5 or later (TD1..TD3 run only then)")
         return (lambda t: t == "T1"), False, True
     return (lambda t: ORDER.index(t) <= u), to_t5, to_t5 and datafail == "after"
+
+
+def release_plan(leg, upto, datafail):
+    """plan() for one leg of the release run (CRITERIA.md section 13), from its case list in battery_legs.py."""
+    if (upto, datafail) != ("T5", "after"):
+        raise ValueError("--release-leg needs --upto T5 and no --datafail split")
+    cases = battery_legs.release_cases(leg)
+    return (lambda t: t in cases), "TN0" in cases, "TD1" in cases
 
 
 def datafail_complete(results):
@@ -656,16 +670,18 @@ def main():
     ap.add_argument("--upto", default="T5", choices=ORDER)
     ap.add_argument("--results")
     ap.add_argument("--datafail", default="after", choices=DATAFAIL_MODES)
+    ap.add_argument("--release-leg", default="", choices=["", *battery_legs.RELEASE_LEGS])
     a = ap.parse_args()
     try:
-        want, nas, run_datafail = plan(a.upto, a.datafail)
+        want, nas, run_datafail = (release_plan(a.release_leg, a.upto, a.datafail) if a.release_leg
+                                   else plan(a.upto, a.datafail))
     except ValueError as e:
         ap.error(str(e))
     logf = open(a.log, "w")
     t0 = time.time()
     vm = VM(a.board, a.fixtures, logf, os.path.dirname(os.path.abspath(a.log)))
     env_info = {"board": a.board, "accel": vm.accel, "cpu": vm.cpu, "host_cpus": os.cpu_count(),
-                "host_machine": platform.machine(), "upto": a.upto, "datafail": a.datafail}
+                "host_machine": platform.machine(), "upto": a.upto, "datafail": a.datafail, **({"release_leg": a.release_leg} if a.release_leg else {})}
     print(f"ENV {json.dumps(env_info)}", flush=True)
 
     # T0 build: checks made by mkfixtures.sh on the build it just did.
@@ -879,6 +895,10 @@ def main():
 def finish(vm, a, env_info, t0, logf, alive):
     if a.datafail == "only" and not datafail_complete(RESULTS):
         record("TD", False, "datafail leg ended without TD1, TD2 and TD3 each recorded once (CRITERIA-DATAFAIL.md section 5)")
+    if a.release_leg:
+        wrong = battery_legs.release_leg_errors(a.release_leg, [r["test"] for r in RESULTS])
+        if wrong:
+            record("LEG", False, f"release leg {a.release_leg} (CRITERIA.md section 13): " + "; ".join(wrong))
     if alive:
         vm.run("echo '--- gate log'; cut -c1-220 /data/onemind/gate.log; echo '--- bad-releases'; cat /data/onemind/bad-releases 2>/dev/null")
         vm.poweroff()

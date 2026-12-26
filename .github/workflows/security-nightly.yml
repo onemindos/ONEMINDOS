@@ -6,7 +6,10 @@
 #           ClamAV, scan gate; signed RAUC bundle (os/update/scan-rootfs.sh, build-release.sh). x86_64-efi (signed
 #           UKIs) in three jobs: build stages the tree and the UKIs unsigned, secureboot-sign signs the UKIs with the db
 #           key, bundle-x86_64-efi RAUC-signs the bundle that carries them (one environment per job; see below)
-#   battery QEMU battery via battery.yml: T0-T5 (+T4v/T5v) on x86_64-efi; any FAIL blocks publishing.
+#   build-rootfs  the x86_64-efi rootfs, built once: `build` signs an image made from it and every battery leg tests it,
+#           each after checking its SHA-256 (WO-142, test/qemu/CRITERIA.md section 13). No environment, no secret.
+#   battery QEMU battery via battery.yml on x86_64-efi, three legs side by side: T0-T5 (+T4v/T5v) and TD1-TD3, the
+#           cases in test/qemu/battery_legs.py RELEASE_LEGS; any leg that is not green blocks publishing.
 #   TWO TIERS (founder, 2026-12-08: "remove the cloud image from being built, period ... focus on the foundation
 #           images"). Tier 1 = what every release builds, gates on and publishes: x86_64-efi and its installer stick.
 #           Tier 2 = every other board (vm, vm-do, the cloud-* images, rpi5, jetson-orin, the GPU and realtime
@@ -291,8 +294,51 @@ jobs:
           path: decide/
           retention-days: 30
 
-  build:
+  # The rootfs the release is made of, built once (WO-142; the pattern of image.yml's build-rootfs). It names no
+  # environment, so no release key is in reach while the rootfs is built. `build` and the battery legs take the artifact by
+  # the ID and SHA-256 published here (test/qemu/fetch-build) and stop when the bytes are not these.
+  build-rootfs:
     needs: decide
+    if: needs.decide.outputs.rebuild == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 60
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.sum.outputs.sha256 }}
+    env:
+      BOARD: x86_64-efi
+      SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+      - name: Apply the security snapshot (generated change)
+        run: python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Build rootfs
+        run: |
+          mkdir -p out
+          docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --cache-from type=gha,scope=rootfs-debian-$BOARD --cache-to type=gha,mode=max,scope=rootfs-debian-$BOARD \
+            --output type=tar,dest=out/rootfs-debian-$BOARD.tar .
+      - name: SHA-256
+        id: sum
+        shell: bash
+        run: sh test/qemu/built-once.sh sum "out/rootfs-debian-$BOARD.tar" | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-rootfs-x86_64-efi-${{ github.run_attempt }}
+          path: out/rootfs-debian-x86_64-efi.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+
+  build:
+    needs: [decide, build-rootfs]
     if: needs.decide.outputs.rebuild == 'true'
     strategy:
       fail-fast: false
@@ -310,6 +356,7 @@ jobs:
       SNAPSHOT: ${{ needs.decide.outputs.snapshot }}
       VERSION: ${{ needs.decide.outputs.version }}
       PUBLISH: ${{ needs.decide.outputs.publish }}
+      ROOTFS_SHA256: ${{ needs.build-rootfs.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
@@ -321,13 +368,15 @@ jobs:
           name: decide
           path: decide
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      - name: Build rootfs and tools image
+      - name: Rootfs as built once (checksum)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Build tools image
         run: |
-          mkdir -p out
-          docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --cache-from type=gha,scope=rootfs-debian-$BOARD --cache-to type=gha,mode=max,scope=rootfs-debian-$BOARD \
-            --output type=tar,dest=out/rootfs.tar .
+          mv out/rootfs-debian-x86_64-efi.tar out/rootfs.tar
           docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=tools-${{ matrix.runner }} --cache-to type=gha,mode=max,scope=tools-${{ matrix.runner }} \
@@ -371,6 +420,8 @@ jobs:
           rm -rf "$RUNNER_TEMP/keys"
           if [ "$PUBLISH" = true ] && grep -q '"dry_run": true' "$rec"; then
             echo "publishing run produced a dry-run bundle" >&2; exit 1; fi
+          # Still the bytes the battery legs test, now that the signed image's tree has been made from them (WO-142).
+          echo "$ROOTFS_SHA256  out/rootfs.tar" | sha256sum -c -
           sudo rm -rf out "$RUNNER_TEMP/rootfs"
           # GitHub refuses a release asset of 2 GiB or more; publish uploads the bundle only after the tag is pushed.
           [ "$BOARD" = x86_64-efi ] || scripts/release/asset-size.sh "rel/onemind-$BOARD-$VERSION.raucb"
@@ -554,11 +605,27 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+  # The update test, three legs side by side (WO-142; test/qemu/CRITERIA.md section 13, cases in battery_legs.py
+  # RELEASE_LEGS). The legs are written out here and not computed, so a run cannot start with one missing. `tuf` needs this
+  # job, and a matrix job is green only when every leg is: a leg that fails, is cancelled, times out or never starts
+  # stops the release before the channel is signed. fail-fast is off so one run reports every red case.
   battery-x86_64-efi:
-    needs: decide
+    needs: [decide, build-rootfs]
     if: needs.decide.outputs.rebuild == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [updates, stale-ready, datafail]
     uses: ./.github/workflows/battery.yml
-    with: {board: x86_64-efi, upto: T5, runner: ubuntu-24.04, snapshot: '${{ needs.decide.outputs.snapshot }}'}
+    with:
+      board: x86_64-efi
+      upto: T5
+      runner: ubuntu-24.04
+      snapshot: ${{ needs.decide.outputs.snapshot }}
+      part: release
+      shard: ${{ matrix.leg }}
+      built_once: ${{ needs.build-rootfs.outputs.sha256 }}
+      built_once_id: ${{ needs.build-rootfs.outputs.artifact_id }}
 
   # ARM64, built and tested with every release run and kept apart from x86 (founder; WO-22). The rule: no x86 job, and
   # neither tuf nor publish, may need a job of ARM64, directly or through another job, so a red ARM64 job can never hold
