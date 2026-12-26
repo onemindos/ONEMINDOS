@@ -136,6 +136,12 @@ class BatteryWorkflow(unittest.TestCase):
                         self.assertNotEqual(w.get("part"), "datafail")
 
 
+    def test_the_nightly_keeps_its_full_order_battery(self):
+        # The founder's decision of 2026-12-26 is for releases only: nightly.yml still runs T0-T10, then TD1-TD3, as one job.
+        self.assertEqual(wf("nightly.yml")["jobs"]["debian-full"], {
+            "uses": "./.github/workflows/battery.yml", "with": {"board": "x86_64-efi", "upto": "T10", "leg": "debian"}})
+
+
 class Harness(unittest.TestCase):
     def test_after_is_the_default_and_the_section_1_order(self):
         self.assertEqual(rt.DATAFAIL_MODES[0], "after")
@@ -198,6 +204,10 @@ class Criteria(unittest.TestCase):
         self.assertTrue(sep)
         self.assertIn(hashlib.sha256(before.encode()).hexdigest() + "  CRITERIA-DATAFAIL.md", reg)
         self.assertIn("battery-x86_64-efi", release)
+        words = " ".join(release.split())
+        self.assertIn('Zeus answered on December 26, 2026: "yes run it in three parts"', words)
+        self.assertIn("**A release needs all three parts green, together covering every case of the full order", words)
+        self.assertIn("**Every other run keeps the full order as §5 says:**", words)
         self.assertIsNone(re.search(r"\n## [7-9]\.", text))
 
 
