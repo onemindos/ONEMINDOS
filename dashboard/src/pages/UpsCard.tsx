@@ -4,6 +4,7 @@
 // (apps, then Kubernetes, then the data disk), so there is nothing to press here.
 import { Card, StatusPill, type Tone } from '@onemind/ui';
 import type { UpsStatus } from '../api/client';
+import { formatDate } from '../i18n';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 
@@ -27,7 +28,8 @@ export function UpsCard() {
   let body;
   if (!api.ups) body = <p className="om-hint">Demo mode has no UPS. A real hub shows the UPS plugged into it here.</p>;
   else if (ups.error?.status === 403) body = <p className="om-hint">Power details are not available for your account.</p>;
-  else if (!ups.data) body = <p className="om-hint">{ups.error ? `Could not read the UPS: ${ups.error.message}` : 'Loading the UPS…'}</p>;
+  else if (ups.error) body = <p className="om-hint">Could not read the UPS. Refresh pending.</p>;
+  else if (!ups.data) body = <p className="om-hint">Loading the UPS…</p>;
   else {
     const d = ups.data;
     const s = STATE[d.state];
@@ -40,6 +42,9 @@ export function UpsCard() {
       <>
         <p role="status"><StatusPill tone={s.tone} label={s.label} /></p>
         <p className="om-hint">{s.hint}</p>
+        {ups.fetchedAt !== undefined && <p className="om-hint">Hub UPS checked{' '}
+          <time dateTime={new Date(ups.fetchedAt).toISOString()}>{formatDate(ups.fetchedAt, { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        </p>}
         {facts.length > 0 && (
           <dl className="om-facts">
             {facts.map(([k, v]) => (
