@@ -11,7 +11,7 @@ export type ReadState = 'loading' | 'ready' | 'forbidden' | 'absent' | 'error';
 export interface HubRead {
   state: ReadState;
   data?: unknown;
-  message?: string;
+  error?: ApiError;
   reload(): Promise<void>;
 }
 
@@ -31,7 +31,7 @@ export function useHubRead(path: string, op?: string): HubRead {
   const { api, features } = useSignedIn();
   const listed = op === undefined || features.has(op);
   const can = listed && typeof api.getJson === 'function';
-  const [res, setRes] = useState<{ state: ReadState; data?: unknown; message?: string }>({ state: 'loading' });
+  const [res, setRes] = useState<Pick<HubRead, 'state' | 'data' | 'error'>>({ state: 'loading' });
   const seq = useRef(0);
   const reload = useCallback(async () => {
     const mine = ++seq.current;
@@ -47,7 +47,7 @@ export function useHubRead(path: string, op?: string): HubRead {
       const err = e instanceof ApiError ? e : undefined;
       if (err?.status === 403) setRes({ state: 'forbidden' });
       else if (err?.status === 404) setRes({ state: 'absent' });
-      else setRes({ state: 'error', message: err?.message ?? String(e) });
+      else setRes({ state: 'error', error: err ?? new ApiError(0, 'unknown', String(e)) });
     }
   }, [api, can, path]);
   useEffect(() => {

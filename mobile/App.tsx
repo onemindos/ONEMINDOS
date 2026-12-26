@@ -5,17 +5,20 @@ import {
   DarkTheme,
   DefaultTheme,
   NavigationContainer,
+  useNavigation,
   type LinkingOptions,
+  type NavigationProp,
   type Theme as NavTheme,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Notifications } from './src/device/notifications';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BuiltinAppScreen } from './src/apps/BuiltinAppScreen';
 import { HubDataProvider, useHubData } from './src/data';
+import { LaunchHandoff } from './src/ui/LaunchHandoff';
 import { SyncProvider } from './src/sync/SyncProvider';
 import { SyncScreen } from './src/screens/SyncScreen';
 import type { Alert } from './src/lib/alerts';
@@ -60,8 +63,9 @@ import { ApprovalsScreen } from './src/screens/ApprovalsScreen';
 import { ConnectScreen } from './src/screens/ConnectScreen';
 import { AskScreen } from './src/screens/AskScreen';
 import { TopBar } from './src/shell/TopBar';
-import { SpacesTab } from './src/screens/SpacesScreen';
-import { InboxTab, useInboxBadge } from './src/screens/InboxTab';
+import { HomeScreen } from './src/screens/HomeScreen';
+import { SpacesScreen } from './src/screens/SpacesScreen';
+import { InboxTab } from './src/screens/InboxTab';
 import { YouScreen } from './src/screens/YouScreen';
 import { MapScreen } from './src/screens/MapScreen';
 import { NodesScreen } from './src/screens/NodesScreen';
@@ -99,7 +103,18 @@ const linking: LinkingOptions<RootParams> = {
   config: {
     initialRouteName: 'Tabs',
     screens: {
-      Tabs: { screens: { Home: { path: 'home', alias: ['spaces'], parse: { space: String } }, Map: 'map', Ask: 'ask', Approvals: 'approvals', Apps: 'apps', Inbox: { path: 'inbox', parse: { segment: String, id: String } } } },
+      Tabs: {
+        initialRouteName: 'Home',
+        screens: {
+          Home: 'home',
+          Spaces: { path: 'spaces', parse: { space: String } },
+          Map: 'map',
+          Ask: 'ask',
+          Approvals: 'approvals',
+          Apps: 'apps',
+          Inbox: { path: 'inbox', parse: { segment: String, id: String } },
+        },
+      },
       You: { path: 'me', alias: ['more', 'you'] },
       Activity: 'activity',
       Market: 'market',
@@ -134,8 +149,8 @@ const linking: LinkingOptions<RootParams> = {
 
 function Tabs() {
   const t = useTheme();
+  const navigation = useNavigation<NavigationProp<RootParams>>();
   const { pendingCount, actions } = useHubData();
-  const inboxBadge = useInboxBadge();
   const stopActive = useStopActive();
   useBriefNotifications();
   useEffect(() => {
@@ -145,37 +160,39 @@ function Tabs() {
     // The status notification and the Quick Settings tiles say the same thing in the same words as the disc.
     publishStatus(statusFor({ signedIn: true, stopActive, pending: actions === undefined ? undefined : pendingCount }));
   }, [pendingCount, actions, stopActive]);
+  const hiddenTab = { tabBarButton: () => null, tabBarItemStyle: { display: 'none' } } as const;
   return (
-    <Tab.Navigator
-      screenOptions={({ route }) => ({
-        tabBarActiveTintColor: t.accent,
-        tabBarInactiveTintColor: t.muted,
-        tabBarLabelStyle: { fontSize: 12 },
-        tabBarItemStyle: { minHeight: 48, paddingVertical: 3 },
-        tabBarStyle: { backgroundColor: t.card, borderTopColor: t.border },
-        tabBarBadgeStyle: { backgroundColor: t.action, color: t.actionText, fontSize: 12 },
-        headerStyle: { backgroundColor: t.card },
-        headerTintColor: t.text,
-        // The top bar (box and path, avatar, Needs you pill) is the header of every tab root.
-        header: () => <TopBar />,
-        tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
-      })}
-    >
-      <Tab.Screen name="Home" component={SpacesTab} options={{ title: 'Spaces', tabBarButtonTestID: 'tab-spaces' }} />
-      <Tab.Screen name="Map" component={MapScreen} options={{ tabBarButtonTestID: 'tab-map' }} />
-      {/* The centre of the bar is the living OneMind disc (P1), not an icon: it opens OneMind and shows the box's state. A hold is the push-to-talk entry (`talk`). */}
-      <Tab.Screen
-        name="Ask"
-        component={AskScreen}
-        options={({ navigation }) => ({
-          tabBarButton: (p) => <DiscTabButton onPress={p.onPress} onTalk={() => navigation.navigate('Ask', { talk: Date.now() })} />,
+    <View style={{ flex: 1 }}>
+      <TopBar>
+        <DiscTabButton onTalk={() => navigation.navigate('Tabs', { screen: 'Ask', params: { talk: Date.now() } })} />
+      </TopBar>
+      <Tab.Navigator
+        backBehavior="history"
+        screenOptions={({ route }) => ({
+          headerShown: false,
+          tabBarActiveTintColor: t.accent,
+          tabBarInactiveTintColor: t.muted,
+          tabBarLabelStyle: { fontSize: 12 },
+          tabBarItemStyle: { minHeight: 48, paddingVertical: 3 },
+          tabBarStyle: { backgroundColor: t.card, borderTopColor: t.border },
+          tabBarBadgeStyle: { backgroundColor: t.action, color: t.actionText, fontSize: 12 },
+          tabBarIcon: ({ color }) => <TabIcon name={route.name} color={color} />,
         })}
-      />
-      <Tab.Screen name="Apps" component={AppsScreen} options={{ tabBarButtonTestID: 'tab-apps' }} />
-      <Tab.Screen name="Inbox" component={InboxTab} options={{ tabBarBadge: inboxBadge, tabBarButtonTestID: 'tab-inbox' }} />
-      {/* The full review behind the Needs you sheet; not a tab of its own. */}
-      <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{ title: 'Needs you', header: undefined, tabBarItemStyle: { display: 'none' } }} />
-    </Tab.Navigator>
+      >
+        <Tab.Screen name="Home" component={HomeScreen} options={{ tabBarButtonTestID: 'tab-home' }} />
+        <Tab.Screen name="Map" component={MapScreen} options={{ tabBarButtonTestID: 'tab-map' }} />
+        <Tab.Screen name="Approvals" component={ApprovalsScreen} options={{
+          tabBarButtonTestID: 'tab-approvals',
+          tabBarBadge: pendingCount || undefined,
+          tabBarAccessibilityLabel: pendingCount ? `Approvals, ${pendingCount} waiting` : 'Approvals',
+        }} />
+        <Tab.Screen name="Apps" component={AppsScreen} options={{ tabBarButtonTestID: 'tab-apps' }} />
+        <Tab.Screen name="Me" component={YouScreen} options={{ tabBarButtonTestID: 'tab-me' }} />
+        <Tab.Screen name="Spaces" component={SpacesScreen} options={hiddenTab} getId={({ params }) => params?.space} />
+        <Tab.Screen name="Ask" component={AskScreen} options={hiddenTab} />
+        <Tab.Screen name="Inbox" component={InboxTab} options={hiddenTab} />
+      </Tab.Navigator>
+    </View>
   );
 }
 
@@ -189,6 +206,11 @@ function PushPings() {
   usePushPings({ api, hubUrl: connection.hubUrl, label: phone?.name ?? deviceInfo('').name, install, reload });
   usePhoneNodeSync({ api, features, label: phone?.name ?? deviceInfo('').name });
   return null;
+}
+
+function SignedInLaunch({ children }: { children: ReactNode }) {
+  const { loading } = useHubData();
+  return <LaunchHandoff waiting={loading}>{children}</LaunchHandoff>;
 }
 
 function SignedIn() {
@@ -252,9 +274,10 @@ function SignedIn() {
   }, []);
 
   return (
+    <HubDataProvider onAlerts={onAlerts}>
+    <SignedInLaunch>
     <LockProvider>
     <DeepGateProvider>
-    <HubDataProvider onAlerts={onAlerts}>
       <NotificationActions open={open} />
       <PushPings />
       <IncomingFiles />
@@ -303,25 +326,20 @@ function SignedIn() {
       </PhotoBackupProvider>
       </PrefsProvider>
       </SyncProvider>
-    </HubDataProvider>
     </DeepGateProvider>
     </LockProvider>
+    </SignedInLaunch>
+    </HubDataProvider>
   );
 }
 
 function Root() {
-  const t = useTheme();
   const { ready, session, addingBox } = useSession();
   const update = useUpdateNeeded();
-  if (!ready)
-    return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg }}>
-        <ActivityIndicator color={t.muted} />
-      </View>
-    );
-  if (update) return <UpdateNeededScreen state={update} />;
+  if (!ready) return <LaunchHandoff waiting />;
+  if (update) return <LaunchHandoff><UpdateNeededScreen state={update} /></LaunchHandoff>;
   // Keyed by the hub, so switching hubs starts with fresh state and no stale data (a renewed token keeps the screen).
-  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <ConnectScreen />;
+  return session && !addingBox ? <SignedIn key={session.connection.hubUrl} /> : <LaunchHandoff><ConnectScreen /></LaunchHandoff>;
 }
 
 /** The whole app. It always talks HTTP to the owner's hub; tests hand in a fake gateway through `deps`. */

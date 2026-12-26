@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { boxTrust } from '../../modules/onemind-box-trust';
 import type { FetchLike } from '../api/client';
+import { restorePin } from '../pair/pair';
+import { caSha256, systemTrust } from '../pair/trust';
+import { PROTOCOL_VERSION } from './protocol';
 import { hubOffersPasskeys, passkeySignIn, passkeysPossible, PasswordSignInError, passwordSignIn, plainHttpOffDevice, SignInError } from './signin';
 import type { Passkeys } from './webauthn';
+
+jest.mock('../../modules/onemind-box-trust', () => ({ boxTrust: { passwordLogin: jest.fn() } }));
 
 const assertion = { id: 'cred', clientDataJSON: 'cd', authenticatorData: 'ad', signature: 'sig', userHandle: 'uh' };
 
@@ -57,7 +63,7 @@ describe('passkey sign-in (§12.6)', () => {
 });
 
 describe('password sign-in on the paired box (#1726)', () => {
-  const PIN = { hubUrl: 'https://192.0.2.22' };
+  const PIN = { hubUrl: 'https://192.0.2.22', ca: caSha256(Uint8Array.of(1)) };
   type Call = { url: string; body?: Record<string, unknown>; auth?: string };
   function box(answer: (body: Record<string, unknown>) => Response): { fn: FetchLike; calls: Call[] } {
     const calls: Call[] = [];
@@ -130,8 +136,49 @@ describe('password sign-in on the paired box (#1726)', () => {
 
   it('refuses a pin that is not https before any request', async () => {
     const { fn, calls } = box(() => json(200, {}));
-    await expect(passwordSignIn('http://box.example', { hubUrl: 'http://box.example' }, { username: 'zeus', password: 'secret' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'insecure' });
+    await expect(passwordSignIn('http://box.example', { ...PIN, hubUrl: 'http://box.example' }, { username: 'zeus', password: 'secret' }, { fetchFn: fn })).rejects.toMatchObject({ kind: 'insecure' });
     expect(calls).toEqual([]);
+  });
+
+  describe('on-device password transport', () => {
+    const nativeLogin = jest.mocked(boxTrust!.passwordLogin!);
+    const savePin = (der: string) => restorePin({ ...PIN, mode: 'pinned', addresses: [PIN.hubUrl], pinnedAt: '2030-01-01' }, der, systemTrust());
+    const fields = { username: 'owner', password: 'test account password' };
+    let systemFetch: jest.SpiedFunction<typeof fetch>;
+
+    beforeEach(() => {
+      nativeLogin.mockReset();
+      systemFetch = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected system fetch'));
+    });
+
+    afterEach(() => systemFetch.mockRestore());
+
+    it('uses the matching CA from secure storage and preserves the hub lockout headers', async () => {
+      await savePin('AQ');
+      nativeLogin.mockResolvedValue({ status: 429, headers: { 'Retry-After': '290' }, body: '{"error":"rate_limited"}' });
+
+      await expect(passwordSignIn(PIN.hubUrl, PIN, fields)).rejects.toMatchObject({ kind: 'locked', message: expect.stringContaining('5 minutes') });
+      expect(nativeLogin).toHaveBeenCalledTimes(1);
+      const [url, der, body, protocol, timeout] = nativeLogin.mock.calls[0]!;
+      expect([url, der, protocol, timeout]).toEqual([PIN.hubUrl, 'AQ', PROTOCOL_VERSION, 10_000]);
+      expect(JSON.parse(body)).toEqual({ ...fields, client: 'app' });
+      expect(systemFetch).not.toHaveBeenCalled();
+    });
+
+    it.each(['', 'Ag', '!'])('blocks sign-in when the stored CA is missing, mismatched or invalid (%s)', async (der) => {
+      await savePin(der);
+      await expect(passwordSignIn(PIN.hubUrl, PIN, fields)).rejects.toMatchObject({ kind: 'not_pinned' });
+      expect(nativeLogin).not.toHaveBeenCalled();
+      expect(systemFetch).not.toHaveBeenCalled();
+    });
+
+    it('does not retry over system TLS if the pinned connection fails', async () => {
+      await savePin('AQ');
+      nativeLogin.mockRejectedValue(new Error('certificate rejected'));
+      await expect(passwordSignIn(PIN.hubUrl, PIN, fields)).rejects.toMatchObject({ kind: 'unreachable' });
+      expect(nativeLogin).toHaveBeenCalledTimes(1);
+      expect(systemFetch).not.toHaveBeenCalled();
+    });
   });
 
   it('passkeys only where a phone accepts them: a real domain name, not an IP address or a .local name', () => {

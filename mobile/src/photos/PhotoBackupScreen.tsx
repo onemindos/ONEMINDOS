@@ -96,6 +96,9 @@ export function PhotoBackupScreen() {
             <P muted small>{mb(progress.bytesThisRun)} sent this time</P>
           </View>
         ) : null}
+        {libraryOn ? (
+          <Button testID="photo-library-link" variant="secondary" label="See your photos on the box" onPress={() => nav.navigate('PhotoLibrary')} />
+        ) : null}
         <View style={[s.wrap, { marginTop: space.xs }]}>
           {b.running ? (
             <Button label="Stop" variant="secondary" onPress={b.stop} testID="photo-stop" />
@@ -126,7 +129,6 @@ export function PhotoBackupScreen() {
         ) : null}
       </Card>
 
-      {libraryOn ? <Button testID="photo-library-link" variant="secondary" label="See your photos on the box" onPress={() => nav.navigate('PhotoLibrary')} /> : null}
       <H2>On your OneMind</H2>
       <Card testID="photo-coverage">
         {cov ? (

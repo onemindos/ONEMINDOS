@@ -339,6 +339,22 @@ func TestAppsInstallAndUpdateOnAChosenMachine(t *testing.T) {
 	}
 }
 
+func TestAppsInfoShowsTheGateFinding(t *testing.T) {
+	isolate(t)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	newAreaGW(t, func(_ *areaGW, w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		jsonOut(w, 200, []any{map[string]any{
+			"id": "blocked-app", "tier": "blocked", "scan": map[string]any{
+				"result": "fail", "scanned_at": "2026-11-23T09:44:05Z", "reason": "4 critical vulnerabilities",
+			},
+		}})
+	})
+	r := run(t, "", false, "apps", "info", "blocked-app")
+	if r.code != 0 || !strings.Contains(r.out, "scan finding") || !strings.Contains(r.out, "4 critical vulnerabilities") {
+		t.Fatalf("apps info %+v", r)
+	}
+}
+
 func TestAppsAndTheApprovalFlow(t *testing.T) {
 	isolate(t)
 	g := newFakeGW(t)

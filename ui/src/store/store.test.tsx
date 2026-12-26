@@ -8,7 +8,7 @@ import { AppDetail } from './AppDetail';
 import { InstalledList, ManageApp } from './Installed';
 import { InstallReview } from './InstallReview';
 import { JobProgress, JobsTray } from './Jobs';
-import { DISCOVER_RAILS, Market } from './Market';
+import { AppCard, DISCOVER_RAILS, Market } from './Market';
 import { QUALITY_CHECKS } from './taxonomy';
 import type { LoadState } from './types';
 
@@ -22,6 +22,21 @@ async function noAxeViolations(el: Element) {
 const handlers = () => ({ onRequestInstall: vi.fn(), onOpen: vi.fn(), appHref: (id: string) => `#/store/app/${id}` });
 
 describe('Market', () => {
+  it('shows the recorded scan failure and maintainer review on a blocked app card', () => {
+    const base = catalog.find(app => app.deploy_class === 'market-verified')!;
+    const blocked = { ...base, installed: false, tier: 'blocked' as const, scan: {
+      scanned_at: new Date(NOW).toISOString(), result: 'fail' as const,
+      reason: '4 critical vulnerabilities with a fix available',
+    } };
+    render(<AppCard app={blocked} now={NOW} {...handlers()} />);
+    const card = within(screen.getByRole('article', { name: blocked.name }));
+    const install = card.getByRole('button', { name: `Request install ${blocked.name}` });
+    expect(install).toBeDisabled();
+    expect(install).toHaveAccessibleDescription(/4 critical vulnerabilities.*a catalogue maintainer must review/i);
+    expect(card.getByText('Blocked')).toBeInTheDocument();
+    expect(card.queryByText('Verified')).not.toBeInTheDocument();
+  });
+
   it('shows Discover rails and passes axe', async () => {
     const { container } = render(<Market apps={catalog} state={READY} now={NOW} collections={collections} featured={featured} jobs={jobs} {...handlers()} />);
     expect(screen.getByRole('heading', { name: 'Every photo, off the phone and on your box' })).toBeInTheDocument();

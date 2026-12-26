@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 import { INSTANCE } from './api/fixtures';
-import { ApiError } from './api/types';
+import { ApiError, type Instance } from './api/types';
+import { readBoxLastSeen } from './boxes/boxes';
 import { HubDataProvider, useHubData } from './data';
 import { SessionProvider, useSession } from './session';
 import { v0Api } from './test/fakes';
@@ -11,13 +12,13 @@ import type { Connection } from './storage';
 const forbidden = () => Promise.reject(new ApiError(403, 'permission_denied', 'missing scope'));
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://onemind.local:8443', token: 't' };
 
-function wrap(api: ReturnType<typeof v0Api>, clear: jest.Mock) {
+function wrap(api: ReturnType<typeof v0Api>, clear: jest.Mock, connection = LIVE) {
   function Gate({ children }: { children: ReactNode }) {
     const { session } = useSession();
     return session ? <HubDataProvider intervalMs={0}>{children}</HubDataProvider> : null;
   }
   return ({ children }: { children: ReactNode }) => (
-    <SessionProvider deps={{ load: async () => LIVE, save: async () => undefined, clear, makeApi: () => api }}>
+    <SessionProvider deps={{ load: async () => connection, save: async () => undefined, clear, makeApi: () => api }}>
       <Gate>{children}</Gate>
     </SessionProvider>
   );
@@ -45,4 +46,27 @@ describe('hub data for a person with few scopes (§12.6 role defaults)', () => {
     await waitFor(() => expect(result.current?.loading).toBe(false));
     expect(result.current.error?.code).toBe('unavailable');
   });
+});
+
+it('does not remember a box reply arriving after the forget hook while disconnect is still in progress', async () => {
+  const connection = { ...LIVE, hubUrl: 'https://pending-disconnect.example' };
+  let reply!: (answer: Instance) => void;
+  const pending = new Promise<Instance>(resolve => { reply = resolve; });
+  let finishClear!: () => void;
+  const clear = jest.fn(() => new Promise<void>(resolve => { finishClear = resolve; }));
+  const instance = jest.fn(() => pending);
+  const api = v0Api({ instance });
+  const { result } = await renderHook(() => ({ data: useHubData(), disconnect: useSession().disconnect }), {
+    wrapper: wrap(api, clear, connection),
+  });
+  await waitFor(() => expect(instance).toHaveBeenCalled());
+
+  let disconnecting!: Promise<void>;
+  await act(async () => { disconnecting = result.current.disconnect(); });
+  await waitFor(() => expect(clear).toHaveBeenCalled());
+  await act(async () => { reply(INSTANCE); });
+  expect(result.current.data.lastSeenBox).toBeUndefined();
+  expect(await readBoxLastSeen(connection)).toBeUndefined();
+  await act(async () => { finishClear(); await disconnecting; });
+  expect(await readBoxLastSeen(connection)).toBeUndefined();
 });
