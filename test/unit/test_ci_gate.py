@@ -153,6 +153,16 @@ class Loop(unittest.TestCase):
                 mock.patch.object(gate.time, "sleep", lambda s: None), mock.patch("builtins.print"):
             return gate.main()
 
+    def test_ready_pr_must_pass_image_verification(self):
+        env = dict(self.ENV, PR="7", HEAD_REPO="o/r", HEAD_BRANCH="feature")
+        for proof, code in (("passing", 0), ("failed", 1)):
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(gate, "fetch_runs", return_value=[run(1, "ci")]), \
+                    mock.patch.object(gate, "check_image", return_value=(proof, "image evidence")) as check, \
+                    mock.patch.object(gate.time, "sleep"), mock.patch("builtins.print"):
+                self.assertEqual(gate.main(), code)
+                self.assertEqual(check.call_count, 1)
+
     def test_waits_then_passes(self):
         self.assertEqual(self.main([run(1, "ci-core", "in_progress", None)], [run(1, "ci-core")]), 0)
 

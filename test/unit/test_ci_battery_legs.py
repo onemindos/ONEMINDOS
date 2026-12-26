@@ -55,8 +55,8 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
         for name in ("build-fixtures", "build-fixtures-grub", "build-secureboot-image"):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
-            self.assertEqual(sorted(needs), sorted(["build-rootfs"] + (["scope"] if name == "build-secureboot-image" else [])), name)
-        self.assertNotIn("needs", jobs["build-rootfs"])
+            self.assertEqual(sorted(needs), ["build-rootfs", "scope"], name)
+        self.assertEqual(jobs["build-rootfs"]["needs"], "scope")
         # Nothing may wait for the smoke: it would put the 95-minute serial step back. The one exception is the
         # smoke's own aggregate check (smoke-gate, check name `smoke`, test/unit/test_smoke_legs.py): it waits for
         # the smoke legs by design and nothing waits for it.
@@ -64,7 +64,7 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
             needs = job.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             if name == "smoke-gate":
-                self.assertEqual(needs, ["smoke"])
+                self.assertEqual(needs, ["scope", "smoke"])
                 continue
             self.assertNotIn("smoke", needs, name)
             self.assertNotIn("smoke-gate", needs, name)
