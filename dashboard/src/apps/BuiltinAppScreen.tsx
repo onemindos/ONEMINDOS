@@ -16,8 +16,18 @@ import {
 
 type Client = ReturnType<typeof useBuiltinClient>;
 
+/** What an app that lays out its own list and open record is given. */
+export interface BuiltinLayoutProps {
+  app: BuiltinApp;
+  recordId?: string;
+  presentation: BuiltinRecordPresentation;
+  canCreate: boolean;
+}
+
 export interface BuiltinRecordPresentation {
   label?: string;
+  /** Draws the whole app instead of the shared list, form and record page. */
+  Layout?: ComponentType<BuiltinLayoutProps>;
   readOnly?: boolean;
   titleLabel?: string;
   /** The list. `onNew` opens the app's own create form; it is absent when the person may not create. */
@@ -58,6 +68,7 @@ export function BuiltinAppScreen({ app, recordId, presentation = {}, header = tr
       {app.description}
     </EmptyState>
   </>;
+  if (presentation.Layout) return <presentation.Layout app={app} recordId={recordId} presentation={presentation} canCreate={canCreate} />;
   return <div className="dash-stack">
     {header && <PageHeader title={app.name} />}
     {recordId ? <RecordDetails key={recordId} app={app} client={client} id={recordId} presentation={presentation} /> : <>
@@ -156,9 +167,6 @@ function RecordDetails({ app, client, id, presentation }: {
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const request = useRef<{ version: number; key: string } | undefined>(undefined);
-  const [busy, withBusy] = useBusy();
-  const run = useRun();
   const navigate = useNavigate();
   return <>
     <Link to={app.route}>All {label}s</Link>
@@ -183,28 +191,41 @@ function RecordDetails({ app, client, id, presentation }: {
             {canEdit && <Button variant="danger" onClick={() => setDeleting(true)}>Delete {label}</Button>}
           </div>
           {history && <RecordHistory app={app} client={client} id={id} Body={HistoryBody} />}
-          {deleting && <Dialog open title={`Delete ${label}?`} onClose={() => { if (!busy) setDeleting(false); }} actions={<>
-            <Button disabled={busy} onClick={() => setDeleting(false)}>Cancel</Button>
-            {person?.role === 'owner' && <Button disabled={busy} onClick={() => void withBusy(async () => {
-              if (request.current?.version !== record.version) request.current = { version: record.version, key: uuid4() };
-              const { key } = request.current;
-              const action = await run(() => requestRecordChange(client, app.id, {
-                change: 'delete', record_id: record.id, version: record.version,
-              }, key), 'Could not request deletion');
-              if (action) navigate(href.approval(action.id));
-            })}>Send to Approvals</Button>}
-            <Button variant="danger" busy={busy} onClick={() => void withBusy(async () => {
-              await run(async () => {
-                await deleteRecord(client, app.id, record.id, record.version);
-                navigate(app.route);
-              }, `Could not delete ${label}`);
-            })}>Delete</Button>
-          </>}>
-            <p>{record.title} will leave the app’s {label} list.</p>
-          </Dialog>}
+          {deleting && <DeleteRecordDialog app={app} client={client} record={record} label={label} onClose={() => setDeleting(false)} onDeleted={() => navigate(app.route)} />}
         </Card>;
     }}</Load>
   </>;
+}
+
+/** Ask before deleting; an owner may send the request to Approvals instead. */
+export function DeleteRecordDialog({ app, client, record, label, onClose, onDeleted }: {
+  app: BuiltinApp; client: Client; record: BuiltinRecord; label: string; onClose: () => void; onDeleted: () => void;
+}) {
+  const { account, principal } = useSignedIn();
+  const person = account ?? principal;
+  const request = useRef<{ version: number; key: string } | undefined>(undefined);
+  const [busy, withBusy] = useBusy();
+  const run = useRun();
+  const navigate = useNavigate();
+  return <Dialog open title={`Delete ${label}?`} onClose={() => { if (!busy) onClose(); }} actions={<>
+    <Button disabled={busy} onClick={onClose}>Cancel</Button>
+    {person?.role === 'owner' && <Button disabled={busy} onClick={() => void withBusy(async () => {
+      if (request.current?.version !== record.version) request.current = { version: record.version, key: uuid4() };
+      const { key } = request.current;
+      const action = await run(() => requestRecordChange(client, app.id, {
+        change: 'delete', record_id: record.id, version: record.version,
+      }, key), 'Could not request deletion');
+      if (action) navigate(href.approval(action.id));
+    })}>Send to Approvals</Button>}
+    <Button variant="danger" busy={busy} onClick={() => void withBusy(async () => {
+      await run(async () => {
+        await deleteRecord(client, app.id, record.id, record.version);
+        onDeleted();
+      }, `Could not delete ${label}`);
+    })}>Delete</Button>
+  </>}>
+    <p>{record.title} will leave the app’s {label} list.</p>
+  </Dialog>;
 }
 
 function RecordHistory({ app, client, id, Body }: {
@@ -219,6 +240,27 @@ function RecordHistory({ app, client, id, Body }: {
   </RecordPages>;
 }
 
+/** Save an item: a new one once, however often the button is pressed, and an open one only over the version it was opened at. */
+export function useRecordSave(app: BuiltinApp, client: Client, noun: string, record?: BuiltinRecord) {
+  const run = useRun();
+  const [busy, withBusy] = useBusy();
+  const attempt = useRef<{ input: string; key: string } | undefined>(undefined);
+  const save = async (read: () => RecordInput) => {
+    let saved: BuiltinRecord | undefined;
+    await withBusy(async () => {
+      saved = await run(async () => {
+        const payload = read();
+        const input = JSON.stringify(payload);
+        if (attempt.current?.input !== input) attempt.current = { input, key: uuid4() };
+        return record ? updateRecord(client, app.id, record.id, { ...payload, version: record.version })
+          : createRecord(client, app.id, payload, attempt.current.key);
+      }, `Could not save ${noun}`);
+    });
+    return saved;
+  };
+  return [busy, save] as const;
+}
+
 function RecordEditor({ app, client, record, presentation, onCancel, onSave }: {
   app: BuiltinApp;
   client: Client;
@@ -229,29 +271,18 @@ function RecordEditor({ app, client, record, presentation, onCancel, onSave }: {
 }) {
   const label = useId();
   const { BodyField, PlaceField, encodeBody, label: noun = 'record' } = presentation;
-  const run = useRun();
-  const [busy, withBusy] = useBusy();
-  const attempt = useRef<{ input: string; key: string } | undefined>(undefined);
+  const [busy, saveRecord] = useRecordSave(app, client, noun, record);
   const save = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const text = (field: string) => String(data.get(field) ?? '').trim();
-    void withBusy(async () => {
-      const saved = await run(async () => {
-        const payload: RecordInput = {
-          kind: text('kind'), title: text('title'), body: encodeBody ? encodeBody(data) : String(data.get('body') ?? ''),
-          place_id: text('place') || null, node_id: text('node') || null,
-          tags: text('tags').split(',').map((tag) => tag.trim()).filter(Boolean),
-          shared_roles: app.roles.filter((role) => data.getAll('shared').includes(role)),
-          shared_agents: text('agents').split(',').map((agent) => agent.trim()).filter(Boolean),
-        };
-        const input = JSON.stringify(payload);
-        if (attempt.current?.input !== input) attempt.current = { input, key: uuid4() };
-        return record ? updateRecord(client, app.id, record.id, { ...payload, version: record.version })
-          : createRecord(client, app.id, payload, attempt.current.key);
-      }, `Could not save ${noun}`);
-      if (saved) onSave(saved);
-    });
+    void saveRecord(() => ({
+      kind: text('kind'), title: text('title'), body: encodeBody ? encodeBody(data) : String(data.get('body') ?? ''),
+      place_id: text('place') || null, node_id: text('node') || null,
+      tags: text('tags').split(',').map((tag) => tag.trim()).filter(Boolean),
+      shared_roles: app.roles.filter((role) => data.getAll('shared').includes(role)),
+      shared_agents: text('agents').split(',').map((agent) => agent.trim()).filter(Boolean),
+    })).then((saved) => { if (saved) onSave(saved); });
   };
   return <Card title={record ? `Edit ${noun}` : `New ${noun}`} as="section">
     <form className="dash-form" onSubmit={save}>

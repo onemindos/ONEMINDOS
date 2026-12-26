@@ -40,3 +40,11 @@ An agent sees only what is shared with it, and its numbers count only that. It n
 
 1. Why must the stamp be read before the file, and not after?
 2. Why does bringing back an earlier version leave the sharing as it is now?
+
+## How the Notes screen guards text that is not saved
+
+The note is written in place and saved with "Save note", so there is a time in which the text is only in the browser. Three things guard it (`dashboard/src/apps/notes/`):
+
+1. **The address changes** (another note, Back in the window or the browser, a link in another app). The page does not follow at once. It keeps the open note, asks "Save your changes?", and goes on after the answer. "Keep writing" puts the address back.
+2. **The window is closed.** An app can ask first through `useBeforeClose` (`dashboard/src/shell/wm/beforeClose.ts`). The desktop asks it before it closes the window. Leaving or reloading the page brings the browser's own question.
+3. **The window goes away without a question:** another Space, the screen lock, or a window that made room for others. The text then waits in this tab's memory, per person, and is there when the note is opened again. It is written over the version it was started from, so the hub refuses it when somebody saved a newer one. It is gone when the tab is closed or reloaded.
