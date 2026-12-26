@@ -4,6 +4,7 @@ import type { components } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill } from '@onemind/ui';
 import type { MachineRecord } from '../api/types';
 import type { SessionInfo, TokenInfo } from '../api/wiring';
+import { STOP_NOT_TAKEN } from '../data/agentStop';
 import { useHub } from '../data/hub';
 import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
@@ -39,6 +40,8 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
   const [duration, setDuration] = useState('resume');
   const timed = duration !== 'resume';
   const global = kill.error || pending === 'all' ? undefined : kill.data?.on;
+  // A refused stop can be pressed again even while the state cannot be read: stopping only takes access away.
+  const stopAgain = failed?.stopRefused === true && global !== true;
   const [sites, machines, sessions, tokens, network] = inventory.data ?? [];
   const siteChoices = sites?.status === 'fulfilled' && Array.isArray(sites.value) ? sites.value : [];
   const groups = group ? [group] : GROUPS;
@@ -91,11 +94,11 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
         : global ? 'AI agent requests blocked · confirmed' : 'AI agent requests available · confirmed'}</p>
       {!owner && <p>Only the hub owner can stop or resume items.</p>}
       {owner && <div className="dash-actions">
-        <Button variant="danger" disabled={timed || global !== false || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>STOP EVERYTHING</Button>
+        <Button variant="danger" disabled={timed || (global !== false && !stopAgain) || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>STOP EVERYTHING</Button>
         {global && <Button variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
         <Button variant="ghost" disabled={!!pending} onClick={() => { void kill.reload(); void agents.reload(); void rules.reload(); void inventory.reload(); }}>Check hub state</Button>
       </div>}
-      {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
+      {failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
     </Card>
     {owner && <StopHolds />}
     {owner && <StopMotion />}

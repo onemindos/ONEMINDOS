@@ -208,6 +208,7 @@ jobs:
           # The production defaults and dedicated test_guard.py coverage stay unchanged.
           ONEMIND_LIMITS_READ_BURST: "100000"
           ONEMIND_LIMITS_REQUEST_BURST: "100000"
+          ONEMIND_LIMITS_STOP_BURST: "100000"
           ONEMIND_LIMITS_AUTH_FAILURES_PER_MIN: "100000"
           ONEMIND_LIMITS_MAX_PENDING: "100000"
         run: |
