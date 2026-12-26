@@ -170,3 +170,6 @@ a.om-set-chip[aria-current='page'] { background: var(--om-color-accent-soft); co
 
 /* Links screen (pages/Graph.tsx): the picture is decoration over the list. */
 .graph-canvas { width: 100%; height: min(60vh, 28rem); border-radius: var(--om-radius-md); background: var(--om-color-surface); }
+
+/* While the page waits (App.tsx, WaitingScreen) nothing of the open work shows, also not a dialog beside #root or a message about it. */
+body[data-waiting] > :not(#root), body[data-waiting] .om-toasts { display: none !important; }

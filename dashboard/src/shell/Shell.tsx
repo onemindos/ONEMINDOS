@@ -83,7 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, signOut, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -238,7 +238,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const canLock = knownPerson?.kind !== 'agent';
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
-  useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
+  // Behind the box's locked screen this page is closed already, and the unlock there counts as a use (session.tsx).
+  useIdleLock(canLock && knownPerson && !waitingFor ? idle : 0, lockNow, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
   const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
   const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);

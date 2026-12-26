@@ -83,7 +83,7 @@ MCP     tools/call request_action {"type": "app.install", "app_id": "ntfy"}
 
 ## 4. Security model
 - CSP `default-src 'self'` and headers from the gateway (H-18); no inline scripts; no third-party fonts or analytics.
-- Web session: `HttpOnly; Secure; SameSite=Strict` cookie + CSRF header (H-16); the token no longer lives in `sessionStorage`.
+- Web session: `HttpOnly; Secure; SameSite=Strict` cookie + CSRF header (H-16); no person's token lives in this browser. How the page uses it: [IDENTITY.md](IDENTITY.md), "A sign-in that lasts".
 - Widgets (E5): typed templates fed by a gateway proxy now; custom widgets later in iframes on their own origin with CSP from declared domains (research 29 §8.1).
 - The plan card renders agent text as plain text, never HTML or Markdown links.
 
