@@ -5,7 +5,8 @@ foundation images").
 Tier 1 (x86_64-efi and its installer stick) is what a pull request tests and a release ships. Every other board is
 tier 2: built once a week and on demand by boards-weekly.yml, never a gate. These tests hold the split:
   - every folder under os/boards/ is in exactly one tier, so a new board cannot go unbuilt;
-  - no tier 2 board is built by a pull request, a push or the release workflow;
+  - no tier 2 board is built by a pull request, a push or the release workflow, except those in RELEASED_APART, which
+    every release run builds and tests in jobs of their own (test_nightly_publish_assets.py: x86 never waits for one);
   - the weekly workflow only builds: no battery, no secret, no publishing, and it keeps an image only on demand.
 """
 import importlib.util
@@ -67,6 +68,12 @@ class TheList(unittest.TestCase):
                 open(os.path.join(d, b, "board.yaml"), "w").close()
             self.assertEqual(t2.unlisted(d), ["brand-new-board"])
 
+    def test_a_board_released_apart_stays_in_the_weekly_list(self):
+        self.assertEqual(t2.RELEASED_APART, ("arm64-efi",))
+        self.assertLessEqual(set(t2.RELEASED_APART), set(t2.names()))
+        self.assertFalse(set(t2.RELEASED_APART) & set(t2.TIER1))
+        self.assertEqual([r["kind"] for r in t2.matrix("arm64-efi")], ["image"])
+
     def test_rows_match_the_boards_architecture_and_use_github_hosted_runners(self):
         for r in t2.TIER2:
             with open(os.path.join(ROOT, "os", "boards", r["board"], "board.yaml")) as f:
@@ -101,7 +108,11 @@ class Tier2NeverGates(unittest.TestCase):
 
     def test_the_release_and_the_nightly_battery_name_no_tier_2_board(self):
         for wf in ("security-nightly.yml", "nightly.yml", "release.yml"):
+            apart = t2.RELEASED_APART if wf == "security-nightly.yml" else ()
             for board in t2.names() + list(t2.SHARED_ROOTFS):
+                if board in apart:
+                    self.assertTrue(named(board, code(wf)), f"{wf} does not build {board}, which is released apart")
+                    continue
                 self.assertFalse(named(board, code(wf)), f"{wf} still names {board} outside a comment")
         jobs = load("security-nightly.yml")["jobs"]
         for job in ("check", "build"):
