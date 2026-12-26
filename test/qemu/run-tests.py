@@ -18,9 +18,6 @@ Power cut = SIGKILL of the QEMU process. Runs in the tools container (QEMU + fir
 --datafail (CRITERIA-DATAFAIL.md section 5): `after` (the default, section 1) runs TD1..TD3 after the last test the
 run selected, on the same disk and VM. Only image.yml's pull_request and merge_group runs split them: `skip` there runs
 everything except TD1..TD3, and `only`, the separate datafail leg, runs T0 and T1 and then TD1..TD3, nothing else.
-
---release-leg (CRITERIA.md section 13): one of the three legs of the release run's battery. battery_legs.py RELEASE_LEGS
-names its cases; the leg fails unless it recorded exactly those, each once. Without it nothing changes.
 """
 import argparse, importlib.util, json, os, platform, re, shutil, subprocess, sys, threading, time
 import urllib.error, urllib.request
@@ -34,9 +31,6 @@ _nas.loader.exec_module(nasmount)
 _ss = importlib.util.spec_from_file_location("slotstate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "slotstate.py"))
 slotstate = importlib.util.module_from_spec(_ss)
 _ss.loader.exec_module(slotstate)
-_bl = importlib.util.spec_from_file_location("battery_legs", os.path.join(os.path.dirname(os.path.abspath(__file__)), "battery_legs.py"))
-battery_legs = importlib.util.module_from_spec(_bl)
-_bl.loader.exec_module(battery_legs)
 
 ANSI = re.compile(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-B]|\r")
 # Escape sequences that can sit in front of a command's first output line on the serial console.
@@ -117,6 +111,13 @@ def plan(upto, datafail):
             raise ValueError("--datafail only needs --upto T5 or later (TD1..TD3 run only then)")
         return (lambda t: t == "T1"), False, True
     return (lambda t: ORDER.index(t) <= u), to_t5, to_t5 and datafail == "after"
+
+
+# --release-leg (CRITERIA.md section 13): one of the three legs of the release run's battery. battery_legs.py RELEASE_LEGS
+# names its cases; the leg fails unless it recorded exactly those, each once. Without it nothing changes.
+_bl = importlib.util.spec_from_file_location("battery_legs", os.path.join(os.path.dirname(os.path.abspath(__file__)), "battery_legs.py"))
+battery_legs = importlib.util.module_from_spec(_bl)
+_bl.loader.exec_module(battery_legs)
 
 
 def release_plan(leg, upto, datafail):

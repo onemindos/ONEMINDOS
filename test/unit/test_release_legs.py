@@ -149,12 +149,30 @@ class SameBytes(unittest.TestCase):
         run = next(s["run"] for s in NIGHTLY["build"]["steps"] if s.get("name", "").startswith("Assemble and sign"))
         self.assertLess(run.rindex("ROOTFS=/out/rootfs.tar"), run.index('echo "$ROOTFS_SHA256  out/rootfs.tar" | sha256sum -c -'))
         self.assertLess(run.index("sha256sum -c -"), run.index("sudo rm -rf out"))
+        # That second check stands on a line of its own, so nothing after it (`|| true`) can make a mismatch pass, and
+        # the step stops at the first failing line (GitHub runs it with bash -e).
+        self.assertIn('echo "$ROOTFS_SHA256  out/rootfs.tar" | sha256sum -c -', [line.strip() for line in run.splitlines()])
+        self.assertNotRegex(run, r"set \+e|set \+o errexit")
+        for s in NIGHTLY["build"]["steps"]:
+            self.assertNotIn("continue-on-error", s, s.get("name"))
         # In a leg the rootfs comes first, then the fixtures made from it, then the cases; no step builds a rootfs.
         names = [s.get("name", "") for s in STEPS]
         order = [next(i for i, n in enumerate(names) if n.startswith(p))
                  for p in ("Check the part input", "The release build's rootfs", "Fixtures (T0", "Battery up to")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(next(s for s in STEPS if s.get("name", "").startswith("Build rootfs"))["if"], "inputs.built_once == ''")
+
+    def test_the_rootfs_is_built_from_the_security_snapshot(self):
+        # This file is what gets signed: without the snapshot step the release would carry the old packages.
+        steps = NIGHTLY["build-rootfs"]["steps"]
+        names = [s.get("name", "") for s in steps]
+        i = names.index("Apply the security snapshot (generated change)")
+        self.assertEqual(steps[i], {"name": names[i], "run":
+                         'python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat'})
+        self.assertLess(i, names.index("Build rootfs"))
+        self.assertEqual(NIGHTLY["build-rootfs"]["env"]["SNAPSHOT"], "${{ needs.decide.outputs.snapshot }}")
+        self.assertIn(steps[i], NIGHTLY["build"]["steps"])                      # the same change as the build job applies
+        self.assertEqual([s["name"] for s in steps if "if" in s or "continue-on-error" in s], [])
 
     def test_the_rootfs_job_holds_no_key(self):
         job = NIGHTLY["build-rootfs"]
