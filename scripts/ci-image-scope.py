@@ -217,6 +217,12 @@ def read_api(repo, token, path):
         return json.load(response)
 
 
+def identity(pr):
+    """What decides the scope. The repository's own fields in head and base change with every push to any branch."""
+    return (pr["state"], pr["draft"], pr["head"]["sha"], pr["head"]["repo"]["full_name"], pr["base"]["ref"],
+            pr["base"]["sha"], pr["changed_files"], FORCE in [label["name"] for label in pr["labels"]])
+
+
 def scope(api, number, sha, repo, base_sha=None):
     """Bind the file list to the current open, ready, same-repository PR."""
     path = f"pulls/{int(number)}"
@@ -237,9 +243,8 @@ def scope(api, number, sha, repo, base_sha=None):
         return FULL
     # The API does not accept a head SHA on the files endpoint. Refuse a moving PR.
     current = api(path)
-    for key in ("head", "base", "state", "draft", "updated_at", "changed_files", "labels"):
-        if current[key] != pr[key]:
-            return FULL
+    if identity(current) != identity(pr):
+        return FULL
     files = [entry for entry in files if entry["filename"] not in TRIAL_IGNORES]  # scratch trial only
     count = len(files)
     mode = classify(files, count, labels)
