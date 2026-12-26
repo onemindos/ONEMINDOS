@@ -159,7 +159,7 @@ class PropertyExample:
             apps_dir=self.apps, dashboard_dist=None, executor="noop", nats_url=None,
             audit_path=self.audit_path, node_id="abc123def456", instance_name="Property test",
             app_schema_path=None, kubectl="kubectl", executor_timeout_s=5, host="127.0.0.1", port=8080,
-            sections={"limits": LimitSettings(read_burst=100_000, request_burst=100_000,
+            sections={"limits": LimitSettings(read_burst=100_000, change_burst=100_000, request_burst=100_000, stop_burst=100_000,
                                             auth_failures_per_min=100_000),
                       # Protocol/action properties do not test delivery or retention pruning.
                       # This supported setting avoids background network/retention side effects.

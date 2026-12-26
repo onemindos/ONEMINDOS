@@ -299,7 +299,9 @@ def settings(tmp_path: Path, clock) -> Settings:
         port=8080,
         # Tests fire requests faster than a person: rate buckets wide open, everything else at
         # its defaults. test_guard.py exercises the real limits.
-        sections={"limits": LimitSettings(read_burst=100_000, request_burst=100_000, auth_failures_per_min=100_000)},
+        sections={"limits": LimitSettings(read_burst=100_000, change_burst=100_000, request_burst=100_000,
+                                          stop_burst=100_000,
+                                          auth_failures_per_min=100_000)},
     )
 
 

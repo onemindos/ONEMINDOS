@@ -10,6 +10,7 @@ import { Link } from 'react-router';
 import { OneMindError } from '@onemind/sdk';
 import { Button, Dialog, Icon, formatAgo, useOptionalCustomize } from '@onemind/ui';
 import { ApiError } from '../../api/types';
+import { STOP_NOT_TAKEN, stopAllAgents } from '../../data/agentStop';
 import { personStorage } from '../../data/prefs';
 import { usePoll, useNow } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -208,16 +209,24 @@ function StopAgents({ onModal, onNavigate }: { onModal: (b: boolean) => void; on
     setBusy(true);
     setErr('');
     try {
-      await sdk.call({ method: 'PUT', path: '/v1/agents/kill-switch', body: { on: true } });
+      await stopAllAgents(sdk);
       await state.reload();
       ask(false);
     } catch {
-      setErr('Could not stop the agents. Nothing changed.');
+      setErr(STOP_NOT_TAKEN);
+      void state.reload(); // an answer can get lost after the box did stop them
     } finally {
       setBusy(false);
     }
   };
   const stopped = state.data?.on === true;
+  const stoppedAfterAll = stopped && err !== '';
+  useEffect(() => { // the box says the agents are stopped: there is nothing left to ask
+    if (!stoppedAfterAll) return;
+    setErr('');
+    setConfirm(false);
+    onModal(false);
+  }, [stoppedAfterAll, onModal]);
   return (
     <section className="qs-sec" aria-labelledby="qs-agents">
       <h3 id="qs-agents" className="qs-title">AI agents</h3>

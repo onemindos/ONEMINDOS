@@ -13,7 +13,11 @@ interface State {
   error?: string;
 }
 const initial: State = { revision: 0, saved: 0, saving: false };
-const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+/** What the hub said, as a sentence: without the status and the code the SDK puts in front ("HTTP 403 permission_denied: "). */
+function errorText(error: unknown) {
+  const said = (error instanceof Error ? error.message : String(error)).replace(/^(HTTP \d+ )?[a-z_]+: /, '');
+  return `${said.charAt(0).toUpperCase()}${said.slice(1)}${/[.!?…]$/.test(said) ? '' : '.'}`;
+}
 
 /** Keep the user's hub document and only one If-Match save in flight at a time. */
 export function useSpaces(api: SpacesApi | undefined) {
@@ -62,6 +66,7 @@ export function useSpaces(api: SpacesApi | undefined) {
   return {
     doc: api ? state.data?.spaces : undefined, error: state.error,
     pending: state.saved !== state.revision,
+    saving: state.saving,
     update,
     retry: () => setState(current => ({ ...current, error: undefined })),
     reload: () => { setState(initial); setReload(count => count + 1); },

@@ -3,9 +3,9 @@
 // Everyone signed in sees whether AI agents are stopped; only the owner gets the button. The
 // gateway is the boundary (it refuses anyone else, and refuses every agent while the switch is
 // on); the page only avoids offering what would be refused.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
-import { agentKillSwitch } from '../data/agentStop';
+import { STOP_NOT_TAKEN, agentKillSwitch, stopAllAgents } from '../data/agentStop';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
@@ -25,13 +25,36 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
   const run = useRun();
   const [confirm, setConfirm] = useState<boolean>();
   const [reason, setReason] = useState('');
-  const change = (on: boolean) =>
+  const [refused, setRefused] = useState(false); // the box did not confirm the last press of Stop
+  const ask = (on: boolean | undefined) => { setRefused(false); setConfirm(on); };
+  const done = async () => {
+    ask(undefined);
+    setReason('');
+    await state.reload();
+  };
+  const stop = async () => {
+    setRefused(false);
+    try {
+      await stopAllAgents(sdk, reason.trim());
+    } catch {
+      setRefused(true); // said in the dialog, where the person pressed; the button stays ready
+      void state.reload();
+      return;
+    }
+    await done();
+  };
+  const resume = () =>
     void run(async () => {
-      await agentKillSwitch(sdk, 'PUT', { on, ...(reason.trim() ? { reason: reason.trim() } : {}) });
-      setConfirm(undefined);
-      setReason('');
-      await state.reload();
-    }, on ? 'Stop all AI agents' : 'Resume AI agents');
+      await agentKillSwitch(sdk, 'PUT', { on: false, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      await done();
+    }, 'Resume AI agents');
+  // An answer can get lost after the box did stop the agents: once the box says so itself, there is nothing left to ask.
+  const stoppedAfterAll = refused && state.data?.on === true;
+  useEffect(() => {
+    if (!stoppedAfterAll) return;
+    setRefused(false);
+    setConfirm(undefined);
+  }, [stoppedAfterAll]);
 
   return (
     <Card title="Agent kill switch" as="article">
@@ -50,7 +73,7 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
               </p>
             )}
             {owner ? (
-              <Button variant={s.on ? 'primary' : 'danger'} onClick={() => setConfirm(!s.on)}>
+              <Button variant={s.on ? 'primary' : 'danger'} onClick={() => ask(!s.on)}>
                 {s.on ? 'Resume AI agents' : 'Stop all AI agents'}
               </Button>
             ) : (
@@ -62,16 +85,17 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
       <Dialog
         role="alertdialog"
         open={confirm !== undefined}
-        onClose={() => setConfirm(undefined)}
+        onClose={() => ask(undefined)}
         title={confirm ? 'Stop all AI agents?' : 'Resume AI agents?'}
         description={confirm ? 'Every AI agent is refused until you resume them. This is written to the audit record.' : 'AI agents can ask again; anything they ask still waits for your approval. This is written to the audit record.'}
         actions={
           <>
-            <Button variant="ghost" onClick={() => setConfirm(undefined)}>Cancel</Button>
-            <Button variant={confirm ? 'danger' : 'primary'} onClick={() => change(!!confirm)}>{confirm ? 'Stop agents' : 'Resume agents'}</Button>
+            <Button variant="ghost" onClick={() => ask(undefined)}>Cancel</Button>
+            <Button variant={confirm ? 'danger' : 'primary'} onClick={() => { if (confirm) void stop(); else resume(); }}>{confirm ? 'Stop agents' : 'Resume agents'}</Button>
           </>
         }
       >
+        {refused && <p role="alert">{STOP_NOT_TAKEN}</p>}
         <TextField id="kill-switch-reason" label="Reason (for the audit record)" value={reason} onChange={setReason} />
       </Dialog>
     </Card>

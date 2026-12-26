@@ -10,6 +10,7 @@ import { OneMind } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, Tabs, safeHttpUrl, type TabDef, type Tone } from '@onemind/ui';
 import type { CatalogApp } from '../api/types';
 import { useHub } from '../data/hub';
+import { APP_NOT_FOUND } from '../lib/appScreens';
 import { appState, type AppDot, type AppHealth, type Fact } from '../lib/appState';
 import { appPageHref, readAppView, readSharing, readSnapshots, readUsage, type AppView } from '../lib/appPage';
 import { usePoll } from '../lib/hooks';
@@ -34,7 +35,7 @@ export function AppPage() {
   const hub = useHub();
   const { mock } = useSignedIn();
   const app = hub.apps.data?.find((a) => a.id === appId);
-  if (!app) return <p role="status">{hub.apps.error?.message ?? (hub.apps.loading ? 'Loading app…' : 'App not found.')}</p>;
+  if (!app) return <p role="status">{hub.apps.error?.message ?? (hub.apps.loading ? 'Loading app…' : `${APP_NOT_FOUND}.`)}</p>;
   return mock ? <Page key={appId} app={app} /> : <LivePage key={appId} app={app} />;
 }
 

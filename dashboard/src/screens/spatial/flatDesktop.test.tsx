@@ -3,6 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/helpers';
+import { openSpaceMenu } from '../../test/spacesHub';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,12 +27,12 @@ it('keeps unsupported XR out of Spaces and opens diagnostics from About', async 
   const toggle = await screen.findByRole('checkbox', { name: 'Spaces desktop' });
   if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
-  const desktop = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
+  await screen.findByRole('region', { name: 'Spaces desktop' });
   const dock = within(screen.getByRole('navigation', { name: 'Main' }));
   const xr = /spatial|headset|\b(?:AR|XR|VR)\b/i;
   expect(dock.queryByRole('link', { name: xr })).toBeNull();
   expect(dock.queryByRole('button', { name: xr })).toBeNull();
-  await user.click(desktop.getAllByRole('button', { name: '+ Panel' })[0]!);
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
   const picker = within(await screen.findByRole('dialog', { name: 'Choose a panel' }));
   expect(picker.getByRole('button', { name: 'Approvals' })).toBeVisible();
   expect(picker.queryByRole('button', { name: xr })).toBeNull();

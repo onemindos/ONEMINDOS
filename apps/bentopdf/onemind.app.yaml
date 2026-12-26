@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: bentopdf
   name: "BentoPDF"
-  version: "2.8.11"
+  version: "2.8.12"
   description: "A privacy-first PDF toolkit: merge, split, compress, convert and edit PDFs in the browser, with no upload to a server."
   # Market category slug from docs/design/TAXONOMY.md §1; sub-tags (office) are listed in README.md
   # until the schema has metadata.tags.
@@ -23,7 +23,7 @@ metadata:
     github: "https://github.com/alam00000/bentopdf"
     website: "https://bentopdf.com/"
     support: "https://github.com/alam00000/bentopdf/issues"
-  upstream: {release: "2.8.11", released_at: "2026-10-31T11:31:39Z", archived: false}
+  upstream: {release: "v2.8.12", released_at: "2026-11-19T17:42:56Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

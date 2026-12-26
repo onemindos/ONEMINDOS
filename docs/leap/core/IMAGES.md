@@ -99,13 +99,17 @@ These two keys are refused from the wizard's form: only the person who wrote `on
 | `/data/onemind/gateway/` | `tokens.yaml` (hashes only), `onemind.db`, `audit.jsonl`, `kubeconfig`, `tls/` (the box CA and its certificates), `nats/accounts.conf` | owned by `onemind` (uid/gid 961, fixed so updates keep ownership) |
 | `/data/storage/apps/` | hub: what the built-in apps (Notes, Calendar, ...) save, one folder per app | 0700, owned by `onemind` |
 | `/data/storage/` | the folder above it. On btrfs it is the mounted `@storage` subvolume. On an ext4 data disk (ARM64, Raspberry Pi 5, most cloud images) first boot makes it a plain folder and marks it with `.onemind-plain-storage` | btrfs: as mounted, first boot leaves it alone. ext4: `root:onemind` 0710, set again on every boot. First boot runs with `UMask=0077`, so a folder it makes is closed to everyone but root until it is opened on purpose; the gateway only has to pass through this one to reach `apps/`, so its group may enter and not list, and nobody else gets in |
+| `/data/state/localtime`, `/data/state/timezone` | the box's time zone. `localtime` is a link to the zone's file and is the one truth; `/etc/localtime` points at it. `timezone` holds the zone's name on one line; `/etc/timezone` points at it. Many programs (the desktop bar, Files' dates, Flatpak apps) want the name, and `/etc/localtime` cannot tell them because it is a link to a link. The host changes both together, and every start writes the name again from the link. `timedatectl` shows "n/a" on a box: do not ask it for the zone | written by root, readable by all (0644) |
 
 An A/B update replaces only the slot; F4 proves `/data` and the owner token survive it.
 
 ## 5. v0 shortcuts (known, tracked)
 
-- **Image workers have no k3s agent yet,** so `ONEMIND_FABRIC_K3S` stays off on an image hub: a worker joins the mesh and the bus, not the hub's cluster.
-- **Workers still run their own k3s server** (the base image's k3s unit and the health gate's G1–G3 assume a server). Joining the hub's cluster as a k3s agent needs a gate variant for agents.
+- **Workers still run their own k3s server.** The image now has the other half, `k3s-agent.service`, but nothing writes its settings file yet, so `ONEMIND_FABRIC_K3S` stays off on an image hub: a worker joins the mesh and the bus, not the hub's cluster. How it works ([design](../../architecture/WORKERS-RUN-APPS.md)):
+  - **One file decides:** `/data/onemind/etc/k3s-agent.yaml` (0600, root). On a machine whose role is `worker`, the file makes `k3s-agent.service` run and `k3s.service` skip itself. On a hub or a leaf the file does nothing. A file with the wrong owner or mode starts neither.
+  - **The changeover** happens at the restart after the file appears. The worker's old server folder and certificates move to `/data/onemind/k3s-recovery/`, never deleted; app data and the image store stay. If an app lives in the old server, or its database cannot be read, nothing moves, neither service starts and the console says why.
+  - **The way back:** remove the file and restart. `k3s.service` makes a new, empty server.
+  - **Not on a real machine yet:** the health gate's G1–G3 still expect a server, so a worker with the file would refuse every update until the gate has its own check for agents.
 - **Wizard:** plain HTTP, first come first served on the LAN (the HAOS onboarding model) until the owner passkey flow (D-B9.1, BM2).
 - **mDNS names:** every box is `onemind`; a second box on the same LAN gets avahi's `onemind-2.local`.
 - **Health gate G6** still uses the stand-in local API (`onemind-local-api`); switching it to `onemindd`'s `/healthz` is a separate gate change with its own battery run.

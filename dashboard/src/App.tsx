@@ -8,6 +8,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
 import { useUpdateNeeded } from './lib/protocol';
+import { OpenAppProvider } from './lib/appOpener';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
@@ -51,9 +52,11 @@ function Appliance() {
         ) : (
         <>
         <TrialBanner />
-        <Shell>
-          <ScreenRoutes />
-        </Shell>
+        <OpenAppProvider>
+          <Shell>
+            <ScreenRoutes />
+          </Shell>
+        </OpenAppProvider>
         </>
         )}
       </Appearance>

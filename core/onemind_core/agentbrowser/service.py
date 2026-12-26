@@ -96,7 +96,7 @@ class AgentBrowser:
         self.gw, self.cfg, self.pods, self.hub, self.proxy = gw, cfg, pods, hub, proxy
         self.kill_switch = kill_switch
         self.sessions: dict[str, Session] = {}
-        self._starts: dict[tuple[str, str], str] = {}  # (principal id, Idempotency-Key) -> session id
+        self._starts: dict[tuple[str, str, str], str] = {}  # (principal kind, id, Idempotency-Key) -> session id
         self._lock = threading.Lock()
         # How the gateway reaches a running pod's control port: fn(ip, port, token, body) -> dict.
         self.control = _control_call
@@ -236,7 +236,7 @@ class AgentBrowser:
         self.caller(p, "start an agent browser session")
         if not self.cfg.enabled:
             raise self._off()
-        if idem and (prior := self.sessions.get(self._starts.get((p.id, idem), ""))) is not None:
+        if idem and (prior := self.sessions.get(self._starts.get((p.kind, p.id, idem), ""))) is not None:
             return prior.view()  # a retried start: the same session, never a second pod
         if self.kill_switch():
             raise ApiError(409, "policy_refused", "the agent kill switch is on", reason="agents_stopped")
@@ -253,7 +253,7 @@ class AgentBrowser:
                         control_token=secrets.token_urlsafe(32), proxy_token=secrets.token_urlsafe(32))
             self.sessions[s.id] = s
             if idem:
-                self._starts[(p.id, idem)] = s.id
+                self._starts[(p.kind, p.id, idem)] = s.id
         hub = list(self.hub())
         proxy_host = self.cfg.proxy_host or (hub[0].split("/")[0] if hub else "")
         proxy_port = (self.proxy.port if self.proxy is not None else None) or self.cfg.proxy_port
