@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Link } from 'react-router';
 import type { OneMind, components, operations } from '@onemind/sdk';
-import { Card, Meter, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, Card, Meter, PageHeader, StatusPill } from '@onemind/ui';
 import type { AlertInfo, MonitoringSummary } from '../../api/wiring';
 import { useHub } from '../../data/hub';
 import { formatDate } from '../../i18n';
@@ -9,7 +9,10 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useShell } from '../../shell/Shell';
+import { showsNav } from '../../shell/roles';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
+import { SPACE_KITS } from '../../shell/spaces/kits';
+import { editSpace, layoutSpace, type SpacesDocument } from '../../shell/spaces/model';
 import { Load } from '../parts';
 import './spacesPages.css';
 
@@ -23,11 +26,38 @@ const REFRESH_MS = 15_000;
 export function HealthSpace() {
   const { enabled } = useSpacesDesktop();
   const { token, mock } = useSignedIn();
-  return <div className="dash-stack"><PageHeader title="Health" />
+  return <div className="dash-stack"><PageHeader title="Health" actions={enabled && !mock && <HealthWorkspaceAction />} />
     {!enabled ? <Link to="/settings/desktop">Turn on the Spaces desktop in Desktop settings</Link>
       : mock ? <p role="status">Connect to a real hub to see machine and service health.</p>
       : <LiveHealth token={token} />}
   </div>;
+}
+
+function stockHealth(doc: SpacesDocument | undefined) {
+  if (doc?.active_space_id !== 'health') return;
+  const space = doc.spaces.find(item => item.id === 'health');
+  const slot = space?.slots[0];
+  // Match the seeded layout so the action cannot overwrite a person's custom layout or saved choices.
+  if (space?.name === 'Health' && space.kind === 'panels' && space.layout === 'one' && space.split === 0.6
+    && space.wallpaper === 'ripple' && space.place_id == null && space.display_id == null
+    && !space.active_layout_id && !space.saved_layouts?.length
+    && space.slots.length === 1 && slot?.tabs.length === 1 && slot.tabs[0] === 'health') return space;
+}
+
+function HealthWorkspaceAction() {
+  const { store } = useSpacesDesktop();
+  const { view, role } = useShell();
+  const kit = SPACE_KITS.find(item => item.name === 'Health');
+  if (!store || store.error || !stockHealth(store.doc) || view === 'unknown' || !kit?.panels || !kit.layout) return null;
+  const slots = kit.panels.map(tabs => ({ tabs: tabs.filter(id => showsNav(id, view, role)), active_tab: 0 }))
+    .filter(slot => slot.tabs.length > 0);
+  const layout = slots.length === 2 ? 'two' : kit.layout;
+  return <Button variant="secondary" onClick={() => store.update(doc => {
+    const space = stockHealth(doc);
+    if (!space) return doc;
+    const expanded = layoutSpace({ ...space, slots }, layout);
+    return expanded ? editSpace(doc, expanded) : doc;
+  })}>Use Health workspace layout</Button>;
 }
 
 function diskVerdict(devices: unknown): string | undefined {
