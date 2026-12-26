@@ -66,8 +66,8 @@ function LiveUpdates({ token }: { token: string }) {
   const [filed, setFiled] = useState<{ id: string; state: string; what: string }>();
   const [failed, setFailed] = useState<string>();
   const [busy, setBusy] = useState(false);
-  // Worklist 59: per machine, whether going back also puts back the data from before the update.
-  const [restore, setRestore] = useState<Record<string, boolean>>({});
+  // A refresh can change the rollback target while this page stays open.
+  const [restoreSnapshot, setRestoreSnapshot] = useState<Record<string, string | undefined>>({});
 
   const request = async (type: 'os.update.install' | 'os.rollback', node: string, version: string, restoreData = false) => {
     setBusy(true); setFailed(undefined);
@@ -96,7 +96,8 @@ function LiveUpdates({ token }: { token: string }) {
         const rb = record(n.rollback ?? {}, 'update status');
         const back = rb.available === true && typeof rb.version === 'string' && rb.version ? rb.version : undefined;
         const data = rb.data && typeof rb.data === 'object' ? record(rb.data, 'update status') : {};
-        const withData = data.available === true && restore[node] === true;
+        const snapshot = data.available === true && typeof data.snapshot === 'string' && data.snapshot ? data.snapshot : undefined;
+        const withData = snapshot !== undefined && restoreSnapshot[node] === snapshot;
         const offer = typeof n.available_version === 'string' && n.available_version ? n.available_version : undefined;
         const wave = n.staged_rollout && typeof n.staged_rollout === 'object' ? record(n.staged_rollout, 'update status') : undefined;
         const later = !!offer && wave?.waiting === true && wave.version === offer;
@@ -120,8 +121,11 @@ function LiveUpdates({ token }: { token: string }) {
           {back && s.rollback.available !== true && <p className="om-note om-tone-warn" role="note">Going back from the hub is not available yet. {text(s.rollback.message, '')}</p>}
           {back && <>
             <p>Going back restarts this machine into {back}, the version it ran before. The owner confirms it with a passkey (or the password while the account has no stronger factor); nothing changes until then, and the health gate commits the old version after it boots.</p>
-            {data.available === true ? <>
-              <label><input type="checkbox" checked={restore[node] === true} onChange={(e) => setRestore({ ...restore, [node]: e.target.checked })} /> Also put back my data from before the update</label>
+            {snapshot ? <>
+              <label><input type="checkbox" checked={withData} onChange={(e) => {
+                const selected = e.target.checked ? snapshot : undefined;
+                setRestoreSnapshot((choices) => ({ ...choices, [node]: selected }));
+              }} /> Also put back my data from before the update</label>
               <p className={withData ? 'om-note om-tone-warn' : undefined} role="note">{withData ? text(data.message, 'Everything changed since that update leaves view; it is kept read-only as a snapshot, not deleted.') : 'Your data stays as it is now; the older version reads it.'}</p>
             </> : <p role="note">Your data stays as it is now. {text(data.message, '')}</p>}
             <Button disabled={busy || s.rollback.available !== true} onClick={() => void request('os.rollback', node, back, withData)}>{withData ? `Go back to ${back} with the earlier data` : `Go back to ${back}`}</Button>

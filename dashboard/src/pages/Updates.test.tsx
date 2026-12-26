@@ -131,6 +131,38 @@ it('offers the data from before the update as a choice when the box has the copy
   expect(sent).toEqual([expect.objectContaining({ type: 'os.rollback', params: { node_id: 'box0123456789', version: '0.1.0', restore_data: true } })]);
 });
 
+it('asks the owner to choose again when a refresh offers a different rollback snapshot', async () => {
+  const sent: unknown[] = [];
+  let current = node;
+  let previous = rollback;
+  let snapshot = '20261210T061000Z_pre-update_0.1.0_to_0.1.1';
+  mount((method, path, body) => {
+    if (method === 'POST' && path === '/v1/actions') { sent.push(body); return response({ id: 'act-11', type: 'os.rollback', state: 'awaiting_approval' }, 201); }
+    const data = { available: true, snapshot, message: 'Newer data is kept read-only.' };
+    return response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...current, rollback: { ...previous, data } }] } : history);
+  });
+  const user = userEvent.setup();
+  const choice = { name: /Also put back my data from before the update/ };
+  await user.click(await screen.findByRole('checkbox', choice));
+  expect(screen.getByRole('checkbox', choice)).toBeChecked();
+
+  current = { ...node, last_result: 'No newer release available' };
+  await user.click(screen.getByRole('button', { name: 'Refresh updates' }));
+  await screen.findByText('No newer release available');
+  expect(screen.getByRole('checkbox', choice)).toBeChecked();
+
+  current = { ...node, current_version: '0.1.2' };
+  previous = { ...rollback, version: '0.1.1', slot: 'A' };
+  snapshot = '20261210T071000Z_pre-update_0.1.1_to_0.1.2';
+  await user.click(screen.getByRole('button', { name: 'Refresh updates' }));
+
+  await screen.findByText('0.1.1 (slot A)');
+  expect(screen.getByRole('checkbox', choice)).not.toBeChecked();
+  await user.click(screen.getByRole('button', { name: 'Go back to 0.1.1' }));
+  expect(await screen.findByText(/Go-back request act-11: awaiting_approval/)).toBeInTheDocument();
+  expect(sent).toEqual([expect.objectContaining({ type: 'os.rollback', params: { node_id: 'box0123456789', version: '0.1.1' } })]);
+});
+
 it('says honestly when there is no copy of the earlier data', async () => {
   const data = { available: false, snapshot: null, message: 'This box has no copy of the data from before the update.' };
   mount((_, path) => response(path === '/v1/os/updates' ? { ...goBack, nodes: [{ ...node, rollback: { ...rollback, data } }] } : history));
