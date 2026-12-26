@@ -159,8 +159,50 @@ class ImageEvidence(unittest.TestCase):
             for name, conclusion in jobs.items()
         ]}
 
-    def check(self, wanted):
-        self.assertEqual(scope.proof(self.api, self.runs, 7, SHA, REPO, REPO, BRANCH)[0], wanted)
+    def successive_pr_reads(self, current):
+        responses = iter((copy.deepcopy(self.pr), current))
+
+        def api(path):
+            return next(responses) if path == "pulls/7" else self.api(path)
+
+        return api
+
+    def check(self, wanted, api=None):
+        self.assertEqual(scope.proof(api or self.api, self.runs, 7, SHA, REPO, REPO, BRANCH)[0], wanted)
+
+    def test_scope_only_rejects_changes_to_decision_inputs(self):
+        cases = (
+            ("unchanged", lambda pr: None, False),
+            ("repository push", lambda pr: pr["base"]["repo"].update(pushed_at="later"), False),
+            ("new issue", lambda pr: pr["head"]["repo"].update(open_issues_count=24), False),
+            ("comment", lambda pr: pr.update(updated_at="later"), False),
+            ("unrelated label", lambda pr: pr["labels"].append({"name": "notes"}), False),
+            ("label metadata", lambda pr: pr["labels"][0].update(description="edited"), False),
+            ("new head", lambda pr: pr["head"].update(sha="c" * 40), True),
+            ("new head repository", lambda pr: pr["head"]["repo"].update(full_name="other/repo"), True),
+            ("new base branch", lambda pr: pr["base"].update(ref="other"), True),
+            ("new base commit", lambda pr: pr["base"].update(sha="c" * 40), True),
+            ("file count", lambda pr: pr.update(changed_files=2), True),
+            ("force full", lambda pr: pr["labels"].append({"name": scope.FORCE}), True),
+            ("draft", lambda pr: pr.update(draft=True), True),
+            ("closed", lambda pr: pr.update(state="closed"), True),
+        )
+        self.pr["labels"] = [{"name": "review", "description": "original"}]
+        for path, eligible in ((USAGE, scope.ROOTFS), ("docs/example.md", scope.NONE)):
+            self.files = [entry(path)]
+            for name, change, material in cases:
+                with self.subTest(path=path, between_reads=name):
+                    current = copy.deepcopy(self.pr)
+                    change(current)
+                    api = self.successive_pr_reads(current)
+                    self.assertEqual(scope.scope(api, 7, SHA, REPO), scope.FULL if material else eligible)
+
+    def test_docs_proof_survives_an_unrelated_repository_push(self):
+        self.files = [entry("docs/example.md")]
+        self.runs = self.runs[:1]
+        current = copy.deepcopy(self.pr)
+        current["base"]["repo"]["pushed_at"] = "later"
+        self.check("passing", self.successive_pr_reads(current))
 
     def test_fragment_needs_neither_image_nor_golden_path(self):
         self.files = [entry(FRAGMENT)]

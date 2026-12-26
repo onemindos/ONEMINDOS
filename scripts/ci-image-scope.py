@@ -195,6 +195,14 @@ def read_api(repo, token, path):
         return json.load(response)
 
 
+def _scope_identity(pr):
+    return (
+        pr["state"], pr["draft"], pr["head"]["sha"], pr["head"]["repo"]["full_name"],
+        pr["base"]["ref"], pr["base"]["sha"], pr["changed_files"],
+        any(label["name"] == FORCE for label in pr["labels"]),
+    )
+
+
 def scope(api, number, sha, repo, base_sha=None):
     """Bind the file list to the current open, ready, same-repository PR."""
     path = f"pulls/{int(number)}"
@@ -208,16 +216,16 @@ def scope(api, number, sha, repo, base_sha=None):
     count = pr["changed_files"]
     if not 0 < count < API_CAP or FORCE in labels:
         return FULL
+    identity = _scope_identity(pr)
     files = []
     for offset in range(0, count, 100):
         files.extend(api(f"{path}/files?per_page=100&page={offset // 100 + 1}"))
     if len(files) != count:
         return FULL
-    # The API does not accept a head SHA on the files endpoint. Refuse a moving PR.
-    current = api(path)
-    for key in ("head", "base", "state", "draft", "updated_at", "changed_files", "labels"):
-        if current[key] != pr[key]:
-            return FULL
+    # The files endpoint cannot be pinned to a SHA. Refuse changes to scope inputs
+    # during pagination, while ignoring unrelated repository and PR activity.
+    if _scope_identity(api(path)) != identity:
+        return FULL
     mode = classify(files, count, labels)
     if mode == ROOTFS and pr["head"]["repo"]["full_name"] != repo:
         return PAYLOAD_MODE
