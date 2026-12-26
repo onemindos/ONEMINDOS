@@ -31,6 +31,17 @@ class Verdict(unittest.TestCase):
             self.assertEqual(len(v["failed"]), 1)
             self.assertTrue(v["failed"][0].startswith(f"{name}=failure"))
 
+    def test_unrelated_label_does_not_hide_earlier_failures(self):
+        anchor = at(run(1, "gate-signal"), 0)
+        late_image = at(run(4, "image", conclusion="skipped"), 3600)
+        late_image.update(path=gate.image_scope.IMAGE, display_title=gate.image_scope.IRRELEVANT_LABEL)
+        failures = [at(run(2, "image", conclusion="failure"), 0),
+                    at(run(3, "ci-core", conclusion="failure"), 0)]
+        label_gate = at(run(SELF, "merge-gate", "in_progress", None), 3600)
+        verdict = gate.verdict([anchor, *failures, late_image, label_gate], SELF, ready_anchor=anchor)
+        self.assertEqual([reason.split()[0] for reason in verdict["failed"]],
+                         ["ci-core=failure", "image=failure"])
+
     def test_cancelled_and_timed_out_block(self):
         v = gate.verdict([run(1, "ci-core", conclusion="cancelled"), run(2, "image", conclusion="timed_out")], SELF)
         self.assertEqual(len(v["failed"]), 2)

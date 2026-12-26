@@ -91,9 +91,12 @@ def is_os(path: str) -> bool:
 
 # These groups did not start image.yml under the previous path filter.
 NO_IMAGE = ("docs/", "changes/", "site/", "mobile/", "sync-core/", "desktop/", "desktop-mac/",
-            ".github/", "scripts/", "test/", "tests/", "research/", "research-output/", "context/", "ui/")
+            ".github/", "scripts/", "test/", "tests/", "research/", "research-output/", "context/", "ui/",
+            "deploy/", "lab-kits/", "tips/", "tools/")
 NO_IMAGE_FILES = {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "CHANGELOG.md",
-                  ".gitleaksignore", ".gitleaks.toml"}
+                  ".gitleaksignore", ".gitleaks.toml", ".gitattributes", ".gitignore", "BUILD-EFFORT-LEDGER.md",
+                  "DESIGN.md", "LICENSE", "RESEARCH-MISSION.md", "RESEARCH-MISSION-02-ONE-MIND-FABRIC.md",
+                  "SECURITY.md", "mkdocs.yml", "renovate.json", "requirements-dev.txt"}
 IMAGE_TRIGGER = ("os/", "test/qemu/", "test/printing/", "cmd/", "internal/", "core/", "dashboard/", "ui/src/", "apps/")
 IMAGE_TRIGGER_FILES = {"go.mod", "go.sum", ".dockerignore", "Makefile", IMAGE, ".github/workflows/battery.yml"}
 # Keep startup, global styles and components shared with the own-screen sign-in
@@ -101,18 +104,23 @@ IMAGE_TRIGGER_FILES = {"go.mod", "go.sum", ".dockerignore", "Makefile", IMAGE, "
 PROTECTED_PREFIXES = (
     "dashboard/src/shell/", "dashboard/src/api/", "dashboard/src/data/", "dashboard/src/lib/",
     "dashboard/src/i18n/", "dashboard/src/screens/", "dashboard/src/components/",
+    "dashboard/src/assets/", "dashboard/src/files/", "dashboard/src/pages/map/",
     "dashboard/src/pages/Account", "dashboard/src/pages/SignIn", "dashboard/src/pages/FirstRun",
     "dashboard/src/pages/Identity", "dashboard/src/pages/Recover", "dashboard/src/pages/Password",
     "dashboard/src/pages/Verification", "dashboard/src/pages/TrustThisBox",
     "dashboard/src/pages/Settings", "dashboard/src/pages/Home", "dashboard/src/pages/SimpleHome",
     "dashboard/src/pages/AgentStop", "dashboard/src/pages/Stop", "dashboard/src/pages/AppRoute",
     "dashboard/src/pages/AccessGrants", "dashboard/src/pages/Login", "dashboard/src/pages/Onboarding",
-    "ui/src/shell/", "ui/src/components/", "ui/src/styles/", "ui/src/tokens/", "ui/src/icons/",
+    "ui/src/shell/", "ui/src/components/", "ui/src/cards/", "ui/src/styles/", "ui/src/tokens/", "ui/src/icons/",
     "ui/src/lib/", "ui/src/customize/", "ui/src/home/", "ui/src/motion/", "ui/src/store/",
     "ui/src/settings/", "ui/src/secrets/", "ui/src/network/", "ui/src/backups/",
 )
 PROTECTED_FILES = {"dashboard/src/main.tsx", "dashboard/src/App.tsx", "dashboard/src/session.tsx",
-                   "dashboard/src/pwa.ts", "ui/src/index.ts"}
+                   "dashboard/src/pwa.ts", "dashboard/src/brand.generated.ts", "dashboard/src/pages/parts.tsx",
+                   "dashboard/src/apps/registry.ts", "dashboard/src/apps/weather/MenuBarWeather.tsx",
+                   "dashboard/src/pages/records.ts", "dashboard/src/pages/KioskCard.tsx",
+                   "dashboard/src/pages/DisplayCard.tsx", "dashboard/src/apps/weather/MenuBarWeather.test.tsx",
+                   "dashboard/src/pages/KioskCard.test.tsx", "dashboard/src/pages/DisplayCard.test.tsx", "ui/src/index.ts"}
 
 
 def starts_image(path):
@@ -173,7 +181,7 @@ def classify(files: list[dict], count: int, labels: list[str]) -> str:
     # Only documentation and the December 5 exclusions may accompany new skips.
     payload = [path for path in paths if path.startswith(PAYLOAD)]
     if allow_new_skip and payload and all(
-            rootfs_only(path) or not_image(path) or path.startswith(("docs/", "changes/")) for path in paths):
+            rootfs_only(path) or not_image(path) or path.startswith(("docs/", "changes/", "tests/", "ui/test/", "ui/demo/")) for path in paths):
         return ROOTFS
     return PAYLOAD_MODE
 

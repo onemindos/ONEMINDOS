@@ -65,7 +65,10 @@ class ImageTriggerPaths(unittest.TestCase):
     def test_only_base_policy_selects_a_skip(self):
         jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
         checkout = next(step for step in jobs["scope"]["steps"] if step.get("with", {}).get("path") == "image-policy")
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.repository.default_branch }}")
+        gate = yaml.safe_load((WF / "gate.yml").read_text())["jobs"]["merge-gate"]["steps"][0]
+        self.assertEqual(gate["with"]["ref"],
+                         "${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.sha }}")
         self.assertIn("mode != 'none'", jobs["scope"]["outputs"]["rootfs"])
         self.assertIn("outputs.rootfs == 'true'", jobs["build-rootfs"]["if"])
         for job in ("image", "installer", "build-secureboot-image", "battery",

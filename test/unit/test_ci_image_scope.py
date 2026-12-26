@@ -2,6 +2,7 @@
 """WO-145: classify by reviewed paths and check real jobs before accepting an exemption."""
 import copy
 import importlib.util
+import subprocess
 from pathlib import Path
 import unittest
 
@@ -71,16 +72,42 @@ class ImageScope(unittest.TestCase):
                 self.assertTrue(scope.known_path(sample), sample)
 
     def test_no_growth_across_previous_scopes(self):
+        # Freeze the old PR trigger independently of the classifier's named groups.
+        positive = (
+            "os/**", "test/qemu/**", "test/printing/**", "cmd/**", "internal/**", "core/**",
+            "dashboard/**", "ui/src/**", "apps/**", "go.mod", "go.sum", ".dockerignore", "Makefile",
+            ".github/workflows/image.yml", ".github/workflows/battery.yml",
+        )
+        negative = (
+            "os/update/*.md", "os/update/ceremony-records/**", "os/update/tests/**",
+            "os/update/rehearsal-standins.py",
+        )
+        include = [scope.glob_re(path) for path in positive]
+        exclude = [scope.glob_re(path) for path in negative]
         levels = [scope.NONE, scope.ROOTFS, scope.PAYLOAD_MODE, scope.FULL]
-        for paths, previous in (
-            ((FRAGMENT,), scope.NONE), (("mobile/x.ts",), scope.NONE),
-            ((".github/workflows/docs.yml",), scope.NONE), (("sdk/openapi/onemind-v1.json",), scope.NONE),
-            (("os/update/CEREMONY.md",), scope.NONE), ((USAGE,), scope.PAYLOAD_MODE),
-            (("ui/src/cards/SeriesCard.tsx",), scope.PAYLOAD_MODE),
-            ((USAGE, "core/onemind_core/guard.py"), scope.PAYLOAD_MODE),
-            ((USAGE, "os/boot"), scope.FULL),
-        ):
-            self.assertLessEqual(levels.index(self.mode(*paths)), levels.index(previous), paths)
+        paths = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, text=True).split("\0")
+        growth = []
+        for path in filter(None, paths):
+            if not any(rule.match(path) for rule in include) or any(rule.match(path) for rule in exclude):
+                previous = scope.NONE
+            else:
+                previous = scope.FULL if scope.needs_full_image([path]) else scope.PAYLOAD_MODE
+            current = self.mode(path)
+            if levels.index(current) > levels.index(previous):
+                growth.append((path, previous, current))
+        self.assertEqual(growth, [])
+
+    def test_screen_tests_can_accompany_only_an_eligible_page(self):
+        for path in ("tests/e2e/specs/notes.spec.ts", "ui/test/notes.test.ts", "ui/demo/Notes.tsx"):
+            self.assertEqual(self.mode(path), scope.NONE)
+            self.assertEqual(self.mode(path, USAGE), scope.ROOTFS)
+            self.assertEqual(self.mode(path, "dashboard/src/pages/KioskCard.tsx"), scope.PAYLOAD_MODE)
+        for protected in ("dashboard/src/brand.generated.ts", "dashboard/src/assets/brand.svg",
+                          "dashboard/src/pages/parts.tsx", "ui/src/cards/SeriesCard.tsx",
+                          "dashboard/src/apps/registry.ts", "dashboard/src/apps/weather/MenuBarWeather.tsx",
+                          "dashboard/src/files/browser.ts", "dashboard/src/pages/records.ts",
+                          "dashboard/src/pages/map/SetupBasemap.tsx", "dashboard/src/pages/DisplayCard.tsx"):
+            self.assertEqual(self.mode(protected), scope.PAYLOAD_MODE, protected)
 
     def test_force_incomplete_and_rename_default_to_stricter_scope(self):
         for files, count, labels in (
@@ -139,6 +166,13 @@ class ImageEvidence(unittest.TestCase):
         self.files = [entry(FRAGMENT)]
         self.runs = self.runs[:1]
         self.check("passing")
+
+    def test_page_with_screen_test_still_requires_golden_path(self):
+        self.files.append(entry("tests/e2e/specs/usage.spec.ts"))
+        self.pr["changed_files"] = 2
+        self.check("passing")
+        self.runs.pop()
+        self.check("pending")
 
     def test_payload_requires_all_smoke_jobs_without_golden(self):
         self.files = [entry("core/onemind_core/guard.py")]
