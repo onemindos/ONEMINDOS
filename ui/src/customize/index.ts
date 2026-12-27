@@ -44,7 +44,6 @@ export {
   DEFAULT_PREFERENCES as DEFAULT_APPEARANCE,
   FONT_SCALES as APPEARANCE_FONT_SCALES,
   MAX_BLUR as WALLPAPER_MAX_BLUR,
-  STYLE_ID as APPEARANCE_STYLE_ID,
   normalizePreferences,
   scheduledTheme,
   msUntilNextSwitch,
@@ -52,7 +51,6 @@ export {
   resolveAccent,
   accentSeed,
   effectiveDim,
-  customizeCss,
   applyPreferences,
   clearPreferences,
 } from './preferences';
