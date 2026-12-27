@@ -203,14 +203,38 @@ for (const [name, line] of Object.entries(PAGES)) {
   });
 }
 
-for (const [name, words] of [['activity', 'Activity'], ['home', /^Good /], ['display', 'Activity']] as const) {
+test('a folder shown as a list keeps every name in its column @fit', async ({ page }) => {
+  const place = await openPage(page, 'files');
+  await place.getByRole('button', { name: 'Show list' }).click();
+  const names = place.locator('.files-list-table tbody td:first-child button');
+  await expect(names.filter({ hasText: LONG_WORD })).toHaveCount(1);
+  for (const width of WIDTHS) {
+    await pull(page, place, width);
+    // Its box, and what is drawn of its words: a long name is shortened, and its ending stays.
+    expect(await names.evaluateAll((all) => all.filter((name) => {
+      const right = (el: Element) => el.getBoundingClientRect().right;
+      return right(name) > right(name.closest('td')!) || right(name.querySelector('.files-entry-ending')!) > right(name) + 1;
+    }).map((name) => name.getAttribute('aria-label'))), `${width}: names over the next column`).toEqual([]);
+  }
+});
+
+// Each of these has a script of its own. The build puts small ones into the first script (Activity is there now), and that one cannot come late.
+for (const [name, words] of [['backups', 'Backups'], ['home', /^Good /], ['display', 'Activity']] as const) {
   test(`${name} is measured when it is there, also when its script comes late`, async ({ page }) => {
     let late = 0;
+    let before = -1;
+    const heading = page.getByRole('heading', { level: 1, name: words });
     // Every script but the first one. They hold the pages.
-    await page.route(/\/assets\/(?!index-)[^/]+\.js$/, async (route) => { late++; await new Promise((r) => setTimeout(r, 1500)); await route.continue(); });
+    await page.route(/\/assets\/(?!index-)[^/]+\.js$/, async (route) => {
+      const first = late++ === 0;
+      await new Promise((r) => setTimeout(r, 1500));
+      if (first) before = await heading.count();
+      await route.continue();
+    });
     const place = await openPage(page, name);
     // Counted at once, without waiting: this is what findCut would measure.
     expect(late, 'scripts that came late').toBeGreaterThan(0);
+    expect(before, 'the heading while the first of them was held back').toBe(0);
     expect(await place.locator('.oms-state-loading').count(), 'still loading').toBe(0);
     expect(await place.getByRole('heading', { level: 1, name: words }).count(), 'the heading of the page').toBeGreaterThan(0);
   });

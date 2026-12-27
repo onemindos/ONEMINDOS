@@ -8,6 +8,8 @@
   pointer-events: none;
 }
 .dsk:has(> .dsk-space-wallpaper)::after { content: none; }
+/* It covers the whole screen, so the wallpaper from Settings is not painted a second time under it. */
+body:has(.dsk-space-wallpaper) > .om-cz-wallpaper { display: none; }
 
 .dsk-dock-space {
   position: fixed;

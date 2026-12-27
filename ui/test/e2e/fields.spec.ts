@@ -24,6 +24,8 @@ const ON_PURPOSE: Array<{ field: string; differs: Problem[]; why: string }> = [
 const EDITS_HOME = ['Edit Home', 'Edit Home and dock', 'Add widget']; // the widgets themselves can be moved, or one is picked
 const NO_FORM: Record<string, string[]> = {
   ...Object.fromEntries(['ui-home', 'ui-home-edit', 'ui-home-errors', 'ui-home-fresh', 'ui-home-loading', 'ui-home-offline', 'ui-home-desktop', 'home', 'home on a hub'].map((p) => [p, EDITS_HOME])),
+  // The Home window: its cards are moved, resized, removed or picked with buttons. Only a page of one's own has a name to type.
+  'home /home on a hub': ['Edit Home'],
   // They ask for it at once, and it waits in Approvals.
   alerts: ['Ask to fix: Vaultwarden is not answering its health check'],
   'backups on a hub': ['Ask for a check'],

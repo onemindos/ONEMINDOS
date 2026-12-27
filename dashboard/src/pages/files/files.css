@@ -71,7 +71,10 @@
 .files-counts { flex: 1; }
 .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 105px), 1fr)); gap: var(--om-space-2); }
 .files-tile { min-width: 0; position: relative; text-align: center; border-radius: var(--om-radius-md); }
-.files-tile-name { width: 100%; display: grid; justify-items: center; min-height: 88px; padding: 8px 5px; gap: 5px; }
+.files-tile-name { width: 100%; display: grid; justify-items: center; min-height: 88px; padding: 8px 5px; gap: 5px; overflow: hidden; }
+/* The name in a list: as wide as its column, and a long name is shortened before its ending. */
+.files-list-name { display: flex; align-items: center; gap: var(--om-space-2); width: 100%; min-height: 36px; padding: 0; overflow: hidden; border: 0; border-radius: var(--om-radius-md); background: transparent; color: inherit; font: inherit; text-align: start; text-decoration: none; cursor: pointer; }
+.files-list-name .files-art { flex: none; width: 36px; height: 34px; }
 .files-tile .files-row-menu { position: absolute; inset: 0 0 auto auto; }
 .files-entry[data-selected=true] { background: var(--om-color-accent-soft); }
 .files-entry-name { display: flex; min-width: 0; max-width: 100%; white-space: nowrap; }
@@ -106,7 +109,7 @@
 }
 @media (pointer: coarse) {
   .files-icon-button { width: 42px; min-height: 42px; }
-  .files-places .dash-files-item, .files-trash-controls button { min-height: 44px; }
+  .files-places .dash-files-item, .files-trash-controls button, .files-list-name { min-height: 44px; }
 }
 
 .files-toolbar-path:not(:empty) + .files-toolbar-place { display: none; }
