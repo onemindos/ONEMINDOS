@@ -34820,7 +34820,9 @@
               "category",
               "place",
               "node",
-              "started_by"
+              "started_by",
+              "app",
+              "machine"
             ],
             "title": "Kind",
             "type": "string"
@@ -87802,6 +87804,16 @@
               }
             },
             "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
           },
           "409": {
             "content": {
