@@ -4,11 +4,48 @@
    --om-wallpaper-* tokens below, documented in ui/src/customize/README.md. */
 
 :root {
-  --om-wallpaper-dim: 0;
+  --om-look-accent: var(--om-look-accent-light);
+  --om-look-hover: var(--om-look-hover-light);
+  --om-look-text: var(--om-look-text-light);
+  --om-look-soft: var(--om-look-soft-light);
+  --om-wallpaper-dim: var(--om-look-dim-light, 0);
+  --om-wallpaper-tint: var(--om-look-accent);
   --om-wallpaper-blur: 0px;
   --om-cz-glass-opacity: 82%;
   --om-cz-glass-blur: 18px;
   --om-cz-ring: 0 0 0 2px var(--om-color-surface), 0 0 0 4px var(--om-color-accent);
+}
+
+/* Match tokens.css so automatic, forced and scheduled themes select the same palette. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --om-look-accent: var(--om-look-accent-dark);
+    --om-look-hover: var(--om-look-hover-dark);
+    --om-look-text: var(--om-look-text-dark);
+    --om-look-soft: var(--om-look-soft-dark);
+    --om-wallpaper-dim: var(--om-look-dim-dark, 0);
+  }
+}
+:root[data-theme='dark'] {
+  --om-look-accent: var(--om-look-accent-dark);
+  --om-look-hover: var(--om-look-hover-dark);
+  --om-look-text: var(--om-look-text-dark);
+  --om-look-soft: var(--om-look-soft-dark);
+  --om-wallpaper-dim: var(--om-look-dim-dark, 0);
+}
+
+/* These overrides win over the theme tokens regardless of stylesheet order. */
+:root:root[data-om-custom-accent] {
+  --om-color-accent: var(--om-look-accent);
+  --om-color-accent-hover: var(--om-look-hover);
+  --om-color-accent-text: var(--om-look-text);
+  --om-color-accent-soft: var(--om-look-soft);
+  --om-color-focus: var(--om-look-accent);
+}
+:root:root[data-om-accent-actions] {
+  --om-color-action: var(--om-look-accent);
+  --om-color-action-hover: var(--om-look-hover);
+  --om-color-action-text: var(--om-look-text);
 }
 
 /* ---------- density: tighter spacing; touch targets never below 36 px (44 px on touch) ---------- */
