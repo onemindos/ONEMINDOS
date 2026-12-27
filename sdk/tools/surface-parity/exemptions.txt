@@ -336,6 +336,7 @@ dashboard auth.screen.unlock screen-unlock-at-box
 group screen-keys-at-box issue=#1232 WO-71: a press of a brightness key on the box's own keyboard, asked for by the screen session's program only (loopback, the screen's account, no web page). The route answers 404 to a dashboard tab and to a terminal on purpose, so neither can call it; both set the brightness with system.display.set.
 dashboard system.screen_keys.press screen-keys-at-box
 cli system.screen_keys.press screen-keys-at-box
+
 group screen-people-at-box issue=#1232 WO-72: the names on the box's own sign-in screen go to programs of that screen's own account only (loopback, no web page). The route answers 404 to a dashboard tab on purpose, so no dashboard caller can exist.
 dashboard auth.screen.people screen-people-at-box
 

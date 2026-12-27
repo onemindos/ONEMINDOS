@@ -68,6 +68,11 @@ EXEMPT = {
     # F90 and F91 (section 71): recorded only by f90() and f91(), which only desktop_firstboot() calls, before F81.
     "F90": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
     "F91": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F92 to F95 (section 72): recorded only by f92() to f95(), which only desktop_firstboot() calls.
+    "F92": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    "F93": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    "F94": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    "F95": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -200,7 +205,8 @@ class SmokeCasesListed(unittest.TestCase):
         self.assertEqual(callers("f68"), {"desktop_firstboot"})
         # F81-F83: the same proof (section 55; recorded in f81_to_f83(), F83 also by desktop_firstboot()).
         for tid, want in (("F81", {"f81_to_f83"}), ("F82", {"f81_to_f83"}), ("F83", {"f81_to_f83", "desktop_firstboot"}),
-                          ("F84", {"f84"}), ("F85", {"f85"}), ("F86", {"f86"}), ("F90", {"f90"}), ("F91", {"f91"})):
+                          ("F84", {"f84"}), ("F85", {"f85"}), ("F86", {"f86"}), ("F90", {"f90"}), ("F91", {"f91"}),
+                          ("F92", {"f92"}), ("F93", {"f93"}), ("F94", {"f94"}), ("F95", {"f95"})):
             owners = {name for name, f in funcs.items()
                       for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == tid}
             self.assertEqual(owners, want, tid)
@@ -210,6 +216,8 @@ class SmokeCasesListed(unittest.TestCase):
         self.assertEqual(callers("f86"), {"desktop_firstboot"})
         self.assertEqual(callers("f90"), {"desktop_firstboot"})
         self.assertEqual(callers("f91"), {"desktop_firstboot"})
+        for name in ("f92", "f93", "f94", "f95"):
+            self.assertEqual(callers(name), {"desktop_firstboot"})
         self.assertEqual(callers("desktop_firstboot"), {"main"})
         src = ast.get_source_segment((Q / "firstboot.py").read_text(encoding="utf-8"), funcs["main"])
         self.assertRegex(src, r"if a\.desktop:\s*\n\s*return desktop_firstboot\(")
@@ -236,7 +244,8 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F81", "F82", "F83", "F84", "F85", "F86", "F90", "F91"}), ["F16r", "FB1"])
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F81", "F82", "F83", "F84", "F85", "F86", "F90", "F91",
+                                                                     "F92", "F93", "F94", "F95"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":
