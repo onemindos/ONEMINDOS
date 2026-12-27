@@ -221,8 +221,7 @@ export function OneMap({ sites, placement, initialSite, compact = false, placeHr
       </>} actions={<>
         {viewPicker}
         {!mock && (packs.data !== undefined || packsFailed) && (
-          <button type="button" className="dash-map-datatoggle" aria-pressed={showData} aria-controls="map-data"
-            onClick={() => setDataOpen((v) => !v)}>Map data</button>
+          <Button aria-pressed={showData} aria-controls="map-data" onClick={() => setDataOpen((v) => !v)}>Map data</Button>
         )}
       </>} />}
       {showData && <div id="map-data"><MapData sdk={sdk} packs={packs} /></div>}

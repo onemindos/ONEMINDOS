@@ -228,8 +228,8 @@ export function WhoHasAccess() {
   const [by, select] = useState<By>('person');
   return <>
     <Card title="Who has access" subtitle="Pick a person, an app or an agent. Owners can change who opens an app and what an agent reads.">
-      <div role="group" aria-label="View permissions">
-        {(Object.keys(groups) as By[]).map((group) => <button type="button" key={group} aria-pressed={by === group} onClick={() => select(group)}>{groups[group]}</button>)}
+      <div role="group" aria-label="View permissions" className="om-set-chips">
+        {(Object.keys(groups) as By[]).map((group) => <button type="button" className="om-set-chip" key={group} aria-pressed={by === group} onClick={() => select(group)}>{groups[group]}</button>)}
       </div>
       <PermissionList key={by} sdk={sdk} by={by} />
     </Card>
@@ -245,6 +245,11 @@ function measured<T>(request: Promise<T>) {
 }
 
 type RuntimeRow = { id: string; name: string; cpu: number | null; memory: number | null; stale: boolean };
+
+/** The head of a column that sorts, drawn as in the shared Table. */
+function SortButton({ active, mark, onClick, children }: { active: boolean; mark: string; onClick: () => void; children: string }) {
+  return <button type="button" className="om-sort" onClick={onClick}>{children}<span aria-hidden="true" className="om-sort-mark">{active ? mark : '↕'}</span></button>;
+}
 
 export function SettingsActivityMonitor() {
   const sdk = useSecuritySdk();
@@ -275,9 +280,9 @@ export function SettingsActivityMonitor() {
     <Card title="Apps and system services">
       {(usage.error || services.error) && <p role="status">Some current metrics are unknown. Older figures are marked stale.</p>}
       <TableScroll label="Apps and system services"><table><thead><tr>
-        <th scope="col" aria-sort={sort === 'name' ? 'ascending' : 'none'}><button type="button" onClick={() => setSort('name')}>Name</button></th>
-        <th scope="col" aria-sort={sort === 'cpu' ? 'descending' : 'none'}><button type="button" onClick={() => setSort('cpu')}>CPU (mCPU)</button></th>
-        <th scope="col" aria-sort={sort === 'memory' ? 'descending' : 'none'}><button type="button" onClick={() => setSort('memory')}>Memory (MiB)</button></th>
+        <th scope="col" aria-sort={sort === 'name' ? 'ascending' : 'none'}><SortButton active={sort === 'name'} mark="▲" onClick={() => setSort('name')}>Name</SortButton></th>
+        <th scope="col" aria-sort={sort === 'cpu' ? 'descending' : 'none'}><SortButton active={sort === 'cpu'} mark="▼" onClick={() => setSort('cpu')}>CPU (mCPU)</SortButton></th>
+        <th scope="col" aria-sort={sort === 'memory' ? 'descending' : 'none'}><SortButton active={sort === 'memory'} mark="▼" onClick={() => setSort('memory')}>Memory (MiB)</SortButton></th>
       </tr></thead><tbody>{rows.map((item) => <tr key={item.id} className={item.stale ? 'om-hint' : undefined}>
         <th scope="row">{item.name}{item.stale && ' · Stale'}</th><td>{item.cpu ?? 'Unknown'}</td><td>{item.memory?.toFixed(1) ?? 'Unknown'}</td>
       </tr>)}</tbody></table></TableScroll>

@@ -4,6 +4,8 @@
 // answers GET /v1/... with the samples below, so those pages show rows, buttons and long names, as on a real box.
 // All names and addresses are made up (addresses from the documentation ranges).
 import { expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { DASH_TOKEN, FIXED_TIME } from './screens';
 
 const ago = (seconds: number) => new Date(FIXED_TIME.getTime() - seconds * 1000).toISOString();
@@ -116,12 +118,21 @@ const SAMPLES: Record<string, unknown> = {
   '/v1/mesh/devices': { mesh: 'off', control: 'off', devices: [], pending_keys: [] },
 };
 
+/** Every list of the gateway's description (sdk/openapi), empty: a hub on its first day. Pages then show their forms, not an error. */
+function emptyLists(): Record<string, unknown> {
+  interface Spec { paths: Record<string, { get?: { responses?: Record<string, { content?: Record<string, { schema?: { type?: string } }> }> } }> }
+  const spec = JSON.parse(readFileSync(fileURLToPath(new URL('../../../sdk/openapi/onemind-v1.json', import.meta.url)), 'utf8')) as Spec;
+  return Object.fromEntries(Object.entries(spec.paths)
+    .filter(([path, way]) => !path.includes('{') && way.get?.responses?.['200']?.content?.['application/json']?.schema?.type === 'array').map(([path]) => [path, []]));
+}
+
 /** The one place in the built main file that turns the demo on (dashboard/src/main.tsx). */
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
-/** Opens the dashboard as it runs on a box, with the sample answers. Call it before page.goto(). */
-export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn' } = {}): Promise<{ switched: () => number }> {
+/** Opens the dashboard as it runs on a box, with the sample answers and `more` of them. Every other list is empty with `lists`, else not found. Call it before page.goto(). */
+export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
+  const empty = lists ? emptyLists() : {};
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
     const answer = await route.fetch();
     let inFile = 0;
@@ -131,7 +142,7 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn' }
   });
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
-    const answer = SAMPLES[pathname];
+    const answer = more[pathname] ?? SAMPLES[pathname] ?? empty[pathname];
     const sample = pathname === '/v1/me/spaces' ? { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
     await route.fulfill(sample === undefined || route.request().method() !== 'GET'
       ? { status: 404, json: { error: 'not_found', message: 'The sample hub has no answer for this.' } }

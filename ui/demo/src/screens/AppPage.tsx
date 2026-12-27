@@ -85,7 +85,7 @@ export function AppPage({ id }: { id: string }) {
           )}
           {app.installed && (
             <Card title="Logs" subtitle="Last 6 lines · live" aside={<Button size="sm">Download</Button>}>
-              <pre className="d-logs">{`14:58:12 INFO  Started web server on :8123
+              <pre className="d-logs" role="region" aria-label="Last lines of the log" tabIndex={0}>{`14:58:12 INFO  Started web server on :8123
 14:58:13 INFO  Loaded 24 integrations
 14:59:40 WARN  Device 'garage-door' not seen for 300 s
 14:59:58 INFO  Automation 'lights-off' triggered

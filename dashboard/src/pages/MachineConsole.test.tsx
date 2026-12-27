@@ -98,3 +98,66 @@ it.each([
   expect(sockets).toHaveLength(0);
   expect(document.body.textContent).not.toContain('private');
 });
+
+/** From here on noVNC loads when the test says so. `load` counts how often the page asks for it. */
+function slowViewer() {
+  let arrive!: () => void;
+  const module = new Promise<{ default: typeof TestDisplay }>((done) => { arrive = () => done({ default: TestDisplay }); });
+  const load = vi.fn(() => module);
+  vi.doMock('@novnc/novnc', load);
+  return { load, arrive: () => act(async () => { arrive(); await vi.dynamicImportSettled(); }) };
+}
+
+it('opens no socket when the window closes while noVNC loads', async () => {
+  const viewer = slowViewer();
+  vi.stubGlobal('fetch', async () => ticket('unused'));
+  const page = openWindow();
+  await waitFor(() => expect(viewer.load).toHaveBeenCalled());
+  expect(screen.getByRole('status')).toHaveTextContent('Connecting…');
+  page.unmount();
+  await viewer.arrive();
+  expect(sockets).toHaveLength(0);
+  expect(clients).toHaveLength(0);
+});
+
+it('opens one socket, on the newest ticket, when view-only changes while noVNC loads', async () => {
+  const viewer = slowViewer();
+  // The second ticket comes after noVNC: vitest hands the real module to a second import that starts while a mock still loads.
+  let second!: (r: Response) => void;
+  const post = vi.fn<typeof fetch>(() => new Promise<Response>((done) => { second = done; }));
+  post.mockImplementationOnce(async () => ticket('once-1'));
+  vi.stubGlobal('fetch', post);
+  openWindow();
+  await waitFor(() => expect(viewer.load).toHaveBeenCalled());
+  // The box is switched off until the console is connected. Switched on by hand here: a change that gets through all the same.
+  const viewOnly = screen.getByRole<HTMLInputElement>('checkbox', { name: 'View only' });
+  expect(viewOnly).toBeDisabled();
+  viewOnly.disabled = false;
+  fireEvent.click(viewOnly);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  await viewer.arrive();
+  expect(sockets).toHaveLength(0);
+  await act(async () => second(ticket('once-2')));
+  await waitFor(() => expect(clients).toHaveLength(1));
+  expect(sockets).toHaveLength(1);
+  expect(sockets[0]!.url.searchParams.get('ticket')).toBe('once-2');
+  expect(sockets[0]!.url.searchParams.get('view')).toBe('1');
+  expect(clients[0]!.viewOnly).toBe(true);
+});
+
+it('does not load noVNC when the hub refuses the console', async () => {
+  const viewer = slowViewer();
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'permission_denied' }, { status: 403 }));
+  openWindow();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Only an owner can open this console.');
+  expect(viewer.load).not.toHaveBeenCalled();
+  expect(sockets).toHaveLength(0);
+});
+
+it('says so, and opens no socket, when noVNC does not load', async () => {
+  vi.doMock('@novnc/novnc', () => Promise.reject(new Error('not there')));
+  vi.stubGlobal('fetch', async () => ticket('unused'));
+  openWindow();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not open the machine console.');
+  expect(sockets).toHaveLength(0);
+});

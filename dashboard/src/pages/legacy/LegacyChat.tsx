@@ -270,11 +270,11 @@ export function LegacyChat({ initialPrompt, initialPlaceId, saved, onSaved }: {
     <form onSubmit={send} className="om-legacy-composer">
       <label>Message Legacy
         <textarea value={prompt} onChange={event => setPrompt(event.target.value)} maxLength={3000} rows={3}
-          placeholder="What needs me?" className="om-input" />
+          placeholder="What needs me?" />
       </label>
       <div className="om-legacy-controls">
         <label>Place
-          <select className="om-input" value={place} onChange={event => setPlace(event.target.value)}>
+          <select value={place} onChange={event => setPlace(event.target.value)}>
             <option value="">All places</option>
             {place && !sites.data?.some(site => site.id === place) && <option value={place}>{place}</option>}
             {sites.data?.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}

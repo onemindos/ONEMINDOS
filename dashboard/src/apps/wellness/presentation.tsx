@@ -24,13 +24,13 @@ function DailyFields({ id, record }: { id: string; record?: BuiltinRecord }) {
   const { entry, notes } = decodeWellnessBody(record?.body);
   return <>
     <label htmlFor={`${id}-date`}>Date</label>
-    <input id={`${id}-date`} className="om-input" type="date" name="date" min="0001-01-01" max="9999-12-31" defaultValue={entry?.date} required />
+    <input id={`${id}-date`} type="date" name="date" min="0001-01-01" max="9999-12-31" defaultValue={entry?.date} required />
     {WELLNESS_METRICS.map(({ key, label, unit, min, max }) => <div key={key}>
       <label htmlFor={`${id}-${key}`}>{label}{unit && ` (${unit})`}</label>
-      <input id={`${id}-${key}`} className="om-input" type="number" name={key} min={min} max={max} step={1} defaultValue={entry?.[key]} />
+      <input id={`${id}-${key}`} type="number" name={key} min={min} max={max} step={1} defaultValue={entry?.[key]} />
     </div>)}
     <label htmlFor={`${id}-notes`}>Notes</label>
-    <textarea id={`${id}-notes`} className="om-input" name="notes" rows={4} maxLength={WELLNESS_NOTES_LIMIT} defaultValue={notes} />
+    <textarea id={`${id}-notes`} name="notes" rows={4} maxLength={WELLNESS_NOTES_LIMIT} defaultValue={notes} />
   </>;
 }
 

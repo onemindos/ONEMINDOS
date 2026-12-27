@@ -33,7 +33,7 @@
 .notes-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--om-space-2); min-width: 0; }
 .notes-middle > .notes-bar { justify-content: space-between; }
 .notes-heading { margin: 0; min-width: 0; font-size: var(--om-font-size-md); overflow-wrap: anywhere; }
-.notes-field { box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 32px; padding: 0 var(--om-space-2); border: 1px solid var(--om-color-control-border); border-radius: var(--om-radius-sm);
+.notes-field { box-sizing: border-box; width: auto; min-width: 0; max-width: 100%; min-height: 32px; padding: 0 var(--om-space-2); border: 1px solid var(--om-color-control-border); border-radius: var(--om-radius-sm);
   background: var(--om-color-surface); color: inherit; font: inherit; font-size: var(--om-font-size-sm); }
 .notes-search { display: flex; gap: var(--om-space-1); }
 .notes-search .notes-field, .notes-many .notes-field { flex: 1 1 6rem; }
@@ -66,13 +66,13 @@
 .notes-sheet[data-history] { grid-template-rows: auto 1fr; }
 .notes-paper, .notes-form { display: flex; flex-direction: column; gap: var(--om-space-3); min-width: 0; }
 .notes-date { align-self: center; color: var(--om-color-text-muted); font-size: var(--om-font-size-xs); }
-.notes-title { box-sizing: border-box; width: 100%; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--om-font-size-2xl); font-weight: var(--om-font-weight-bold); line-height: var(--om-line-height-tight); overflow-wrap: anywhere; }
+.notes-title { box-sizing: border-box; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: var(--om-font-size-2xl); font-weight: var(--om-font-weight-bold); line-height: var(--om-line-height-tight); overflow-wrap: anywhere; }
 /* The text takes the room that is left, so a click anywhere under it starts writing. */
 .notes-form, .notes-text { flex: 1 0 auto; }
 .notes-text { box-sizing: border-box; width: 100%; min-height: 12rem; }
 .notes-text-open { cursor: text; }
 .notes-text .notes-markdown > :first-child { margin-top: 0; }
-.notes-writing { display: block; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: var(--om-line-height-normal); resize: vertical; field-sizing: content; }
+.notes-writing { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; line-height: var(--om-line-height-normal); resize: vertical; field-sizing: content; }
 .notes-title:focus-visible, .notes-writing:focus-visible { outline: none; box-shadow: 0 2px 0 var(--om-color-focus); }
 /* Only switches its fields off; the sharing and tags stand in the form's own column. */
 .notes-about { display: contents; }
@@ -129,4 +129,17 @@
 @media (pointer: coarse) {
   .notes-choice, .notes-field, .notes-tool, .notes-file, .notes-history summary, .notes-chip-new { min-height: var(--om-layout-touch-target); }
   .notes-tool { min-width: var(--om-layout-touch-target); }
+  .notes-field, .notes-chip-new { font-size: var(--om-font-size-md); }
+  .notes-chip-new { width: 9rem; }
+}
+/* One column at a time, as on a phone: a phone zooms into a field with letters under 16 px. */
+@container notes (max-width: 40rem) {
+  .notes-field, .notes-chip-new { font-size: var(--om-font-size-md); }
+  .notes-chip-new { width: 9rem; }
+}
+/* With a mouse in a wide window the title is as high as its letters. A phone and a finger get the shared height (ui/src/styles/fields.css). */
+@media not all and (pointer: coarse) {
+  @container notes (min-width: 40rem) {
+    .notes-title { min-height: 0; }
+  }
 }
