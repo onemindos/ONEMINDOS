@@ -17,6 +17,7 @@ import { PhonesCard } from '../../PhonesCard';
 import { SettingsEngine } from '../../SettingsEngine';
 import { FabricScreen } from '../FabricScreen';
 import { FabricOverview } from './FabricOverview';
+import { FabricThing } from './FabricThing';
 import { mayOpen, PARTS, partPath, placeOf, type Part, type PartId } from './parts';
 import './fabric-app.css';
 
@@ -61,14 +62,15 @@ export function FabricApp() {
         </li>)}</ul>
       </div>)}
     </nav>
-    <div className="fab-main dash-stack" key={part.id}>
-      <PartBody part={part} allowed={offered.includes(part)} pro={view === 'pro'} />
+    <div className="fab-main dash-stack" key={place.thing ?? part.id}>
+      <PartBody part={part} allowed={offered.includes(part)} pro={view === 'pro'} thing={part === place.part ? place.thing : undefined} />
     </div>
   </div>;
 }
 
-function PartBody({ part, allowed, pro }: { part: Part; allowed: boolean; pro: boolean }) {
+function PartBody({ part, allowed, pro, thing }: { part: Part; allowed: boolean; pro: boolean; thing?: string }) {
   if (!allowed) return part.pro ? <ProOnly title={part.label}>{null}</ProOnly> : <p className="om-note" role="status">{part.label} is not shown to you. Ask an owner if you need it.</p>;
+  if (thing !== undefined) return <FabricThing id={thing} from={part} />;
   const lede = LEDE[part.id];
   return <>
     {lede && <PageHeader title={part.label} lede={lede} />}

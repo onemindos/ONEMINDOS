@@ -16,13 +16,13 @@ import { mayOpen, PARTS, partPath, thingPath } from './parts';
 type Engine = components['schemas']['EngineView'];
 /** More than this around the hub cannot be read: the map then shows one bubble for each kind. */
 export const MAP_LIMIT = 12;
-const ICON: Record<string, IconName> = { hub: 'hub', node: 'monitor', vm: 'layers', phone: 'phone', app_device: 'apps', mesh_device: 'network', integration_device: 'radio' };
+export const ICON: Record<string, IconName> = { hub: 'hub', node: 'monitor', vm: 'layers', phone: 'phone', app_device: 'apps', mesh_device: 'network', integration_device: 'radio' };
 const PLURAL: Record<string, string> = { node: 'Computers', vm: 'Virtual machines', phone: 'Phones', app_device: 'Apps and browsers', mesh_device: 'Mesh devices', integration_device: 'Devices' };
-const WORD: Record<string, string> = { online: 'online', stale: 'late to answer', offline: 'offline', unknown: 'not known' };
+export const WORD: Record<string, string> = { online: 'online', stale: 'late to answer', offline: 'offline', unknown: 'not known' };
 
 /** A phone in a pocket or a machine somebody switched off is not online and still nobody's problem. A box that went
  *  silent is, and so is an update that failed. */
-const needsYou = (m: Member) => ((m.kind === 'hub' || m.kind === 'node') && (m.health === 'stale' || m.health === 'offline')) || m.rollout?.state === 'failed';
+export const needsYou = (m: Member) => ((m.kind === 'hub' || m.kind === 'node') && (m.health === 'stale' || m.health === 'offline')) || m.rollout?.state === 'failed';
 
 /** Never better than what is known: "all online" only when every list was read and everything in it is online. */
 export function heading(fleet: FleetView | undefined, error: boolean): string {

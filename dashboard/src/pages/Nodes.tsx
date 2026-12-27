@@ -15,7 +15,7 @@ import { useGateway } from '../lib/gateway';
 type WakeRequest = components['schemas']['FeatureActionRequest'];
 const pending = new Map<string, WakeRequest>();
 
-function WakeControls({ nodeId, disabled }: { nodeId: string; disabled: boolean }) {
+export function WakeControls({ nodeId, disabled }: { nodeId: string; disabled: boolean }) {
   const { token, person, mock } = useSignedIn();
   if (mock) return <p className="om-note">Wake unavailable in demo mode. Connect to a real hub.</p>;
   return <LiveWake key={`${person}:${nodeId}`} nodeId={nodeId} token={token} person={person} disabled={disabled} />;
@@ -95,7 +95,7 @@ export function Nodes() {
             {nodes.map((n) => (
               <li key={n.node_id}>
                 <NodeCard node={{ ...n, status: hub.nodeStatus(n) }} now={hub.now}
-                  actions={<><NodeMetrics nodeId={n.node_id} label={n.hostname} /><WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} /></>} />
+                  actions={<><Link to={`/fabric/joined/${encodeURIComponent(`node:${n.node_id}`)}`} aria-label={`Open ${n.hostname}`}>Open</Link><NodeMetrics nodeId={n.node_id} label={n.hostname} /><WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} /></>} />
               </li>
             ))}
           </ul>
