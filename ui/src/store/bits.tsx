@@ -15,8 +15,8 @@ import { qualityOf } from './logic';
 import type { CatalogApp, FitSummary, LoadState } from './types';
 
 /** The app's icon tile: the shared AppIcon (CRITIQUE #20), kept under its store name. */
-export function AppTile({ app, size = 48 }: { app: Pick<CatalogApp, 'id' | 'name' | 'icon'>; size?: number }) {
-  return <AppIcon app={app} size={size} />;
+export function AppTile({ app, size = 48 }: { app: Pick<CatalogApp, 'id' | 'name' | 'icon'> & Partial<Pick<CatalogApp, 'category'>>; size?: number }) {
+  return <AppIcon app={app} source="self-hosted" size={size} />;
 }
 
 /** Deployment class pill, plus "Plugin" and "Blocked" when they apply (TAXONOMY §2). */

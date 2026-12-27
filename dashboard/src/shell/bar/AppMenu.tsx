@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The name of the app in front, with what this app can do and what can be done with its window.
+import { AppIcon, getAppIdentity } from '@onemind/ui';
+import { useWindowNames } from '../windowIdentity';
 import { useShell } from '../Shell';
 import { navId } from '../routes';
 import { WORKSPACES, type Rect } from '../wm/store';
@@ -45,20 +47,23 @@ export const appIdOf = (path: string) => /^\/apps\/([^/?#]+)/.exec(path)?.[1] ??
 
 export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarApps }) {
   const { role } = useShell();
+  const { identify } = useWindowNames();
   if (!front) return <BarItem id="app" side="left" title="Desktop" label="Desktop menu" phone="hide" className="bar-app-name" content={<span>Desktop</span>}>
     {() => <Group label="Desktop">{DESKTOP.map(row => <Row key={row.href} href={row.href} shortcut={row.key}>{row.label}</Row>)}</Group>}
   </BarItem>;
   const { title, maximised, workspace, onMinimise, onMaximise, onSnap, onSend, onMakePanel, onClose } = front;
+  const { app, screenApp, source } = identify(front.path);
+  const tileApp = app ?? screenApp;
   const [left, right] = SNAP_LAYOUTS[0]!.zones;
   const next = (workspace + 1) % WORKSPACES;
   const id = appIdOf(front.path);
   const places = PLACES[id]?.filter(place => !place.owner || role === 'owner');
   const own = BAR_APPS.find(app => app.id === id);
-  return <BarItem id="app" side="left" title={title || 'Window'} label={title ? `${title} menu` : 'Window menu'} phone="hide" className="bar-app-name" content={<span>{title}</span>}>
+  return <BarItem id="app" side="left" title={title || 'Window'} label={title ? `${title} menu` : 'Window menu'} phone="hide" className="bar-app-name" content={<>{tileApp && <AppIcon app={tileApp} source={source ?? "onemind"} size={18} />}<span>{title}</span></>}>
     {({ run }) => <>
       {places && <Group label={title}>{places.map(place => <Row key={place.href} href={place.href}>{place.label}</Row>)}</Group>}
       {own && <Group label="In the bar">
-        <SwitchRow name="Show in the bar" state={barApps.isOn(own.id) ? `${own.name} has its own item` : 'Off'} on={barApps.isOn(own.id)} onChange={on => barApps.set(own.id, on)} />
+        <SwitchRow name="Show in the bar" state={barApps.isOn(own.id) ? `${getAppIdentity(own.id)?.name ?? title} has its own item` : 'Off'} on={barApps.isOn(own.id)} onChange={on => barApps.set(own.id, on)} />
       </Group>}
       <Group label="Window">
         <Row onClick={() => run(onMinimise)}>Minimise</Row>

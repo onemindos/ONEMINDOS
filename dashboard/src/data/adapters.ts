@@ -436,6 +436,7 @@ export function toPaletteApp(a: CatalogApp): PaletteApp {
   return {
     id: a.id,
     name: nameOf(a),
+    icon: a.icon,
     category: categorySlug(a.category) ?? a.category ?? '',
     tagline: a.description ?? undefined,
     installed: onBox(a),

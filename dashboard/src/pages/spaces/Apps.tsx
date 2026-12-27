@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Link, useNavigate } from 'react-router';
-import { AppIcon, BrandMark, ContextMenu, PageHeader, StatusPill } from '@onemind/ui';
+import { AppIcon, BrandMark, ContextMenu, getAppIdentity, PageHeader, StatusPill, type AppIconProps } from '@onemind/ui';
 import { useBuiltinApps } from '../../apps/registry';
-import { onBox, type OpenableApp } from '../../data/adapters';
+import { categorySlug, onBox, type OpenableApp } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { readSystemApps } from '../../data/systemApps';
 import { appWebPath, builtInScreenPath } from '../../lib/appLinks';
@@ -37,6 +37,8 @@ interface AppTile {
   app?: OpenableApp;
   screen?: ScreenDef;
   icon?: string | null;
+  category?: string;
+  source?: AppIconProps['source'];
   status?: string | null;
 }
 
@@ -115,7 +117,7 @@ function LauncherGrid() {
   for (const app of nativeApps) {
     const to = toRoute(app.route);
     if (!to || (to.startsWith('/apps/') && to !== appWebPath(app.id))) continue;
-    add({ id: app.id, name: app.name, to, status: systemApps.get(app.id)?.status });
+    add({ id: app.id, name: app.name, to, icon: app.icon, source: 'onemind', status: systemApps.get(app.id)?.status });
   }
   for (const app of systemApps.values()) {
     if (app.kind !== 'native') continue;
@@ -129,27 +131,30 @@ function LauncherGrid() {
     // A window has a route of its own; an app that cannot open leads to its page in OneMind. It is never left out.
     const to = how.kind === 'window' ? how.path : href.manage(app.id);
     add({ id: app.id, name, to, app: how.kind === 'window' ? undefined : { ...app, name },
-      icon: app.icon, status: app.status ?? systemApps.get(app.id)?.status });
+      icon: app.icon, category: categorySlug(app.category), source: 'self-hosted',
+      status: app.status ?? systemApps.get(app.id)?.status });
   }
 
   return <>
     {box && <OnThisComputer box={box} />}
     {(signed.loading || builtins.loading || apps.loading) && <p className="om-hint" role="status">Checking available apps…</p>}
     {(signed.error || builtins.error || apps.error) && <p className="om-hint" role="status">Some app lists could not be loaded.</p>}
-    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, app, screen, icon, status }) => {
+    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, app, screen, icon, category, source, status }) => {
+      const identity = source !== 'self-hosted' ? getAppIdentity(id) : undefined;
+      const label = identity?.name ?? name;
       const how = app && opening(app);
       const note = how && 'reason' in how ? `app-note-${id}` : undefined;
       const contents = <>
-        {id === 'home' ? <BrandMark size={38} /> : screen ? <ScreenTile id={screen.id} icon={screen.icon} size={44} />
-          : <AppIcon size={44} app={{ id, name, icon: icon ?? null }} />}
-        <strong>{name}</strong>
+        {screen && !identity && source !== 'self-hosted' ? <ScreenTile id={screen.id} icon={screen.icon} size={44} />
+          : <AppIcon size={44} app={{ id, name: label, icon, category }} source={source} />}
+        <strong>{label}</strong>
         {status && <StatusPill tone={['failed', 'unhealthy'].includes(status) ? 'bad' : 'info'} label={status.replaceAll('_', ' ')} />}
       </>;
       const asks = how && how.kind !== 'no-page' && how.kind !== 'not-running';
       const installed = apps.error ? undefined : apps.data?.find(item => item.id === id && onBox(item));
       const openTile = () => { if (asks) open(app!); else if (!go?.(to)) navigate(to); };
       const actions = appMenuActions(hub, installed, how, openTile, () => navigate(href.manage(id)), requestApp);
-      return <ContextMenu key={id} label={name} actions={actions} kiosk={inKiosk()}>{(trigger, hint) =>
+      return <ContextMenu key={id} label={label} actions={actions} kiosk={inKiosk()}>{(trigger, hint) =>
         <li {...trigger}>{asks
           ? <button {...hint} type="button" className="dsk-apps-tile" aria-describedby={note} onClick={openTile}>{contents}</button>
           : <Link {...hint} className="dsk-apps-tile" to={to} aria-describedby={note}>{contents}</Link>}

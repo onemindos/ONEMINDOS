@@ -6,6 +6,8 @@
 import type { Tone } from '../tokens/tokens';
 import type { ActionSummary } from '../components/ApprovalCard';
 import { actionTitle } from '../components/ApprovalCard';
+import type { AppIconProps } from '../components/AppIcon';
+import { getAppIdentity } from '../components/appIdentity';
 import type { NodeSummary } from '../components/NodeCard';
 import { freshness, FRESHNESS_LABEL, FRESHNESS_TONE } from '../lib/freshness';
 import { formatAgo, formatIn, secondsSince } from '../lib/time';
@@ -22,6 +24,7 @@ export interface PaletteCommand {
   subtitle?: string;
   keywords?: string[];
   icon: ShellIconName;
+  appIcon?: { app: AppIconProps['app']; source: AppIconProps['source'] };
   /** Where it goes. A request command has no href: running it creates the request. */
   href?: string;
   /** Creates an action (contract §3) that waits for the owner. */
@@ -177,6 +180,7 @@ export interface PaletteApp {
   id: string;
   name: string;
   category: string;
+  icon?: string | null;
   tagline?: string;
   /** On this box, running or not: such an app is never offered for install. */
   installed: boolean;
@@ -195,6 +199,8 @@ export interface PaletteData {
   pending: ActionSummary[];
   /** Whether the viewer can approve (owner). Agents and guests see the reason instead. */
   canApprove: boolean;
+  /** The workspace Apps window, when available in the current shell layout. */
+  appsHref?: string | null;
 }
 
 const APP_STATUS: Record<NonNullable<PaletteApp['status']>, { tone: Tone; label: string }> = {
@@ -215,9 +221,9 @@ export const SETTINGS_COMMANDS: PaletteCommand[] = [
   { id: 'set:backups', group: 'Settings', title: 'Backup destinations and emergency kit', keywords: ['restore', 'usb', 's3', 'recovery key'], icon: 'backups', href: '#/backups', equivalent: 'onemind backup status' },
 ];
 
-export const NAV_COMMANDS: PaletteCommand[] = [
+const NAV_DESTINATIONS: PaletteCommand[] = [
   { id: 'go:home', group: 'Go to', title: 'Home', icon: 'home', href: '#/home', keywords: ['dashboard', 'start'] },
-  { id: 'go:apps', group: 'Go to', title: 'Apps and Market', icon: 'apps', href: '#/apps', keywords: ['store', 'install', 'market'] },
+  { id: 'go:apps', group: 'Go to', title: 'Apps', icon: 'apps', href: '#/spaces-apps', keywords: ['application', 'launcher'] },
   { id: 'go:approvals', group: 'Go to', title: 'Approvals', icon: 'approvals', href: '#/approvals', keywords: ['requests', 'pending'] },
   { id: 'go:activity', group: 'Go to', title: 'Activity', icon: 'activity', href: '#/activity', keywords: ['audit', 'log', 'history'] },
   { id: 'go:alerts', group: 'Go to', title: 'Alerts', icon: 'bell', href: '#/notifications', keywords: ['notifications', 'inbox'] },
@@ -225,7 +231,14 @@ export const NAV_COMMANDS: PaletteCommand[] = [
   { id: 'go:backups', group: 'Go to', title: 'Backups', icon: 'backups', href: '#/backups', keywords: ['restore', 'snapshot'] },
   { id: 'go:updates', group: 'Go to', title: 'Updates', icon: 'updates', href: '#/updates', keywords: ['upgrade', 'release', 'version'] },
   { id: 'go:settings', group: 'Go to', title: 'Settings', icon: 'settings', href: '#/settings', keywords: ['preferences'] },
+  { id: 'go:market', group: 'Go to', title: 'Market', icon: 'apps', href: '#/market', keywords: ['store', 'install', 'apps'] },
 ];
+
+export const NAV_COMMANDS = NAV_DESTINATIONS.map(command => {
+  const id = command.id === 'go:nodes' ? 'fabric' : command.id.slice('go:'.length);
+  const app = getAppIdentity(id);
+  return app ? { ...command, title: app.name, appIcon: { app, source: 'onemind' as const } } : command;
+});
 
 export function buildCommands(d: PaletteData): PaletteCommand[] {
   const out: PaletteCommand[] = [];
@@ -252,6 +265,7 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
   for (const app of d.apps) {
     const cat = category(app.category);
     const kw = [app.category, cat?.name ?? '', app.id];
+    const appIcon = { app, source: 'self-hosted' as const };
     if (app.installed) {
       const st = app.status ? APP_STATUS[app.status] : { tone: 'neutral' as Tone, label: 'Unknown' };
       out.push({
@@ -261,6 +275,7 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
         subtitle: [cat?.name, app.tagline].filter(Boolean).join(' · '),
         keywords: kw,
         icon: cat?.icon ?? 'apps',
+        appIcon,
         href: `#/app/${encodeURIComponent(app.id)}`,
         equivalent: `onemind apps info ${app.id}`,
         pill: st,
@@ -299,6 +314,7 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
           subtitle: [cat?.name, `${meta.label}: ${meta.sentence}`].filter(Boolean).join(' · '),
           keywords: kw,
           icon: cat?.icon ?? 'apps',
+          appIcon,
           href: `#/app/${encodeURIComponent(app.id)}`,
           equivalent: `onemind apps info ${app.id}`,
           pill,
@@ -312,6 +328,7 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
         subtitle: [cat?.name, app.tagline, cls === 'market-community' ? 'Not fully checked by OneMind' : undefined].filter(Boolean).join(' · '),
         keywords: [...kw, 'install', 'add'],
         icon: cat?.icon ?? 'apps',
+        appIcon,
         request: { type: 'app.install', params: { app_id: app.id } },
         equivalent: `onemind apps install ${app.id} --no-approve`,
         pill,
@@ -335,5 +352,9 @@ export function buildCommands(d: PaletteData): PaletteCommand[] {
     });
   }
 
-  return [...out, ...SETTINGS_COMMANDS, ...NAV_COMMANDS];
+  const navigation = NAV_COMMANDS.flatMap(command => {
+    if (command.id !== 'go:apps' || d.appsHref === undefined) return [command];
+    return d.appsHref ? [{ ...command, href: d.appsHref }] : [];
+  });
+  return [...out, ...SETTINGS_COMMANDS, ...navigation];
 }
