@@ -2,7 +2,7 @@
 // Fabric: one app for everything that belongs to this OneMind. A side list, and the part it shows beside it. The parts
 // are the pages that were there before (Nodes, Machines, Devices, OneFleet, Control Hub, the event stream, the Engine
 // card of Settings); this file only gives them one window, one name and one list.
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { Icon, PageHeader } from '@onemind/ui';
 import { ProOnly } from '../../../shell/ProOnly';
@@ -52,7 +52,11 @@ export function FabricApp() {
   const part = pathname === '/fabric' && !offered.includes(place.part) ? offered[0] ?? place.part : place.part;
   const groups = [...new Set(offered.filter(p => !p.button).map(p => p.group))];
   const add = offered.find(p => p.button);
-  return <div className="fab">
+  const shown = place.thing ?? part.id;
+  const root = useRef<HTMLDivElement>(null);
+  // Another part starts at its heading, also when the list was scrolled down to choose it.
+  useLayoutEffect(() => { root.current?.closest('.dsk-window-body, .spaces-panel-body')?.scrollTo?.(0, 0); }, [shown]);
+  return <div className="fab" ref={root}>
     <nav className="fab-side" aria-label="Fabric">
       {add && <Link className="fab-add" to={partPath('add')} aria-current={part.id === 'add' ? 'page' : undefined}><Icon name="plus" size={16} />Add</Link>}
       {groups.map(group => <div key={group} className="fab-group">
@@ -62,7 +66,7 @@ export function FabricApp() {
         </li>)}</ul>
       </div>)}
     </nav>
-    <div className="fab-main dash-stack" key={place.thing ?? part.id}>
+    <div className="fab-main dash-stack" key={shown}>
       <PartBody part={part} allowed={offered.includes(part)} pro={view === 'pro'} thing={part === place.part ? place.thing : undefined} />
     </div>
   </div>;

@@ -49,6 +49,11 @@ const DESKTOP_FIRST = {
     { ...plain, id: 'overview', name: 'Overview', kind: 'panels', layout: 'one' },
   ],
 };
+const joined = (id: string, kind: string, name: string, health = 'online') => ({ id, kind, name, health, last_seen: ago(90), detail: null, role: null, os: null, rollout: null, location: null, actions: [] });
+const JOINED = [
+  joined('node:hub', 'hub', 'living-room-cupboard-top-shelf-hub'), joined('node:garage', 'node', 'garage-workbench-raspberry-pi', 'offline'), joined('vm:web', 'vm', LONG_WORD),
+  joined('phone:nia', 'phone', `Phone of ${LONG_PERSON}`), joined('app:dashboard', 'app_device', 'dashboard', 'unknown'),
+];
 const SAMPLES: Record<string, unknown> = {
   '/v1/me': {
     principal: { id: 'owner', kind: 'person', role: 'owner', display_name: LONG_PERSON, username: 'owner' }, token: null, session: { id: 's1', expires_at: ago(-86400), auth_method: 'password', passkey_at: null },
@@ -70,6 +75,7 @@ const SAMPLES: Record<string, unknown> = {
     action('4', 'app.install', 'succeeded', { app_id: 'paperwork' }, { decided_by: { id: 'owner', kind: 'person', role: 'owner' }, updated_at: ago(80000), result: { outcome: 'succeeded', message: 'applied', steps: [] } }),
   ],
   '/v1/users': [person('owner', LONG_PERSON, 'owner'), person('alex', LONG_WORD, 'adult'), person('kai', 'Kai', 'child', { enrolled: false, last_seen_at: null }), person('sam', 'Samantha Featherstonehaugh', 'guest', { disabled: true })],
+  '/v1/fleet': { members: JOINED, sources: [{ name: 'nodes', state: 'ok' }], counts: { total: JOINED.length, online: 3 }, versions: [], active_rollout_id: null },
   '/v1/agents': [],
   '/v1/alerts': [],
   '/v1/notifications': [],

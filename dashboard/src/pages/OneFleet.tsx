@@ -90,7 +90,7 @@ export function FleetActions({ member, reload, onDone }: { member: Member; reloa
       actions={<Button disabled={busy || (!!confirming?.confirm && typed !== member.name)} onClick={() => confirming && void run(confirming, typed)}>{busy ? 'Working…' : confirming?.kind === 'request' ? 'Ask for it' : 'Yes, do it'}</Button>}>
       {confirming?.confirm
         ? <><p>This erases it for good once an owner approves. Type its name to ask.</p>
-          <label htmlFor="fleet-confirm">Name</label>{' '}<input id="fleet-confirm" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></>
+          <label htmlFor="fleet-confirm">Name</label>{' '}<input id="fleet-confirm" className="om-input" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" /></>
         : <p>{confirming?.kind === 'direct' ? 'This happens now.' : 'This files a request in Approvals.'}</p>}
       {error && <p role="alert">{error}</p>}
     </Dialog>

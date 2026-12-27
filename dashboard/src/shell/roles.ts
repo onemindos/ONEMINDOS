@@ -52,6 +52,11 @@ export function decideState(role: string | null | undefined, hub: 'yes' | 'no' |
   return cannotDecide(role) ? 'no' : hub;
 }
 
+/** May this screen be a panel of this person's Space? As in the dock, except that Fabric has parts for everybody. */
+export function showsPanel(id: string, view: View, role?: string | null): boolean {
+  return id === 'fabric' || showsNav(id, view, role);
+}
+
 /** Is this nav item shown to this view? Pro screens stay hidden until the role is known. */
 export function showsNav(id: string, view: View, role?: string | null): boolean {
   if (view === 'simple' && SIMPLE_HIDDEN.has(id)) return false;
