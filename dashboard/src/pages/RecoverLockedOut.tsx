@@ -58,7 +58,7 @@ export function recoveryError(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-export function RecoverLockedOut({ onBack, onSession }: { onBack: () => void; onSession: (accessToken: string) => Promise<void> | void }) {
+export function RecoverLockedOut({ onBack, onSession }: { onBack: () => void; onSession: (accessToken?: string) => Promise<void> | void }) {
   const [saved, setSaved] = useState<Saved | undefined>(load);
   const [ended, setEnded] = useState<string>();
   const end = (message: string) => { forget(); setSaved(undefined); setEnded(message); };
@@ -117,7 +117,7 @@ function Start({ ended, onStarted }: { ended: string | undefined; onStarted: (s:
 
 const SAY: Record<string, string> = { awaiting_contact: 'Waiting for your contact to confirm', waiting: 'Confirmed: waiting out the safety delay', completed: 'Finished', cancelled: 'Cancelled', expired: 'Expired', failed: 'Stopped' };
 
-function Progress({ saved, onEnded, onSession }: { saved: Saved; onEnded: (message: string) => void; onSession: (accessToken: string) => Promise<void> | void }) {
+function Progress({ saved, onEnded, onSession }: { saved: Saved; onEnded: (message: string) => void; onSession: (accessToken?: string) => Promise<void> | void }) {
   const sdk = useGateway(saved.token);
   const [view, setView] = useState<View>();
   const [error, setError] = useState('');
@@ -182,7 +182,7 @@ function Progress({ saved, onEnded, onSession }: { saved: Saved; onEnded: (messa
   </>;
 }
 
-function Finish({ sdk, saved, onDone }: { sdk: ReturnType<typeof useGateway>; saved: Saved; onDone: (accessToken: string) => Promise<void> }) {
+function Finish({ sdk, saved, onDone }: { sdk: ReturnType<typeof useGateway>; saved: Saved; onDone: (accessToken?: string) => Promise<void> }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
@@ -193,19 +193,18 @@ function Finish({ sdk, saved, onDone }: { sdk: ReturnType<typeof useGateway>; sa
     setBusy(true); setError('');
     try {
       const r = await job();
-      if (!r.access_token) throw new Error('The box did not sign you in. Try again.');
       setCurrent(''); setNext(''); setAgain('');
       await onDone(r.access_token);
     } catch (e) { setError(recoveryError(e)); setBusy(false); }
   };
   const withPassword = (e: FormEvent) => {
     e.preventDefault();
-    void run(() => viaSdk(() => sdk.call<{ access_token?: string }>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/complete`, body: { current_password: current, new_password: next, client: 'app' } satisfies components['schemas']['CompleteBody'] })));
+    void run(() => viaSdk(() => sdk.call<{ access_token?: string }>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/complete`, body: { current_password: current, new_password: next, client: 'browser' } satisfies components['schemas']['CompleteBody'] })));
   };
   const withPasskey = () => void run(async () => {
     const options = await viaSdk(() => sdk.call<{ publicKey: Record<string, unknown> }>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/complete/options` }));
     const credential = await createPasskey(options.publicKey);
-    return viaSdk(() => sdk.call<{ access_token?: string }>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/complete`, body: { credential, label: 'Recovered passkey', client: 'app', ...(contact ? { current_password: current } : {}) } satisfies components['schemas']['CompleteBody'] }));
+    return viaSdk(() => sdk.call<{ access_token?: string }>({ method: 'POST', path: `/v1/auth/recovery/requests/${encodeURIComponent(saved.id)}/complete`, body: { credential, label: 'Recovered passkey', client: 'browser', ...(contact ? { current_password: current } : {}) } satisfies components['schemas']['CompleteBody'] }));
   });
   const passkeyOk = webauthnSupported();
   const mismatch = again !== '' && next !== again;

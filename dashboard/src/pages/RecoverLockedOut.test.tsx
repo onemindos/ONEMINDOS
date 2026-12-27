@@ -119,7 +119,7 @@ it('after the wait, a contact recovery proves the current password, sets a new o
   await u.type(within(finish).getByLabelText('The new password again'), 'a brand new passphrase');
   await u.click(go);
   await waitFor(() => expect(onSession).toHaveBeenCalledWith('omt_new'));
-  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toEqual({ current_password: 'old password here', new_password: 'a brand new passphrase', client: 'app' });
+  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toEqual({ current_password: 'old password here', new_password: 'a brand new passphrase', client: 'browser' });
   expect(window.localStorage.getItem('onemind.recovery')).toBeNull();
 });
 
@@ -136,7 +136,7 @@ it('a remote recovery finishes only by adding a passkey', async () => {
   expect(within(finish).queryByLabelText(/A new password/)).not.toBeInTheDocument();
   await u.click(within(finish).getByRole('button', { name: 'Add a new passkey and sign in' }));
   await waitFor(() => expect(onSession).toHaveBeenCalledWith('omt_remote'));
-  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toMatchObject({ credential: { id: 'new-key' }, client: 'app' });
+  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toMatchObject({ credential: { id: 'new-key' }, client: 'browser' });
   expect(calls.find((c) => c.path.endsWith('/complete'))!.body).not.toHaveProperty('new_password');
   expect(window.localStorage.getItem('onemind.recovery')).toBeNull();
 });

@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, json, os, re, subprocess, tempfile, unittest, unittest.mock
+import importlib.util, json, os, re, socket, subprocess, tempfile, threading, time, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -995,6 +995,222 @@ class SavedBrightness(unittest.TestCase):
         sent.assert_called_once_with(fresh.syslog.LOG_WARNING, "display: brightness not set: x")
         r = disp.captured(["/bin/sh", "-c", "echo refused >&2; exit 3"], check=False, timeout=10)
         self.assertEqual((r.returncode, r.stderr), (3, "refused\n"))      # what a real command says is kept for the line
+
+
+class BrightnessKeys(unittest.TestCase):
+    """WO-71: the brightness keys on the desktop, locked or not, through the route WO-70 made (logind)."""
+
+    UP, DOWN = True, False
+
+    def presses(self, raw, top, up, n=1):
+        out = []
+        for _ in range(n):
+            raw = disp.next_level(raw, top, up)
+            out.append(raw)
+        return out
+
+    def test_a_step_is_five_points_from_each_end(self):
+        self.assertEqual(self.presses(4800, 96000, self.UP), [9600])                 # 5 % (the Latitude) to 10 %
+        self.assertEqual(self.presses(96000, 96000, self.DOWN), [91200])             # 100 % to 95 %
+        self.assertEqual(self.presses(67200, 96000, self.UP), [72000])
+        self.assertEqual(self.presses(16320, 96000, self.UP), [19200])               # 17 %: to the next multiple of 5
+        self.assertEqual(self.presses(16320, 96000, self.DOWN), [14400])
+
+    def test_the_floor_is_five_percent_and_the_ceiling_a_hundred(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            up, down = self.presses(0, top, self.UP, 60), self.presses(top, top, self.DOWN, 60)
+            self.assertEqual((up[-1], up[-2]), (top, top), top)                      # it gets there and stays there
+            self.assertEqual(down[-1], down[-2], top)
+            self.assertGreaterEqual(down[-1] * 100, 5 * top)                         # never under 5 %, not by rounding
+            self.assertTrue(all(raw * 100 >= 5 * top for raw in up + down), top)
+            for way in (up, down):                                                   # each press moves, until the end
+                moved = way[:way.index(way[-1]) + 1]
+                self.assertEqual(len(set(moved)), len(moved), top)
+        # A level under the floor (the hardware kept it): down leaves it alone, up goes to the floor.
+        self.assertEqual(self.presses(960, 96000, self.DOWN), [960])
+        self.assertEqual(self.presses(960, 96000, self.UP), [4800])
+
+    def press(self, up, panels, code=0, allowed=lambda up, pct: True):
+        ran, logged = [], []
+        with tempfile.TemporaryDirectory() as sysfs, unittest.mock.patch.object(disp, "BACKLIGHT", sysfs), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            for name, raw, top in panels:
+                os.mkdir(os.path.join(sysfs, name))
+                for f, text in (("brightness", raw), ("max_brightness", top), ("type", "raw")):
+                    with open(os.path.join(sysfs, name, f), "w") as out:
+                        out.write(f"{text}\n")
+            self.assertEqual(disp.brightness_key(up, {}, run=lambda argv, **kw: ran.append(argv)
+                                                 or subprocess.CompletedProcess(argv, code, stdout="", stderr="no\n"),
+                                                 allowed=allowed), 0)
+        return ran, logged
+
+    PANEL = [("intel_backlight", 4800, 96000)]
+
+    def ask(self, answer, up=True, panels=None, is_configured=True, wait=0.2):
+        """One press with the real question to a gateway that answers as `answer` does: (levels set, log, questions)."""
+        asked = []
+
+        def gateway(body, wait):
+            asked.append(body)
+            return answer()
+        ran, logged = self.press(up, panels or self.PANEL, allowed=lambda up, pct: disp.key_allowed(
+            up, pct, ask=gateway, is_configured=lambda: is_configured, wait=wait))
+        return [argv[-1] for argv in ran], logged, asked
+
+    def test_a_yes_of_the_gateway_sets_the_level(self):
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True})),
+                         (["9600"], [], [{"key": "brighter", "level": 10}]))
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True}), up=False, panels=[("p", 96000, 96000)]),
+                         (["91200"], [], [{"key": "dimmer", "level": 95}]))
+
+    def test_a_no_sets_nothing(self):
+        for no in ((404, {}), (403, {}), (422, {}), (429, {}), (500, {}), (200, {}), (200, {"allowed": False}),
+                   (200, {"allowed": "yes"}), (200, []), (200, None), (503, {}), (503, {"error": "conflict"}), (-1, None)):
+            ran, logged, asked = self.ask(lambda: no)
+            self.assertEqual((ran, logged, len(asked)), ([], [], 1), no)
+
+    def test_without_a_gateway_the_key_works_and_leaves_one_log_line(self):
+        def late():
+            time.sleep(0.6)
+            return 404, {}
+        for why, answer in (("no answer", lambda: (0, {})), ("late", late), ("starting", lambda: (503, {"error": "unavailable"}))):
+            began = time.monotonic()
+            ran, logged, asked = self.ask(answer)
+            self.assertLess(time.monotonic() - began, 0.55, why)                   # it did not wait for the late answer
+            self.assertEqual((ran, len(logged), len(asked)), (["9600"], 1, 1), why)
+            self.assertIn("without it", logged[0])
+        self.assertLessEqual(disp.KEY_WAIT, 1.0)
+
+    def test_a_box_that_is_not_set_up_yet_is_not_asked(self):
+        ran, logged, asked = self.ask(lambda: (404, {}), is_configured=False)
+        self.assertEqual((ran, len(logged), asked), (["9600"], 1, []))
+
+    def test_the_question_fits_the_gateways_limits_on_every_panel(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            for raw in sorted({0, 1, top // 20, top // 2, top - 1, top} & set(range(top + 1))):
+                for up in (True, False):
+                    asked = []
+                    ran, _ = self.press(up, [("p", raw, top)], allowed=lambda up, pct: asked.append(pct))
+                    self.assertEqual(ran, [])                                      # None is not a yes
+                    self.assertEqual(len(asked), int(disp.next_level(raw, top, up) != raw))   # nothing to change: no question
+                    self.assertTrue(all(5 <= pct <= 100 for pct in asked), (raw, top, up, asked))
+
+    def answer_of(self, raw, close=True):
+        """key_allowed with the program's own HTTP client and decoder, against a server that sends `raw`: (it, the log,
+        what arrived)."""
+        got, logged, over = [], [], threading.Event()
+        server = socket.create_server(("127.0.0.1", 0))
+
+        def serve():
+            c = server.accept()[0]
+            with c:
+                seen = b""
+                while b"}" not in seen:
+                    seen += c.recv(65536)
+                got.append(seen)
+                c.sendall(raw)
+                if not close:
+                    over.wait(5)
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{server.getsockname()[1]}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            try:
+                allowed = disp.key_allowed(True, 10, is_configured=lambda: True, wait=0.5)
+            finally:
+                over.set()
+                t.join(5)
+                server.close()
+        return allowed, logged, got[0]
+
+    @staticmethod
+    def http(status, body, length=None):
+        return (f"HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: "
+                f"{len(body) if length is None else length}\r\nConnection: close\r\n\r\n").encode() + body
+
+    def test_the_real_client_takes_only_a_genuine_yes(self):
+        allowed, logged, sent = self.answer_of(self.http(200, b'{"allowed": true}'))
+        self.assertEqual((allowed, logged), (True, []))
+        head, _, body = sent.partition(b"\r\n\r\n")
+        self.assertTrue(head.startswith(b"POST /v1/system/screen-keys HTTP/1.1"))
+        self.assertEqual(json.loads(body), {"key": "brighter", "level": 10})
+        self.assertNotRegex(head.lower(), rb"\n(origin|sec-fetch-site|authorization|cookie):")
+        refusal = b'{"error": "permission_denied", "message": "no"}'
+        for why, raw in {"not JSON": self.http(200, b"<html>hello</html>"), "empty": self.http(200, b""),
+                         "not UTF-8": self.http(200, b"\xff\xfe{"), "cut short": self.http(200, b'{"allowed": tr', 900),
+                         "allowed false": self.http(200, b'{"allowed": false}'), "a word": self.http(200, b'{"allowed": "true"}'),
+                         "a list": self.http(200, b"[true]"), "not HTTP": b"hello\r\n\r\n",
+                         "403": self.http(403, refusal), "404": self.http(404, refusal), "422": self.http(422, b"x"),
+                         "429": self.http(429, b""), "500": self.http(500, b'{"error": "unavailable"}'),
+                         "a 503 that refuses": self.http(503, refusal), "a 503 that says yes": self.http(503, b'{"allowed": true}'),
+                         "a 503 that is not JSON": self.http(503, b"busy")}.items():
+            self.assertEqual(self.answer_of(raw)[:2], (False, []), why)
+
+    def test_the_real_client_goes_on_without_a_gateway_only_when_none_answers(self):
+        busy = self.http(503, b'{"error": "unavailable", "message": "starting"}')
+        for why, raw, close in (("unavailable", busy, True), ("closed without a word", b"", True), ("silent", b"", False),
+                                ("the text never comes", self.http(200, b"", 17), False)):
+            allowed, logged, _ = self.answer_of(raw, close)
+            self.assertEqual((allowed, len(logged)), (True, 1), why)
+        refusal = self.http(403, b"", 17)                                          # a no counts before its text is there
+        self.assertEqual(self.answer_of(refusal, close=False)[:2], (False, []))
+        free = socket.create_server(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        free.close()
+        logged = []
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{port}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            self.assertTrue(disp.key_allowed(True, 10, is_configured=lambda: True))     # nobody listens
+        self.assertEqual(len(logged), 1)
+
+    def test_a_question_that_breaks_is_not_a_missing_gateway(self):
+        def breaks():
+            raise RuntimeError("made up")
+        with unittest.mock.patch.object(threading, "excepthook"):
+            self.assertEqual(self.ask(breaks)[:2], ([], []))
+
+    def test_a_key_asks_logind_for_the_next_level(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)])
+        self.assertEqual((ran, logged), ([[*SavedBrightness.SET, "intel_backlight", "9600"]], []))
+        self.assertEqual(self.press(self.DOWN, [("intel_backlight", 4800, 96000)]), ([], []))    # at the floor already
+        self.assertEqual(self.press(self.UP, [("intel_backlight", 96000, 96000)]), ([], []))
+
+    def test_no_panel_does_nothing_and_logs_nothing(self):
+        self.assertEqual(self.press(self.UP, []), ([], []))
+        self.assertEqual(self.press(self.DOWN, []), ([], []))
+
+    def test_a_refusal_or_an_unreadable_level_is_one_log_line(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)], code=1)
+        self.assertEqual((len(ran), len(logged)), (1, 1))
+        self.assertIn("exit code 1", logged[0])
+        ran, logged = self.press(self.UP, [("intel_backlight", "?", 96000)])
+        self.assertEqual((len(ran), len(logged)), (0, 1))
+
+    def test_the_program_takes_the_two_fixed_words_and_nothing_after_them(self):
+        got = []
+        with unittest.mock.patch.object(disp, "brightness_key", lambda up, env: got.append(up) or 0), \
+                unittest.mock.patch("sys.stderr"):
+            self.assertEqual((disp.main(["brightness-up"]), disp.main(["brightness-down"])), (0, 0))
+            self.assertEqual((disp.main(["brightness-up", "100"]), disp.main(["brightness"])), (2, 2))
+        self.assertEqual(got, [True, False])
+
+    def test_only_the_two_brightness_keys_work_at_the_lock(self):
+        from xml.etree import ElementTree
+        rc = ElementTree.fromstring(rd("os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/rc.xml").encode())
+        locked = {k.get("key"): [dict(a.attrib) for a in k] for k in rc.iter("keybind") if "allowWhenLocked" in k.attrib}
+        self.assertEqual(locked, {
+            f"XF86MonBrightness{key}": [{"name": "Execute", "command": f"/usr/lib/onemind/onemind-display brightness-{word}"}]
+            for key, word in (("Up", "up"), ("Down", "down"))})
+
+    def test_a_held_key_runs_one_step_at_a_time(self):
+        # labwc repeats a held key about 25 times a second, also at the lock: flock lets one step run and drops the rest,
+        # before Python starts, so holding a key cannot pile up programs.
+        lines = [l.strip() for l in rd("os/rootfs/layers/onemind/usr/lib/onemind/onemind-display").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        run = "/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py \"$@\""
+        self.assertEqual(lines, ['case "${1:-}" in brightness-up|brightness-down)',
+                                 'exec /usr/bin/flock --nonblock "${XDG_RUNTIME_DIR:?}/onemind-brightness.lock" ' + run + " ;;",
+                                 "esac", "exec " + run])
 
 
 class IdleDefault(unittest.TestCase):

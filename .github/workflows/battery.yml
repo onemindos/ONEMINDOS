@@ -11,17 +11,20 @@
 #              rescue system (RS1-RS5); they build from the rootfs tar, no fixtures
 #   tests      fixtures and `make battery` up to `upto` (the T tests)
 #   datafail   fixtures and `make battery DATAFAIL=only`: T0, T1, then TD1-TD3 (test/qemu/CRITERIA-DATAFAIL.md section 5)
+#   release    one leg of the release run (security-nightly.yml only; test/qemu/CRITERIA.md section 13): `shard` names the
+#              leg (battery_legs.py RELEASE_LEGS), `built_once` is the rootfs the signed image is made from. The leg
+#              checks its SHA-256, makes its fixtures from it and runs its cases. It never builds a rootfs of its own.
 # `datafail` (CRITERIA-DATAFAIL.md section 5): `after` (default, section 1) runs TD1-TD3 after the T tests on the same
 # disk and VM; `skip` (part tests only) leaves them to the separate datafail leg. Only image.yml's pull_request and
-# merge_group runs split (test/qemu/battery_legs.py); nightly, security-nightly, pushes and dispatches keep `after`.
+# merge_group runs split this way (test/qemu/battery_legs.py); nightly, pushes and dispatches keep `after`.
 # `cases` (founder, 2026-12-04: the Secure Boot part was the slowest job of every image run, 133 min) splits the
 # `secureboot` part further: image.yml runs it as legs side by side, each naming its cases (test/qemu/battery_legs.py
 # holds the one list and the assignment). SB cases boot their own fresh disk each, the UKI-route flows run as whole
 # chains (U1+U2, U3+U4, U5), the rescue system as one suite (RS); empty `cases` runs every one of them, as before.
 # `shard` names the leg (concurrency group and artifact name), so the legs of one part never cancel each other.
-# Standalone callers build their own inputs. The image workflow supplies shared, verified inputs.
-# `built_once` and `built_once_id` (image.yml only): identify the same-run x86 fixture set, Secure Boot image or
-# arm64 rootfs. All suites keep their original commands and verdicts.
+# Standalone callers build their own inputs. The image and release workflows supply shared, verified inputs.
+# `built_once` and `built_once_id` (image.yml, security-nightly.yml): identify the same-run x86 fixture set, Secure Boot
+# image, arm64 rootfs or (part release) x86 rootfs. All suites keep their original commands and verdicts.
 name: battery
 on:
   workflow_call:
@@ -41,8 +44,9 @@ on:
       cases: {type: string, default: ''}
       shard: {type: string, default: ''}
       datafail: {type: string, default: after}
-      # image.yml only (BUILD ONCE, test/qemu/CRITERIA.md section 11): the SHA-256 of the fixture set (parts boot and
-      # tests), Secure Boot image (part secureboot) or arm64 rootfs (part all). Empty for standalone callers.
+      # BUILD ONCE (test/qemu/CRITERIA.md sections 11 and 13): the SHA-256 of the fixture set (parts boot, tests and
+      # datafail), Secure Boot image (part secureboot), arm64 rootfs (part all) or x86 rootfs (part release, where it is
+      # required). Empty for standalone callers.
       built_once: {type: string, default: ''}
       built_once_id: {type: string, default: ''}
   workflow_dispatch:
@@ -76,7 +80,7 @@ jobs:
     runs-on: ${{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && (inputs.built_once != '' && fromJSON('["self-hosted","onemind-r530-tank"]') || fromJSON('["self-hosted","onemind-r530"]')) || (inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
-      # A misspelt part would quietly skip steps, so anything but the four names fails the job at once.
+      # A misspelt part would quietly skip steps, so any other name fails the job at once.
       - name: Check the part input
         env:
           PART: ${{ inputs.part }}
@@ -89,6 +93,7 @@ jobs:
           SNAPSHOT: ${{ inputs.snapshot }}
           ARTIFACT_ID: ${{ inputs.built_once_id }}
           SECUREBOOT: ${{ inputs.secureboot }}
+          SHARD: ${{ inputs.shard }}
           # A direct dispatch of battery.yml has no datafail input, and an absent input reads as '': it means the full order.
           DATAFAIL: ${{ inputs.datafail || 'after' }}
         shell: bash
@@ -98,14 +103,18 @@ jobs:
             *) echo "::error::battery runner must be ubuntu-24.04 or ubuntu-24.04-arm"; exit 1 ;;
           esac
           case "$PART" in
-            all|boot|secureboot|tests|datafail) echo "battery part: $PART" ;;
-            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot, tests or datafail)"; exit 1 ;;
+            all|boot|secureboot|tests|datafail|release) echo "battery part: $PART" ;;
+            *) echo "::error::unknown battery part '$PART' (all, boot, secureboot, tests, datafail or release)"; exit 1 ;;
           esac
           # CRITERIA-DATAFAIL.md section 5: only a tests leg may leave TD1-TD3 to the separate datafail leg.
           case "$DATAFAIL/$PART" in
             after/*|skip/tests) echo "data-failure tests: $DATAFAIL" ;;
             *) echo "::error::datafail '$DATAFAIL' with part '$PART' (after, or skip with part tests)"; exit 1 ;;
           esac
+          # A release leg only ever tests the rootfs the signed image is made from: without it, stop.
+          if [[ "$PART" == release && -z "$BUILT_ONCE" ]]; then
+            echo "::error::a release leg needs the release build's rootfs (built_once)"; exit 1
+          fi
           if [[ -n "$BUILT_ONCE$ARTIFACT_ID" ]]; then
             [[ "$BUILT_ONCE" =~ ^[0-9a-f]{64}$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || {
               echo "::error::shared build requires a producer artifact ID and SHA-256"
@@ -113,6 +122,10 @@ jobs:
             }
             case "$BOARD/$LEG/$UPTO/$ROUTE/$SNAPSHOT/$PART/$SECUREBOOT/$BATTERY_RUNNER" in
               x86_64-efi/debian/T5///boot/false/ubuntu-24.04|x86_64-efi/debian/T5///tests/false/ubuntu-24.04|x86_64-efi/debian/T5///datafail/false/ubuntu-24.04|x86_64-efi/debian/T5///secureboot/true/ubuntu-24.04|arm64-efi/debian/T1///all/false/ubuntu-24.04-arm) ;;
+              x86_64-efi/debian/T5//[0-9]*Z/release/false/ubuntu-24.04)
+                [[ "$SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z$ && "$SHARD" =~ ^(updates|stale-ready|datafail)$ ]] || {
+                  echo "::error::a release leg needs a snapshot and a leg name (test/qemu/battery_legs.py)"; exit 1
+                } ;;
               *) echo "::error::incompatible shared battery build inputs"; exit 1 ;;
             esac
           fi
@@ -165,7 +178,7 @@ jobs:
       # With built_once: the fixtures image.yml's build-fixtures made with this very line (its T0 checks in t0.json,
       # which run-tests.py reads), checked against the SHA-256 it published.
       - name: Built-once fixtures (T0 build checks)
-        if: inputs.board == 'x86_64-efi' && inputs.part != 'secureboot' && inputs.built_once != ''
+        if: inputs.board == 'x86_64-efi' && inputs.part != 'secureboot' && inputs.part != 'release' && inputs.built_once != ''
         uses: ./test/qemu/fetch-build
         with:
           kind: fixtures-uki
@@ -178,8 +191,16 @@ jobs:
           kind: rootfs-arm64-efi
           artifact-id: ${{ inputs.built_once_id }}
           sha256: ${{ inputs.built_once }}
+      # The rootfs security-nightly's build-rootfs made and its build job signs an image from (CRITERIA.md section 13).
+      - name: The release build's rootfs (checksum)
+        if: inputs.part == 'release'
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ inputs.built_once_id }}
+          sha256: ${{ inputs.built_once }}
       - name: Fixtures (T0 build checks)
-        if: inputs.part != 'secureboot' && (inputs.built_once == '' || inputs.board == 'arm64-efi')
+        if: inputs.part != 'secureboot' && (inputs.built_once == '' || inputs.board == 'arm64-efi' || inputs.part == 'release')
         run: make fixtures BOARD=${{ inputs.board }} LEG=${{ inputs.leg }} UPTO=${{ inputs.upto }} ${{ inputs.route == 'grub' && 'SECUREBOOT=0' || '' }} TOOLS=onemind-tools:ci
       - name: First boot into OneMind (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md)
         if: inputs.firstboot && (inputs.part == 'all' || inputs.part == 'boot')
@@ -188,17 +209,18 @@ jobs:
         if: inputs.firewall && (inputs.part == 'all' || inputs.part == 'boot')
         run: make firewall BOARD=${{ inputs.board }} TOOLS=onemind-tools:ci
       - name: Battery up to ${{ inputs.upto }}
-        if: inputs.part == 'all' || inputs.part == 'tests' || inputs.part == 'datafail'
+        if: inputs.part == 'all' || inputs.part == 'tests' || inputs.part == 'datafail' || inputs.part == 'release'
         env:
           SECUREBOOT: ${{ inputs.secureboot }}
           # CRITERIA-DATAFAIL.md: `after` (section 1) unless image.yml split this run (section 5)
           DATAFAIL: ${{ inputs.part == 'datafail' && 'only' || inputs.datafail || 'after' }}
+          RELEASE_LEG: ${{ inputs.part == 'release' && inputs.shard || '' }}
         run: |
           # The Secure Boot step below needs the rootfs tar. Move it aside (no copy, no extra disk) before the
           # clean-up; without Secure Boot it is deleted as before.
           if [ "$SECUREBOOT" = true ]; then mkdir -p out/sb-keep && mv out/rootfs-*.tar out/sb-keep/ 2>/dev/null || true; fi
           rm -f out/rootfs-*.tar
-          make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} DATAFAIL="$DATAFAIL" TOOLS=onemind-tools:ci
+          make battery BOARD=${{ inputs.board }} UPTO=${{ inputs.upto }} DATAFAIL="$DATAFAIL" RELEASE_LEG="$RELEASE_LEG" TOOLS=onemind-tools:ci
       # S-13 (test/qemu/CRITERIA-SECUREBOOT.md): signed UKI under OVMF Secure Boot with throwaway keys. Blocking:
       # secureboot.py exits non-zero unless every SB verdict is PASS (no continue-on-error: a broken signed-boot
       # path must not ship green, rv9 T1). It runs after the required firewall and battery steps and has its own

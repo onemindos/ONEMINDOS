@@ -3,8 +3,17 @@
 /* 24px is the gap the desktop keeps above the dock; the panels add their own margin to it.
    flow-root keeps that margin inside, or the page would scroll by it. */
 .spaces-workspace { display: flow-root; min-height: calc(100dvh - var(--dsk-bar-real, 44px) - var(--dsk-dock-h, 84px) - 24px); }
-.spaces-workspace[data-wallpaper] { background: var(--space-light-wallpaper); }
-[data-theme='dark'] .spaces-workspace[data-wallpaper] { background: var(--space-dark-wallpaper); }
+.spaces-workspace[data-wallpaper] {
+  --space-wallpaper: var(--space-light-wallpaper); --space-dim: var(--space-light-dim);
+  --space-veil: color-mix(in srgb, var(--om-color-bg) calc(var(--space-dim) * 100%), transparent);
+  background: linear-gradient(var(--space-veil), var(--space-veil)), var(--space-wallpaper);
+}
+:root[data-theme='dark'] .spaces-workspace[data-wallpaper] { --space-wallpaper: var(--space-dark-wallpaper); --space-dim: var(--space-dark-dim); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .spaces-workspace[data-wallpaper] { --space-wallpaper: var(--space-dark-wallpaper); --space-dim: var(--space-dark-dim); }
+}
+/* The page stands free of the edge; the wallpaper reaches it. */
+.spaces-page { padding: var(--om-space-4) var(--dsk-gap) var(--om-space-6); }
 .spaces-messages p {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--om-space-2); margin: 0; padding: var(--om-space-1) var(--om-space-3);
   background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); border-bottom: 1px solid var(--om-color-bad-border);
@@ -22,7 +31,7 @@
 .spaces-tab-list { display: flex; overflow: auto; flex: 1; gap: var(--om-space-1); }
 .spaces-tab-list button { border: 1px solid transparent; border-radius: var(--om-radius-sm); padding: var(--om-space-1) var(--om-space-2); color: var(--om-color-text); background: transparent; white-space: nowrap; cursor: pointer; font: inherit; }
 .spaces-tab-list button[aria-pressed='true'] { border-color: var(--om-color-border); background: var(--om-color-surface); }
-.spaces-panel-body { flex: 1; min-height: 0; overflow: auto; padding: var(--om-space-3); }
+.spaces-panel-body { container: om-page / size; flex: 1; min-height: 0; overflow: auto; padding: var(--om-space-3); }
 .spaces-divider {
   appearance: none; position: absolute; top: 0; bottom: 0; left: var(--space-split); width: 8px; height: 100%; margin: 0;
   translate: -50% 0; cursor: col-resize; touch-action: none; background: transparent; color: var(--om-color-focus);
@@ -47,5 +56,6 @@
 @media (max-width: 640px) {
   .spaces-panels.spaces-panels { display: flex; flex-direction: column; min-height: 0; height: auto; }
   .spaces-panel { min-height: 220px; max-height: 65dvh; }
+  .spaces-panel-body { container-type: inline-size; } /* as tall as its page here */
   .spaces-divider { display: none; }
 }

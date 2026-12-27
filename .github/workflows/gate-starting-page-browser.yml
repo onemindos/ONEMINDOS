@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# Gate check only, never merged: on GitHub's machine, why does the browser of core/tests/test_starting_page_browser.py
+# not ask the gateway anything (run 51871140818)? One job, the test as it is, then the same test with google-chrome.
+name: gate-starting-page-browser
+
+on:
+  push:
+    branches: [gate/starting-page-browser]
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          version: "0.13.9"
+      - name: Browsers and sandbox rules on this machine
+        run: |
+          for b in chromium google-chrome chrome-headless-shell; do
+            p=$(command -v "$b" || true); echo "$b: ${p:-none} -> $( [ -n "$p" ] && readlink -f "$p" || echo none )"
+          done
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces || true
+          ls -l /opt/google/chrome/chrome-sandbox /usr/local/share/chromium/*/chrome*sandbox 2>/dev/null || true
+          ls /etc/apparmor.d | grep -i chrom || true
+      - name: Core environment
+        run: make -C core sync
+      - name: The test as it is
+        id: as_is
+        continue-on-error: true
+        working-directory: core
+        run: uv run pytest -q -rA --tb=short tests/test_starting_page_browser.py
+      - name: The same test with google-chrome
+        id: chrome
+        continue-on-error: true
+        working-directory: core
+        run: ONEMIND_TEST_CHROMIUM="$(command -v google-chrome)" uv run pytest -q -rA --tb=short tests/test_starting_page_browser.py
+      - name: Both results
+        env:
+          AS_IS: ${{ steps.as_is.outcome }}
+          CHROME: ${{ steps.chrome.outcome }}
+        run: echo "as it is = $AS_IS, with google-chrome = $CHROME"

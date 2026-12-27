@@ -2,7 +2,7 @@
 // App store depth on an app's page (contract §12.22, #57): what the app needs (dependencies and
 // their alternatives), what needs it, and which host ports it binds. Reads only; installing a
 // missing dependency is an ordinary app.install request that waits for the owner in Approvals.
-import { Button } from '@onemind/ui';
+import { Button, TableScroll } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
@@ -50,11 +50,11 @@ export function AppDepth({ appId }: { appId: string }) {
     <section aria-label="Host ports">
       <h2>Host ports</h2>
       {ports.error ? <p role="alert">{ports.error.message}</p> : !ports.data ? <p role="status">Loading host ports…</p> : ports.data.declared.length === 0 ? <p>This app binds no port on the host; it is reached through OneMind.</p> : <>
-        <table>
+        <TableScroll label={`Ports this app binds on node ${ports.data.node_id}`}><table>
           <caption>Ports this app binds on node {ports.data.node_id}</caption>
           <thead><tr><th scope="col">Port</th><th scope="col">Protocol</th><th scope="col">Used for</th></tr></thead>
           <tbody>{ports.data.declared.map((p) => <tr key={`${p.port}/${p.protocol}`}><td>{p.port}</td><td>{p.protocol}</td><td>{p.description ?? '—'}</td></tr>)}</tbody>
-        </table>
+        </table></TableScroll>
         {ports.data.conflicts.length > 0
           ? <div role="alert"><p>Port conflict: the install request is refused until these are free.</p><ul>{ports.data.conflicts.map((c) => <li key={`${c.port}/${c.protocol}/${c.with}`}>{c.port}/{c.protocol} is held by {c.with.startsWith('onemind:') ? `OneMind (${c.with.slice(8)})` : hub.appName(c.with)}</li>)}</ul></div>
           : <p>No conflicts: no other app or OneMind service holds these ports.</p>}
