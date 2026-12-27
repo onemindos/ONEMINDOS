@@ -232,11 +232,11 @@
 @keyframes om-cz-shimmer { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .om-cz-skel-line, .om-cz-skel-tile { animation: none; } }
 
-@media (max-width: 960px) {
+@container om-page (max-width: 960px) {
   .om-cz-layout { grid-template-columns: 1fr; }
   .om-cz-aside { position: static; order: -1; }
 }
-@media (max-width: 720px) {
+@container om-page (max-width: 720px) {
   .om-cz-section { padding: var(--om-space-4); }
   .om-cz-swatch-wide { grid-column: auto; }
   .om-cz-row-control, .om-cz-row-control .om-cz-group, .om-cz-row-control .om-cz-seg { width: 100%; }
@@ -244,6 +244,10 @@
   .om-cz-reset { margin-left: 0; }
   .om-cz-wallpapers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .om-cz-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* The wallpaper picker also opens in a dialog, outside any window: there only the screen has a width. */
+@media (max-width: 720px) {
+  .om-dialog .om-cz-wallpapers { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 :root[data-om-high-contrast] {

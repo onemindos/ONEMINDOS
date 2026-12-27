@@ -2,17 +2,10 @@
 # Images per board from one Containerfile (brief 30 D-B1.5, D-B2.1, D-B2.2), then the battery.
 # Debian 13 only (D-007). Artifacts are development images signed with throwaway keys.
 name: image
+run-name: "${{ github.event.action == 'labeled' && (github.event.label.name == 'image:full' && 'image: force full' || 'image: unrelated label') || (github.event_name == 'pull_request' && format('image | {0}:{1} | {2}', github.event.action, github.event.pull_request.updated_at, github.event.pull_request.title)) || '' }}"
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    # The `!` patterns (founder, 2026-12-05) leave out files under os/ that nothing in the image build, the smoke or the
-    # battery reads: the update and ceremony guides at the top of os/update/ (os/update/*.md), the ceremony records,
-    # the update tools' own unit tests (run by unit tests, not here) and the ceremony rehearsal stand-ins (used only by
-    # scripts/ceremony-guide.py). A PR that changes only these no longer starts ~80 minutes of image build and boot
-    # tests. GitHub applies the patterns in order, the last match wins. Pushes, the nightly and dispatches keep the full
-    # list, so main still builds on every such change. scripts/ci-image-scope.py NOT_IMAGE lists the same patterns;
-    # test/unit/test_image_trigger_paths.py checks both.
-    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml', '!os/update/*.md', '!os/update/ceremony-records/**', '!os/update/tests/**', '!os/update/rehearsal-standins.py']
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [main, release/next]
     paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
@@ -78,7 +71,7 @@ permissions:
 # that was already replaced may have no run of its own. The nightly schedule and manual dispatches are never cancelled or
 # held (each gets its own group).
 concurrency:
-  group: image-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
+  group: image-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'image:full') && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/release/next') }}
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
@@ -86,19 +79,18 @@ env:
   REQUIRE_PREBUILT: '1'
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
-  # CI-14 (leap run): which part of this workflow the PR needs (scripts/ci-image-scope.py). A PR that only
-  # changes the image's payload (core/, dashboard/, ui/src/, apps/, sdk/) gets the x86_64-efi first-boot smoke
-  # (the gateway really starts on the image) plus e2e.yml's golden path; the tier 1 image build, battery,
-  # and installer jobs run for OS PRs, on every push and on every dispatch. arm64-efi and rpi5 only on a full dispatch.
+  # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      os: ${{ steps.s.outputs.os }}
+      os: ${{ steps.s.outputs.mode != 'payload' && steps.s.outputs.mode != 'rootfs' && steps.s.outputs.mode != 'none' && 'true' || 'false' }}
+      smoke: ${{ steps.s.outputs.mode != 'rootfs' && steps.s.outputs.mode != 'none' && 'true' || 'false' }}
+      rootfs: ${{ steps.s.outputs.mode != 'none' && 'true' || 'false' }}
       full: ${{ steps.full.outputs.full }}
       battery: ${{ steps.legs.outputs.battery }}
       secureboot: ${{ steps.legs.outputs.secureboot }}
@@ -117,20 +109,38 @@ jobs:
           else
             echo full=false | tee -a "$GITHUB_OUTPUT"
           fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: image-policy
+          sparse-checkout: scripts/ci-image-scope.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: s
-        name: OS change or payload only?
+        if: github.event_name == 'pull_request'
+        name: Classify the ready PR using the default-branch policy
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FORCE_FULL: ${{ github.event.label.name == 'image:full' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0; fi
-          # Any API error (even on a later page, after earlier pages printed) means os=true. A rename also
-          # lists its old path, so moving a file out of os/ still counts as an OS change.
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
-               --jq '.[] | .filename, (.previous_filename // empty)' > files.txt; then
-            echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0
+          if [ "$FORCE_FULL" != true ]; then
+            python3 -I image-policy/scripts/ci-image-scope.py < /dev/null >> "$GITHUB_OUTPUT"
           fi
-          python3 -I scripts/ci-image-scope.py < files.txt | tee -a "$GITHUB_OUTPUT"
+      - name: Summarize the image coverage
+        if: github.event_name == 'pull_request'
+        env:
+          MODE: ${{ steps.s.outputs.mode }}
+        run: |
+          case "$MODE" in
+            none) echo 'No system file changed: the image is tested on main and in the release.' ;;
+            payload) echo 'Rootfs and boot smoke run here. Battery and installer run on main.' ;;
+            rootfs) echo 'Rootfs is built here. The full image and boot legs run on main and in the release.' ;;
+            *) echo 'The full image checks run here.' ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
       # The battery matrices (test/qemu/battery_legs.py, the one list of legs): boot, tests and the Secure Boot legs,
       # plus the tier 3 boards on a full dispatch; with the dispatch input `only`, just that one leg.
       - id: legs
@@ -172,7 +182,8 @@ jobs:
   # critical path (rootfs 4 + fixtures 28 + tests 79 min).
   build-rootfs:
     name: build-once (rootfs)
-    if: ${{ !github.event.pull_request.draft }}
+    needs: scope
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
@@ -250,8 +261,8 @@ jobs:
     # The signed-UKI-route fixtures with their T0 build checks (t0.json goes with the set; run-tests.py reads it):
     # smoke firstboot, rollback and power cut, battery boot and tests. battery.yml's own line for x86_64-efi to T5,
     # `make fixtures BOARD=x86_64-efi LEG=debian UPTO=T5`, is the same build (LEG defaults to debian).
-    needs: build-rootfs
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
+    needs: [scope, build-rootfs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): run 50188766375 on the R530 under the real concurrency (fixtures, GRUB
     # fixtures, installer, dataenc, image and Secure Boot image at once; this runner's disk on the 2-HDD pool) took
@@ -306,8 +317,8 @@ jobs:
         run: sh scripts/ci-disk-peak.sh report
   build-fixtures-grub:
     name: GRUB-route fixtures for the boot menu lock
-    needs: build-rootfs
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
+    needs: [scope, build-rootfs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # Limit (only catches a hang; no criterion): unloaded on the R530 the step took 75 min (run 49133358936). Under the
     # real concurrency (run 50188766375, 2-HDD pool) it had built 6 of its 8 bundles at 85 min when 90 cancelled it:
@@ -577,7 +588,7 @@ jobs:
     # step, so a broken build shows up red in every leg that needed it instead of as a quietly skipped leg.
     # R530 CAP lanes 1 and 4: after the GRUB fixtures (lane 1) and the image (lane 4), two legs at a time.
     needs: [scope, build-rootfs, build-fixtures, build-fixtures-grub, image]
-    if: ${{ !cancelled() && !github.event.pull_request.draft && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
     name: smoke-leg (${{ matrix.leg }})
     strategy:
       fail-fast: false
@@ -719,8 +730,8 @@ jobs:
   # a failed or cancelled leg must turn this red, never `skipped`. Light job: a checkout, a download and Python.
   smoke-gate:
     name: smoke
-    needs: smoke
-    if: ${{ always() && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
+    needs: [scope, smoke]
+    if: ${{ always() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && (inputs.only || 'all') == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

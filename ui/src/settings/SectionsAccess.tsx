@@ -5,6 +5,7 @@ import { formatAgo, formatDay, secondsSince } from '../lib/time';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
 import { StatusPill } from '../components/StatusPill';
+import { TableScroll } from '../components/Table';
 import { TOKEN_STATE, tokenState } from './logic';
 import { Async, CallHint, Empty, Group, Row, Rows, SectionHead, SetIcon, Switch } from './primitives';
 import type { AccountData, AgentsData, Loadable, OnIntent, Person, TokenKind } from './types';
@@ -232,7 +233,7 @@ export function UsersSection({ data, now, onIntent, onRetry }: SectionProps<Pers
         )}
       </Async>
       <Group title="What each role can do">
-        <div className="om-table-wrap">
+        <TableScroll label="What each role can do">
           <table className="om-table om-set-matrix">
             <caption className="om-visually-hidden">What each role can do</caption>
             <thead>
@@ -256,7 +257,7 @@ export function UsersSection({ data, now, onIntent, onRetry }: SectionProps<Pers
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
         <p className="om-hint">Agents are not people: they have their own principals under Agents &amp; MCP and can only ask.</p>
       </Group>
       <CallHint calls={['GET /v1/users', 'onemind people invite --role adult|guest', 'PUT /v1/users/{id}   (a request the owner approves)']} />

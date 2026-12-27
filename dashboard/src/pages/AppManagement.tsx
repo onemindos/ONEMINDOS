@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
 import { Button, PageHeader } from '@onemind/ui';
-import { onBox } from '../data/adapters';
+import { appActions } from '../lib/appActions';
 import { OpenElsewhere, useOpenApp } from '../lib/appOpener';
 import { useHub } from '../data/hub';
 import { useSignedIn } from '../session';
@@ -30,10 +30,9 @@ export function AppManagement({ appId }: { appId: string }) {
     return api.appLogs(appId);
   }, 0);
   const job = hub.actionList.find((a) => a.params.app_id === appId);
-  const busy = hub.actionList.some((a) => a.params.app_id === appId && ['requested', 'awaiting_approval', 'accepted', 'dispatched'].includes(a.state));
-  const disabled = busy || hub.canRequest === 'no' || !!hub.apps.error || hub.freshness !== 'live';
   if (!app) return <p role="status">{hub.apps.error?.message ?? (hub.apps.loading ? 'Loading app…' : 'App not found.')}</p>;
-  const present = onBox(app) && app.status !== 'removing';
+  const { busy, present, blocked, restart, toggle, update, remove } = appActions(hub, app, shell.requestApp);
+  const disabled = !!blocked;
   const how = opening(app);
   const canOpen = how.kind !== 'no-page' && how.kind !== 'not-running';
   return <>
@@ -41,10 +40,8 @@ export function AppManagement({ appId }: { appId: string }) {
     <PageHeader title={app.name || app.id} lede={`Gateway status: ${app.status}. Every change waits for owner approval.`} />
     <div role="group" aria-label={`${app.name || app.id} actions`}>
       {canOpen && <Button aria-describedby={'reason' in how ? 'app-open-reason' : undefined} onClick={() => open(app)}>{app.browser ? 'Open in a window' : 'Open'}</Button>}
-      <Button disabled={disabled || !present || app.status === 'stopped'} onClick={() => void shell.requestApp('app.restart', appId)}>Restart</Button>
-      <Button disabled={disabled || !present} onClick={() => void shell.requestApp(app.status === 'stopped' ? 'app.start' : 'app.stop', appId)}>{app.status === 'stopped' ? 'Start' : 'Stop'}</Button>
-      <Button disabled={disabled || !present || app.status === 'stopped'} onClick={() => void shell.requestApp('app.update', appId)}>Review update</Button>
-      <Button disabled={disabled || !present} onClick={() => void shell.requestApp('app.remove', appId)}>Remove…</Button>
+      {[restart, toggle, update, remove].map(action => <Button key={action.label} disabled={!!action.unavailable}
+        title={action.unavailable} onClick={action.run}>{action.label}</Button>)}
     </div>
     {present && 'reason' in how && <div className="om-note om-tone-info">
       <p id="app-open-reason">{how.reason}</p>

@@ -85,6 +85,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-gate.py
+            scripts/ci-image-scope.py
             scripts/gate-judge.py
           sparse-checkout-cone-mode: false
       - id: find
@@ -102,7 +103,8 @@ jobs:
       startsWith(github.event.workflow_run.path, '.github/workflows/gate-signal.yml')
       || (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'skipped')
       || (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1)
-      || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check')))) }}
+      || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check')
+      || (github.event.workflow_run.path == '.github/workflows/image.yml' && github.event.workflow_run.display_title == 'image: force full')))) }}
     # One look at a commit at a time, so an older answer never lands on a newer one. Of the looks that wait only the
     # newest stays, and it reads everything afresh. So an event without a look must stay out of the group, or it would
     # replace a look that waits. GitHub's pages say `if` is evaluated before the matrix, and `concurrency` may use the
@@ -114,7 +116,8 @@ jobs:
         startsWith(github.event.workflow_run.path, '.github/workflows/gate-signal.yml')
         || (github.event.action == 'completed' && github.event.workflow_run.conclusion != 'skipped')
         || (github.event.action == 'in_progress' && github.event.workflow_run.run_attempt > 1)
-        || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check'))))
+        || startsWith(github.event.workflow_run.display_title, 'ui-quality: label re-check')
+        || (github.event.workflow_run.path == '.github/workflows/image.yml' && github.event.workflow_run.display_title == 'image: force full'))))
         && (needs.find.outputs.sha || github.event.workflow_run.head_sha) || github.run_id }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04-arm
@@ -131,6 +134,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci-gate.py
+            scripts/ci-image-scope.py
             scripts/gate-judge.py
           sparse-checkout-cone-mode: false
       - env:

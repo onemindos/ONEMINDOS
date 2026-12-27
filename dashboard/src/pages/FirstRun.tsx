@@ -252,12 +252,12 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
 }
 
 function WizardRecovery({ onBack }: { onBack: () => void }) {
-  const { token, signOut } = useSignedIn();
+  const { token, leave } = useSignedIn();
   const client = useGateway(token);
   return <main className="dash-page">
     <div className="dash-actions">
       <button type="button" onClick={onBack}>Back to setup</button>
-      <button type="button" onClick={signOut}>Sign out</button>
+      <button type="button" onClick={leave}>Sign out</button>
     </div>
     <RecoverRemoteApprovals client={client} onRegistered={async () => onBack()} />
   </main>;

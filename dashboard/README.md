@@ -123,6 +123,25 @@ first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` 
 - **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
   their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
 
+## A page fits its window
+
+A page asks how wide its own window is, not how wide the screen is. So the same page can stand in three columns in a
+large window and in one column in a small one, on the same screen. The browser does this by itself, without a script; it
+is called a container query.
+
+- **Who tells the page.** Five places carry the name `om-page`: a window, a panel of a Space, the desktop layer, the
+  Console view and a panel on a display. In a page's CSS write `@container om-page (max-width: 720px)`, not `@media`,
+  and `cqw` or `cqh` instead of `vw` or `vh`. The number is the room inside the padding, not the outer size.
+- **A list beside the page** moves above it in a narrow window. If it is so long that it would push the page's heading
+  out of view, fold it behind one button, as `MarketSidebar.tsx` does.
+- **What stays on the screen's width:** the frame around the pages (bar, dock, side menu) and full-screen pages such as
+  sign-in. The note beside `.om-main` in `ui/src/styles/components.css` says which is which.
+- **A wide table** goes into `TableScroll` from `@onemind/ui`: it scrolls inside itself, with the keyboard too.
+- **No `position: fixed` inside a page.** Some browsers then measure it from the page and not from the screen. Draw it
+  into `<body>` with a portal, as a dialog does.
+- **The test** is `ui/test/e2e/pages-fit.spec.ts`. It opens every page and pulls its window from 1600 to 480 px. A new
+  page needs one line there, or the test fails.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.

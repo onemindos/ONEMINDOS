@@ -180,3 +180,47 @@ the tests boot are built, in `image.yml` (pull requests, pushes and the nightly 
   assembles its own disk and matching throwaway CA and bundles. Pi 5 builds its own rootfs for its single image job.
 - **Completeness:** the smoke and Secure Boot gates still check the same suite commands and verdicts. The unit tests
   check producer wiring, sparse archives, missing and changed inputs, and the workflow-run and recipe checks.
+
+## 12. Note 2026-12-26: the arm64-efi battery is back in the security nightly, apart from x86
+
+**No criterion changes.** Sections 1–11 and every PASS/FAIL text above are unchanged. Why this note: section 8 says that
+`arm64-efi` no longer runs in the security nightly. The founder has since made ARM64 an equal target: it is built and
+tested with every release run, and a fault on it never holds back an x86 release.
+
+- **What runs again:** `arm64-efi`, T0–T1 of this file and the first-boot battery (`CRITERIA-FIRSTBOOT.md`, F4 with a
+  real update from slot A to slot B included), in the job `battery-arm64-efi` of `security-nightly.yml`, from the run's
+  own snapshot and on `ubuntu-24.04-arm`. The runner's exit rules are unchanged: a FAIL makes the job red.
+- **What its verdict decides:** nothing for `x86_64-efi`. No job that builds, signs or publishes x86 waits for an ARM64
+  job, neither directly nor through another job (`test/unit/test_nightly_publish_assets.py`). It is not a condition of
+  a release, as section 8 says. A red ARM64 job does make the run as a whole red, and `scripts/release/promote.py`
+  promotes only a run that is green as a whole.
+- **What stays as section 8 has it:** every other board of tier 2 is built weekly and on demand and has no battery here.
+  `arm64-efi` keeps its place in that weekly list.
+
+## 13. Amendment 2026-12-26: the release's x86_64-efi battery runs as three legs on the build's own rootfs (WO-142)
+
+**Written before the harness, the workflow or any run used it. No PASS/FAIL text changes.** Founder order 2026-12-26
+(Zeus, through Legacy AI; work order WO-142). It covers one caller, the job `battery-x86_64-efi` of `security-nightly.yml`;
+every other run keeps its own sections. For that caller it replaces section 11's line that security-nightly keeps its own
+build.
+
+**The cases.** The one job ran sixteen cases: T0, T1, TN0, TN1, TN2, T2, T11, T3, T4d, T4, T4v, T5, T5v, TD1, TD2, TD3.
+Each is now owned by exactly one leg. A leg first brings its own box to the state its cases start from, with the cases
+named under "start"; they are judged by the same text and fail the leg just the same.
+
+| Leg | Start (repeated) | Owns |
+|---|---|---|
+| `updates` | none | T0, T1, TN0, TN1, TN2, T2, T11, T3, T4d, T4, T4v |
+| `stale-ready` | T0, T1, T3 | T5, T5v |
+| `datafail` | T0, T1, T3 | TD1, TD2, TD3 (`CRITERIA-DATAFAIL.md` section 6) |
+
+- **A leg passes only if** every verdict passes and it recorded exactly its start and own cases, each once. A leg that
+  ends early, runs one case too few or one too many fails.
+- **All three legs must be green** before `tuf` can start. A failed, cancelled, timed-out or skipped leg stops the release.
+- **The bytes.** One job builds the rootfs. The `build` job makes the signed image from that file, and every leg makes its
+  fixtures from that file, each after checking its SHA-256. What a leg boots is therefore that rootfs with the test
+  overlay, a test version number and throwaway keys, as fixtures always were. It is not the finished, release-signed bundle.
+- **T0** checks a fixture build, and each leg builds its own fixtures, so each leg records T0 for the fixtures it boots.
+- **T5's start state differs from the full order in one way:** slot `A` holds the committed version 1 (`A_OK=1`), not a
+  version 3 already marked bad (`A_OK=0`). Its PASS text asks for `A_OK=0` afterwards. **Not covered by the release run any
+  more (reported, never claimed):** a second bad update directly after a first. The full order on `main` still covers it.
