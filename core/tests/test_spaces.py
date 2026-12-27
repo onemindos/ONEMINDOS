@@ -292,6 +292,12 @@ def test_desktop_first_view_is_stable_and_supports_legacy_writes(client):
     assert saved.json()["display_pins"] == doc["display_pins"]
     assert saved.json()["active_space_id"] == "desktop"
 
+    # The system before this one must still read what is stored: it wants Overview first and refuses a key it does not know.
+    with client.app.state.gateway.db.session() as session:
+        kept = session.query(SpacesRow).one().doc
+    assert kept["spaces"] == [doc["spaces"][1], doc["spaces"][0], *doc["spaces"][2:]]
+    assert set(kept) == {"version", "active_space_id", "spaces"}
+
     old = saved.json()
     old["spaces"][0], old["spaces"][1] = old["spaces"][1], old["spaces"][0]
     assert old["spaces"][0]["id"] == "overview"
