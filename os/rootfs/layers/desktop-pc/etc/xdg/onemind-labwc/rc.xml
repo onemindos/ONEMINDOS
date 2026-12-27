@@ -24,6 +24,10 @@
     </keybind>
   </keyboard>
   <windowRules>
+    <!-- Chromium's Wayland app ID is derived from the local app URL. -->
+    <windowRule identifier="chrome-localhost__-Default" type="normal" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
     <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
       <action name="Maximize" />
     </windowRule>

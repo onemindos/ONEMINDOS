@@ -50,7 +50,7 @@ import { href, navId, toRoute } from './routes';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
-import { useIdleLock, useIdleLockPreference } from './lock/state';
+import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
@@ -239,11 +239,16 @@ function ShellContent({ children }: { children: ReactNode }) {
   const boxName = hub.instance.data?.name ?? brand.shortName;
   const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
   const canLock = knownPerson?.kind !== 'agent';
-  const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
+  const lockPage = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
-  const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
-  // Behind the box's locked screen this page is closed already, and the unlock there counts as a use (session.tsx).
-  useIdleLock(canLock && knownPerson && !waitingFor ? idle : 0, lockNow, !mock && !token && !waitingFor);
+  const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
+  const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
+  const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const lockNow = () => {
+    if (!nativeIdle) return lockPage();
+    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);
+  };
+  useIdleLock(canLock && knownPerson && !waitingFor && !nativeIdle ? idle : 0, lockPage, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
   // A message about an alert or a request that stands under "Needs you" is not said twice.
   const openIds = new Set((feed.alerts ?? []).filter(alert => alert.state === 'open').map(alert => alert.id));

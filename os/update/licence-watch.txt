@@ -18,6 +18,7 @@ libgtk-session-lock0
 python3-gi
 wlopm
 wlrctl
+gir1.2-glib-2.0
 brightnessctl
 espeak-ng
 espeak-ng-data

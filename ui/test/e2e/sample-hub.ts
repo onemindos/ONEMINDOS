@@ -145,7 +145,7 @@ function emptyLists(): Record<string, unknown> {
 /** The one place in the built main file that turns the demo on (dashboard/src/main.tsx). */
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
-/** Opens the dashboard as it runs on a box, with the sample answers and `more` of them. Every other list is empty with `lists`, else not found. Call it before page.goto(). */
+/** Opens the dashboard with the sample answers and optional overrides. Call it before page.goto(). */
 export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
   const empty = lists ? emptyLists() : {};
@@ -159,7 +159,9 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', 
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const answer = more[pathname] ?? SAMPLES[pathname] ?? empty[pathname];
-    const sample = pathname === '/v1/me/spaces' ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
+    const sample = pathname === '/v1/me/spaces'
+      ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) }
+      : answer;
     await route.fulfill(sample === undefined || route.request().method() !== 'GET'
       ? { status: 404, json: { error: 'not_found', message: 'The sample hub has no answer for this.' } }
       : { status: 200, json: sample, headers: { etag: '"1"' } });

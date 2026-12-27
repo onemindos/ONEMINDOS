@@ -2,6 +2,8 @@
 // One app icon for every screen (CRITIQUE #20): Home, the Store, the jobs tray and the approval
 // card all draw the same tile. Built-ins use the registry’s named Phosphor glyph and color.
 import { useState, type CSSProperties } from 'react';
+import { IdentityIcon } from '../icons/IdentityIcon';
+import { screenGlyph } from '../icons/identityGlyphs';
 import { safeHttpUrl } from '../lib/trust';
 import { appGlyph } from './appGlyphs';
 
@@ -39,18 +41,24 @@ export function monogram(name: string): string {
 
 export interface AppIconProps {
   app: { id: string; name: string; icon?: string | null; color?: string | null };
+  source?: 'computer';
   size?: number;
   className?: string;
 }
 
 /** Decorative (aria-hidden): the app's name is always written next to it. */
-export function AppIcon({ app, size = 48, className }: AppIconProps) {
+export function AppIcon({ app, source, size = 48, className }: AppIconProps) {
   const icon = app.icon;
   // Browsers normalize backslashes and control characters before following an image URL.
   // eslint-disable-next-line no-control-regex
   const local = icon?.startsWith('/') && !icon.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(icon);
   const src = local ? icon : safeHttpUrl(icon);
   const [failedSrc, setFailedSrc] = useState<string>();
+  if (source === 'computer' && screenGlyph(app.id)) {
+    return <span className={className ?? 'om-app-icon'} data-screen={app.id} style={{ width: size, height: size }} aria-hidden="true">
+      <IdentityIcon id={app.id} size={Math.round(size * 0.52)} />
+    </span>;
+  }
   const hasIcon = Boolean(src && src !== failedSrc);
   const color = app.color && /^#[0-9a-f]{6}$/i.test(app.color) ? app.color : undefined;
   const registryGlyph = !!color || (typeof icon === 'string' && /^[A-Z][A-Za-z0-9]{1,39}$/.test(icon));

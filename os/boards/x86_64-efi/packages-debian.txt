@@ -20,6 +20,8 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 # 68 packages, about 63 MiB installed. The image build re-checks the binaries (post-install.sh).
 thunar thunar-archive-plugin tumbler ffmpegthumbnailer xarchiver xfconf gvfs gvfs-backends gvfs-daemons gvfs-fuse
 glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils xdg-utils xdg-desktop-portal-gtk
+# GIO desktop-entry catalogue for OneMind Apps. The sign-in screen below also supplies Python GI and GTK.
+gir1.2-glib-2.0
 adwaita-icon-theme unzip zip 7zip foot
 # The bar's icons (vendored Phosphor SVGs, waybar image modules) and every SVG icon GTK draws are read through the
 # gdk-pixbuf SVG loader, which librsvg2-common ships. It is only a Recommends of GTK and the icon theme, and Recommends

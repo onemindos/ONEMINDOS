@@ -21,7 +21,7 @@ import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
 import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { AppIcon, BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { AppIcon, BrandMark, Button, Dialog, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
@@ -53,7 +53,7 @@ import { NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar, type BarFacts } from './PreviewMenuBar';
 import { BarProvider } from './bar/barItem';
 import { useRecentApps } from './bar/recentApps';
-import { BoxScreenProvider } from './boxScreen';
+import { BoxScreenProvider, useBoxScreen, useScreenProgramCount } from './boxScreen';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
 
@@ -230,6 +230,32 @@ export function DesktopShell(props: DesktopShellProps) {
 
 function DesktopShellContent(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const box = useBoxScreen();
+  const atBox = Boolean(box);
+  const readProgramCount = useScreenProgramCount();
+  const [signOutCount, setSignOutCount] = useState<number | null>(null);
+  const askingToSignOut = useRef(false);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const askToSignOut = async () => {
+    if (askingToSignOut.current) return;
+    askingToSignOut.current = true;
+    if (!atBox) {
+      onSignOut();
+      return;
+    }
+    const count = await readProgramCount();
+    if (!active.current) return;
+    if (count !== undefined && count > 0) setSignOutCount(count);
+    else onSignOut();
+  };
+  const cancelSignOut = () => {
+    askingToSignOut.current = false;
+    setSignOutCount(null);
+  };
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
@@ -284,7 +310,7 @@ function DesktopShellContent(props: DesktopShellProps) {
     wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
     void navigate('/');
   }
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -310,6 +336,15 @@ function DesktopShellContent(props: DesktopShellProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per ?open= value
   }, [openParam]);
 
+  useEffect(() => {
+    if (openParam !== 'sign-out' || !atBox) return;
+    askToSignOut();
+    const next = new URLSearchParams(location.search);
+    next.delete('open');
+    navigate({ pathname: location.pathname, search: [...next].length ? `?${next}` : '' }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the consumed URL action must run once
+  }, [openParam, atBox]);
+
   // Every shortcut is an entry of shell/keys/keymap.ts; the palette (Ctrl/⌘ K) is bound in Shell.
   const [sheet, setSheet] = useState(false);
   const busy = () => launchpad || sheet || overlayOpen();
@@ -334,6 +369,13 @@ function DesktopShellContent(props: DesktopShellProps) {
   return (
     <DiscProvider enabled={spacesOn || ambientEnabled(inKiosk())}>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
+      <Dialog open={signOutCount !== null} title="Sign out of this screen?"
+        onClose={cancelSignOut}
+        actions={<><Button variant="secondary" onClick={cancelSignOut}>Cancel</Button>
+          <Button variant="danger" onClick={() => { setSignOutCount(null); onSignOut(); }}>Sign out</Button></>}>
+        <p>This closes {signOutCount} open {signOutCount === 1 ? 'program' : 'programs'} on this screen.</p>
+        <p>Unsaved changes may be lost.</p>
+      </Dialog>
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
@@ -354,7 +396,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             onConsoleView={onConsoleView}
             onLock={onLock}
             onSwitchPerson={props.onSwitchPerson}
-            onSignOut={onSignOut}
+            onSignOut={askToSignOut}
             demo={demo}
             canStop={props.canStop}
             onSearch={onSearch}
