@@ -169,6 +169,8 @@ Row 39 (UPS) counts once, as ALREADY NATIVE. Row 77 counts once, as KEEP CUSTOM;
 
 ## Ranked switch list
 
+**Landed since the audit:** [#1748](https://github.com/onemindos/ONEMINDOS/pull/1748) wired the health gate to `boot-complete.target` (row 77) and kept the existing machine ID, journal and unlock paths (rows 17, 30 and 32). [#1752](https://github.com/onemindos/ONEMINDOS/pull/1752) adopted `systemd-repart` and `systemd-growfs` on boards with the OneMind data partition type (row 18). [#1753](https://github.com/onemindos/ONEMINDOS/pull/1753) switched the clock wait, resolved settings, system accounts and QR codes (rows 3, 6, 26 and 60) and kept upstream restic 0.19.1 (row 82).
+
 ### Clear switches (do in the next OS clean-up train)
 
 | Rank | Switch | Packages to add / remove | Custom files that go or shrink |
