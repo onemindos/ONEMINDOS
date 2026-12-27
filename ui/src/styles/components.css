@@ -269,7 +269,7 @@
 /* ---------- app icon (one for Home and the Store, CRITIQUE #20) ---------- */
 .om-app-icon {
   position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; overflow: hidden;
-  border-radius: var(--om-layout-tile-radius);
+  border-radius: min(var(--om-layout-tile-radius), 27%);
   color: var(--om-app-icon-fg);
   font-weight: var(--om-font-weight-bold);
   letter-spacing: -0.02em;

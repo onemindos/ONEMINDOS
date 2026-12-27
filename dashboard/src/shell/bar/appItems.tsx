@@ -2,7 +2,7 @@
 // The place in the bar for an app's own item, left of box health. An app is listed here with its panel; the person switches
 // it on or off in that app's menu, or hides it from the panel itself. Notes is the first one.
 import { useMemo, useState, type ReactNode } from 'react';
-import type { IconName } from '@onemind/ui';
+import { AppIcon, getAppIdentity } from '@onemind/ui';
 import { listRecords, useBuiltinClient } from '../../apps/registry';
 import { personStorage } from '../../data/prefs';
 import { usePoll } from '../../lib/hooks';
@@ -13,13 +13,11 @@ import { Group, Row } from './parts';
 
 interface BarApp {
   id: string;
-  name: string;
-  icon: IconName;
   /** Shown until the person says otherwise. Every later app starts switched off. */
   on: boolean;
   Panel: (props: { hide: () => void }) => ReactNode;
 }
-export const BAR_APPS: readonly BarApp[] = [{ id: 'notes', name: 'Notes', icon: 'notes', on: true, Panel: NotesPanel }];
+export const BAR_APPS: readonly BarApp[] = [{ id: 'notes', on: true, Panel: NotesPanel }];
 
 export interface BarApps { isOn: (id: string) => boolean; set: (id: string, on: boolean) => void }
 const KEY = 'bar.apps';
@@ -44,10 +42,13 @@ export function useBarApps(): BarApps {
 export function AppItems({ barApps }: { barApps: BarApps }) {
   // Only an app the hub lists for this person: no empty items.
   const { builtins } = useWindowNames();
-  return BAR_APPS.filter(app => barApps.isOn(app.id) && builtins.some(found => found.id === app.id)).map(({ id, name, icon, Panel }) =>
-    <BarItem key={id} id={`app-${id}`} title={name} label={name} icon={icon} phone="hide">
+  return BAR_APPS.filter(app => barApps.isOn(app.id) && builtins.some(found => found.id === app.id)).flatMap(({ id, Panel }) => {
+    const app = getAppIdentity(id);
+    return app ? [<BarItem key={id} id={`app-${id}`} title={app.name} label={app.name} phone="hide"
+      content={<AppIcon app={app} source="onemind" size={18} />}>
       {({ run }) => <Panel hide={() => run(() => barApps.set(id, false))} />}
-    </BarItem>);
+    </BarItem>] : [];
+  });
 }
 
 const LAST = 4;

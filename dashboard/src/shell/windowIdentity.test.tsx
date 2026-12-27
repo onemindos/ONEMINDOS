@@ -79,10 +79,10 @@ it('names an app address after the app, and every other screen as before', () =>
   const names = { builtins: BUILTINS, loading: false, catalogue };
   const title = (path: string, over = {}) => identifyWindow(path, { ...names, ...over }).title;
 
-  expect(identifyWindow('/apps/calendar', names)).toEqual({ title: 'Calendar', icon: 'apps', app: CALENDAR });
+  expect(identifyWindow('/apps/calendar', names)).toEqual({ title: 'Calendar', icon: 'apps', app: CALENDAR, source: 'onemind' });
   expect(title(`/apps/notes/records/${NOTE.id}?from=search#top`)).toBe('Notes');
   expect(identifyWindow('/apps/jellyfin/logs', names)).toEqual(
-    { title: 'Jellyfin', icon: 'apps', app: { id: 'jellyfin', name: 'Jellyfin', icon: '/icons/jellyfin.png' } });
+    { title: 'Jellyfin', icon: 'apps', source: 'self-hosted', app: { id: 'jellyfin', name: 'Jellyfin', icon: '/icons/jellyfin.png', category: undefined } });
   expect(title('/apps/bare')).toBe('bare');
   expect(title('/apps/ghost')).toBe('App not found');
 
@@ -98,10 +98,13 @@ it('names an app address after the app, and every other screen as before', () =>
   expect(title('/apps/files')).toBe('Files');
   expect(title('/apps/home')).toBe('Home');
   expect(title('/apps/legacy/records/1')).toBe('Legacy');
-  expect(title('/apps/library')).toBe('Offline library');
+  expect(title('/apps/library')).toBe('Library');
   expect(title('/apps/library', { builtins: [LIBRARY] })).toBe('Library');
 
-  expect(identifyWindow('/market/jellyfin', names)).toEqual({ title: 'Market', icon: expect.any(String) });
+  expect(identifyWindow('/market/jellyfin', names)).toEqual({
+    title: 'Market', icon: expect.any(String),
+    screenApp: expect.objectContaining({ id: 'market', name: 'Market', icon: 'Storefront' }),
+  });
   expect(title('/settings/users')).toBe('Settings');
 });
 

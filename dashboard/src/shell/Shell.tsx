@@ -194,9 +194,10 @@ function ShellContent({ children }: { children: ReactNode }) {
         nodes: nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })),
         pending: pending.map((a) => toActionSummary(a, hub.appName)),
         canApprove: decideState(role, hub.canDecide) !== 'no',
+        appsHref: spacesOn ? '/spaces-apps' : null,
       }).filter((c) => paletteShows(c, view, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
+    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role, spacesOn],
   );
   const runCommand = (c: PaletteCommand, heard?: string) => {
     setPaletteOpen(false);

@@ -51,7 +51,8 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
   const { id, path, rect, maximised, ws } = item;
   /** Where the window would go if it were let go now. */
   const [landing, setLanding] = useState<Rect | null>(null);
-  const { title, icon, app } = useWindowNames().identify(path);
+  const { title, icon, app, screenApp, source } = useWindowNames().identify(path);
+  const tileApp = app ?? screenApp;
   // Buttons still say what they do while the title is empty.
   const called = title || 'window';
   // Snap layouts (Atlas 01b): only for a free window on a wide screen (tiling and phones place windows themselves).
@@ -157,7 +158,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
     <div className="dsk-window-bar wm-titlebar">
       {up && <button className="dsk-wbtn" aria-label="Back" onClick={() => navigate(up)}><Icon name="chevron" className="dsk-flip" size={18} /></button>}
       {/* The title bar names the window for the eye; assistive tech hears the name once, from the region's label. */}
-      <span className="wm-title" aria-hidden="true">{app ? <AppIcon app={app} size={18} /> : <Icon name={icon} size={16} />}<span className="wm-title-text">{title}</span></span>
+      <span className="wm-title" aria-hidden="true">{tileApp ? <AppIcon app={tileApp} source={source ?? "onemind"} size={18} /> : <Icon name={icon} size={16} />}<span className="wm-title-text">{title}</span></span>
       {!narrow && <button className="wm-move" aria-label={`Move ${called}`} title="Drag or use arrow keys to move. Double-click for full size and back." {...interaction('move')} onDoubleClick={onMax} />}
             {!narrow && onSend && <button className="dsk-wbtn wm-send" aria-label={`Workspace ${ws + 1}: Send ${called} to workspace ${(ws + 1) % WORKSPACES + 1}`} title={`On workspace ${ws + 1}. Send to the next one (Alt Shift 1 to 4 picks directly)`} onClick={() => onSend((ws + 1) % WORKSPACES)}>{ws + 1}</button>}
       {onMakePanel && <button type="button" className="om-btn om-btn-sm om-btn-secondary" onClick={onMakePanel}>Make panel</button>}
