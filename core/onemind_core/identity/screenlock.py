@@ -68,6 +68,7 @@ IDLE_LEASE_PATH = "/v1/auth/screen/handoff/idle"
 OPEN_WHEN_LOCKED = {("POST", IDLE_LEASE_PATH), ("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock"),
                     ("POST", "/v1/auth/session/lock")}
 LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows swaylock when it changes
+SEAT_ENDED = "seat-ended"  # in the display folder; written when the seat's session is revoked, so onemind-display covers it at once
 LAST_PERSON = "last-person.json"  # in the display folder, for the gateway only: who opened the screen last, and when
 SEAT_DIR = "private-seat"
 LIMIT_KEY = "screen-unlock"
@@ -584,15 +585,23 @@ class ScreenLock:
         self.svc.emit("auth", "screen.locked", {"session_ids": ids, "by": by, "screen_lock": lock_screen}, p)
         return {"locked_sessions": len(ids), "lock_screen": lock_screen, "locked_at": iso(now)}
 
+    def session_revoked(self, session_id: str) -> None:
+        """Under transition, once the revocation is stored: wake the screen when it was the seat's own session."""
+        if session_id == self.seat_session:
+            self._tell_screen(SEAT_ENDED, self.svc.now())
+
     def _request_screen_lock(self, now: datetime) -> None:
+        self._tell_screen(LOCK_REQUEST, now)
+
+    def _tell_screen(self, name: str, now: datetime) -> None:
         folder, _ = self._display()
         try:
             folder.mkdir(parents=True, exist_ok=True)
-            tmp = Path(folder) / f".{LOCK_REQUEST}.tmp"
+            tmp = Path(folder) / f".{name}.tmp"
             tmp.write_text(iso(now) + "\n")
-            os.replace(tmp, Path(folder) / LOCK_REQUEST)
+            os.replace(tmp, Path(folder) / name)
         except OSError:
-            pass  # no screen session on this box: the gateway's own lock still holds
+            pass  # no screen session on this box: the gateway's own lock, or the revocation, still holds
 
     # ---- who may open the screen ------------------------------------------------------------------------
     @staticmethod

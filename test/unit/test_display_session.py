@@ -372,6 +372,55 @@ class LidEventDeployment(unittest.TestCase):
         events.loop.quit.assert_called_once()
         events.glib.timeout_source_new.return_value.destroy.assert_called_once()
 
+    def test_a_word_from_the_gateway_wakes_the_loop_also_when_it_was_not_asleep(self):
+        gio, glib = unittest.mock.Mock(), unittest.mock.Mock()
+        with unittest.mock.patch.dict(sys.modules, {"gi": unittest.mock.Mock(),
+                                                    "gi.repository": unittest.mock.Mock(Gio=gio, GLib=glib)}):
+            events = disp.LidEvents("/the/folder")
+        gio.File.new_for_path.assert_called_once_with("/the/folder")
+        name, told = events.folder.connect.call_args.args
+        self.assertEqual(name, "changed")
+        file = lambda name: unittest.mock.Mock(**{"get_basename.return_value": name})
+        told(events.folder, file("idle.json"), None, None)
+        events.loop.quit.assert_not_called()    # a setting is read at the next look, as before
+        for word in ("seat-ended", "lock-request"):
+            told(events.folder, file(word), None, None)
+            events.wait(3)                      # at once
+            events.loop.run.assert_not_called()
+        events.wait(3)
+        events.loop.run.assert_called_once()    # then it sleeps again
+
+    def test_the_real_folder_monitor_ends_the_wait_when_the_gateway_writes(self):
+        if importlib.util.find_spec("gi") is None:
+            self.skipTest("PyGObject is not installed for the test interpreter")
+        code = """
+import importlib.util, os, sys, threading, time
+from unittest.mock import Mock, patch
+from gi.repository import Gio
+spec = importlib.util.spec_from_file_location("display", sys.argv[1])
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+with patch.object(Gio, "bus_get_sync", return_value=Mock()):
+    events = disp.LidEvents(sys.argv[2])
+def write():
+    time.sleep(1)
+    tmp = os.path.join(sys.argv[2], ".seat-ended.tmp")
+    open(tmp, "w").close()
+    os.replace(tmp, os.path.join(sys.argv[2], "seat-ended"))
+for _ in range(2):      # new, then written over
+    threading.Thread(target=write).start()
+    began = time.monotonic()
+    events.wait(8)
+    print(time.monotonic() - began)
+    events.wait(0.5)    # the rest of what one write says
+"""
+        with tempfile.TemporaryDirectory() as conf:
+            done = subprocess.run([sys.executable, "-I", "-c", code, spec.origin, conf], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        waits = [float(line) for line in done.stdout.split()]
+        self.assertEqual(len(waits), 2)
+        self.assertLess(max(waits), 4, waits)
+
     def test_real_sigterm_unwinds_native_wait_and_stops_display_helpers(self):
         if importlib.util.find_spec("gi") is None:
             self.skipTest("PyGObject is not installed for the test interpreter")
@@ -433,21 +482,153 @@ class SlowAgeLock(unittest.TestCase):
         self.assertTrue(cover({}))
         start.assert_called_once_with(disp.SWAYLOCK, env={})
 
-    def test_lock_held_is_covered_and_only_failure_of_an_ended_lock_ends_the_desktop(self):
+    def test_lock_held_covers_an_aged_seat(self):
         kept = unittest.mock.Mock()
         kept.poll.return_value = disp.LOCK_HELD
         aged = disp.AgedSeatCover(unittest.mock.Mock(return_value=kept), lambda _env: False)
         self.assertFalse(aged({}))
         self.assertTrue(aged({}))
-        end = unittest.mock.Mock()
-        kept.returncode = disp.LOCK_HELD
-        with unittest.mock.patch.object(disp, "read_note", side_effect=FileNotFoundError):
-            self.assertTrue(disp.cover_ended_seat({}, start=lambda *a, **kw: kept, end=end))
-            end.assert_not_called()
-            kept.returncode = 1
-            self.assertFalse(disp.cover_ended_seat({}, start=lambda *a, **kw: kept, end=end))
-        end.assert_called_once_with({})
 
+
+class EndedSeat(unittest.TestCase):
+    """F100: within 10 seconds of the end of a seat its screen is locked, or its session is over."""
+    LIVE, ENDED = {"state": "live"}, {"state": "ended", "end": "a" * 32}
+
+    def setUp(self):
+        self.now, self.ended_at, self.locked_at = 100.0, None, None
+        self.keepers, self.ends = [], []
+
+    def cover(self, takes=None, ends_after=(), code=1):
+        """takes: seconds a lock needs, None for never. ends_after: how long the first keepers live, each ending with `code`."""
+        def start(argv, env):
+            self.assertIs(argv, disp.SWAYLOCK)
+            began, n, keeper = self.now, len(self.keepers), unittest.mock.Mock()
+            if n < len(ends_after):
+                keeper.poll.side_effect = lambda: code if self.now >= began + ends_after[n] else None
+            else:
+                keeper.poll.return_value = None
+                if takes is not None and self.locked_at is None:
+                    self.locked_at = began + takes
+            self.keepers.append(keeper)
+            return keeper
+
+        def pause(seconds):
+            self.assertLessEqual(seconds, 0.25)
+            self.now += seconds
+
+        return disp.EndedSeatCover(start, lambda _env: self.locked_at is not None and self.now >= self.locked_at,
+                                   lambda _env: self.ends.append(self.now), pause, lambda: self.now,
+                                   lambda: None if self.ended_at is None else self.now - self.ended_at)
+
+    def test_a_lock_that_needs_six_seconds_or_eight_and_a_half_keeps_the_session(self):
+        for takes in (6, 8.5):
+            with self.subTest(takes=takes):
+                self.setUp()
+                cover = self.cover(takes)
+                cover.look(self.LIVE)
+                self.now += 2.9                 # the last look was long ago: the note says when the end was
+                self.ended_at = self.now - 0.1
+                self.assertTrue(cover({}))
+                self.assertEqual((len(self.keepers), self.ends), (1, []))
+                self.assertLess(self.now - self.ended_at, 10)
+
+    def test_no_lock_ends_the_session_inside_the_ten_seconds_counted_from_the_end(self):
+        for ago in (0.1, 2.5):
+            with self.subTest(ago=ago):
+                self.setUp()
+                cover = self.cover()
+                cover.look(self.LIVE)
+                self.now += 3
+                self.ended_at = self.now - ago
+                self.assertFalse(cover({}))
+                self.assertEqual(len(self.ends), 1)
+                self.assertGreaterEqual(self.ends[0] - self.ended_at, disp.SEAT_SHUT - 0.01)
+                self.assertLess(self.ends[0] - self.ended_at, 9.5)
+                self.assertFalse(cover({}))     # the session did not end: asked again at once, not after nine more seconds
+                self.assertLess(self.ends[1] - self.ended_at, 9.5)
+
+    def test_without_a_note_of_this_end_it_counts_from_the_last_look_that_was_fine(self):
+        for wrong in (None, 50, -20):           # no note, the note of an earlier end, a clock that was set back
+            with self.subTest(wrong=wrong):
+                self.setUp()
+                cover = self.cover()
+                cover.look(self.LIVE)
+                looked = self.now
+                self.now += 3
+                self.ended_at = None if wrong is None else self.now - wrong
+                cover.look(None)                # no answer from the gateway proves nothing
+                cover.look(self.ENDED)
+                self.assertFalse(cover({}))
+                self.assertLess(self.ends[0] - looked, 9.5)
+
+    def test_a_keeper_that_ends_without_a_lock_is_followed_by_another(self):
+        for code in (0, 1, -9):
+            with self.subTest(code=code):
+                self.setUp()
+                cover = self.cover(takes=3, ends_after=(1, 0.5), code=code)
+                self.assertTrue(cover({}))
+                self.assertEqual((len(self.keepers), self.ends), (3, []))
+
+    def test_a_lock_that_cannot_be_started_is_tried_until_the_time_is_up(self):
+        cover = self.cover()
+        cover.start = unittest.mock.Mock(side_effect=OSError)
+        with unittest.mock.patch.object(disp, "log"):
+            self.assertFalse(cover({}))
+        self.assertGreater(cover.start.call_count, 10)
+        self.assertEqual(len(self.ends), 1)
+
+    def test_swaylocks_word_that_the_screen_is_locked_already_is_cover(self):
+        self.assertTrue(self.cover(ends_after=(0.5,), code=disp.LOCK_HELD)({}))
+        self.assertEqual((len(self.keepers), self.ends), (1, []))
+
+    def test_two_looks_at_one_end_start_one_lock_and_an_old_keeper_is_no_cover_for_the_next_end(self):
+        cover = self.cover(takes=6)
+        self.assertTrue(cover({}))
+        self.assertTrue(cover({}))
+        self.assertEqual(len(self.keepers), 1)
+        self.locked_at = None                   # opened again; its keeper still runs
+        cover.look(self.LIVE)
+        self.now += 1
+        self.assertTrue(cover({}))
+        self.assertEqual((len(self.keepers), self.ends), (2, []))
+
+    def test_an_old_lock_that_breaks_long_after_the_end_gets_the_whole_time_for_a_new_one(self):
+        self.ended_at = self.now
+        cover = self.cover(takes=5)
+        for _ in range(3):                      # the lock is up at each look, minutes after the end
+            self.assertTrue(cover({}))
+            self.now += 300
+        self.assertTrue(cover({}))
+        self.now, self.locked_at = self.now + 3, None
+        self.assertTrue(cover({}))
+        self.assertEqual((len(self.keepers), self.ends), (2, []))
+
+    def test_the_lifecycle_keeps_work_shut_behind_the_lock_and_closes_it_once(self):
+        sys.path.insert(0, os.path.join(ROOT, "os/rootfs/layers/desktop-pc/usr/lib/onemind"))
+        try:
+            import onemind_desktop_lifecycle as life
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory(prefix="onemind-desktop-") as parent:
+            env = {"ONEMIND_SCREEN_READY": os.path.join(parent, "screen-ready")}
+            os.chmod(parent, 0o700)
+            cleanup = unittest.mock.Mock(side_effect=lambda *_: self.assertGreaterEqual(self.now, self.locked_at) or True)
+            for takes, closed in ((None, 0), (6, 1)):
+                self.setUp()
+                seat, cover = life.SeatEnd(env, now=lambda: self.now), self.cover(takes)
+                for _ in range(2):
+                    seat.observe(self.ENDED, cover, cleanup)
+                self.assertEqual(cleanup.call_count, closed)
+                self.assertEqual(os.path.exists(os.path.join(parent, "desktop-ending")), not closed)
+            self.assertEqual(len(self.keepers), 1)
+
+    def test_the_note_of_the_gateway_is_read_by_its_time(self):
+        with tempfile.TemporaryDirectory() as conf:
+            self.assertIsNone(disp.seat_ended_ago(conf))
+            path = os.path.join(conf, "seat-ended")
+            open(path, "w").close()
+            os.utime(path, (1000, 1000))
+            self.assertEqual(disp.seat_ended_ago(conf, clock=lambda: 1002.5), 2.5)
 
 
 class MainScreen(unittest.TestCase):

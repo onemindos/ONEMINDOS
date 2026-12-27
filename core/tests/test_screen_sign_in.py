@@ -365,6 +365,28 @@ def issue_switch(box, person, password, former):
     return accepted.json()
 
 
+@pytest.mark.parametrize("how", ["logout", "revoked"])
+def test_only_the_end_of_the_seats_own_session_wakes_the_screen(box, how):
+    note = box.folder / "seat-ended"
+    browser, other = box.client(), box.client()
+    code = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, code)
+    assert "set-cookie" in redeem(browser, code).headers
+    signed_in = other.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD})
+    assert signed_in.status_code == 200, signed_in.text
+    csrf = lambda client: {"OneMind-CSRF": client.cookies[box.svc.csrf_cookie]}
+    extra = box.client()
+    assert extra.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD}).status_code == 200
+    assert extra.post("/v1/auth/logout", headers=csrf(extra)).status_code == 204
+    assert not note.exists()
+    if how == "logout":
+        assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+    else:
+        assert other.delete(f"/v1/auth/sessions/{box.svc.screen.seat_session}", headers=csrf(other)).status_code == 204
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "ended"
+    assert note.is_file() and not (box.folder / "lock-request").exists()
+
+
 def test_handoff_ended_seat_receipt_cannot_be_skipped_after_restart(box):
     browser = box.client()
     code = issue_handoff(box, next_profile="a" * 32)["handoff"]

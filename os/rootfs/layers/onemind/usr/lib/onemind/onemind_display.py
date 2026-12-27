@@ -95,6 +95,11 @@ its own child, writes it down, and only that process gets "unlock and exit". It 
   before; after idle time or an owner's lock from anywhere the keeper does it, so a lock that was asked for and cannot be
   shown never leaves the desktop open.
 
+The end of a seat (F100). When a person signs out at the box, the gateway writes `seat-ended` beside `lock-request`. GLib,
+which the loop already sleeps in, watches that folder, so the loop wakes at once and does nothing more while nobody signs
+out. EndedSeatCover then starts the lock and stays with it until the lock says that the screen is shut: a slow lock keeps
+its session. If no lock is up SEAT_SHUT seconds after the seat ended, the session ends, so the desktop is gone either way.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
@@ -110,6 +115,9 @@ BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr"
        "busctl": "/usr/bin/busctl", "wlopm": "/usr/bin/wlopm"}
 GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
+SEAT_ENDED = "seat-ended"         # written by the gateway when the person at the screen is signed out
+# Seconds after the end of a seat until its session ends too if no lock is up. F100 allows 10; the rest is for labwc's exit.
+SEAT_SHUT, SEAT_LOOK = 9.0, 0.2   # and the pause between two looks at the lock that is coming up
 # Return once locked (-f; the lock-keeper sees to that, see WINDOW), show failed attempts, OneMind dark. Live bug
 # 2026-12-13 (Latitude 5540): the start-up lock showed only the plain dark colour (swaylock draws its ring only after a
 # key), so a locked box looked dead or broken.
@@ -1063,6 +1071,14 @@ def lock_requested(conf=CONF, stat=os.stat):
         return None
 
 
+def seat_ended_ago(conf=CONF, stat=os.stat, clock=time.time):
+    """Seconds since the gateway wrote that a seat ended; None when it never did."""
+    try:
+        return clock() - stat(f"{conf}/{SEAT_ENDED}").st_mtime
+    except OSError:
+        return None
+
+
 def screenshot(path, env, run=subprocess.run):
     return run([BIN["grim"], path], env=env, check=False, timeout=30).returncode
 
@@ -1289,19 +1305,25 @@ def wake_outputs(env, run=subprocess.run):
 
 
 class LidEvents:
-    """Wake the existing loop on logind lid changes, including a close and reopen between polls."""
+    """Wake the existing loop on logind lid changes, including a close and reopen between polls, and when the gateway
+    asks for the lock or says that the seat ended."""
 
-    def __init__(self):
+    def __init__(self, conf=CONF):
         from gi.repository import Gio, GLib
 
         self.glib = GLib
         self.loop = GLib.MainLoop()
-        self.closed_edge = self.stop_requested = False
+        self.closed_edge = self.stop_requested = self.woken = False
         self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         self.bus.set_exit_on_close(False)
         self.subscription = self.bus.signal_subscribe(
             "org.freedesktop.login1", "org.freedesktop.DBus.Properties", "PropertiesChanged",
             "/org/freedesktop/login1", "org.freedesktop.login1.Manager", Gio.DBusSignalFlags.NONE, self.changed, None)
+        try:
+            self.folder = Gio.File.new_for_path(conf).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+            self.folder.connect("changed", self.told)
+        except GLib.Error as exc:
+            log(f"{conf} is not watched, it is read every {POLL:g} seconds: {exc}")
         for signum in (signal.SIGTERM, signal.SIGHUP):
             GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, self.request_stop, None)
 
@@ -1314,6 +1336,11 @@ class LidEvents:
         closed = parameters.unpack()[1].get("LidClosed")
         if isinstance(closed, bool):
             self.closed_edge |= closed
+            self.loop.quit()
+
+    def told(self, _monitor, file, *_):
+        if file.get_basename() in (LOCK_REQUEST, SEAT_ENDED):
+            self.woken = True   # also when the loop is not asleep now: its next wait() returns at once
             self.loop.quit()
 
     def take_close(self):
@@ -1330,6 +1357,10 @@ class LidEvents:
         if self.stop_requested:
             raise SystemExit(0)
 
+        if self.woken:
+            self.woken = False
+            return
+
         def expired(*_):
             self.loop.quit()
             return False
@@ -1341,6 +1372,7 @@ class LidEvents:
             self.loop.run()
         finally:
             timer.destroy()
+        self.woken = False
         if self.stop_requested:
             raise SystemExit(0)
 
@@ -1577,19 +1609,44 @@ def desktop_lock_showing(env):
         return False
 
 
-def cover_ended_seat(env, start=start_lock, end=end_session):
-    try:
-        if still_runs(read_note(env)["window"], names=LOCK_NAMES):
-            return True
-    except NO_NOTE:
-        pass
-    try:
-        if start(SWAYLOCK, env=env, check=False, timeout=3).returncode in (0, LOCK_HELD):
-            return True
-    except (OSError, subprocess.SubprocessError):
-        pass
-    end(env)
-    return False
+class EndedSeatCover:
+    """Lock the screen of a seat that ended, or end its session: the desktop is not there SEAT_SHUT seconds after the end.
+    One call stays with its lock until one of the two is true, so it needs no second answer from the gateway and never
+    starts a second lock beside its own. A keeper counts for nothing: only a lock that the compositor confirmed does."""
+
+    def __init__(self, start=start_program, covered=desktop_idle_covered, end=end_session, pause=time.sleep,
+                 now=time.monotonic, ended_ago=seat_ended_ago):
+        self.start, self.covered, self.end, self.pause, self.now, self.ended_ago = start, covered, end, pause, now, ended_ago
+        self.open_until = now()    # the last time that nothing had to be covered, or that it was
+
+    def look(self, seat):
+        """Every answer about the seat comes by here first. No answer says nothing about the end."""
+        if seat and seat.get("state") not in ("ended", "switching"):
+            self.open_until = self.now()
+
+    def __call__(self, env):
+        now = self.now()
+        longest = now - self.open_until
+        ago = self.ended_ago()
+        # Only a note of this end counts; without one, or after a change of the clock, take the longest it can have been.
+        deadline = now + SEAT_SHUT - (ago if ago is not None and 0 <= ago <= longest else longest)
+        keeper = status = None
+        while not self.covered(env):
+            status = keeper.poll() if keeper is not None else None
+            if status == LOCK_HELD:    # swaylock's word that the compositor is locked already
+                break
+            if self.now() >= deadline:
+                log(f"no lock came up {SEAT_SHUT:g} seconds after the seat ended; the session ends")
+                self.end(env)
+                return False
+            if keeper is None or status is not None:
+                try:
+                    keeper = self.start(SWAYLOCK, env=env)
+                except OSError as exc:
+                    log(f"the lock did not start: {exc}")
+            self.pause(SEAT_LOOK)
+        self.open_until = self.now()
+        return True
 
 
 class AgedSeatCover:
@@ -1678,9 +1735,12 @@ def session(env, serve=serve):
 
     lifecycle = SeatEnd(env, restart=lambda _state, nonce: request_desktop_restart(env, nonce))
     cover_age = AgedSeatCover()
+    events = desktop_lid.events
+    cover_end = EndedSeatCover(pause=events.wait if events is not None else time.sleep)
 
     def observe(seat):
-        lifecycle.observe(seat, cover_ended_seat, cover_age=cover_age)
+        cover_end.look(seat)
+        lifecycle.observe(seat, cover_end, cover_age=cover_age)
 
     try:
         with seat_operation(env, "seat-server-lock"):

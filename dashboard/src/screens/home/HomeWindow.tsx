@@ -26,11 +26,12 @@ function HomeCards() {
   const catalogue = useHomeCatalogue();
   const { sdk, hub } = catalogue;
   const home = usePoll(() => viaSdk(sdk.me.home.get), 0);
+  const reloadHome = home.reload;
   useEffect(() => {
-    const reload = () => void home.reload();
+    const reload = () => void reloadHome();
     window.addEventListener('onemind-home-cards-changed', reload);
     return () => window.removeEventListener('onemind-home-cards-changed', reload);
-  }, [home.reload]);
+  }, [reloadHome]);
   const name = useDisplayName();
   const [editDraft, setDraft] = useState<{ scope: string | undefined; id: string; baseline: HomeCard[]; cards: HomeCard[]; geometry: CardRect[]; initial: string }>();
   const [gallery, setGallery] = useState(false);
@@ -165,9 +166,9 @@ function HomeCards() {
     setGallery(false);
     setContent(undefined);
     setRemoving(false);
-    if (!page) void home.reload();
+    if (!page) void reloadHome();
     requestAnimationFrame(() => document.getElementById(`${panelId}-edit`)?.focus());
-  }, [home.reload, page, panelId]);
+  }, [reloadHome, page, panelId]);
 
   const dirty = !!draft && (pageName.trim() !== (page?.name ?? '') || draft.initial !== JSON.stringify({ cards, geometry }));
   useEffect(() => {

@@ -172,6 +172,8 @@ export function SpacesDock({ dock, running, current, canUseTrash, trashOpen, mor
   const trash = { id: 'trash', label: 'Trash', href: canUseTrash ? '/files/trash' : '', icon: 'trash' as const, open: trashOpen };
   useLayoutEffect(() => {
     if (overflow && hiddenCount === 0) setOverflow(false);
+  }, [overflow, hiddenCount]);
+  useLayoutEffect(() => {
     if (!restoreAfterPinEdit.current) return;
     restoreAfterPinEdit.current = false;
     // The shared menu returns focus to its tile. If pinning moved or removed it, pick a surviving control.

@@ -5,12 +5,13 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { seriousViolations } from '../../test/helpers';
+import { forgetStopScopes } from '../stop/namedStops';
 import { StopProvider } from '../stop/StopControls';
 import { BarProvider } from './barItem';
 import { StopItem } from './StopItem';
 
 vi.mock('../../session', () => { const signOut = vi.fn(); return { useSignedIn: () => ({ token: 't', signOut, mock: false }), useSession: () => ({ signOut }) }; });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); forgetStopScopes(); });
 
 interface Sent { call: string; body?: Record<string, unknown>; key: string | null }
 interface Row { id: string; scope: { kind: string; id: string | null }; level: string; duration: string; active: boolean; created_at: string; expires_at: string | null; resumed_at: null; targets: { kind: string; id: string; status: string; detail: string }[] }

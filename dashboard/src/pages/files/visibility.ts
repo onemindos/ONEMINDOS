@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Older gateways omit the mark. These basename rules match the Files discovery contract.
-const systemName = /^(?:\.ds_store|\._[^/]*|thumbs\.db|desktop\.ini|\.\~lock\.[^/]*#|~\$[^/]+|\.trash-[0-9]+)$/i;
+const systemName = /^(?:\.ds_store|\._[^/]*|thumbs\.db|desktop\.ini|\.~lock\.[^/]*#|~\$[^/]+|\.trash-[0-9]+)$/i;
 
 export function systemArtifact(path: string) {
   return path.split('/').some(part => systemName.test(part));

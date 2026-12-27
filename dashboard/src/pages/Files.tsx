@@ -52,7 +52,7 @@ export function Files() {
   const viewer = nativeViewer && typeof nativeViewer.base === 'string' ? fileLocation(new URLSearchParams(location.search)) : undefined;
   const search: string = viewer ? nativeViewer.base : location.search;
   const pathname = viewer && nativeViewer.basePath === '/files/trash' ? '/files/trash' : location.pathname;
-  if (mock) return <><PageHeader title="Files" /><p role="status">Connect to a real hub to browse files. Demo mode has no file storage.</p></>;
+  if (mock) return <><PageHeader title={pathname === '/files/trash' ? 'Trash' : 'Files'} /><p role="status">Connect to a real hub to browse files. Demo mode has no file storage.</p></>;
   const query = new URLSearchParams(search);
   const linked = query.has('root') || query.has('path');
   const target = linked ? fileLocation(query) ?? null : undefined;
@@ -77,7 +77,8 @@ function LiveFiles({ token, person, role, target, download, viewer, base, basePa
   const api = useMemo(() => new FilesApi(token), [token]);
   const run = useRun();
   const cookie = usePoll(() => person && role !== 'agent' ? api.cookieFor(person) : Promise.resolve(false), 0);
-  useEffect(() => { if (person && role !== 'agent') void cookie.reload(); }, [person, role, cookie.reload]);
+  const reloadCookie = cookie.reload;
+  useEffect(() => { if (person && role !== 'agent') void reloadCookie(); }, [person, role, reloadCookie]);
   const roots = usePoll(() => api.roots(), 60_000);
   const engine = usePoll(() => owner ? api.officeEditor() : Promise.resolve(undefined), owner ? 60_000 : 0);
   const office = owner && engine.data?.origin ? engine.data : undefined;
@@ -171,8 +172,9 @@ function LiveFiles({ token, person, role, target, download, viewer, base, basePa
     }
     return lookup;
   }, 0);
-  useEffect(() => { if (homeRoot && wantsDownloads && knownDownloads === undefined) void downloadsCheck.reload(); },
-    [homeRoot, wantsDownloads, knownDownloads, downloadsCheck.reload]);
+  const lookForDownloads = downloadsCheck.reload;
+  useEffect(() => { if (homeRoot && wantsDownloads && knownDownloads === undefined) void lookForDownloads(); },
+    [homeRoot, wantsDownloads, knownDownloads, lookForDownloads]);
   const downloadsReady = knownDownloads === undefined ? downloadsCheck : { ...downloadsCheck, data: knownDownloads, loading: false, error: undefined };
   const downloadsSupport = { noteFolder, noteDrag: () => setCheckingDownloads(true) };
   const rootKey = (r: FileRoot) => JSON.stringify([r.root, r.path]);

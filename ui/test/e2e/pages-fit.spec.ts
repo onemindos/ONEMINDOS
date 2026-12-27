@@ -37,7 +37,7 @@ const PAGES: Record<string, Line> = {
   updates: {}, usage: {}, vault: {}, work: {}, world: {},
   'settings/about': {}, 'settings/accessibility': {}, 'settings/account': { live: LONG_PERSON, styled: true }, 'settings/activity-monitor': { styled: true }, 'settings/agents': {}, 'settings/ai': {},
   'settings/appearance': { styled: true }, 'settings/apps': {}, 'settings/automation': { opens: 'automation' }, 'settings/backups': { opens: 'backups' }, 'settings/care': {}, 'settings/default-apps': {},
-  'settings/desktop': {}, 'settings/devices': { opens: 'nodes' }, 'settings/file-sharing': { opens: 'file-sharing' }, 'settings/network': { opens: 'network' }, 'settings/notifications': {},
+  'settings/desktop': {}, 'settings/devices': { opens: 'nodes' }, 'settings/file-sharing': { opens: 'file-sharing' }, 'settings/lock-screen': {}, 'settings/network': { opens: 'network' }, 'settings/notifications': {},
   'settings/permissions': {}, 'settings/plugin-keys': {}, 'settings/recovery': {}, 'settings/region': {}, 'settings/security': { styled: true }, 'settings/sign-in-keys': {}, 'settings/standing-approvals': {},
   'settings/storage': { opens: 'storage' }, 'settings/time': {}, 'settings/updates': { opens: 'updates' }, 'settings/users': { live: LONG_WORD, styled: true }, 'settings/verification': {},
 };
