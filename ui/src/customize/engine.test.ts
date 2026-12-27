@@ -254,11 +254,12 @@ describe('preferences', () => {
     root.style.setProperty('--test-unrelated', 'keep');
     clearPreferences();
     expect(root.hasAttribute('data-om-density')).toBe(false);
-    expect(root.hasAttribute('data-theme')).toBe(false);
+    expect(root.getAttribute('data-theme')).toBe('dark');
     expect(root.hasAttribute('data-om-custom-accent')).toBe(false);
     expect(root.hasAttribute('data-om-accent-actions')).toBe(false);
     expect(Array.from(root.style)).toEqual(['--test-unrelated']);
     root.style.removeProperty('--test-unrelated');
+    root.removeAttribute('data-theme');
   });
 });
 

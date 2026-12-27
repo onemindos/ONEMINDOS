@@ -34,7 +34,7 @@
 
 Overrides of existing tokens: `--om-color-accent`, `-accent-hover`, `-accent-text`, `-accent-soft` (per theme); `--om-radius-*` (corners); `--om-space-3…16` and `--om-layout-touch-target` (compact density; 36 px on fine pointers only, 44 px on touch); `--om-motion-duration-*` (reduced motion). Root attributes: `data-theme`, `data-om-density`, `data-om-corners`, `data-om-motion`, `data-om-wallpaper`, `data-om-glass`. Text size sets the root `font-size` (all sizes are `rem`).
 
-`applyPreferences()` sets light and dark values separately on the root element through its style object. The same-origin `customize.css` follows `tokens.css` to choose the active values, including when the device theme changes. The gateway can keep its strict style policy. Signing out clears the root properties before another person signs in.
+`applyPreferences()` sets light and dark values separately on the root element through its style object. The same-origin `customize.css` follows `tokens.css` to choose the active values, including when the device theme changes. The gateway can keep its strict style policy. The dashboard keeps the person's theme on the lock screen and clears it when the session ends or the person changes. Other root overrides clear when the signed-in desktop is removed.
 
 ## Proposed contract §12: per-person preferences (PENDING)
 Not in `sdk/contracts/poc-v0.md` yet; `ApiPreferencesStore` implements this proposal and treats 404/405/501 as `pending_contract`.

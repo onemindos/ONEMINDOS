@@ -212,7 +212,7 @@ const PERSONAL_PROPERTIES = [
 ];
 
 const PERSONAL_ATTRIBUTES = [
-  'data-theme', 'data-om-density', 'data-om-corners', 'data-om-motion', 'data-om-wallpaper', 'data-om-glass',
+  'data-om-density', 'data-om-corners', 'data-om-motion', 'data-om-wallpaper', 'data-om-glass',
   'data-om-high-contrast', 'data-om-focus-always', 'data-om-underline-links', 'data-om-dock-labels-off',
   'data-om-custom-accent', 'data-om-accent-actions',
 ];
@@ -261,7 +261,7 @@ export function applyPreferences(p: AppearancePreferences, env: ApplyEnv = {}): 
   }
 }
 
-/** Remove everything applyPreferences() wrote. */
+/** Clear appearance overrides while leaving the theme for the application's lock screen. */
 export function clearPreferences(root: HTMLElement = document.documentElement): void {
   for (const attribute of PERSONAL_ATTRIBUTES) root.removeAttribute(attribute);
   for (const property of PERSONAL_PROPERTIES) root.style.removeProperty(property);
