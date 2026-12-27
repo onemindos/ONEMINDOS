@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { OneMindError } from '@onemind/sdk';
+import { NetworkError, OneMindError, UnexpectedResponseError } from '@onemind/sdk';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { newSpacesDocument } from '../../test/spacesHub';
@@ -12,6 +12,56 @@ const online = () => act(async () => { window.dispatchEvent(new Event('online'))
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+const emptyReply = (status: number) => new UnexpectedResponseError(status, 'unexpected_response', `HTTP ${status} without the OneMind error body`);
+
+it.each([
+  ['a missing reply', new NetworkError('could not reach the hub')],
+  ['a failure without a body', emptyReply(503)],
+  ['a failure with an empty sentence', new OneMindError(503, 'not_ready', '')],
+  ['an empty success', new UnexpectedResponseError(200, 'unexpected_response', 'the hub did not answer with JSON (a proxy in the way?)')],
+])('explains that it retries after %s', async (_label, error) => {
+  const api = { get: vi.fn().mockRejectedValue(error), save: vi.fn() };
+  const { result } = renderHook(() => useSpaces(api));
+  await advance(0);
+  expect(result.current.error).toBe('OneMind is not answering yet. It tries again by itself.');
+  await advance(2000);
+  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+it('keeps a sentence supplied by the hub', async () => {
+  const api = { get: vi.fn().mockRejectedValue(offline()), save: vi.fn() };
+  const { result } = renderHook(() => useSpaces(api));
+  await advance(0);
+  expect(result.current.error).toBe('The box is starting.');
+});
+
+it('reports a missing save reply without promising or making another write', async () => {
+  const data = snapshot();
+  const api = { get: vi.fn().mockResolvedValue(data), save: vi.fn().mockRejectedValue(emptyReply(503)) };
+  const { result } = renderHook(() => useSpaces(api));
+  await advance(0);
+  act(() => result.current.update(doc => ({ ...doc, classic_desktop: true })));
+  await advance(350);
+  expect(result.current.error).toBe('OneMind is not answering yet.');
+  expect(result.current.pending).toBe(true);
+  await advance(60_000);
+  await online();
+  expect(api.save).toHaveBeenCalledTimes(1);
+  expect(api.get).toHaveBeenCalledTimes(1);
+});
+
+it('makes no retry promise when a 401 has no sentence', async () => {
+  const api = { get: vi.fn().mockRejectedValue(emptyReply(401)), save: vi.fn() };
+  const { result } = renderHook(() => useSpaces(api));
+  await advance(0);
+  expect(result.current.error).toBe('OneMind is not answering yet.');
+  await advance(60_000);
+  await online();
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.save).not.toHaveBeenCalled();
+});
 
 it('uses 2, 5, 10 and then 15 seconds between failed reads, without saving an unread document', async () => {
   const api = { get: vi.fn().mockRejectedValue(offline()), save: vi.fn() };

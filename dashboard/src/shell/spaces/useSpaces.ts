@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OneMindError, type OneMind } from '@onemind/sdk';
+import { NetworkError, OneMindError, UnexpectedResponseError, type OneMind } from '@onemind/sdk';
 import { LAYOUTS, type SpacesDocument } from './model';
 
 type SpacesApi = OneMind['me']['spaces'];
@@ -35,8 +35,13 @@ function checkedSnapshot(data: Snapshot): Snapshot {
   return data;
 }
 /** What the hub said, as a sentence: without the status and the code the SDK puts in front ("HTTP 403 permission_denied: "). */
-function errorText(error: unknown) {
-  const said = (error instanceof Error ? error.message : String(error)).replace(/^(HTTP \d+ )?[a-z_]+: /, '');
+function errorText(error: unknown, retries = false) {
+  const said = (error instanceof Error ? error.message : String(error ?? '')).replace(/^(HTTP \d+ )?[a-z_]+: /, '').trim();
+  const missing = !said || error instanceof NetworkError || (error instanceof UnexpectedResponseError
+    && (/^HTTP \d+ without the OneMind error body$/.test(said) || said === 'the hub did not answer with JSON (a proxy in the way?)'));
+  if (missing) return retries
+    ? 'OneMind is not answering yet. It tries again by itself.'
+    : 'OneMind is not answering yet.';
   return `${said.charAt(0).toUpperCase()}${said.slice(1)}${/[.!?…]$/.test(said) ? '' : '.'}`;
 }
 
@@ -68,7 +73,7 @@ export function useSpaces(api: SpacesApi | undefined) {
       } catch (error) {
         if (epoch.current !== generation) return;
         const unauthenticated = error instanceof OneMindError && error.status === 401;
-        setState(current => current.api === api ? { ...initial, api, error: errorText(error), unauthenticated } : current);
+        setState(current => current.api === api ? { ...initial, api, error: errorText(error, !unauthenticated), unauthenticated } : current);
         if (unauthenticated) window.removeEventListener('online', online);
         else {
           timer = window.setTimeout(read, READ_BACKOFF[step]);
