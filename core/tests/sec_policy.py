@@ -1635,6 +1635,9 @@ POLICY |= {
     # The world's display directory is a temporary folder, so saving the default setting changes nothing real.
     ("PUT", "/v1/system/display"): Row(ONLY_OWNER, lambda _: w.Req("/v1/system/display", json={"blank_after_minutes": 0}),
                                        f"{_DISPLAY}: only the owner changes the screen; an agent can never change it"),
+    # WO-71: a brightness key asks from the box's own screen (screenpeer.py), where nobody has to be signed in.
+    ("POST", "/v1/system/screen-keys"): Row(cells(404), lambda _: w.Req("/v1/system/screen-keys", json={"key": "brighter", "level": 50}),
+                                            f"{_DISPLAY}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------
