@@ -9,6 +9,7 @@ import { useLocation } from 'react-router';
 import { getAppIdentity, type AppIconProps, type AppIdentity, type NavItem } from '@onemind/ui';
 import type { ApiError, CatalogApp } from '../api/types';
 import { useBuiltinApps, type BuiltinApp } from '../apps/registry';
+import { categorySlug } from '../data/adapters';
 import { useHub } from '../data/hub';
 import { APP_NOT_FOUND, appScreen } from '../lib/appScreens';
 import { appScreenOf, SCREENS } from '../screens/registry';
@@ -64,7 +65,7 @@ export function identifyWindow(path: string, { builtins, loading, catalogue }: A
 
 function marketIdentity(app: CatalogApp): WindowIdentity {
   const name = app.name || app.id;
-  return { title: name, icon: 'apps', app: { id: app.id, name, icon: app.icon, category: app.category }, source: 'self-hosted' };
+  return { title: name, icon: 'apps', app: { id: app.id, name, icon: app.icon, category: categorySlug(app.category) }, source: 'self-hosted' };
 }
 
 /** Whether the name of the window at `path` comes from the hub's list of built-in apps. */

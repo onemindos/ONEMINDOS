@@ -12,18 +12,9 @@
 }
 .dsk-dock-spaces .dsk-tile-mark { background: white; }
 .dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-dock-tile)); }
-.dsk-dock-spaces [data-screen='home'] { --spaces-tile: #2f6f76; }
-.dsk-dock-spaces [data-screen='map'] { --spaces-tile: #387a46; }
-.dsk-dock-spaces [data-screen='approvals'] { --spaces-tile: #1e6870; }
-.dsk-dock-spaces [data-screen='files'] { --spaces-tile: #3b7dd8; }
-.dsk-dock-spaces [data-screen='market'] { --spaces-tile: #ad5825; }
-.dsk-dock-spaces [data-screen='backups'] { --spaces-tile: #5b6470; }
-.dsk-dock-spaces [data-screen='machines'] { --spaces-tile: #3a4446; }
-.dsk-dock-spaces [data-screen='fabric'] { --spaces-tile: #0d1424; }
 .dsk-dock-spaces [data-screen='trash'] { --spaces-tile: #626e6a; }
 /* The box's own programs, on its own screen (WO-75). */
 .dsk-dock-spaces [data-program='browser'] [data-screen] { --spaces-tile: #2b5c9e; }
-.dsk-dock-spaces[data-box-screen] [data-screen='terminal'] { --spaces-tile: #2c3438; }
 .dsk-dock-spaces [aria-busy='true'] { opacity: 0.6; } /* on its way: a browser takes a few seconds to draw its window */
 /* "The browser did not open." stands above the dock there (106px with its gap, and some air), not on the tile to press again. */
 @media (min-width: 1025px) {

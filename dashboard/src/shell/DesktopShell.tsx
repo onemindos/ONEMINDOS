@@ -63,6 +63,7 @@ export interface DockApp {
   id: string;
   name: string;
   icon?: string | null;
+  category?: string | null;
   href: string;
 }
 
@@ -530,7 +531,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           {[...dock, ...openExtras].map((item: DockLink) => (
             <li key={item.id}>
               <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === currentWindow ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
-                {item.app ? <AppIcon app={item.app} size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
+                {item.app ? <AppIcon app={item.app} source="self-hosted" size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
                 <span className="dsk-dock-label">{item.label}</span>
                 <Badge item={item} />
               </a>

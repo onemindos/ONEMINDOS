@@ -145,9 +145,8 @@ export async function navTo(page: Page, screen: 'Home' | 'Fabric' | 'Market' | '
     // title in <mark>, which gives no name to its content, so a matching "Go to" option has an empty
     // name (the failed run's page snapshot shows `option [selected]` with only `mark: Fabric` inside).
     // The group's label sits on a presentation element, so the group has no name either: find it by its
-    // heading text. The Market entry is titled "Apps and Market".
-    const title = screen === 'Market' ? 'Apps and Market' : screen;
-    await palette.getByRole('group').filter({ hasText: /^Go to/ }).getByRole('option').filter({ hasText: new RegExp(`^${title}`) }).first().click();
+    // heading text.
+    await palette.getByRole('group').filter({ hasText: /^Go to/ }).getByRole('option').filter({ hasText: new RegExp(`^${screen}`) }).first().click();
     return;
   }
   await launcher.click();

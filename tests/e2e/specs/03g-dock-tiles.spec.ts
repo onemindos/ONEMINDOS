@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Locator } from '@playwright/test';
+import { getAppIdentity } from '../../../ui/src/components/appIdentity';
 import { contrast, rgbToHex } from '../../../ui/src/customize/color';
 import { hubEnv, type HubEnv } from '../lib/env';
 import { skipUnlessExpected } from '../lib/expected';
@@ -9,18 +10,7 @@ const env = hubEnv();
 const E = env as HubEnv;
 skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
-// These are the nine colours the Spaces dock already gave individual screens.
-const individualColours = {
-  home: '#2f6f76',
-  map: '#387a46',
-  approvals: '#1e6870',
-  files: '#3b7dd8',
-  market: '#ad5825',
-  backups: '#5b6470',
-  machines: '#3a4446',
-  fabric: '#0d1424',
-  trash: '#626e6a',
-};
+const appTiles = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'fabric'];
 
 function opaqueHex(css: string): string {
   const rgb = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(css);
@@ -28,19 +18,25 @@ function opaqueHex(css: string): string {
   return rgbToHex({ r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]) });
 }
 
-async function checkTile(dock: Locator, id: string, expected: string, minimumContrast: number) {
-  const tile = dock.locator(`[data-screen="${id}"]`);
+async function checkTile(dock: Locator, id: string, minimumContrast: number) {
+  const tile = dock.locator(id === "trash" ? '[data-screen="trash"]' : `[data-hue="${id}"]`);
   const icon = tile.locator('svg');
   await expect(tile).toBeInViewport();
   await expect(icon).toBeVisible();
-  const background = opaqueHex(await tile.evaluate(el => getComputedStyle(el).backgroundColor));
+  const backgrounds = id === 'trash'
+    ? [opaqueHex(await tile.evaluate(el => getComputedStyle(el).backgroundColor))]
+    : ((await tile.evaluate(el => getComputedStyle(el).backgroundImage)).match(/rgb\(\d+, \d+, \d+\)/g) ?? []).map(opaqueHex);
+  const expected = id === 'trash' ? ['#626e6a'] : getAppIdentity(id)?.colors;
+  expect(expected, id).toBeDefined();
   const foreground = opaqueHex(await icon.evaluate(el => {
     const style = getComputedStyle(el);
     return style.stroke === 'none' ? style.fill : style.stroke;
   }));
-  expect.soft(background, `${id} tile background`).toBe(expected);
+  expect.soft(backgrounds, `${id} tile background`).toEqual(expected);
   expect.soft(foreground, `${id} icon colour`).toBe('#ffffff');
-  expect.soft(contrast(foreground, background), `${id} icon contrast`).toBeGreaterThanOrEqual(minimumContrast);
+  for (const background of backgrounds) {
+    expect.soft(contrast(foreground, background), `${id} icon contrast`).toBeGreaterThanOrEqual(minimumContrast);
+  }
 }
 
 for (const theme of ['light', 'dark'] as const) {
@@ -54,10 +50,10 @@ for (const theme of ['light', 'dark'] as const) {
 
     // Apps and Terminal are always in the owner dock. Settings appears when its window opens.
     for (const id of ['apps', 'terminal', 'settings']) {
-      await checkTile(dock, id, '#cc1f2b', 4.5);
+      await checkTile(dock, id, 4.5);
     }
-    for (const [id, colour] of Object.entries(individualColours)) {
-      await checkTile(dock, id, colour, 3);
+    for (const id of [...appTiles, 'trash']) {
+      await checkTile(dock, id, 3);
     }
   });
 }

@@ -26,7 +26,7 @@ import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX }
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
-import { activityFrom, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
+import { activityFrom, categorySlug, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
@@ -310,7 +310,7 @@ function ShellContent({ children }: { children: ReactNode }) {
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
-  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
+  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, category: categorySlug(a.category), href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
   const pinned: DockApp[] = pinnedIds.flatMap((id) => {
     const a = apps.find((x) => x.id === id);
     return a ? [dockApp(a)] : [];

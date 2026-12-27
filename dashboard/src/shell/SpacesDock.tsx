@@ -23,7 +23,7 @@ function DockItem({ item, current, onUnavailable, children }: {
 }) {
   const box = useBoxScreen();
   const contents = <>
-    {children ?? (item.app ? <AppIcon app={item.app} size={44} /> : <ScreenTile id={item.id} icon={item.icon} />)}
+    {children ?? (item.app ? <AppIcon app={item.app} source="self-hosted" size={44} /> : <ScreenTile id={item.id} icon={item.icon} />)}
     <span className="dsk-dock-label">{item.label}</span>
     <Badge item={item} />
   </>;
