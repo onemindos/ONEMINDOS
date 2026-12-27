@@ -89,7 +89,7 @@ class ScreenLock:
     @staticmethod
     def refuse_if_page_locked(request: Request, s: SessionRow) -> None:
         if s.page_locked_at is not None and (request.method, request.url.path) not in OPEN_WHEN_LOCKED:
-            raise ApiError(401, "unauthenticated", "this page is locked: sign in again to go on", reason="session_locked")
+            raise ValidSignInRefused(401, "unauthenticated", "this page is locked: sign in again to go on", reason="session_locked")
 
     # ---- lock and unlock ------------------------------------------------------------------------------
     def can_unlock(self) -> bool:
