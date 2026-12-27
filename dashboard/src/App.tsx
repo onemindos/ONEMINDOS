@@ -20,6 +20,8 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
+import { inKiosk } from './shell/lock/state';
+import { nativeContextMenu } from '@onemind/ui';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -101,6 +103,13 @@ export function App({ mock }: { mock: boolean }) {
   const { session, locked, waiting, leaveLock, leave } = useSession();
   const [newMember, setNewMember] = useState(false);
   useEffect(() => { if (!session) setNewMember(false); }, [session]);
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (inKiosk() && !e.defaultPrevented && !nativeContextMenu(e.target, e.clientX, e.clientY)) e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
   const update = useUpdateNeeded();
   return (
     <LocaleProvider person={session?.person ?? null}>
