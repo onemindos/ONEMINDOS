@@ -9,6 +9,7 @@ import {
   ScanIcon, SealCheckIcon, ShareNetworkIcon, SparkleIcon, SquaresFourIcon, StorefrontIcon, TerminalIcon,
   UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, type Icon,
 } from '@phosphor-icons/react';
+import type { AppGlyphName } from './appGlyphNames';
 
 // OneMind and manifest glyph names. An unknown name uses the catalogue fallback.
 const GLYPHS = {
@@ -70,9 +71,7 @@ const GLYPHS = {
   Vault: VaultIcon,
   VideoCamera: VideoCameraIcon,
   WifiHigh: WifiHighIcon,
-} as const satisfies Record<string, Icon>;
-
-export type AppGlyphName = keyof typeof GLYPHS;
+} as const satisfies Record<AppGlyphName, Icon>;
 
 export function isAppGlyph(name: string | null | undefined): name is AppGlyphName {
   return !!name && Object.hasOwn(GLYPHS, name);

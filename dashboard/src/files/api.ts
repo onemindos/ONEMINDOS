@@ -34,7 +34,6 @@ const P = {
 } as const satisfies Record<string, keyof paths>;
 
 // The Mac preview's SDK can predate this optional hub route. Decode its array at the edge.
-const RECENT_PATH = '/v1/files/recent';
 const SHARE = { targets: '/v1/share/targets', send: '/v1/share', types: '/v1/share/types' } as const satisfies Record<string, keyof paths>;
 
 type Json = Record<string, unknown>;
@@ -185,7 +184,7 @@ export class FilesApi {
   async recentPage(cursor?: string) {
     try {
       const { body, headers } = await this.sdk.callWithHeaders<unknown>({
-        method: 'GET', path: RECENT_PATH + q({ cursor, limit: '100' }),
+        method: 'GET', path: '/v1/files/recent' + q({ cursor, limit: '100' }),
       });
       const next = nextCursor(headers);
       if ((next && !/^[A-Za-z0-9_-]{1,256}$/.test(next)) || (!next && /rel\s*=\s*"?next"?/i.test(headers.get('Link') ?? ''))) {

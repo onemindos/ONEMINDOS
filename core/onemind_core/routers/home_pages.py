@@ -20,13 +20,14 @@ from ..home_pages import (
     MachineCardRef, NoteCardRef, compose,
 )
 from ..identity import ctx_of
-from ..identity.scopes import has_any, register_route_scope, required_scopes, role_scopes
+from ..identity.scopes import ALL, has_any, register_route_scope, required_scopes, role_scopes
 
 ORDER = 347  # Files, Machines, built-in records and the surface registry are mounted.
 PATH = "/v1/me/home/pages"
+# Like /v1/me/spaces, the handler checks the caller: a person, with their own sign-in or a token that holds "*".
 register_route_scope("GET,HEAD,PUT", PATH, None)
 ETAG_HEADER = {"headers": {"ETag": {"schema": {"type": "string"}, "description": "Personal page version"}}}
-SECURITY = {"security": [{"bearer": []}]}
+SECURITY = {"security": [{"bearer": ["*"]}]}
 # These native Settings entries have no manifest. Their data uses the same self-service routes.
 NATIVE_SURFACES = {"desktop": "/v1/me/spaces", "home": "/v1/me/home", "settings": "/v1/me/home",
                    "files": "/v1/files/roots", "machines": "/v1/machines", "apps": "/v1/apps",
@@ -181,11 +182,15 @@ def invalid_card() -> ApiError:
 def register(app: FastAPI, gw: Gateway) -> None:
     store = HomePagesStore(gw.db)
 
-    def person(p: Principal = Depends(gw.principal)) -> Principal:
+    def person(request: Request, p: Principal = Depends(gw.principal)) -> Principal:
         if p.kind != "person":
             gw.audit.append("authz.denied", p.as_dict(), None,
                             {"attempted": "me.home.pages", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "Only people have personal Home pages")
+        auth = ctx_of(request)
+        if auth is not None and auth.token is not None and ALL not in auth.scopes:
+            # The cards name a person's files, notes and machines, so a token for some things does not open them.
+            raise app.state.identity.deny(p, "open personal Home pages", reason="session_required", tell=True)
         return p
 
     def view(response, doc, revision, widgets, access):

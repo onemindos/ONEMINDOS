@@ -161,6 +161,7 @@ it('opens a saved Legacy transcript and sends a follow-up in the same conversati
     <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
       <ToastProvider><Routes>
         <Route path="/legacy" element={<Legacy />} />
+        <Route path="/apps/legacy" element={<Legacy />} />
         <Route path="/apps/:appId/*" element={<AppRoute />} />
       </Routes></ToastProvider>
     </SessionProvider>

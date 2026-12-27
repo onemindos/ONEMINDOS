@@ -10,6 +10,8 @@ from onemind_core.home import HomeService
 from onemind_core.home_pages import HomePagesDocument, HomePagesStore
 from onemind_core.store import migrate, registered_schemas
 from test_home import PATH as V3, put as put_v3
+from test_identity import csrf, idc, setup_owner  # noqa: F401 (pytest fixture)
+from test_self_service_write_scope import anon, bearer, mint
 
 PATH = "/v1/me/home/pages"
 
@@ -289,3 +291,34 @@ def test_known_settings_and_screens_keep_scope_and_builtin_availability(client):
     notes = saved.json()
     notes["pages"][0]["cards"] = [card("notes-ref", 0, 0, reference={"kind": "screen", "id": "notes"})]
     assert save(client, saved, notes, OWNER).status_code == 422
+
+
+def test_only_a_persons_own_sign_in_or_a_full_token_opens_the_pages(idc):  # noqa: F811
+    """The contract names the scope "*": a token for some things reads and writes no personal pages."""
+    setup_owner(idc)
+    limited = mint(idc, ["instance:read", "nodes:read", "notifications:write"], name="limited")
+    full = mint(idc, ["*"], name="full")
+    own = idc.get(PATH)
+    assert own.status_code == 200
+    etag = {"If-Match": own.headers["etag"]}
+
+    outside = anon(idc)
+    for answer in (outside.get(PATH, headers=bearer(limited)),
+                   outside.put(PATH, headers={**bearer(limited), **etag}, json=own.json())):
+        assert answer.status_code == 403 and answer.json()["reason"] == "session_required"
+    assert idc.get(PATH).headers["etag"] == own.headers["etag"]  # nothing was written
+
+    assert outside.get(PATH, headers=bearer(full)).status_code == 200
+    assert idc.put(PATH, headers={**csrf(idc), **etag}, json=own.json()).status_code == 200
+
+
+def test_the_same_save_sent_twice_writes_once(client):
+    """Why PUT takes no Idempotency-Key: the first save uses up the If-Match, so a repeat changes nothing."""
+    before = client.get(PATH, headers=ADULT)
+    pages = {"pages": [{**before.json()["pages"][0], "cards": [text_card("text:once", 0, 0)]}]}
+    first = save(client, before, pages)
+    assert first.status_code == 200
+    again = save(client, before, pages)
+    assert again.status_code == 412 and again.json()["reason"] == "etag_mismatch"
+    after = client.get(PATH, headers=ADULT)
+    assert after.headers["etag"] == first.headers["etag"] and after.json() == first.json()

@@ -21,7 +21,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
-import { inKiosk, useDesktopFallback, useNativeScreenCover } from './shell/lock/state';
+import { inKiosk, useDesktopFallback, useNativeScreenCover, useSigningOut } from './shell/lock/state';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -119,6 +119,7 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
   const { session, locked, waiting, leaveLock, leave } = useSession();
   const nativeCover = useNativeScreenCover();
   const desktopFallback = useDesktopFallback(!mock && !locked && (!session || waiting === 'screen_locked'));
+  const signingOut = useSigningOut(!!session);
   const [invite, setInvite] = useState(() => opened ?? takeInvite());
   const [arrival, setArrival] = useState<Arrival>();
   useEffect(() => { if (!session) setArrival(undefined); }, [session]);
@@ -151,7 +152,8 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
               : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
-              : !waiting && !desktopFallback && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
+              : !waiting && !desktopFallback && (signingOut ? <SignInCard><h1>{t('signingOut')}</h1><p role="status" className="om-hint">{t('waiting.asking.hint')}</p></SignInCard>
+                : <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />)}
           </>}
         </ToastProvider>
       </ErrorBoundary>

@@ -22,7 +22,6 @@ export interface PagesTransport {
   put(data: ModernPages, etag: string): Promise<PagesSnapshot>;
 }
 
-const endpoint = '/v1/me/home/pages';
 const widget = /^(sys:[a-z][a-z0-9-]{0,39}|app:[a-z0-9][a-z0-9-]{0,62}|node:[A-Za-z0-9._-]{1,64}|link:[a-z0-9][a-z0-9-]{0,39})$/;
 const slug = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -30,17 +29,18 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const line = (value: string, max: number) => typeof value === 'string' && !!value.trim() && value.length <= max && !/[\x00-\x1f\x7f]/.test(value);
 
 export function pagesTransport(sdk: Pick<OneMind, 'callWithHeaders'>): PagesTransport {
-  async function request(method: 'GET' | 'PUT', body?: ModernPages, etag?: string) {
-    const result = await sdk.callWithHeaders<ModernPages>({
-      method, path: endpoint, retry: false, body,
-      headers: etag ? { 'If-Match': etag } : undefined,
-    });
+  const read = (result: { body: ModernPages; headers: Headers }): PagesSnapshot => {
     const nextTag = result.headers.get('etag');
     if (!nextTag || !/^"[^"\r\n]+"$/.test(nextTag)) throw new Error('Home pages did not return a valid ETag.');
     assertPages(result.body);
     return { data: result.body, etag: nextTag };
-  }
-  return { get: () => request('GET'), put: (data, etag) => request('PUT', data, etag) };
+  };
+  return {
+    get: async () => read(await sdk.callWithHeaders<ModernPages>({ method: 'GET', path: '/v1/me/home/pages', retry: false })),
+    put: async (body, etag) => read(await sdk.callWithHeaders<ModernPages>({
+      method: 'PUT', path: '/v1/me/home/pages', retry: false, body, headers: { 'If-Match': etag },
+    })),
+  };
 }
 
 export interface BrowserArrangement {

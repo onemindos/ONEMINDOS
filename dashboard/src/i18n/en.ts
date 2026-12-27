@@ -103,6 +103,7 @@ export const en = {
   'signin.unreachable': 'Could not reach the hub{detail}.',
   'signin.busy': 'Signing in…',
   'signin.noCookies': 'This browser did not keep the sign-in. Allow cookies for this page, open it with its https:// address, and try again.',
+  'signingOut': 'Signing out…',
   'waiting.asking': 'Opening your OneMind',
   'waiting.asking.hint': 'One moment…',
   'waiting.unreachable': 'OneMind does not answer',

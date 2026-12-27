@@ -75386,7 +75386,9 @@
         },
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "*"
+            ]
           }
         ],
         "summary": "Read",
@@ -75498,7 +75500,9 @@
         },
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "*"
+            ]
           }
         ],
         "summary": "Save",

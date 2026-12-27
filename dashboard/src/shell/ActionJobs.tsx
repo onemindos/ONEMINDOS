@@ -35,14 +35,17 @@ const HISTORY: Record<string, string> = {
   cancelled: 'Cancelled.',
 };
 
+/** Who it was, in the hub's words: the role when it names one, else the kind of principal (a request carries no role). */
+const who = (p: { role?: string; kind: string }) => p.role ?? `${/^[aeiou]/.test(p.kind) ? 'an' : 'a'} ${p.kind}`;
+
 /** A real history line from the request itself: who asked, who approved, how long ago. Only fields the hub sent. */
 export function historyLine(a: Action, now: number): string {
   const base = HISTORY[a.state] ?? `Status: ${a.state.replace(/_/g, ' ')}.`;
   if (a.state !== 'succeeded') return base;
   const verb = a.type === 'app.remove' ? 'Removed' : a.type === 'app.install' ? 'Installed' : 'Done';
   const parts: string[] = [];
-  if (a.requested_by) parts.push(`${verb} by ${a.requested_by.role}`);
-  if (a.decided_by) parts.push(`approved by ${a.decided_by.role}`);
+  if (a.requested_by) parts.push(`${verb} by ${who(a.requested_by)}`);
+  if (a.decided_by) parts.push(`approved by ${who(a.decided_by)}`);
   const when = a.updated_at ?? a.decided_at;
   if (when && secondsSince(when, now) !== null) parts.push(formatAgo(secondsSince(when, now)));
   return parts.length ? parts.join(' \u00b7 ') : base;

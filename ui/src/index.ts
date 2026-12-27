@@ -22,7 +22,7 @@ export { AppIcon, TILE_HUES, TILE_TEXT, monogram as appMonogram, tileHue as appT
 export type { AppIconProps } from './components/AppIcon';
 export { APP_FAMILIES, APP_IDENTITIES, getAppIdentity } from './components/appIdentity';
 export type { AppFamily, AppIdentity } from './components/appIdentity';
-export type { AppGlyphName } from './components/appGlyphs';
+export type { AppGlyphName } from './components/appGlyphNames';
 export { LegacyMark } from './components/LegacyMark';
 export { BrandMark, BRAND } from './components/BrandMark';
 export type { BrandMarkProps } from './components/BrandMark';

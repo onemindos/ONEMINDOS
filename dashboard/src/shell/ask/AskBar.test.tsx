@@ -42,6 +42,13 @@ it('keeps the Spaces-only routes and the Ask shortcut off in the demo browser un
   expect(screen.queryByRole('dialog', { name: 'Ask' })).not.toBeInTheDocument();
 });
 
+it('opens Legacy by its app address, where its tile leads, without Spaces too', async () => {
+  renderApp({ token: 'owner-demo', route: '/apps/legacy' });
+  const legacy = await screen.findByRole('region', { name: 'Legacy' });
+  expect(await within(legacy).findByRole('heading', { level: 1, name: 'Legacy' })).toBeVisible();
+  expect(await within(legacy).findByRole('tab', { name: 'Chat' })).toBeVisible();
+});
+
 it('opens a named app from Ask and leaves an unrecognized request in the bar', async () => {
   const user = userEvent.setup();
   const { getApi } = renderApp({ token: 'owner-demo', route: '/settings/desktop' });

@@ -110,7 +110,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const openPalette = () => { if (!display) setPaletteOpen(true); };
   const spacesOn = spacesEnabled && layout === 'desktop';
   useEffect(() => {
-    if (!spacesOn && routeFor(location.pathname)?.screen.spacesOnly) navigate('/', { replace: true });
+    if (!spacesOn && routeFor(location.pathname)?.spacesOnly) navigate('/', { replace: true });
   }, [location.pathname, navigate, spacesOn]);
 
   // A wall display (the display screen) takes no shell shortcuts.

@@ -202,5 +202,6 @@ core/tests/test_route_scope_registration.py	/home/pages	B-FP-21
 dashboard/src/screens/home/modernPages.test.ts	/home/pages	B-FP-21
 dashboard/src/screens/home/modernPages.ts	/home/pages	B-FP-21
 sdk/openapi/onemind-v1.json	/home/pages	B-FP-21
+sdk/tools/openapi-lint/idempotency-exempt.txt	/home/pages	B-FP-21
 dashboard/src/shell/bar/AppMenu.tsx	/home/targets	B-FP-21
 scripts/hygiene-allow.tsv	/home/(pages|targets|modernPages(\.test)?\.ts)	B-FP-21

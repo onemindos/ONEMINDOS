@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { CategorySlug } from '../store/types';
-import type { AppGlyphName } from './appGlyphs';
+import type { AppGlyphName } from './appGlyphNames';
 
 export const APP_FAMILIES = ['Everyday', 'Talk', 'Family and home', 'Photos and media', 'Work', 'AI', 'Your box'] as const;
 export type AppFamily = typeof APP_FAMILIES[number];

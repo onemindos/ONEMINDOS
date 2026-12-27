@@ -119,7 +119,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
@@ -186,7 +186,7 @@ export function useWindows(activeSpace?: WindowSpace) {
       // The current URL renders while the account or Space loads. Do not restore a different stack.
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
-      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.window, path) : [];
+      const next = match && (spacesOn || !match.spacesOnly) ? open(latest.current, match.window, path) : [];
       if (!next.length) placedEarly.current.clear();
       latest.current = next;
       setWindows(next);
@@ -229,7 +229,7 @@ export function useWindows(activeSpace?: WindowSpace) {
     }
     // The router may still hold the old Space's focused URL. Load the new stack before routing it.
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
-    if (match && (spacesOn || !match.screen.spacesOnly)) {
+    if (match && (spacesOn || !match.spacesOnly)) {
       if (!narrow && isFull(next, match.window)) {
         sayFull();
         pendingRestore.current = { from: path, to: top(next, wsRef.current)?.path ?? '/' };

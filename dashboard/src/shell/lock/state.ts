@@ -100,6 +100,27 @@ export function useNativeScreenCover() {
   return useSyncExternalStore(subscribeCover, () => performance.now() < coverUntil);
 }
 
+// The gateway answers the idle question only for the session that the box's own sign-in screen opened and still watches,
+// and only on the box's screen: when that session ends, that screen's lock takes over.
+const SEAT_ANSWER_MS = 7_000;
+export const SIGN_OUT_LIMIT_MS = 10_000;
+let seatUntil = 0;
+
+/** True from the end of a sign-in on the box's own screen until its lock has had time to cover the page. It only hides
+ *  the sign-in form: the end of the session itself does not wait for it, and after the limit the form comes anyway. */
+export function useSigningOut(signedIn: boolean): boolean {
+  const [phase, setPhase] = useState({ signedIn, waiting: false });
+  // Settled while drawing, so the form is not drawn even once.
+  if (phase.signedIn !== signedIn) setPhase({ signedIn, waiting: !signedIn && performance.now() < seatUntil });
+  useEffect(() => {
+    if (!phase.waiting) return;
+    seatUntil = 0;
+    const timer = window.setTimeout(() => setPhase((now) => ({ ...now, waiting: false })), SIGN_OUT_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase.waiting]);
+  return !signedIn && phase.waiting;
+}
+
 export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
   const [verified, setVerified] = useState<{ minutes: IdleMinutes; until: number }>();
   useEffect(() => {
@@ -129,6 +150,7 @@ export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
         });
         const data = result.ok ? await result.json() : null;
         if (request.signal.aborted) return;
+        seatUntil = result.ok ? started + SEAT_ANSWER_MS : 0;
         const ms = data?.lease_ms;
         if (typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms) {
           window.clearTimeout(expire);

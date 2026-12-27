@@ -85,6 +85,61 @@ it('counts a fresh authenticated desktop arrival without a stored last-use time'
   expect(of('/v1/auth/session/lock')).toHaveLength(0);
 });
 
+describe('after a sign-out', () => {
+  const idle = '/v1/auth/screen/handoff/idle';
+  /** The box's own sign-in screen opened this session and watches it; `lease_ms` is 0 for a person who chose never to lock. */
+  const watched = () => Response.json({ lease_ms: 0, covered: false });
+  /** Signs out and keeps every title and every form field that was on the page at any moment since. */
+  async function signOut(address: string, answer: Answer) {
+    window.history.replaceState(null, '', address);
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    hub.answers[idle] = Array.from({ length: 20 }, () => answer);
+    open();
+    await desktop();
+    if (address === box) await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
+    const leave = await screen.findByRole('button', { name: /^Sign out/ });
+    const seen = { fields: 0, titles: new Set<string>() };
+    const look = () => {
+      seen.fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length;
+      const now = document.querySelector('.dash-signin h1')?.textContent;
+      if (now) seen.titles.add(now);
+    };
+    const watch = new MutationObserver(look);
+    watch.observe(document.body, { childList: true, subtree: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    fireEvent.click(leave);
+    look();
+    return { seen, pass: (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms)), stop: () => watch.disconnect() };
+  }
+  const box = '/?kiosk=1&desktop=1';
+
+  it('shows no form on the box\'s own screen while its lock takes over, and the form when the lock has not come', async () => {
+    const { seen, pass, stop } = await signOut(box, watched);
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    await pass(9_900);
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    await pass(200);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to OneMind' })).toBeVisible();
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it.each([
+    ['a box whose own screen has no such lock', box, () => no(404, 'not_found')],
+    ['a plain kiosk', '/?kiosk=1', watched],
+    ['a browser on another computer', '/', watched],
+  ] as const)('shows the form at once on %s', async (_, address, answer) => {
+    const { seen, stop } = await signOut(address, answer);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to OneMind' })).toBeVisible();
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    expect(seen.titles).not.toContain('Signing out…');
+    stop();
+  });
+});
+
 describe('a failed sign-in carry-over on the box', () => {
   const path = '/v1/auth/screen/handoff/fallback-lock';
   const marker = '/?kiosk=1&desktop-fallback=1';
