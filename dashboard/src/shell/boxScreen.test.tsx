@@ -177,10 +177,10 @@ it('puts the Browser into a dock that was arranged before, and keeps it out once
   store.setItem(DOCK, JSON.stringify({ pinned: ['files', 'home'], recent: [] }));
   const nav = await dock();
   const browser = await within(nav).findByRole('button', { name: 'Browser' });
-  expect(labels(nav, 'Pinned screens')).toEqual(['Files', 'Home', 'Browser']);
+  expect(labels(nav, 'Pinned screens')).toEqual(['Legacy', 'Apps', 'Files', 'Home', 'Browser']);
   fireEvent.contextMenu(browser);
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove from dock' }));
-  expect(labels(nav, 'Pinned screens')).toEqual(['Files', 'Home']);
+  expect(labels(nav, 'Pinned screens')).toEqual(['Legacy', 'Apps', 'Files', 'Home']);
   expect(saved()).toMatchObject({ pinned: ['files', 'home'], removed: ['box-browser'] });
   expect(within(nav).queryByText('Browser')).toBeNull();
 });
@@ -207,8 +207,8 @@ it('calls that page simply Terminal on another device', async () => {
   expect(within(nav).queryByText('Terminal page')).toBeNull();
 });
 
-it('leaves the terminal to owners', async () => {
-  const nav = await dock({ token: 'adult-demo' });
+it('leaves the terminal to owners even when someone visits its address directly', async () => {
+  const nav = await dock({ token: 'adult-demo', route: '/terminal' });
   expect(await within(nav).findByRole('button', { name: 'Browser' })).toBeInTheDocument();
   expect(within(nav).queryByText('Terminal')).toBeNull();
 });
@@ -224,7 +224,7 @@ it('lists the three programs under "On this computer", and a removed Browser com
   expect(within(screen.getByRole('region', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
   await user.click(within(group).getByRole('button', { name: /^Files on this computer/ }));
   await user.click(within(group).getByRole('button', { name: 'Browser' }));
-  await waitFor(() => expect(labels(nav, 'Running and recent')).toContain('Browser'));
+  await waitFor(() => expect(labels(nav, 'Open apps')).toContain('Browser'));
   expect(hub.opened.map((o) => o.program)).toEqual(['files', 'browser']);
   fireEvent.contextMenu(within(nav).getByRole('button', { name: 'Browser' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Keep in dock' }));

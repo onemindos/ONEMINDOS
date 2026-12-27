@@ -33,7 +33,9 @@ const uniq = (ids: readonly string[]) => ids.filter((id, i) => ids.indexOf(id) =
 export function pinnedIds(prefs: DockPrefs, defaults: readonly string[] = DEFAULT_PINS): string[] {
   if (!prefs.pinned) return uniq(defaults);
   // A page that became a part of another app: that app's tile stands where the page's was.
-  return uniq([...prefs.pinned.map(appIdFor), ...LATER_PINS.filter((id) => !prefs.removed?.includes(id))]);
+  // Native books and the Offline Library also share one tile, including pins saved before they were joined.
+  const saved = prefs.pinned.map(id => appIdFor(id === 'app:library' ? 'library' : id));
+  return uniq([...saved, ...LATER_PINS.filter((id) => !prefs.removed?.includes(id))]);
 }
 
 export function pin(prefs: DockPrefs, id: string, defaults: readonly string[] = DEFAULT_PINS): DockPrefs {

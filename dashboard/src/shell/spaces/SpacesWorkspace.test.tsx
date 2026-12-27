@@ -126,7 +126,11 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   first.unmount();
   const second = await mount();
   expect(await screen.findByRole('heading', { name: 'Workshop' })).toBeVisible();
-  expect(screen.getByRole('region', { name: 'Spaces desktop' })).toHaveAttribute('data-wallpaper', 'dawn');
+  const workspace = screen.getByRole('region', { name: 'Spaces desktop' });
+  expect(workspace).toHaveAttribute('data-wallpaper', 'dawn');
+  const wallpaper = second.container.querySelector<HTMLElement>('.dsk > .dsk-space-wallpaper');
+  expect(wallpaper).toBeInTheDocument();
+  expect(workspace).not.toContainElement(wallpaper);
   expect((await editSpace(user)).getByRole('button', { name: 'Two' })).toHaveAttribute('aria-pressed', 'true');
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));

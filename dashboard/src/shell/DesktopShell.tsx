@@ -21,7 +21,7 @@ import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
 import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { AppIcon, BrandMark, Button, Dialog, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, AppIcon, BrandMark, Button, Dialog, Icon, WallpaperSurface, useOptionalCustomize, wallpaperBackground, wallpaperMinDim, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
@@ -229,6 +229,17 @@ export function DesktopShell(props: DesktopShellProps) {
   </BarProvider></WindowNamesProvider></SpacesController>;
 }
 
+function SpaceWallpaper({ choice }: { choice: string | undefined }) {
+  const wallpaper = APPEARANCE_WALLPAPER_IDS.find(id => id === choice);
+  if (!wallpaper) return null;
+  const background = (theme: 'light' | 'dark') => {
+    const dim = wallpaperMinDim(APPEARANCE_WALLPAPERS[wallpaper].colors[theme], theme);
+    const veil = `color-mix(in srgb, var(--om-color-bg) ${dim * 100}%, transparent)`;
+    return `linear-gradient(${veil}, ${veil}), ${wallpaperBackground(wallpaper, theme)}`;
+  };
+  return <WallpaperSurface className="dsk-space-wallpaper" layers={[background('light'), background('dark')]} />;
+}
+
 function DesktopShellContent(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
   const box = useBoxScreen();
@@ -293,11 +304,17 @@ function DesktopShellContent(props: DesktopShellProps) {
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, spacesOn ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesOn]);
-  const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
+  const workspaceWindows = onWorkspace(wm.windows, wm.workspace);
+  const openExtras = workspaceWindows.filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const { title, icon, app } = identify(w.path);
     return { id: w.id, label: title, icon, href: w.path, app };
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
+  const isTrash = (path: string) => path.split(/[?#]/, 1)[0] === '/files/trash';
+  function withDockWindow(item: NavItem) {
+    const win = workspaceWindows.find(w => w.id === item.id && !isTrash(w.path));
+    return { ...item, open: !!win, href: win?.path ?? item.href };
+  }
   const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
@@ -382,6 +399,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         <p>This closes {signOutCount} open {signOutCount === 1 ? 'program' : 'programs'} on this screen.</p>
         <p>Unsaved changes may be lost.</p>
       </Dialog>
+      <SpaceWallpaper choice={activeSpace?.wallpaper} />
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
@@ -497,20 +515,14 @@ function DesktopShellContent(props: DesktopShellProps) {
 
       {spacesOn ? <SpacesDock
         current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : currentWindow}
-        waiting={waiting}
         canUseTrash={props.canUseTrash ?? false}
-        dock={dock.map(item => {
-          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
-          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
-        })}
-        running={openExtras.map(item => {
+        trashOpen={!!props.canUseTrash && workspaceWindows.some(w => isTrash(w.path))}
+        dock={dock.map(withDockWindow)}
+        running={openExtras.filter(item => !isTrash(item.href)).map(item => {
           const app = item.app ?? apps.find(entry => entry.href === item.href);
           return { ...item, label: app?.name ?? item.label, open: true, app };
         })}
-        more={more.map(item => {
-          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
-          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
-        })}
+        more={more.map(withDockWindow)}
         apps={apps}
         personId={person?.id}
       /> : <nav className="dsk-dock" aria-label="Main">

@@ -18,6 +18,12 @@ it('starts from the shipped pins and changes only what the person changes', () =
   expect(pin(p, 'home')).toBe(p);
 });
 
+it('keeps the first position when saved pins refer to the same app', () => {
+  const saved = { pinned: ['files', 'app:library', 'home', 'library', 'fabric', 'fabric'], recent: [] };
+  expect(pinnedIds(saved)).toEqual(['files', 'library', 'home', 'fabric', 'box-browser']);
+  expect(pinnedIds(unpin(saved, 'library'))).toEqual(['files', 'home', 'fabric', 'box-browser']);
+});
+
 it('moves a pin earlier or later and stops at the ends', () => {
   expect(pinnedIds(move(EMPTY_PREFS, 'map', -1)).slice(0, 2)).toEqual(['map', 'home']);
   expect(pinnedIds(move(EMPTY_PREFS, 'home', 1)).slice(0, 2)).toEqual(['map', 'home']);

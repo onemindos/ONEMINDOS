@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, StateView, wallpaperBackground, wallpaperMinDim } from '@onemind/ui';
+import { APPEARANCE_WALLPAPER_IDS, Button, Dialog, StateView } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useGateway } from '../../lib/gateway';
@@ -153,15 +153,7 @@ export function SpacesWorkspace({ captureWindows, restoreWindows, windowsIn, has
   };
   const overview = space.id === 'overview';
   const pinnedTo = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id).map(([id]) => id);
-  const background = choice ? {
-    '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
-    '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
-    // Text stands on this wallpaper, so it gets the veil the desktop's own wallpaper has: 4.5:1 in both themes.
-    '--space-light-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.light, 'light'),
-    '--space-dark-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.dark, 'dark'),
-  } as CSSProperties : undefined;
   return <section className="spaces-workspace" aria-label="Spaces desktop" data-wallpaper={choice}>
-    {background && createPortal(<div className="spaces-wallpaper" style={background} aria-hidden="true" />, document.body)}
     {(!overview || !routeFor('/overview')) && <h1 className="om-visually-hidden">{overview ? 'This is your OneMind' : space.name}</h1>}
     {menuSlot && createPortal(<SpaceMenu name={space.name} state={store} retry={store.retry} reload={reload} trigger={nameButton} takeFocus={takeFocus}>{(open, run) => open && <>
       <Group label="Spaces">
