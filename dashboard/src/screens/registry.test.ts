@@ -125,6 +125,15 @@ describe('screen registry', () => {
     expect(navIdFor(path)).toBe('legacy');
     expect(pageIdFor(path)).toBe('app');
   });
+
+  it('gives each app a window of its own, also those that share a page', () => {
+    expect(routeFor('/apps/notes')?.window).toBe('app:notes');
+    expect(routeFor('/apps/Notes/records/1')?.window).toBe('app:notes');
+    expect(routeFor('/apps/calendar')?.window).toBe('app:calendar');
+    expect(routeFor('/browser/firefox')?.window).toBe('browser:firefox');
+    expect(routeFor('/apps/files')?.window).toBe('files');
+    expect(navIdFor('/apps/notes')).toBe('app');
+  });
 });
 
 describe('settings registry', () => {

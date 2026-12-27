@@ -61,7 +61,7 @@ function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinA
   }));
 }
 const appWindow = () => waitFor(() => {
-  const found = document.querySelector<HTMLElement>('[data-window-id="app"]');
+  const found = document.querySelector<HTMLElement>('[data-window-id^="app:"]');
   expect(found).not.toBeNull();
   return found!;
 });
@@ -189,7 +189,7 @@ it('keeps an app in the dock under its own name: recent after it closes, and pin
   const user = userEvent.setup();
   renderApp({ token: 'owner-demo', route: '/apps/calendar', mock: false });
   await user.click(await screen.findByRole('button', { name: 'Close Calendar' }));
-  await waitFor(() => expect(document.querySelector('[data-window-id="app"]')).toBeNull());
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
   const tile = dock().getByRole('link', { name: 'Calendar' });
   expect(tile).toHaveAttribute('href', '/apps/calendar');
   expect(tile).not.toHaveAttribute('data-open');
@@ -201,6 +201,47 @@ it('keeps an app in the dock under its own name: recent after it closes, and pin
   expect(saved.recent).not.toContain('app');
 });
 
+it('does not keep an app whose name is not known as recent', async () => {
+  hub();
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/apps/ghost', mock: false });
+  await user.click(await screen.findByRole('button', { name: 'Close App not found' }));
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
+  expect(personStorage('owner')!.getItem('dock.v1') ?? '').not.toContain('app:ghost');
+  expect(dock().queryByRole('link', { name: 'App not found' })).toBeNull();
+});
+
+it.each(['Close', 'Escape'])('closes with %s a window whose address holds a quote', async (way) => {
+  hub();
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/apps/%22x', mock: false });
+  const close = await screen.findByRole('button', { name: 'Close App not found' });
+  if (way === 'Close') await user.click(close); else await user.keyboard('{Escape}');
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
+});
+
+it('tells the page of a window wholly behind another that nobody sees it', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  hub(undefined, false);
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/storage/devices').length;
+  const open = (path: string, x: number) => ({ path, rect: { x, y: 5, width: 50, height: 60 } });
+  // Storage asks every 30 seconds.
+  const inAMinute = async (market: number) => {
+    personStorage('owner')!.setItem('shell.windows', JSON.stringify([open('/storage', 5), open('/market', market)]));
+    const { unmount } = renderApp({ token: 'owner-demo', mock: false });
+    await screen.findByRole('region', { name: 'Market' });
+    await waitFor(() => expect(asked()).toBeGreaterThan(0));
+    const before = asked();
+    for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    const more = asked() - before;
+    unmount();
+    vi.mocked(fetch).mockClear();
+    return more;
+  };
+  expect(await inAMinute(40), 'beside it').toBe(2);
+  expect(await inAMinute(5), 'behind it').toBe(1);
+});
+
 it('gives the classic dock the same name and icon', async () => {
   hub(undefined, false);
   renderApp({ token: 'owner-demo', route: '/apps/calendar', mock: false });
@@ -210,7 +251,7 @@ it('gives the classic dock the same name and icon', async () => {
   neverApp();
 });
 
-it('says which app it closed to make room', async () => {
+it('keeps the oldest window open and named when a ninth one opens', async () => {
   hub(undefined, false);
   const rect = { x: 0, y: 0, width: 50, height: 50 };
   personStorage('owner')!.setItem('shell.windows', JSON.stringify(
@@ -219,7 +260,11 @@ it('says which app it closed to make room', async () => {
   renderApp({ token: 'owner-demo', mock: false });
   await screen.findByRole('region', { name: 'Calendar' });
   await openScreen(user, /Market/);
-  expect(await screen.findByText('Closed Calendar to make room')).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Market' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument();
+  expect(dock().getByRole('link', { name: 'Calendar' })).toBeInTheDocument();
+  expect(screen.queryByText(/to make room/)).toBeNull();
+  expect(screen.getByRole('region', { name: 'Storage' })).toBeInTheDocument();
 });
 
 it('asks for the built-in list on the classic desktop only while an app window is open', async () => {

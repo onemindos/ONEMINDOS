@@ -127,6 +127,16 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   await user.click(await screen.findByRole('button', { name: 'Approvals menu' }));
   await user.click(screen.getByRole('button', { name: 'Make it a panel of this Space' }));
   expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
+  // The page of an app cannot be a panel: it needs to know which app.
+  const link = document.createElement('a');
+  link.href = '/apps/ghost';
+  screen.getByRole('main').append(link);
+  await user.click(link);
+  await user.click(await screen.findByRole('button', { name: 'App not found menu' }));
+  expect(screen.getByRole('button', { name: 'Full size' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Make it a panel of this Space' })).toBeNull();
+  await user.keyboard('{Escape}');
+  await user.click(screen.getByRole('button', { name: 'Close App not found' }));
 
   const saveLayout = async (name: string) => {
     const dialog = await editSpace(user);

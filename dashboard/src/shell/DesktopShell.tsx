@@ -47,7 +47,7 @@ import './space-panel-style.css';
 import { useWindowNames, WindowNamesProvider } from './windowIdentity';
 import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
-import { addPanel, editSpace } from './spaces/model';
+import { addPanel, editSpace, standalonePanelScreen } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar, type BarFacts } from './PreviewMenuBar';
@@ -268,14 +268,18 @@ function DesktopShellContent(props: DesktopShellProps) {
   const { identify, marketRefused } = useWindowNames();
   const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
-  const managed = current !== 'spaces' && !!routeFor(location.pathname);
+  const place = current === 'spaces' ? undefined : routeFor(location.pathname);
+  const managed = !!place;
+  /** Its window, for the dock: two apps that share a page are two tiles. */
+  const currentWindow = place?.window ?? current;
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
   // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.
   const [desktopSeen, setDesktopSeen] = useState(atHome);
   if (atHome && !desktopSeen) setDesktopSeen(true);
   function closeWindow(id: string) {
     if (asksBeforeClose(id, () => closeWindow(id))) return;
-    const frame = rootRef.current?.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
+    // Compared, not put into a selector: the id holds what the address says, a quote too.
+    const frame = [...rootRef.current?.querySelectorAll<HTMLElement>('[data-window-id]') ?? []].find(node => node.dataset.windowId === id);
     if (document.startViewTransition && frame && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       frame.style.viewTransitionName = 'wm-dismiss';
       document.startViewTransition(() => flushSync(() => wm.dismiss(id)));
@@ -299,7 +303,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const recent = useRecentApps(front?.path, identify);
   const showing = onWorkspace(wm.windows, wm.workspace).filter(item => !item.minimised);
   /** A window becomes a panel of the Space it stands in, where that Space is made of panels. */
-  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && id !== 'spaces' ? () => {
+  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && standalonePanelScreen(id) && id !== 'spaces' ? () => {
     const next = addPanel(activeSpace, id);
     if (!next) return;
     updateSpaces(doc => editSpace(doc, next));
@@ -480,7 +484,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
-        {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
+        {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} unseen={wm.hidden.has(item.id)} tile={wm.tiles[item.id]}
           onMakePanel={props.menuBar ? undefined : makePanel(item.id)}
           onSend={props.menuBar ? undefined : n => wm.sendWindow(item.id, n)}
           onSnap={(rect, from) => wm.update(snap(wm.windows, item.id, rect, from))}
@@ -490,7 +494,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       </div>
 
       {spacesOn ? <SpacesDock
-        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : current}
+        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : currentWindow}
         waiting={waiting}
         canUseTrash={props.canUseTrash ?? false}
         dock={dock.map(item => {
@@ -525,7 +529,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         <ul className="dsk-dock-group">
           {[...dock, ...openExtras].map((item: DockLink) => (
             <li key={item.id}>
-              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === current ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
+              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === currentWindow ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
                 {item.app ? <AppIcon app={item.app} size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
                 <span className="dsk-dock-label">{item.label}</span>
                 <Badge item={item} />

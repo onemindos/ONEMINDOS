@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What a window is called, and its icon. Every app lives at /apps/<id>, which is one screen to the
 // router, so the screen's own title ("App") says nothing about the app inside. The title bar, the
-// window menu, the dock, the "to make room" message and a panel that is taken out all ask here.
+// window menu, the dock and a panel that is taken out all ask here.
 // The names come from the lists the hub filters for this person: an app they may not see is not in
 // them, so it reads the same as an app the box does not have.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';

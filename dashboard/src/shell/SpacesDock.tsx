@@ -56,8 +56,8 @@ const dockId = (item: DockLink) => (item.app ? appDockId(item.app.id) : item.id)
 const PROGRAM_TILES: Partial<Record<BoxProgram, string>> = { browser: 'box-browser', terminal: 'terminal' };
 /** OneMind's own Terminal page, while it is open where the tile `terminal` is the box's program. No place to remember. */
 const TERMINAL_PAGE = 'terminal-page';
-/** The window every app opens in. It is one app's tile once the name is known; by itself it is no place to remember. */
-const APP_WINDOW = 'app';
+/** The window of an app whose name is not known (yet, or because the box does not have it). That is no place to remember. */
+const isUnnamedApp = (id: string, item?: DockLink) => id.startsWith('app:') && !item?.app;
 
 interface MenuState { id: string; x: number; y: number }
 
@@ -163,7 +163,7 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   // What the person opened shows up as recent (screens by route, apps and windows by running state).
   const seen = `${current}|${openNow.join(',')}`;
   useEffect(() => {
-    change(p => [current, ...openNow].reduce((acc, id) => (id !== APP_WINDOW && id !== TERMINAL_PAGE && candidates.has(id) ? touch(acc, id) : acc), p));
+    change(p => [current, ...openNow].reduce((acc, id) => (!isUnnamedApp(id, candidates.get(id)) && id !== TERMINAL_PAGE && candidates.has(id) ? touch(acc, id) : acc), p));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
   }, [seen]);
 

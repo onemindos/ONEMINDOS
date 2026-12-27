@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AppIcon, Icon } from '@onemind/ui';
+import { Unseen } from '../../lib/hooks';
 import { COMPACT_WINDOWS, parentPath } from '../DesktopShell';
 import { WindowId } from './beforeClose';
 import { ScreenRoutes } from './ScreenRoutes';
@@ -31,6 +32,8 @@ interface Props {
   narrow: boolean;
   /** False when the window lives on another workspace. */
   here: boolean;
+  /** Nobody can see it now. */
+  unseen: boolean;
   /** Where tiling puts this window, when tiling is on. */
   tile?: Rect;
   /** Absent where the window's menu in the bar has it. */
@@ -43,7 +46,7 @@ interface Props {
   onMinimise(): void;
   onMakePanel?(): void;
 }
-export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPosition, onSnap, onMax, onClose, onMinimise, onMakePanel }: Props) {
+export function WindowFrame({ item, z, active, narrow, here, unseen, tile, onSend, onPosition, onSnap, onMax, onClose, onMinimise, onMakePanel }: Props) {
   const navigate = useNavigate();
   const label = useId();
   const frame = useRef<HTMLElement>(null);
@@ -152,7 +155,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
   const activate = () => { if (!active) navigate(path); };
   return <>
   {landing && <div className="wm-landing" aria-hidden="true" style={{ zIndex: z, left: `${landing.x}%`, top: `${landing.y}%`, width: `${landing.width}%`, height: `${landing.height}%` }} />}
-  <section ref={frame} data-window-id={id} className="dsk-window wm-frame" hidden={item.minimised || !here} data-tiled={!full && tile ? '' : undefined} data-full={full || undefined} style={style} aria-labelledby={label}
+  <section ref={frame} data-window-id={id} className="dsk-window wm-frame" hidden={item.minimised || !here} data-tiled={!full && tile ? '' : undefined} data-full={full || undefined} data-unseen={unseen || undefined} style={style} aria-labelledby={label}
     data-size={COMPACT_WINDOWS.has(id) ? 'compact' : undefined} onPointerDownCapture={activate} onFocusCapture={activate}>
     <span id={label} className="om-visually-hidden">{title}</span>
     <div className="dsk-window-bar wm-titlebar">
@@ -177,7 +180,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
       <button className="dsk-wbtn dsk-close" aria-label={`Close ${called}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">
-      <WindowId.Provider value={id}><ScreenRoutes location={path} /></WindowId.Provider>
+      <WindowId.Provider value={id}><Unseen.Provider value={unseen}><ScreenRoutes location={path} /></Unseen.Provider></WindowId.Provider>
     </div>
     {!full && !tile && EDGES.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${called} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
   </section>
