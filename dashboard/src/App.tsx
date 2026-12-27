@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Route table. Signed out: the sign-in screen. Signed in: per-person appearance (CustomizeProvider),
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
 import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences, nativeContextMenu } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -130,6 +130,12 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
     return () => window.removeEventListener('contextmenu', onContextMenu);
   }, []);
   const update = useUpdateNeeded();
+  const last = useRef(session?.person);
+  useLayoutEffect(() => {
+    if (locked) return; // Still the same person's page.
+    if (!session || session.person !== last.current) document.documentElement.removeAttribute('data-theme');
+    last.current = session?.person;
+  }, [locked, session]);
   return (
     <LocaleProvider person={session?.person ?? null}>
       <ErrorBoundary>

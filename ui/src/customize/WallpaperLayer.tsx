@@ -2,7 +2,7 @@
 // The wallpaper behind the whole app. Rendered into <body> behind everything (z-index -1),
 // in both theme variants; CSS shows the one that matches the current theme, so switching
 // light/dark never waits for JavaScript. A veil in the page colour dims it to the level the
-// contrast guard requires (--om-wallpaper-dim, set by customizeCss()).
+// contrast guard requires (--om-wallpaper-dim, selected in customize.css).
 import { createPortal } from 'react-dom';
 import type { CSSProperties } from 'react';
 import { useOptionalCustomize } from './CustomizeProvider';

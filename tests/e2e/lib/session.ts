@@ -47,6 +47,13 @@ export async function signIn(page: Page, token: string, throughWizard = false): 
   await expect(nav).toBeVisible();
 }
 
+/** Sign out through the Account menu or the OneMind menu, depending on the desktop bar. */
+export async function signOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^(Account(:|$)|OneMind menu$)/ }).first().click();
+  await page.getByRole('group', { name: /^(Account|Leave)$/ }).getByRole('button', { name: /^Sign out/ }).click();
+  await expect(page.getByRole('heading', { level: 1, name: /^(Welcome to|Sign in to) / })).toBeVisible();
+}
+
 async function completeWizard(page: Page): Promise<void> {
   const heading = (name: string) => page.getByRole('heading', { level: 2, name, exact: true });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
