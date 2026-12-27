@@ -106,7 +106,7 @@
 .om-store-rail-title { display: inline-flex; align-items: center; gap: var(--om-space-2); font-size: var(--om-font-size-xl); letter-spacing: -0.01em; }
 .om-store-railrow {
   display: grid; grid-auto-flow: column; /* Capped at a third of the row, so a category with one or two apps keeps card-sized cards instead of one stretched banner. */
-  grid-auto-columns: minmax(min(84vw, var(--om-store-rail-card)), calc((100% - 2 * var(--om-space-4)) / 3));
+  grid-auto-columns: minmax(min(84cqw, var(--om-store-rail-card)), calc((100% - 2 * var(--om-space-4)) / 3));
   gap: var(--om-space-4); overflow-x: auto; scroll-snap-type: x mandatory; list-style: none; margin: 0;
   padding: var(--om-space-1) var(--om-space-1) var(--om-space-3); scrollbar-width: thin;
 }
@@ -207,7 +207,7 @@
 
 /* ---------- screenshots ---------- */
 .om-store-shots { display: flex; flex-direction: column; gap: var(--om-space-2); min-width: 0; }
-.om-store-shots-list { display: grid; grid-auto-flow: column; grid-auto-columns: min(86vw, 520px); gap: var(--om-space-4); overflow-x: auto; scroll-snap-type: x mandatory; list-style: none; margin: 0; padding: 0 0 var(--om-space-2); scrollbar-width: thin; }
+.om-store-shots-list { display: grid; grid-auto-flow: column; grid-auto-columns: min(86cqw, 520px); gap: var(--om-space-4); overflow-x: auto; scroll-snap-type: x mandatory; list-style: none; margin: 0; padding: 0 0 var(--om-space-2); scrollbar-width: thin; }
 .om-store-shots-list > li { scroll-snap-align: start; }
 .om-store-shots-list img, .om-store-shot-art { display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: var(--om-radius-lg); border: 1px solid var(--om-color-border); object-fit: cover; }
 .om-store-shot-art {
@@ -358,12 +358,12 @@ body:has(.om-dialog-backdrop) .om-store-tray { visibility: hidden; }
 }
 
 /* ---------- responsive ---------- */
-@media (max-width: 960px) {
+@container om-page (max-width: 960px) {
   .om-store-detail-cols { grid-template-columns: 1fr; }
   .om-store-detail-hero { grid-template-columns: auto 1fr; }
   .om-store-detail-cta { grid-column: 1 / -1; max-width: none; flex-direction: row; flex-wrap: wrap; align-items: center; }
 }
-@media (max-width: 720px) {
+@container om-page (max-width: 720px) {
   .om-store { gap: var(--om-space-4); }
   .om-store-hero { grid-template-columns: 1fr; padding: var(--om-space-5); gap: var(--om-space-3); }
   .om-store-hero-art { min-height: 120px; }
@@ -381,16 +381,20 @@ body:has(.om-dialog-backdrop) .om-store-tray { visibility: hidden; }
   .om-store-irow-actions > .om-store-open { max-width: none; align-items: stretch; }
   .om-store-steps { gap: var(--om-space-1); }
   .om-store-step-label { font-size: var(--om-font-size-xs); }
-  .om-store-tray { bottom: calc(var(--om-layout-tabbar-height) + var(--om-space-3)); }
   .om-store-history li { grid-template-columns: 1fr auto; }
   .om-store-history time { grid-column: 1 / -1; }
   .om-store-discover { gap: var(--om-space-6); }
 }
 
+/* The jobs tray belongs to the frame, so it asks the screen. */
+@media (max-width: 720px) {
+  .om-store-tray { bottom: calc(var(--om-layout-tabbar-height) + var(--om-space-3)); }
+}
+
 /* ---------- manage actions on phones (CRITIQUE #22): Open + "More actions" ---------- */
 .om-store-more-toggle { display: none; }
 .om-store-actionbar-more { display: contents; }
-@media (max-width: 720px) {
+@container om-page (max-width: 720px) {
   .om-store-more-toggle { display: inline-flex; }
   .om-store-actionbar-more { display: none; width: 100%; flex-direction: column; gap: var(--om-space-2); }
   .om-store-actionbar-more[data-open='true'] { display: flex; }
