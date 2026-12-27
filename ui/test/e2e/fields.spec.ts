@@ -15,6 +15,9 @@ const ON_PURPOSE: Array<{ field: string; differs: Problem[]; why: string }> = [
   { field: '.spaces-divider', differs: ['height', 'border', 'text', 'column'], why: 'the bar between two panels of a Space: a thin line that is pulled, or moved with the arrow keys' },
   { field: '.om-cz-range input', differs: ['focus'], why: 'a slider with its own track: the ring is around its handle, and a page cannot read the look of a handle' },
   { field: '.oms-palette-input', differs: ['height', 'border'], why: 'the command bar: the whole top of the window is the field, with a line under it' },
+  { field: '.notes-title, .notes-writing', differs: ['border'], why: 'the note is the page: its title and text stand on the paper, and a line shows under them while they are chosen' },
+  { field: '.notes-field', differs: ['height'], why: 'the small tools of the columns of Notes: 32 px for a mouse, 44 px for a finger (tested below)' },
+  { field: '.notes-chip-new', differs: ['height', 'border'], why: 'the last chip in the row of tags in Notes: 28 px for a mouse, 44 px for a finger (tested below)' },
 ];
 
 /** Buttons that sound like a form and bring no field a person can see, page by page. Any other one fails, and so does one of these once it brings a field. */
@@ -426,6 +429,26 @@ test('high contrast of the system keeps the edge of a field', async ({ page, bro
     return Array.from(document.querySelectorAll('#t > *')).map((el) => { const s = getComputedStyle(el); return s.borderTopStyle === 'solid' && parseFloat(s.borderTopWidth) >= 1 && s.borderTopColor !== s.backgroundColor; });
   });
   expect(edges).toEqual([true, true, true, true, true]);
+});
+
+test.describe('on a touch screen', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium can play a phone here: Firefox has no isMobile');
+  test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
+  // ON_PURPOSE lets the height of these fields go, because a mouse gets smaller ones. A finger does not.
+  test('the small fields of Notes are high enough for a finger', async ({ page }) => {
+    await page.clock.setFixedTime(FIXED_TIME);
+    await signIn(page);
+    const live = await liveHub(page, { lists: true, more: { '/v1/builtin-apps': [hubApp('notes')], '/v1/builtin-apps/notes/records': [] } });
+    await openDash(page, dashPages().find((p) => p.app === 'notes')!);
+    expectLive(live);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the window is used with a finger').toBe(true);
+    const high = async (field: Locator, name: string) => expect.soft((await field.boundingBox())!.height, `${name}: height in px`).toBeGreaterThanOrEqual(40);
+    await high(page.getByRole('searchbox', { name: 'Search notes' }), 'Search notes');
+    await high(page.getByRole('combobox', { name: 'Order of the list' }), 'Order of the list');
+    await page.getByRole('button', { name: 'New note', exact: true }).click();
+    await high(page.getByRole('combobox', { name: 'Place' }), 'Place');
+    await high(page.getByRole('combobox', { name: 'Add a tag' }), 'Add a tag');
+  });
 });
 
 test.describe('fields', { tag: '@fields' }, () => {
