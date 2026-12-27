@@ -44,6 +44,10 @@ inKiosk(); // read the marker at start, before the router rewrites the address
 const desktopMarker = 'onemind.desktop';
 const fallbackMarker = 'onemind.desktop-fallback';
 export const localScreenHost = () => ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+/** Any window on the box's own screen: its launcher's mark, or the box's own address, which the windows opened later have
+ *  too. Asks nobody, so it is right from the first moment; a tunnel to that address counts as the screen as well. There
+ *  the person changes through "Someone else" on the box's lock, or after a sign-out. */
+export const onBoxScreen = () => inKiosk() || localScreenHost();
 
 function screenMarker(key: string, parameter: string) {
   if (!localScreenHost()) return false;

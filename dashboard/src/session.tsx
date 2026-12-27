@@ -15,7 +15,7 @@ import {
 } from './lib/browserSession';
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
-import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, readIdleLock, readLock, saveLock } from './shell/lock/state';
+import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
  * Can the signed-in principal approve or deny?
@@ -136,6 +136,9 @@ function build(token: string, deps: SessionDeps): Session {
   return { key: token, token, api, principal, person: personKey(principal?.id, token), canDecide, canRequest,
     scoped: !!principal, setupPending: api.setupStatus ? undefined : false, mock: deps.mock };
 }
+
+/** At the box's own screen a lock of the browser's sign-in also says whose it is: only they unlock there. */
+const lockedBy = (who: PrincipalInfo | undefined) => (onBoxScreen() && who?.username ? { username: who.username } : {});
 
 let browserSignIns = 0;
 
@@ -295,10 +298,10 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   }, [anon, forgetAll, show]);
 
   /** Locked without a snapshot of the workspace: the time was over when the page opened, or the hub said so. */
-  const closeUnseen = useCallback((told: boolean, person?: string) => {
+  const closeUnseen = useCallback((told: boolean, who?: PrincipalInfo) => {
     const before = readRecord();
     if (before?.state === 'locked') return close({ ...before, told: before.told || told });
-    const summary: LockSummary = { boxName: brand.shortName, ...(person ? { person } : {}) };
+    const summary: LockSummary = { boxName: brand.shortName, ...(who?.display_name ? { person: who.display_name } : {}), ...lockedBy(who) };
     close({ state: 'locked', at: Date.now(), told, summary });
     const epoch = authEpoch.current;
     void anon.instanceName?.().then(({ name }) => {
@@ -327,7 +330,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
           freshDesktop.current = false;
           if (fresh) writeLastUse(Date.now());
         }
-        if (!usedWithin(readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner'))) return closeUnseen(false, me.principal.display_name);
+        if (!usedWithin(readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner'))) return closeUnseen(false, me.principal);
         if (sessionRef.current?.person === me.principal.id) return setWaiting(null); // the same person signed in again elsewhere
         return show(buildBrowser(api, me, deps.mock));
       } catch (e) {
@@ -401,7 +404,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     const stopLocked = onLockedAnswer((reason) => {
       const s = sessionRef.current;
       if (!s || s.token) return;
-      if (reason === 'session_locked') return closeUnseen(true, s.account?.display_name);
+      if (reason === 'session_locked') return closeUnseen(true, s.account);
       if (screenWait.current !== undefined) return;
       setWaiting('screen_locked');
       const look = () => {
@@ -448,7 +451,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   }, [close, endToken]);
   const lock = useCallback((summary: LockSummary) => {
     const s = sessionRef.current;
-    if (s && !s.token) close({ state: 'locked', at: Date.now(), told: false, summary });
+    if (s && !s.token) close({ state: 'locked', at: Date.now(), told: false, summary: { ...summary, ...lockedBy(s.account) } });
     else endToken(summary);
   }, [close, endToken]);
   const leaveLock = useCallback(() => {

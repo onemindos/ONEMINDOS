@@ -79,8 +79,10 @@ function useSetupStatus(api: WiringApi, enabled: boolean, round: number) {
 const HUB_CHECK_MS = 1_000;
 const HUB_CHECK_LONGEST_MS = 10_000;
 
-export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, onInviteDone, onArrived, desktopFallback }: {
+export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onlyFor, invite, onInviteDone, onArrived, desktopFallback }: {
   mock: boolean; desktopFallback?: boolean; lockedBox?: string; onReturnToLock?: () => void; switchPerson?: boolean;
+  /** The one sign-in name this form takes: whoever locked the page at the box's own screen. */
+  onlyFor?: string;
   /** The code of the invite link this page was opened with (lib/invite.ts). */
   invite?: string; onInviteDone?: () => void; onArrived?: (how: Arrival) => void;
 }) {
@@ -258,6 +260,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
   const onAccount = (e: FormEvent) => {
     e.preventDefault();
     if (!username.trim() || !password) return fail('username', t('signin.account.empty'));
+    if (onlyFor && signInUsername(username).toLowerCase() !== onlyFor.toLowerCase()) return fail('username', t('lock.onlyWhoLocked'));
     void login();
   };
   const onCode = (e: FormEvent) => {
@@ -390,8 +393,9 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
             </form>
             {alert}
             {/* D-034: passkeys are optional; the password form comes first and the passkey is the other choice. */}
-            {passkey}
-            <Button variant="ghost" onClick={() => go('help')}>{t('signin.help')}</Button>
+            {/* `onlyFor` goes by the typed name, which a passkey and an access token do not have. */}
+            {!onlyFor && passkey}
+            {!onlyFor && <Button variant="ghost" onClick={() => go('help')}>{t('signin.help')}</Button>}
             {lockedBox && <Button variant="ghost" onClick={onReturnToLock}>{t('lock.return')}</Button>}
             {demo}
           </>
