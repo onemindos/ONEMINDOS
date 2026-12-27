@@ -7,7 +7,7 @@
 # The judge knows this workflow by its file name: GitHub puts the run-name below into the run's name as well.
 # Its job must never be called merge-gate: a required check is matched by name.
 name: gate-signal
-run-name: "gate-signal: ${{ github.event.action == 'converted_to_draft' && 'back to draft' || github.event.pull_request.draft && 'draft' || 'ready' }}"    # read by scripts/gate-judge.py
+run-name: "gate-signal: ${{ github.event.action == 'converted_to_draft' && 'back to draft' || github.event.pull_request.draft && 'draft' || format('ready | {0}:{1}', github.event.action, github.event.pull_request.updated_at) }}"    # read by scripts/gate-judge.py
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]

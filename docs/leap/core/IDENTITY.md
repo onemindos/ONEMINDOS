@@ -36,7 +36,7 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - **Password** (`POST /v1/auth/login {username, password, totp?}`). With an authenticator app set up (`/v1/auth/totp/setup` then `/confirm`), the 6-digit code is required; a code is never accepted twice.
 - **Passkey** (`POST /v1/auth/login/options` then `POST /v1/auth/login {passkey}`).
 - `"client": "browser"` (default) sets the cookie pair; `"cli"` or `"app"` returns bearer tokens.
-- 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`).
+- 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`). A session that is valid but not from this place (`401`, reason `remote_factor_required` on a request that carries a session) and one refused because the box's screen is locked (`401`, reason `screen_locked`) are not failed attempts; a wrong password at the lock is. The hub's own reads for the briefing keep the place of the request they are made for.
 - A minimal page at `/signin` covers setup, enrolment, sign-in and adding a passkey until the new UI ships its own screens.
 
 ### Installed apps, and a page that locks itself
