@@ -36,6 +36,32 @@ function hub(initial: SpacesDocument | number | (() => Response) = newSpacesDocu
 
 afterEach(() => vi.unstubAllGlobals());
 
+async function openStopWithKeyboard(user: ReturnType<typeof userEvent.setup>, trigger = screen.getByRole('button', { name: 'STOP' })) {
+  expect(trigger).toBeVisible();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  trigger.focus();
+  await user.keyboard('{Enter}');
+  const panel = screen.getByRole('group', { name: 'Stop' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(trigger).toHaveAttribute('aria-controls', panel.id);
+  return within(panel);
+}
+
+async function stopAgentsWithKeyboard(user: ReturnType<typeof userEvent.setup>, panel: ReturnType<typeof within>, requests: string[]) {
+  const stop = panel.getByRole('button', { name: 'Stop AI agents' });
+  expect(stop).toHaveAccessibleName('Stop AI agents');
+  expect(stop).toBeEnabled();
+  expect(stop).not.toHaveAttribute('aria-disabled', 'true');
+  expect(requests).not.toContain('PUT /v1/agents/kill-switch');
+  stop.focus();
+  await user.keyboard('{Enter}');
+  expect(await panel.findByText('Stopped and confirmed by the hub.')).toBeVisible();
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'STOP. Stopped now: AI agents' })).toBeVisible();
+  expect(requests.filter(call => call === 'PUT /v1/agents/kill-switch')).toHaveLength(1);
+  expect(requests).not.toContain('PUT /v1/me/spaces');
+}
+
 it('opens the Spaces desktop by default on a real hub, with no setting touched', async () => {
   hub();
   renderApp({ token: 'owner-demo', mock: false });
@@ -58,16 +84,7 @@ it('keeps the Spaces shell and its owner Stop action when the box cannot answer'
   expect(message).toHaveAttribute('role', 'alert');
   expect(within(message).getByRole('button', { name: 'Try again' })).toBeVisible();
   expect(screen.queryByRole('button', { name: /screens and apps/ })).not.toBeInTheDocument();
-  await user.click(screen.getByRole('link', { name: 'STOP' }));
-  const stop = within(await screen.findByRole('region', { name: 'Stop' }));
-  const all = await stop.findByRole('button', { name: 'STOP EVERYTHING' });
-  await waitFor(() => expect(all).toBeEnabled());
-  await user.click(all);
-  expect(requests).not.toContain('PUT /v1/agents/kill-switch');
-  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop AI agent requests' }));
-  expect(await stop.findByText('AI agent requests blocked · confirmed')).toBeVisible();
-  expect(requests.filter(call => call === 'PUT /v1/agents/kill-switch')).toHaveLength(1);
-  expect(requests).not.toContain('PUT /v1/me/spaces');
+  await stopAgentsWithKeyboard(user, await openStopWithKeyboard(user), requests);
 });
 
 it('recovers automatically after the first read fails, in the same shell', async () => {
@@ -75,23 +92,40 @@ it('recovers automatically after the first read fails, in the same shell', async
     .mockReturnValueOnce(Response.json({}, { status: 503 }))
     .mockImplementation(() => Response.json(newSpacesDocument(), { headers: { etag: '"1"' } }));
   const { requests } = hub(answer);
+  const user = userEvent.setup();
   renderApp({ token: 'owner-demo', mock: false });
-  expect(await screen.findByText(/^Could not open Spaces\./)).toBeVisible();
-  const stop = screen.getByRole('link', { name: 'STOP' });
+  expect(await screen.findByText(/^Could not open Spaces\. OneMind is not answering yet\. It tries again by itself\./)).toBeVisible();
+  const trigger = screen.getByRole('button', { name: 'STOP' });
   expect(answer).toHaveBeenCalledTimes(1);
-  expect(await screen.findByRole('region', { name: 'Spaces desktop' }, { timeout: 4000 })).toBeVisible();
-  expect(screen.getByRole('link', { name: 'STOP' })).toBe(stop);
-  expect(answer).toHaveBeenCalledTimes(2);
+  const panel = await openStopWithKeyboard(user, trigger);
+  expect(panel.getByRole('button', { name: 'Stop AI agents' })).not.toHaveAttribute('aria-disabled', 'true');
   expect(requests).not.toContain('PUT /v1/me/spaces');
+  expect(await screen.findByRole('region', { name: 'Spaces desktop' }, { timeout: 4000 })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'STOP' }) === trigger).toBe(true);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(answer).toHaveBeenCalledTimes(2);
+  await stopAgentsWithKeyboard(user, panel, requests);
 });
 
 it('keeps the Spaces shell if even a damaged document claims to be classic', async () => {
   const { requests } = hub(() => Response.json({ ...newSpacesDocument(), classic_desktop: true, spaces: [null] }));
+  const user = userEvent.setup();
   renderApp({ token: 'owner-demo', mock: false });
   expect(await screen.findByText(/invalid Spaces document/)).toBeVisible();
-  expect(screen.getByRole('link', { name: 'STOP' })).toBeVisible();
   expect(screen.queryByRole('button', { name: /screens and apps/ })).not.toBeInTheDocument();
-  expect(requests).not.toContain('PUT /v1/me/spaces');
+  await stopAgentsWithKeyboard(user, await openStopWithKeyboard(user), requests);
+});
+
+it('keeps STOP read-only for a non-owner while Spaces cannot open', async () => {
+  const { requests } = hub(503);
+  const user = userEvent.setup();
+  renderApp({ token: 'guest-demo', mock: false });
+  expect(await screen.findByText(/^Could not open Spaces\./)).toBeVisible();
+  const panel = await openStopWithKeyboard(user);
+  expect(panel.getByText(/Only the owner of this box can stop and resume/)).toBeVisible();
+  expect(panel.getByRole('link', { name: 'Open the Stop page' })).toHaveAttribute('href', '/stop');
+  expect(panel.queryByRole('button', { name: 'Stop AI agents' })).not.toBeInTheDocument();
+  expect(requests).not.toContain('PUT /v1/agents/kill-switch');
 });
 
 it('saves the switch back to classic on the box, and the switch back to Spaces', async () => {

@@ -29,7 +29,8 @@ const classicSpaces = (call: Call) => call.method === 'GET' && call.path === '/v
 
 // The shell can start these reads before the valid classic preference is known.
 const startupReads = [
-  '/v1/agents/kill-switch', '/v1/alerts', '/v1/builtin-apps', '/v1/instance/mode', '/v1/me', '/v1/me/spaces', '/v1/sites',
+  '/v1/agents/kill-switch', '/v1/alerts', '/v1/builtin-apps', '/v1/instance/mode', '/v1/instance/screen',
+  '/v1/me', '/v1/me/spaces', '/v1/sites', '/v1/status',
 ];
 
 async function waitForClassicDesktop() {
@@ -179,7 +180,10 @@ it('browses real folders from the routes, previews a text file and passes axe', 
   expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')?.search.get('root')).toBe('home:owner');
   // Atlas 07: the sidebar and Copies column also read the backup status and (owners) disk health; nothing else, and only reads.
-  expectOnlyFileReads(calls, ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/system/display']);
+  expectOnlyFileReads(calls, [
+    '/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/system/display',
+    '/v1/stop', '/v1/physical/lockout', '/v1/network', // Owner-only shell status reads.
+  ]);
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
 });
 
