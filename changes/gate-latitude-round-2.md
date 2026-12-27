@@ -2,4 +2,4 @@
 pr: pending
 branch: gate/latitude-round-2
 ---
-The STOP menu and the Stop page read the hub's API description, a large file, once for each time the dashboard is loaded instead of every time they open; an answer that fails is asked for again. A new window that takes its first size by itself, while your Space is still on its way, no longer counts as a window you placed: it opens as the Space remembers it.
+The STOP menu and the Stop page read the hub's API description, a large file, once for each time the dashboard is loaded instead of every time they open; an answer that fails is asked for again. A new window that takes its first size by itself, while your Space is still on its way, no longer counts as a window you placed: it opens as the Space remembers it. On the classic desktop, Home in the dock and in the launcher opens the same Home window as the search does, instead of only showing the desktop.

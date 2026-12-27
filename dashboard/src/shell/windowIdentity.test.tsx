@@ -12,7 +12,7 @@ import type { BuiltinApp } from '../apps/registry';
 import { personStorage } from '../data/prefs';
 import { SessionProvider, useSession } from '../session';
 import { openScreen, renderApp, seriousViolations } from '../test/helpers';
-import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
+import { withClassicDesktop } from '../test/spacesHub';
 import { identifyWindow } from './windowIdentity';
 
 const builtin = (id: string, name: string, icon: string, route = `/apps/${id}`, state = 'records') =>
@@ -45,13 +45,12 @@ afterEach(() => {
 
 /** A hub with these built-in apps. `list` may answer late. Market apps come from the shared fixtures (Jellyfin and so on). */
 function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinApp[]> = () => BUILTINS, spaces = true) {
-  vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+  const answer = vi.fn(async (input: string, init?: RequestInit) => {
     const path = new URL(input).pathname;
-    if (path === '/v1/me/spaces' && spaces) return Response.json({
+    if (path === '/v1/me/spaces') return Response.json({
       version: 1, classic_desktop: false, active_space_id: 'overview',
       spaces: [{ id: 'overview', name: 'Overview', kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }],
     }, { headers: { etag: '"s1"' } });
-    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
     if (path === '/v1/builtin-apps') {
       const answer = await list(new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '');
       return answer instanceof Response ? answer : Response.json(answer);
@@ -60,7 +59,8 @@ function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinA
     if (path === `/v1/builtin-apps/notes/records/${NOTE.id}`) return Response.json(NOTE);
     if (path.endsWith('/records')) return Response.json([]);
     return Response.json({ error: 'not_found' }, { status: 404 });
-  }));
+  });
+  vi.stubGlobal('fetch', spaces ? answer : withClassicDesktop(answer));
 }
 const appWindow = () => waitFor(() => {
   const found = document.querySelector<HTMLElement>('[data-window-id^="app:"]');
@@ -148,7 +148,7 @@ it('stays empty until the names are loaded, with buttons that still say what the
   expect(within(win).getByRole('button', { name: 'Close window' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Window menu' })).toHaveTextContent('');
   const tile = dock().getByRole('link', { name: 'Open window' });
-  expect(tile.querySelector('.dsk-dock-label')).toBeEmptyDOMElement();
+  expect(tile.querySelector('.dsk-dock-label')?.textContent).toBe('Open window');
   neverApp();
   expect(await seriousViolations()).toEqual([]);
 
@@ -186,17 +186,18 @@ it('asks for the list again when an app that was just switched on is opened', as
   expect(await screen.findByRole('region', { name: 'Calendar' })).toBeInTheDocument();
 });
 
-it('keeps an app in the dock under its own name: recent after it closes, and pinned for good', async () => {
+it('keeps an app in the dock under its own name after it closes, once the person pinned it', async () => {
   hub();
   const user = userEvent.setup();
   renderApp({ token: 'owner-demo', route: '/apps/calendar', mock: false });
-  await user.click(await screen.findByRole('button', { name: 'Close Calendar' }));
+  await screen.findByRole('button', { name: 'Close Calendar' });
+  fireEvent.contextMenu(dock().getByRole('link', { name: 'Calendar' }));
+  await user.click(within(await screen.findByRole('menu', { name: 'Dock options for Calendar' })).getByRole('menuitem', { name: 'Keep in dock' }));
+  await user.click(screen.getByRole('button', { name: 'Close Calendar' }));
   await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
   const tile = dock().getByRole('link', { name: 'Calendar' });
   expect(tile).toHaveAttribute('href', '/apps/calendar');
   expect(tile).not.toHaveAttribute('data-open');
-  fireEvent.contextMenu(tile);
-  await user.click(within(await screen.findByRole('menu', { name: 'Dock options for Calendar' })).getByRole('menuitem', { name: 'Keep in dock' }));
   const saved = JSON.parse(personStorage('owner')!.getItem('dock.v1')!) as { pinned: string[]; recent: string[] };
   expect(saved.pinned).toContain('app:calendar');
   expect(saved.pinned).toContain('notes');

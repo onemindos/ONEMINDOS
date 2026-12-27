@@ -241,7 +241,10 @@ function SpaceWallpaper({ choice }: { choice: string | undefined }) {
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
-  const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const { boxName, status, bell, nav: screens, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  // By its name Home is a window, from the dock and the launcher as from the Apps window and the menu; "/" is the desktop
+  // behind it. The demo has no box that keeps a person's Home, so there Home stays the desktop.
+  const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();

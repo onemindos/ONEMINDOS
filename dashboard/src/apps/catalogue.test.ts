@@ -26,7 +26,7 @@ it('lists real apps under the canonical name and route, with one existing window
   expect(byId.get('fabric')).toMatchObject({ to: '/fabric', name: 'Fabric' });
   expect(byId.get('work')).toMatchObject({ to: '/work', name: 'Projects' });
   expect(byId.get('map')).toMatchObject({ to: '/map', name: 'OneMap' });
-  expect(byId.get('home')?.to).toBe('/');
+  expect(byId.get('home')).toMatchObject({ to: '/home', name: 'Home' });
   expect(byId.get('legacy')).toMatchObject({ to: '/legacy', name: 'Legacy' });
   expect(byId.get('library')).toMatchObject({ to: '/apps/library', name: 'Library' });
   expect(apps.filter(app => app.id === 'library' || app.to === '/library')).toHaveLength(1);
@@ -38,8 +38,7 @@ it('lists real apps under the canonical name and route, with one existing window
   for (const path of ['/photos', '/dashboards', '/work', '/agents']) expect(apps.some(app => app.to === path), path).toBe(true);
   for (const id of ['terminal', 'calendar', 'weather', 'onefleet', 'onemap', 'projects']) expect(byId.has(id), id).toBe(false);
   for (const app of apps) {
-    if (app.to === '/') expect(SCREENS.some(screen => screen.path === '/')).toBe(true);
-    else expect(routeFor(app.to), app.to).toBeDefined();
+    expect(routeFor(app.to), app.to).toBeDefined();
     expect(appIdFor(app.id)).toBe(app.id);
   }
 });

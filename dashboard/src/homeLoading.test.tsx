@@ -11,7 +11,7 @@ import { usePoll } from './lib/hooks';
 import { SessionProvider } from './session';
 import { layoutModeStore } from './shell/layoutMode';
 import { renderApp } from './test/helpers';
-import { newSpacesDocument, spacesResponse } from './test/spacesHub';
+import { withClassicDesktop } from './test/spacesHub';
 
 const ALARM = /not answering|last known|days? ago|\d+ d ago/i;
 type List = 'nodes' | 'apps' | 'actions';
@@ -232,11 +232,10 @@ describe('Home after the box\'s own screen was locked', () => {
     document.cookie = 'onemind_csrf=synthetic; path=/';
     writeRecord({ state: 'in', at: Date.now() });
     writeLastUse(Date.now());
-    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    // This Home is the classic one.
+    vi.stubGlobal('fetch', withClassicDesktop(async (input: string) => {
       const path = new URL(String(input), window.location.origin).pathname;
       if (path === '/v1/onboarding/state') return Response.json({ complete: true });
-      // This Home is the classic one: the person's saved choice, which only the box can confirm.
-      if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
       return Response.json({ error: 'not_found', message: 'no' }, { status: 404 });
     }));
     const answers = withBrowserSession<(path: string) => Promise<Response>>(async () => new Response('{}', { status: 200 }));
