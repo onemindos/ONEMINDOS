@@ -64,6 +64,8 @@ Short answers to founder questions, saved so they are not lost in chat. Folder: 
 
 Also from founder questions: [The lab live loop: dashboard dev server against the lab box, the gateway and daemon from a checkout without an image build, the phone app in dev mode](lab-live-loop.md) (2026-12-06).
 
+How a part works: [How a download reaches your Files: whose it is, what is held and what is not](downloads.md) (WO-98, #693).
+
 How the parts work: [How a built-in app keeps your items: versions, order, recently deleted and bringing back](built-in-app-items.md) (WO-103, 2026-12-25).
 
 How a part works: ["OneMind is starting": how the box's screen gets from the waiting page to the dashboard](starting-page.md) (WO-135, 2026-12-25).

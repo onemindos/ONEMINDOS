@@ -499,6 +499,11 @@ class NotifyRepository(SqlRepository):
             )
             return bool(s.scalar(select(pending.exists())))
 
+    def has_alert_notification(self, person_id: str, alert_id: str) -> bool:
+        with self.db.session() as s:
+            return bool(s.scalar(select(select(NotificationRow.id).where(
+                NotificationRow.person_id == person_id, NotificationRow.alert_id == alert_id).exists())))
+
     def oldest_in_window(self, target_id: str, since: datetime) -> datetime | None:
         with self.db.session() as s:
             v = s.scalar(select(func.min(DeliveryRow.created_at)).where(

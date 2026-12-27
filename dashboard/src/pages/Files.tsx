@@ -17,6 +17,7 @@ import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { inKiosk } from '../shell/lock/state';
 import { FilesQuotas } from './FilesQuotas';
+import { NoLongerThere } from './FileDownload';
 import { FilesDownloads } from './FilesDownloads';
 import { FilesBackup, primaryFact, useBackupState } from './files/FilesAtlas';
 import { FilesFrame, FilesMenu, type FileView, type Place } from './files/FilesFrame';
@@ -32,7 +33,7 @@ import { FileHistory } from './files/FileHistory';
 import { useAddToHome } from '../screens/home/AddToHome';
 import { Load, TextField, useRun } from './parts';
 
-type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'downloads' | 'quotas' | 'recent';
+type Tab = 'files' | 'documents' | 'trash' | 'sharing' | 'downloads' | 'held' | 'quotas' | 'recent';
 type Office = components['schemas']['OfficeEngineView'];
 const parent = (p: string) => p.replace(/\/[^/]+$/, '') || '/';
 const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString());
@@ -55,21 +56,23 @@ export function Files() {
   const query = new URLSearchParams(search);
   const linked = query.has('root') || query.has('path');
   const target = linked ? fileLocation(query) ?? null : undefined;
-  const reveal = query.get('select') === '1';
+  const download = query.get('download') ?? undefined;
+  const reveal = query.get('select') === '1' || query.get('show') === '1';
   // A search can pick the same address again after the user moves elsewhere in its folder.
   const selectionKey = reveal ? (viewer && typeof nativeViewer.baseKey === 'string' ? nativeViewer.baseKey : location.key) : '';
-  return <LiveFiles key={JSON.stringify([person, token, pathname, search, selectionKey])} token={token} person={account?.id ?? principal?.id} role={role} target={target} viewer={viewer} base={search} basePath={pathname} reveal={reveal} showHidden={showHidden} toggleHidden={toggleHidden} initialTab={pathname === '/files/trash' ? 'trash' : 'files'} />;
+  return <LiveFiles key={JSON.stringify([person, token, pathname, search, selectionKey])} token={token} person={account?.id ?? principal?.id} role={role} target={target} download={download} viewer={viewer} base={search} basePath={pathname} reveal={reveal} showHidden={showHidden} toggleHidden={toggleHidden} initialTab={pathname === '/files/trash' ? 'trash' : 'files'} />;
 }
 
 // #1232: every person role uses Files for their own data. A guest has no Home (so no trash of their own) and
 // only an owner stores limits or decides a request; the hub enforces all of it, this only decides what is offered.
-function LiveFiles({ token, person, role, target, viewer, base, basePath, reveal, showHidden, toggleHidden, initialTab }: {
-  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null; viewer?: FileLocation; base: string; basePath: string; reveal: boolean; showHidden: boolean; toggleHidden: () => void; initialTab: Tab;
+function LiveFiles({ token, person, role, target, download, viewer, base, basePath, reveal, showHidden, toggleHidden, initialTab }: {
+  token: string; person?: string; role: string | null | undefined; target?: FileLocation | null; download?: string; viewer?: FileLocation; base: string; basePath: string; reveal: boolean; showHidden: boolean; toggleHidden: () => void; initialTab: Tab;
 }) {
   const owner = role === 'owner';
   const canUseSharedTrash = owner || role === 'adult';
   const canUseTrash = canUseSharedTrash || role === 'teen' || role === 'child';
   const canDownload = owner || role === 'adult' || role === 'teen' || role === 'child';
+  const canSeeHeld = role !== 'guest' || !!download; // a guest comes here only from the message about their own held file
   const canShare = owner || role === 'adult'; // share links (#1310): the owner and adults ask, the owner approves
   const api = useMemo(() => new FilesApi(token), [token]);
   const run = useRun();
@@ -79,7 +82,7 @@ function LiveFiles({ token, person, role, target, viewer, base, basePath, reveal
   const engine = usePoll(() => owner ? api.officeEditor() : Promise.resolve(undefined), owner ? 60_000 : 0);
   const office = owner && engine.data?.origin ? engine.data : undefined;
   type Visit = { tab: Tab; place?: string };
-  const [visits, setVisits] = useState<{ list: Visit[]; at: number }>({ list: [{ tab: initialTab }], at: 0 });
+  const [visits, setVisits] = useState<{ list: Visit[]; at: number }>({ list: [{ tab: download ? 'held' as const : initialTab }], at: 0 });
   const here = visits.list[visits.at] ?? { tab: initialTab };
   const { tab, place: selectedPlace } = here;
   const visit = (tab: Tab, place = selectedPlace) => setVisits(state => {
@@ -199,6 +202,7 @@ function LiveFiles({ token, person, role, target, viewer, base, basePath, reveal
       ...(home ? [rootPlace(home)] : []),
       ...(destinations.length ? [to('recent', 'Recent', 'clock')] : []),
       ...(canDownload ? [to('downloads', 'Downloads', Download)] : []),
+      ...(canSeeHeld ? [to('held', 'Held downloads', Download)] : []),
       ...(canUseTrash ? [to('trash', 'Trash', 'trash')] : []),
     ] },
     { label: 'Family', places: [
@@ -243,7 +247,7 @@ function LiveFiles({ token, person, role, target, viewer, base, basePath, reveal
         {current
           ? (showTarget && target && active === 'files'
             ? <FileLinkBrowser key={JSON.stringify([current.root, current.path])} api={api} space={current} run={run} canShare={canShare} onChanged={changed}
-              path={target.path} reveal={reveal} office={office} native={cookie.data === true} viewer={viewer} base={base} basePath={basePath} routeHistory={browserHistory(current)} actions={actions}
+              path={target.path} person={person} reveal={reveal} office={office} native={cookie.data === true} viewer={viewer} base={base} basePath={basePath} routeHistory={browserHistory(current)} actions={actions}
               pageMenu={menu} previousPlace={previousPlace} nextPlace={nextPlace} searching={!!search} showHidden={showHidden} {...downloadsSupport} {...slots} />
             : <Browser key={JSON.stringify([active, current.root, current.path])} api={api} space={current} run={run} canShare={canShare}
               office={office} documents={active === 'documents'} onChanged={changed} native={cookie.data === true} viewer={viewer} base={base}
@@ -253,13 +257,14 @@ function LiveFiles({ token, person, role, target, viewer, base, basePath, reveal
       {active === 'trash' && (canUseTrash ? <TrashTab api={api} run={run} canUseSharedTrash={canUseSharedTrash} owner={owner} />
         : role !== undefined && <p>This account has no personal trash.</p>)}
       {active === 'downloads' && canDownload && <>
-        <FilesDownloads api={api} run={run} owner={owner} />
+        <FilesDownloads api={api} run={run} owner={owner} me={person} />
         <Load res={downloadsReady} what="Checking the Downloads folder">{exists => home && exists
           ? <Browser initialDir="/Downloads" api={api} space={home} run={run} canShare={canShare} office={office} onChanged={changed}
             native={cookie.data === true} viewer={viewer} base={base} basePath={basePath} routeHistory={browserHistory(home)} actions={actions} pageMenu={menu}
             previousPlace={previousPlace} nextPlace={nextPlace} searching={!!search} showHidden={showHidden} {...downloadsSupport} {...slots} />
           : <p>Nothing downloaded yet.</p>}</Load>
       </>}
+      {active === 'held' && canSeeHeld && <FilesDownloads api={api} run={run} owner={owner} me={person} focus={download} />}
       {active === 'quotas' && owner && <FilesQuotas api={api} run={run} />}
       {active === 'sharing' && <Sharing api={api} run={run} person={person} roots={rs} canShare={canShare} owner={owner} />}
     </div>
@@ -309,8 +314,9 @@ interface BrowserProps {
   routeHistory: { get: () => FolderTrail | undefined; save: (trail: FolderTrail) => void };
 }
 
-function FileLinkBrowser({ path, reveal, ...props }: BrowserProps & { path: string; reveal: boolean }) {
+function FileLinkBrowser({ path, person, reveal, ...props }: BrowserProps & { path: string; person?: string; reveal: boolean }) {
   const entry = usePoll(() => props.api.stat(props.space.root, path), 0);
+  if (!entry.data && entry.error?.status === 404) return <NoLongerThere person={person} />;
   return <Load res={entry} what="Opening the file location">{(item) => item.type === 'dir'
     ? <Browser {...props} initialDir={item.path} />
     : item.type === 'file'

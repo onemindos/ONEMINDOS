@@ -25,6 +25,7 @@ import {
 import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
+import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
 import { activityFrom, categorySlug, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
@@ -161,8 +162,13 @@ function ShellContent({ children }: { children: ReactNode }) {
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
   const feed = useNotificationFeed();
   const toast = useToast();
-  // #693: a browser download that passed quarantine and reached Files shows once as a toast.
-  useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
+  // #693, WO-98: a download that reached Files, is held or waits for room shows once as a message with its buttons.
+  const filesApi = useMemo(() => new FilesApi(token), [token]);
+  useDownloadToasts(mock ? undefined : feed.notifications, {
+    me: signedInAccount?.id ?? principal?.id, place: (id) => filesApi.downloadPlace(id), show: toast.show, dismiss: toast.dismiss,
+    // The same address again (a second "Show" while somebody browsed on) has to start again, so it is made different.
+    go: (to) => navigate(to === location.pathname + location.search ? `${to}&again=${Date.now()}` : to),
+  });
   const notifications = useMemo(
     () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps

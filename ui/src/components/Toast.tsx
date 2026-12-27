@@ -12,7 +12,15 @@ export interface ToastInput {
   title: string;
   body?: string;
   /** e.g. "View in Approvals" */
-  action?: { label: string; onClick: () => void };
+  action?: ToastAction;
+  /** More than one button, e.g. "Open" and "Show"; `action` stays the short way to one. */
+  actions?: ToastAction[];
+}
+export interface ToastAction {
+  label: string;
+  /** What a screen reader says, when the label alone does not tell which thing it is about. Starts with the label. */
+  name?: string;
+  onClick: () => void;
 }
 
 interface ToastItem extends ToastInput {
@@ -28,6 +36,7 @@ const Ctx = createContext<ToastApi | null>(null);
 
 const TONE_ICON: Record<Tone, IconName> = { ok: 'check', warn: 'alert', bad: 'alert', info: 'info', neutral: 'info', agent: 'agent' };
 export const TOAST_MS = 6000;
+const buttons = (t: ToastInput): ToastAction[] => [...(t.action ? [t.action] : []), ...(t.actions ?? [])];
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -82,17 +91,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <p className="om-toast-title">{item.title}</p>
         {item.body && <p className="om-toast-body">{item.body}</p>}
       </div>
-      {item.action && (
-        <button
-          type="button"
-          className="om-btn om-btn-ghost om-btn-sm"
-          onClick={() => {
-            item.action!.onClick();
-            dismiss(item.id);
-          }}
-        >
-          {item.action.label}
-        </button>
+      {buttons(item).length > 0 && (
+        <div className="om-toast-actions">
+          {buttons(item).map((a) => (
+            <button
+              key={a.label}
+              type="button"
+              className="om-btn om-btn-ghost om-btn-sm"
+              aria-label={a.name}
+              onClick={() => {
+                a.onClick();
+                dismiss(item.id);
+              }}
+            >
+              {a.label}
+            </button>
+          ))}
+        </div>
       )}
       <button type="button" className="om-icon-btn" aria-label={`Dismiss: ${item.title}`} onClick={() => dismiss(item.id)}>
         <Icon name="x" size={16} />
