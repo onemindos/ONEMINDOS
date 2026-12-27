@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // No false alarm while Home loads (WO-82): the whole dashboard on a hub whose lists answer when the test says.
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
 import { MockApi } from './api/mock';
 import { ApiError } from './api/types';
+import { heardScreenLocked, withBrowserSession, writeLastUse, writeRecord } from './lib/browserSession';
+import { usePoll } from './lib/hooks';
+import { SessionProvider } from './session';
 import { layoutModeStore } from './shell/layoutMode';
 import { renderApp } from './test/helpers';
 
@@ -40,12 +45,15 @@ const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 /** Mount and let lazily loaded parts arrive, without moving the clock. */
 async function open(opts: Parameters<typeof renderApp>[0] = {}) {
   const app = renderApp({ token: 'owner-demo', ...opts });
+  await arrived();
+  return app;
+}
+async function arrived() {
   // The first test of the file waits for the screen's own code; without the screen there would be nothing to watch.
   for (let i = 0; i < 100 && !home()?.querySelector('h1'); i++) {
     await act(async () => { await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(0); });
   }
   expect(home().querySelector('h1')).not.toBeNull();
-  return app;
 }
 /** Home itself, without the bar above it (its connection sign is another matter). */
 const home = () => document.getElementById('om-main')!;
@@ -120,6 +128,15 @@ describe('Home when the box really does not answer', () => {
     await pass(200);
     expect(home().textContent).not.toMatch(ALARM);
     expect(home().textContent).toMatch(/Your box is answering again/);
+  });
+
+  it.each([['the desktop', 'owner-demo', false], ['the small screen', 'owner-demo', true], ['the simple one', 'guest-demo', false]])('shows no age while it was never heard, on the line or on a card: %s', async (_, token, small) => {
+    if (small) consoleLayout();
+    fate = all('fails');
+    await open({ token });
+    await pass(12_000);
+    expect(home().textContent).toMatch(/Your box is not answering\. Nothing has loaded yet\./);
+    expect(home().textContent).not.toMatch(/\d (s|min|h|d) ago|last known/i); // a time never set reads "20814 d ago"
   });
 
   it('says so after ten seconds when every request hangs', async () => {
@@ -198,6 +215,81 @@ describe('Home after a pause', () => {
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await pass(5);
     expect(vi.mocked(MockApi.prototype.nodes).mock.calls.length).toBe(before + 1);
+  });
+});
+
+describe('Home after the box\'s own screen was locked', () => {
+  let locked: boolean;
+  const LOCKED = () => new ApiError(401, 'unauthenticated', 'The screen of this box is locked.', 'screen_locked');
+  /** What a locked hub does to every request of a browser sign-in. */
+  const refuseWhenLocked = () => { if (locked) { heardScreenLocked(); throw LOCKED(); } };
+  const covered = () => /This page is locked/.test(document.body.textContent ?? '');
+
+  /** Home in a browser sign-in: a token sign-in is not covered by the lock. */
+  async function openSignedIn(who: string) {
+    locked = false;
+    document.cookie = 'onemind_csrf=synthetic; path=/';
+    writeRecord({ state: 'in', at: Date.now() });
+    writeLastUse(Date.now());
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => (new URL(String(input), window.location.origin).pathname === '/v1/onboarding/state'
+      ? Response.json({ complete: true }) : Response.json({ error: 'not_found', message: 'no' }, { status: 404 }))));
+    const answers = withBrowserSession<(path: string) => Promise<Response>>(async () => new Response('{}', { status: 200 }));
+    for (const name of ['me', 'instance', ...LISTS] as const) {
+      const asked = MockApi.prototype[name] as () => Promise<unknown>;
+      vi.spyOn(MockApi.prototype, name).mockImplementation(async function (this: MockApi) {
+        refuseWhenLocked();
+        await answers('/v1/me');
+        return asked.call(this);
+      } as never);
+    }
+    const api = new MockApi(who);
+    render(<MemoryRouter><SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => undefined }}><App mock={false} /></SessionProvider></MemoryRouter>);
+    await arrived();
+    await pass(20_000);
+  }
+  async function lockFor(ms: number) {
+    locked = true;
+    await pass(ms);
+    expect(covered()).toBe(true);
+    locked = false;
+  }
+  async function uncovered() {
+    for (let t = 0; covered() && t < 10_000; t += 100) await pass(100);
+    expect(covered()).toBe(false);
+  }
+  afterEach(() => {
+    document.cookie = 'onemind_csrf=; path=/; max-age=0';
+    localStorage.clear();
+  });
+
+  it.each(['owner-demo', 'guest-demo'])('raises no alarm after the unlock, for %s', async (who) => {
+    fate = all(50);
+    await openSignedIn(who);
+    const said = home().textContent;
+    await lockFor(300_000);
+    fate = all(500);
+    await uncovered();
+    await watch(45_000, () => expect(home().textContent).not.toMatch(/not answering|slow to answer|last known|could not load your apps|is locked/i));
+    expect(said).not.toMatch(/slow to answer|not answering/);
+    expect(home().textContent).not.toMatch(/Connecting/);
+  });
+
+  it('still says within ten seconds that the hub stopped, when it stopped during the lock', async () => {
+    fate = all(50);
+    await openSignedIn('owner-demo');
+    await lockFor(300_000);
+    fate = all('fails');
+    await uncovered();
+    await pass(10_500);
+    expect(home().textContent).toMatch(/The hub is not answering\. Everything here is its last known state\./);
+  });
+
+  it('a list the hub refused from the start says why it is empty', async () => {
+    const { result } = renderHook(() => usePoll(async () => { throw LOCKED(); }, 10_000), {
+      wrapper: ({ children }) => <SessionProvider deps={{ mock: true }}>{children}</SessionProvider>,
+    });
+    await pass(10);
+    expect(result.current).toMatchObject({ data: undefined, loading: false, error: { reason: 'screen_locked' } });
   });
 });
 

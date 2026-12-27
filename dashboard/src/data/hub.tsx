@@ -81,9 +81,10 @@ function newest(a: Action, b: Action): Action {
 /**
  * The page's clock, which also notices a pause: the last answer is then old because nobody asked, so the page
  * asks again before it says anything about the hub. `news` is the last answer or failure, `heard` the last answer.
+ * The unlock of the box's own screen ends a pause too: while it was locked the hub refused every list.
  * All of it on the steady clock, so a computer whose clock is set back raises no alarm.
  */
-function useWatch(last: { current: { news?: number; heard?: number } }): Watch & { held?: number } {
+function useWatch(last: { current: { news?: number; heard?: number } }, locked: boolean): Watch & { held?: number } {
   const [watch, setWatch] = useState<Watch & { held?: number }>(() => ({ now: steadyNow(), since: steadyNow(), woke: false }));
   const ticked = useRef(watch.now);
   const woken = useRef(0);
@@ -112,13 +113,18 @@ function useWatch(last: { current: { news?: number; heard?: number } }): Watch &
       document.removeEventListener('visibilitychange', shown);
     };
   }, [last]);
+  const [wasLocked, setWasLocked] = useState(locked);
+  if (wasLocked !== locked) {
+    setWasLocked(locked);
+    if (!locked) setWatch({ now: steadyNow(), since: steadyNow(), woke: true, held: last.current.heard });
+  }
   return watch;
 }
 
 export function HubProvider({ children }: { children: ReactNode }) {
-  const { api, canDecide, canRequest, markForbidden } = useSignedIn();
+  const { api, canDecide, canRequest, markForbidden, waiting } = useSignedIn();
   const last = useRef<{ news?: number; heard?: number }>({});
-  const watch = useWatch(last);
+  const watch = useWatch(last, waiting === 'screen_locked');
   const browserNow = wallTime(watch.now);
   const [followed, setFollowed] = useState<Record<string, Action>>({});
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());

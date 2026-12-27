@@ -14,7 +14,7 @@ const layout: HomeLayout = { version: 1, widgets: [{ id: 'w-approvals', kind: 'a
 const base = { now: NOW, timeZone: TIME_ZONE, personName: 'Robin', layout, onLayoutChange: () => undefined, canDecide: { allowed: true } as const };
 const HOMES = {
   desktop: (p: Partial<DesktopHomeProps> & { data: HomeData }) => <main><DesktopHome {...base} defaultLayout={layout} {...p} /></main>,
-  'small screen': (p: Partial<DesktopHomeProps> & { data: HomeData }) => <main><HomeScreen {...base} data={p.data} onRetry={p.onRetry} onApprove={p.onApprove} /></main>,
+  'small screen': (p: Partial<DesktopHomeProps> & { data: HomeData }) => <main><HomeScreen {...base} layout={p.layout ?? layout} data={p.data} onRetry={p.onRetry} onApprove={p.onApprove} /></main>,
 };
 const ago = (s: number) => new Date(NOW - s * 1000).toISOString();
 /** The live region that speaks for the hub: the one in the sentence under the greeting. */
@@ -43,6 +43,13 @@ describe.each(Object.entries(HOMES))('Home on the %s', (_name, home) => {
     expect(onRetry).toHaveBeenCalledTimes(1);
     const res = await axe.run(container, { rules: { 'color-contrast': { enabled: false } } });
     expect(res.violations.map((v) => v.id)).toEqual([]);
+  });
+
+  it('a hub that was never heard: a card with data of its own shows no age of the hub either', () => {
+    const backups: HomeData['backups'] = { state: 'ready', data: { last_run: null, last_verified_restore: null, destinations: [{ name: 'USB disk', last_success: null, state: 'behind' }], observed_at: ago(0) } };
+    const { container } = render(home({ layout: { ...layout, widgets: [...layout.widgets, { id: 'w-backups', kind: 'backups', size: 'M' }] }, data: { ...loadingData, hub: { state: 'silent' }, backups } }));
+    expect(screen.getByRole('region', { name: 'Backups' })).toHaveTextContent('never');
+    expect(container.textContent).not.toMatch(/last known|\d (s|min|h|d) ago/i);
   });
 
   it('keeps an error the hub itself reported as an alert with its words', () => {
