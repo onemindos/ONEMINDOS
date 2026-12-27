@@ -9,9 +9,12 @@ import { ApiError } from '../api/types';
 import { sessionLapsed, useGateway, viaSdk } from '../lib/gateway';
 import { useSession, useSignedIn } from '../session';
 import { useShell } from './Shell';
+import { requestNativeScreenLock } from './lock/state';
 
 type Answer = components['schemas']['BoxScreen'];
 export type BoxProgram = Answer['programs'][number];
+export type DebianApp = NonNullable<Answer['desktop_apps']>[number];
+type ProgramTarget = BoxProgram | `desktop:${string}`;
 
 /** What each program is called: on its tile, and at the start of a sentence. */
 export const PROGRAM_LABELS: Record<BoxProgram, string> = { browser: 'Browser', terminal: 'Terminal', files: 'Files on this computer' };
@@ -28,10 +31,11 @@ export const OPEN_TIMEOUT_MS = 4_800;
 
 export interface BoxScreen extends Answer {
   /** Programs this person asked for that have not answered yet. */
-  opening: readonly BoxProgram[];
+  opening: readonly ProgramTarget[];
   /** The program that opened last; a new object each time. */
   opened?: { program: BoxProgram };
   open: (program: BoxProgram) => void;
+  openDebianApp: (app: DebianApp) => void;
 }
 
 const Ctx = createContext<BoxScreen | undefined>(undefined);
@@ -39,6 +43,23 @@ const Ctx = createContext<BoxScreen | undefined>(undefined);
 /** The box's own screen, or undefined when this page is not on it (or the hub has not said so yet). */
 export function useBoxScreen(): BoxScreen | undefined {
   return useContext(Ctx);
+}
+
+export function useScreenProgramCount() {
+  const { token, mock } = useSignedIn();
+  const gateway = useGateway(token);
+  return useCallback(async (): Promise<number | undefined> => {
+    if (mock) return undefined;
+    try {
+      const answer = await gateway.call<Pick<Answer, 'open_program_count'>>({
+        method: 'GET', path: '/v1/instance/screen?count_programs=true', retry: false, timeoutMs: 1_500,
+      });
+      const count = answer?.open_program_count;
+      return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+    } catch {
+      return undefined;
+    }
+  }, [gateway, mock]);
 }
 
 async function read(client: OneMind): Promise<Answer> {
@@ -49,6 +70,8 @@ async function read(client: OneMind): Promise<Answer> {
     programs: value.programs.filter((name) => Object.hasOwn(PROGRAM_LABELS, name)),
     battery: typeof battery?.percent === 'number' ? battery : null,
     network: network ?? null,
+    desktop_apps: Array.isArray(value.desktop_apps) ? value.desktop_apps : [],
+    recovery_gesture: typeof value.recovery_gesture === 'string' ? value.recovery_gesture : null,
   };
 }
 
@@ -70,7 +93,7 @@ export function BoxScreenProvider({ children }: { children: ReactNode }) {
   const gateway = useGateway(token);
   const toast = useToast();
   const [answer, setAnswer] = useState<Answer>();
-  const [opening, setOpening] = useState<readonly BoxProgram[]>([]);
+  const [opening, setOpening] = useState<readonly ProgramTarget[]>([]);
   const [opened, setOpened] = useState<{ program: BoxProgram }>();
 
   useEffect(() => {
@@ -98,7 +121,7 @@ export function BoxScreenProvider({ children }: { children: ReactNode }) {
           setAnswer(undefined);
           if (!wasHere) next = ASK_ELSEWHERE_MS;
         } else if (Date.now() - answeredAt > TOO_OLD_MS) {
-          setAnswer((last) => last && { ...last, battery: null, network: null });
+          setAnswer((last) => last && { ...last, battery: null, network: null, desktop_apps: [] });
         }
       } finally {
         asking = false;
@@ -115,29 +138,62 @@ export function BoxScreenProvider({ children }: { children: ReactNode }) {
     };
   }, [gateway, mock]);
 
-  const pending = useRef(new Set<BoxProgram>());
+  const recoveryToast = useRef<number>(undefined);
+  const recoverScreen = useCallback(() => {
+    if (recoveryToast.current !== undefined) toast.dismiss(recoveryToast.current);
+    recoveryToast.current = toast.show({
+      tone: 'bad', title: 'Sign in again to open programs on this screen.', body: 'Unsaved text will be lost.',
+      action: { label: 'Lock the screen', onClick: () => {
+        void requestNativeScreenLock().catch(() => false).then((locked) => {
+          if (!locked) toast.show({ tone: 'bad', title: 'Could not lock the screen.' });
+        });
+      } },
+    });
+    return recoveryToast.current;
+  }, [toast]);
+  useEffect(() => () => {
+    if (recoveryToast.current !== undefined) toast.dismiss(recoveryToast.current);
+  }, [toast]);
+  const lastGesture = useRef<string>(undefined);
+  useEffect(() => {
+    const gesture = answer?.recovery_gesture;
+    if (typeof gesture === 'string' && gesture !== lastGesture.current) {
+      lastGesture.current = gesture;
+      recoverScreen();
+    }
+  }, [answer?.recovery_gesture, recoverScreen]);
+
+  const pending = useRef(new Set<ProgramTarget>());
   const lastFailure = useRef<number>(undefined);
-  const open = useCallback(async (program: BoxProgram) => {
+  const open = useCallback(async (program: ProgramTarget, app?: DebianApp) => {
     if (pending.current.has(program)) return;
     pending.current.add(program);
     setOpening([...pending.current]);
     if (lastFailure.current !== undefined) toast.dismiss(lastFailure.current);
     try {
       await gateway.call({ method: 'POST', path: '/v1/instance/screen/open', body: { program }, retry: false, timeoutMs: OPEN_TIMEOUT_MS });
-      setOpened({ program });
+      if (program === 'browser' || program === 'terminal' || program === 'files') setOpened({ program });
     } catch (e) {
       if (sessionLapsed(e)) signOut();
-      else lastFailure.current = toast.show({ tone: 'bad', title: failureSentence(program, e) });
+      else if ((e instanceof OneMindError || e instanceof ApiError) && e.reason === 'native_unlock_required') {
+        lastFailure.current = recoverScreen();
+      } else {
+        const title = program === 'browser' || program === 'terminal' || program === 'files'
+          ? failureSentence(program, e) : `${app?.name ?? 'The Debian app'} did not open.`;
+        lastFailure.current = toast.show({ tone: 'bad', title });
+      }
     } finally {
       pending.current.delete(program);
       setOpening([...pending.current]);
     }
-  }, [gateway, signOut, toast]);
+  }, [gateway, recoverScreen, signOut, toast]);
 
   const value = useMemo<BoxScreen | undefined>(() => answer && {
     ...answer,
     programs: answer.programs.filter((name) => name !== 'terminal' || role === 'owner'),
+    desktop_apps: role === 'owner' ? answer.desktop_apps : [],
     opening, opened, open: (program) => void open(program),
+    openDebianApp: (app) => void open(`desktop:${app.id}`, app),
   }, [answer, role, opening, opened, open]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

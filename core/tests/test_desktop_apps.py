@@ -39,6 +39,7 @@ class RecordingHost:
         self.up = True
         self.trusted = ["flathub"]   # the owner approved desktop.source.trust (the trust tests start without it)
         self.where: list[str] = []
+        self.launch_generations: list[str | None] = []
 
     def status(self):
         if not self.up:
@@ -70,9 +71,10 @@ class RecordingHost:
         self._do("remove", app_id)
         del self.installed[app_id]
 
-    def launch(self, app_id, where="screen"):
+    def launch(self, app_id, where="screen", launch_generation=None):
         self._do("launch", app_id)
         self.where.append(where)
+        self.launch_generations.append(launch_generation)
 
     def trust(self, source):
         self._do("trust", source)
@@ -89,6 +91,7 @@ def box(settings, clock, executor):
     with TestClient(app) as c:
         c.clock, c.n, c.svc = clock, 0, app.state.desktop_apps
         c.svc.host = RecordingHost()
+        c.svc.screen_generation = lambda: "a" * 32
         yield c
 
 
@@ -274,11 +277,13 @@ def test_launch_needs_an_installed_app_and_separate_owner_approval(box, settings
     assert settled(box, request)["state"] == "succeeded"
     assert box.svc.host.calls.count(("launch", OBSIDIAN)) == 1
     assert box.svc.host.where == ["screen"]       # the box's own screen unless the stream is asked for
+    assert box.svc.host.launch_generations == ["a" * 32]
     assert "desktopapp.launched" in [e["event"] for e in audit_events(settings)]
     stream = box.post(f"{path}?where=stream", headers={**OWNER, "Idempotency-Key": "launch-stream"})
     assert stream.status_code == 202 and stream.json()["params"] == {"app_id": OBSIDIAN, "where": "stream"}
     assert box.post(f"/v1/actions/{stream.json()['id']}/approve", headers=OWNER).status_code == 200
     assert settled(box, stream)["state"] == "succeeded" and box.svc.host.where == ["screen", "stream"]
+    assert box.svc.host.launch_generations == ["a" * 32, None]
     assert box.post(f"{path}?where=desk", headers={**OWNER, "Idempotency-Key": "launch-bad"}).status_code == 422
 
 
@@ -370,7 +375,7 @@ def test_the_host_client_speaks_the_host_protocol():
     with pytest.raises(FlatpakHostError) as e:
         host.remove(OBSIDIAN)
     assert e.value.reason == "not_installed"
-    host.launch(OBSIDIAN)
+    host.launch(OBSIDIAN, launch_generation="a" * 32)
     with pytest.raises(FlatpakHostError) as e2:
         host.update(OBSIDIAN)
     assert e2.value.reason == "host_error"

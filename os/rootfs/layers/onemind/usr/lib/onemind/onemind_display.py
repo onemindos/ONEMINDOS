@@ -98,7 +98,7 @@ its own child, writes it down, and only that process gets "unlock and exit". It 
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, http.client, json, os, re, select, signal, socket, subprocess, sys, syslog, threading, time
+import glob, http.client, json, os, re, select, signal, socket, socketserver, stat, subprocess, sys, syslog, threading, time
 import urllib.error, urllib.request
 
 CONF = "/data/onemind/display"
@@ -378,6 +378,48 @@ class StayHere(urllib.request.HTTPRedirectHandler):
 ask_loopback = urllib.request.build_opener(urllib.request.ProxyHandler({}), StayHere).open
 
 
+def seat_answer(value):
+    if not isinstance(value, dict) or value.get("state") not in ("setup", "waiting", "ended", "locked", "live", "switching"):
+        return None
+    if value["state"] == "live" and type(value.get("owner")) is not bool:
+        return None
+    return value
+
+
+def seat_socket(env):
+    ready = env.get("ONEMIND_SCREEN_READY")
+    return os.path.join(os.path.dirname(ready), "seat.sock") if ready else None
+
+
+def launch_seat(env):
+    """Ask the keeper over its private runtime socket, including from AF_UNIX-only launch units."""
+    address = seat_socket(env)
+    if address is None:
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(2)
+            client.connect(address)
+            with client.makefile("rb") as stream:
+                return seat_answer(json.loads(stream.readline(256)))
+    except (OSError, ValueError):
+        return None
+
+
+class SeatStatusRequest(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.settimeout(1)
+        try:
+            value = desktop_seat()
+            if value and value["state"] == "live" and desktop_lock_showing(self.server.seat_env):
+                value = {"state": "locked"}
+            fields = ("state", "owner", "fallback", "launch_generation")
+            state = {key: value[key] for key in fields if key in value} if value else None
+            self.request.sendall(json.dumps(state).encode("ascii") + b"\n")
+        except OSError:
+            pass
+
+
 def post(path, body, opener=ask_loopback, timeout=10):
     """POST JSON to the gateway on loopback: (status, parsed body or {}). (0, {}) when it does not answer."""
     req = urllib.request.Request(GATEWAY + path, data=json.dumps(body).encode(), method="POST",
@@ -389,6 +431,39 @@ def post(path, body, opener=ask_loopback, timeout=10):
         return e.code, {}
     except (OSError, ValueError):
         return 0, {}
+
+
+def desktop_seat(opener=ask_loopback):
+    """Read the real seat once per native desktop loop, with a bounded wait."""
+    try:
+        with opener(GATEWAY + "/v1/auth/screen/handoff/state", timeout=1.5) as response:
+            seat = json.loads(response.read(8192))
+    except (OSError, ValueError, http.client.HTTPException):
+        return None
+    return seat if isinstance(seat, dict) else None
+
+
+def desktop_idle_config(argv, ready, seconds, read=_read):
+    """Keep every Debian swayidle rule except the single recognized native lock timeout."""
+    if not ready or not seconds:
+        return argv, False
+    dest = os.path.join(os.path.dirname(ready), "desktop-swayidle.conf")
+    rule = re.compile(r"""(?m)^timeout (\d+) ('/usr/lib/onemind/onemind-display lock')$""")
+    try:
+        content = read(argv[-1])
+        matches = list(rule.finditer(content))
+        if len(matches) != 1 or seconds > int(matches[0][1]):
+            return argv, False
+        if seconds == int(matches[0][1]):
+            return argv, True
+        adjusted = rule.sub(lambda match: f"timeout {seconds} {match[2]}", content)
+        fd = os.open(dest + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(adjusted)
+        os.replace(dest + ".tmp", dest)
+        return [*argv[:-1], dest], True
+    except OSError:
+        return argv, False
 
 
 def process(pid, proc="/proc"):
@@ -522,12 +597,12 @@ def said(fd, word, child, seconds):
     return False
 
 
-def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT, command=None):
+def start_window(env, spawn=subprocess.Popen, seconds=WINDOW_WAIT, command=None, extra_fds=()):
     """Start swaylock, or `command`, and wait until it says that the screen is locked: (process, locked)."""
     r, w = os.pipe()
     try:
         try:
-            child = spawn([*(command or WINDOW), "--ready-fd", str(w)], env=env, pass_fds=(w,), stdin=subprocess.DEVNULL,
+            child = spawn([*(command or WINDOW), "--ready-fd", str(w)], env=env, pass_fds=(w, *extra_fds), stdin=subprocess.DEVNULL,
                           stdout=subprocess.DEVNULL)
         finally:
             os.close(w)
@@ -553,7 +628,91 @@ def sign_in_env(env):
 
 def start_sign_in(env, start=start_window):
     """Start the sign-in screen (WO-72) and wait until it says that the screen is locked: (process, locked)."""
-    return start(sign_in_env(env), seconds=SIGN_IN_WAIT, command=SIGN_IN)
+    clean = sign_in_env(env)
+    if env.get("ONEMIND_DESKTOP_MODE") != "desktop" or not env.get("ONEMIND_SCREEN_READY"):
+        return start(clean, seconds=SIGN_IN_WAIT, command=SIGN_IN)
+    parent, socket_to_form = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    try:
+        clean["ONEMIND_HANDOFF_FD"] = str(socket_to_form.fileno())
+        clean["ONEMIND_SCREEN_READY"] = env["ONEMIND_SCREEN_READY"]
+        child, locked = start(clean, seconds=SIGN_IN_WAIT, command=SIGN_IN, extra_fds=(socket_to_form.fileno(),))
+    except BaseException:
+        parent.close()
+        raise
+    finally:
+        socket_to_form.close()
+    child.onemind_handoff = parent
+    return child, locked
+
+
+def cleanup_desktop_switch(env):
+    """Bound the existing supervised cleanup hook. No hooks, no uncovered switch."""
+    ack = os.path.join(os.path.dirname(env["ONEMIND_SCREEN_READY"]), "dashboard-closed-for-switch")
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            with open(ack, encoding="ascii") as stream:
+                if stream.read(33) == env["ONEMIND_DESKTOP_SWITCH_ID"]:
+                    break
+        except OSError:
+            pass
+        time.sleep(0.1)
+    else:
+        return False
+    command = ("import os,sys; sys.path.insert(0,'/usr/lib/onemind'); "
+               "from onemind_desktop_lifecycle import cleanup_for_switch; "
+               "sys.exit(0 if cleanup_for_switch(dict(os.environ)) else 1)")
+    try:
+        return subprocess.run([sys.executable, "-I", "-c", command], env=env, timeout=8,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def receive_handoff(channel, env):
+    sys.path.insert(0, "/usr/lib/onemind")
+    from onemind_screen_handoff import CODE, NONCE, end_is_clear, prepare_switch
+
+    accepted = None
+    with channel:
+        while packet := channel.recv(2048):
+            try:
+                message = json.loads(packet)
+                code, profile = message["grant"], message["profile"]
+                deadline = float(message["deadline"])
+                switch = message.get("switch")
+                prior_end = message.get("prior_end")
+                ready = bool(CODE.fullmatch(code) and NONCE.fullmatch(profile)
+                             and end_is_clear(env["ONEMIND_SCREEN_READY"], prior_end))
+                if ready and switch is not None:
+                    ready = prepare_switch(env, switch, code, cleanup_desktop_switch)
+                ready = ready and end_is_clear(env["ONEMIND_SCREEN_READY"], prior_end)
+            except (OSError, ValueError, KeyError, TypeError):
+                ready = False
+            accepted = (code, deadline, profile, prior_end) if ready else None
+            channel.sendall(b"ok" if ready else b"refused")
+    return accepted
+
+
+def launch_handoff(env, accepted):
+    if accepted is None:
+        return
+    code, deadline, profile, prior_end = accepted
+    from onemind_screen_handoff import end_is_clear
+
+    if not end_is_clear(env["ONEMIND_SCREEN_READY"], prior_end):
+        return
+    try:
+        helper = subprocess.Popen(["/usr/lib/onemind/onemind-desktop", "handoff"], env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  start_new_session=True)
+        with helper.stdin:
+            helper.stdin.write(f"{code} {deadline} {profile} {prior_end or '-'}\n".encode("ascii"))
+        subprocess.Popen(["/usr/lib/onemind/onemind-desktop", "dashboard"], env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError:
+        pass   # the dashboard still accepts ordinary sign-in
 
 
 def start_fallback(env, start=start_window):
@@ -593,8 +752,17 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
                 if not locked_once:
                     locked_once = True
                     say()
+            channel = getattr(child, "onemind_handoff", None)
+            accepted = None
+            if channel is not None:
+                try:
+                    accepted = receive_handoff(channel, env)
+                except OSError:
+                    pass
             code = child.wait()
             if locked and code == (UNLOCKED if ours else 0):
+                if accepted:
+                    launch_handoff(env, accepted)
                 return 0                        # the window unlocked the screen: a password, or boot-open's signal
             if not locked and code == LOCK_HELD and not ours:   # swaylock: another program has locked the screen
                 if not locked_once:
@@ -833,13 +1001,54 @@ def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_w
     return True
 
 
-def unlock(stdin=None, post=post):
+def pam_end_receipt(runtime=None, uid=None):
+    """Find the one private desktop of this PAM account without relying on inherited environment."""
+    uid = os.getuid() if uid is None else uid
+    runtime = runtime or f"/run/user/{uid}"
+
+    def owned(info, is_kind):
+        return is_kind(info.st_mode) and info.st_uid == uid and not info.st_mode & 0o077
+
+    try:
+        if not owned(os.lstat(runtime), stat.S_ISDIR):
+            return None
+        seats = []
+        for directory in glob.glob(os.path.join(runtime, "onemind-desktop-*")):
+            if owned(os.lstat(directory), stat.S_ISDIR):
+                ready = os.path.join(directory, "screen-ready")
+                if os.path.lexists(ready) and owned(os.lstat(ready), stat.S_ISREG):
+                    seats.append(directory)
+        if len(seats) != 1:
+            return None
+
+        def held():
+            return any(os.path.lexists(os.path.join(seats[0], name))
+                       for name in ("desktop-ending", "desktop-restart-in-flight"))
+
+        if held():
+            return None
+        path = os.path.join(seats[0], "desktop-end-complete")
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as receipt:
+            if not owned(os.fstat(receipt.fileno()), stat.S_ISREG):
+                return None
+            value = receipt.read(34).removesuffix(b"\n")
+        if re.fullmatch(rb"[0-9a-f]{32}", value) and not held():
+            return value.decode("ascii")
+    except OSError:
+        pass
+    return None
+
+
+def unlock(stdin=None, post=post, receipt=pam_end_receipt):
     """swaylock's PAM helper: pam_exec's expose_authtok writes the password, NUL-terminated, to stdin. 0 = accepted."""
     raw = (stdin or sys.stdin.buffer).read(MAX_PASSWORD + 2)
     password = raw.split(b"\0", 1)[0].rstrip(b"\n").decode("utf-8", "replace")
     if not password or len(password) > MAX_PASSWORD:
         return 1
-    status, _ = post("/v1/auth/screen/unlock", {"password": password})
+    body = {"password": password}
+    if completed_end := receipt():
+        body["completed_end"] = completed_end
+    status, _ = post("/v1/auth/screen/unlock", body)
     return 0 if status == 200 else 1
 
 
@@ -1108,13 +1317,15 @@ def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=
 
 
 def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=wayland, rounds=None,
-          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None):
+          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None,
+          watch_seat=None, desktop_ready=None, read_seat=desktop_seat, acknowledge=post):
     """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
     follow_screens in them. until_gone (the desktop session's own loop, issue #2384): return once the compositor
     it served is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
     with brightnessctl."""
     options = {k: v for k, v in (("idle_default", idle_default), ("set_with", set_with)) if v is not None}
     children, last, seen, n, main = [], object(), None, 0, object()
+    idle_child, idle_key, verified_idle = None, None, False
     screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env)))
     asked = lock_requested(conf)  # a request from before this service started is not a new one
     try:
@@ -1125,22 +1336,58 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
                 return
             if sock is None:
                 stop(children), children.clear()
+                if idle_child is not None:
+                    stop([idle_child])
+                    idle_child = None
                 last = main = object()  # the compositor went away: start over when it comes back
             else:
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
+                seat = read_seat() if desktop_ready or watch_seat is not None else None
+                if watch_seat is not None:
+                    watch_seat(seat)
+                # A failed gateway read cannot reset an already-running native idle clock. It also never renews
+                # the browser lease, so the normal dashboard refusal remains available when verification expires.
+                profile, seconds = None, idle_key if seat is None and idle_key else 0
+                if desktop_ready and seat and seat.get("state") in ("live", "locked") and not seat.get("pending"):
+                    candidate, value = seat.get("profile"), seat.get("idle_seconds")
+                    if (isinstance(candidate, str) and re.fullmatch(r"[0-9a-f]{32}", candidate)
+                            and type(value) is int and 0 < value <= 7200):
+                        profile, seconds = candidate, value
                 sig = signature(conf)
                 now_main = screens(env)   # issue #2347: every poll, so a plugged or unplugged screen follows the rule
                 fresh = sock != seen or sig != last
-                if fresh or any(c.poll() is not None for c in children):
+                reload = fresh or any(c.poll() is not None for c in children)
+                idle_restart = bool(desktop_ready) and (fresh or seconds != idle_key
+                                                        or (idle_child is not None and idle_child.poll() is not None))
+                if reload or idle_restart:
+                    longrun, once = commands(conf, **options)
+                if reload:
                     stop(children)
                     children.clear()
                     seen, last, main = sock, sig, now_main
                     publish(env)
-                    longrun, once = commands(conf, **options)
                     for argv in once if fresh else ():   # not again because a helper ended: one attempt per save or start
                         set_level(argv, env, run)
-                    children.extend(spawn(argv, env=env) for argv in longrun)
-                elif now_main != main:
+                    for argv in longrun:
+                        if not desktop_ready or argv[0] != BIN["swayidle"]:
+                            children.append(spawn(argv, env=env))
+                if idle_restart:
+                    if idle_child is not None:
+                        stop([idle_child])
+                    idle_child, idle_key, verified_idle = None, seconds, False
+                    idle_argv = next((arg for arg in longrun if arg[0] == BIN["swayidle"]), None)
+                    if idle_argv is not None:
+                        argv, verified_idle = desktop_idle_config(idle_argv, desktop_ready, seconds)
+                        try:
+                            idle_child = spawn(argv, env=env)
+                        except OSError:
+                            verified_idle = False
+                            idle_key = None
+                elif profile and verified_idle and idle_child is not None:
+                    covered = seat.get("state") == "locked" and desktop_idle_covered(env)
+                    acknowledge("/v1/auth/screen/handoff/idle-active",
+                                {"profile": profile, "seconds": seconds, "covered": covered}, timeout=0.5)
+                if now_main != main:
                     main = now_main
                     publish(env)          # the gateway's monitor list follows a plug, an unplug or a new main screen
                 now = lock_requested(conf)
@@ -1151,6 +1398,16 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
             sleep(POLL)
     finally:
         stop(children)
+        if idle_child is not None:
+            stop([idle_child])
+
+
+def desktop_idle_covered(env):
+    """The verified lock window publishes this process record only after compositor lock."""
+    try:
+        return still_runs(read_note(env)["window"], names=LOCK_NAMES)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
 
 
 def own_session(env):
@@ -1161,13 +1418,102 @@ def own_session(env):
     return (runtime, display) if os.path.exists(os.path.join(runtime, display)) else None
 
 
+def desktop_lock_showing(env):
+    try:
+        note = read_note(env)
+        return still_runs(note["window"], names=LOCK_NAMES) or still_runs(note["keeper"])
+    except NO_NOTE:
+        return False
+
+
+def cover_ended_seat(env, start=start_lock, end=end_session):
+    try:
+        if still_runs(read_note(env)["window"], names=LOCK_NAMES):
+            return True
+    except NO_NOTE:
+        pass
+    try:
+        if start(SWAYLOCK, env=env, check=False, timeout=3).returncode == 0:
+            return True
+    except (OSError, subprocess.SubprocessError):
+        pass
+    end(env)
+    return False
+
+
+def request_desktop_restart(env, nonce, post=post):
+    from onemind_desktop_lifecycle import marker, seat_directory, write_marker
+    from onemind_screen_handoff import publication_lock
+
+    directory = seat_directory(env)
+    in_flight = directory / "desktop-restart-in-flight"
+    # The switch keeper holds this same lock until it has an authenticated
+    # cleanup acknowledgment. Arm the old compositor before contacting the hub.
+    with publication_lock(directory / "screen-ready", "desktop-switch-keeper", nonblocking=True):
+        prior = marker(in_flight)
+        if prior is not None and prior != nonce:
+            return False
+        if prior is None:
+            write_marker(in_flight, nonce)
+        status, _ = post("/v1/auth/screen/handoff/restart", {"nonce": nonce}, timeout=1.5)
+        if status == 204:
+            return True
+        if status == 208:
+            write_marker(directory / "desktop-restart-exhausted", nonce)
+            if prior is None:   # This is the fresh compositor, not a retry after a lost reply.
+                in_flight.unlink()
+            return True
+        if status == 404 and prior is None:
+            in_flight.unlink()  # Cleanup won first, so the gateway did not schedule a restart.
+        return False
+
+
 def session(env, serve=serve):
     """`onemind-display session` (issue #2384), started by the desktop's autostart after boot-lock: the service's loop
     run inside the session, for this session's socket only, ending when that compositor ends. 1 outside a session."""
     if own_session(env) is None:
         print("display: no WAYLAND_DISPLAY in XDG_RUNTIME_DIR: not inside a screen session", file=sys.stderr)
         return 1
-    serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level)
+    desktop_ready = env.get("ONEMIND_SCREEN_READY") if env.get("ONEMIND_DESKTOP_MODE") == "desktop" else None
+
+    def follow(watch_seat=None):
+        options = {"desktop_ready": desktop_ready} if desktop_ready else {}
+        if watch_seat is not None:
+            options["watch_seat"] = watch_seat
+        serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level, **options)
+
+    address = seat_socket(env) if desktop_ready else None
+    if address is None:
+        follow()
+        return 0
+    # The installed display script runs with Python's isolated mode.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    from onemind_desktop_lifecycle import SeatEnd, seat_operation
+
+    lifecycle = SeatEnd(env, restart=lambda _state, nonce: request_desktop_restart(env, nonce))
+
+    def observe(seat):
+        lifecycle.observe(seat, cover_ended_seat)
+
+    try:
+        with seat_operation(env, "seat-server-lock"):
+            if os.path.lexists(address):
+                if not stat.S_ISSOCK(os.lstat(address).st_mode):
+                    raise OSError("unsafe seat socket")
+                os.unlink(address)  # The exclusive keeper lock identifies this as a stale socket.
+            with socketserver.UnixStreamServer(address, SeatStatusRequest) as server:
+                server.seat_env = env
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    follow(observe)
+                finally:
+                    server.shutdown()
+    except BlockingIOError:
+        return 1  # Another keeper already serves this compositor.
+    except OSError:
+        # Keep covering ended sessions even if launches cannot reach the keeper.
+        follow(observe)
     return 0
 
 

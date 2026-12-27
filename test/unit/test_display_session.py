@@ -440,7 +440,7 @@ class MainScreen(unittest.TestCase):
                                      "autostart").splitlines() if line.strip() and not line.startswith("#")]
         at = lines.index("/usr/lib/onemind/onemind-display arrange || true")
         self.assertGreater(at, 1)    # after the lock (issue #2330): the lock stays the first thing on the screen
-        for later in ("onemind-desktop dashboard", "/usr/bin/waybar"):
+        for later in ("onemind-desktop dashboard", "/usr/lib/onemind/onemind-panel &"):
             self.assertGreater(next(i for i, line in enumerate(lines) if later in line), at, later)
 
 
@@ -1160,10 +1160,12 @@ class SessionLoop(unittest.TestCase):
         lines = [l for l in rd(self.AUTOSTART).splitlines() if l and not l.startswith("#")]
         first = [i for i, l in enumerate(lines) if l.startswith("/usr/lib/onemind/onemind-display boot-lock ")]
         loop = [i for i, l in enumerate(lines) if l == "/usr/lib/onemind/onemind-display session &"]
-        bar = [i for i, l in enumerate(lines) if l.startswith("/usr/bin/waybar ")]
-        self.assertEqual((len(first), len(loop), len(bar)), (1, 1, 1))
+        panel = [i for i, l in enumerate(lines)
+                 if re.match(r"^(?:exec\s+)?(?:/usr/lib/onemind/)?onemind-panel(?:\s|[;&]|$)", l.lstrip())]
+        self.assertEqual((len(first), len(loop), len(panel)), (1, 1, 1))
+        self.assertFalse(any(re.match(r"^(?:exec\s+)?(?:/usr/bin/)?waybar(?:\s|[;&]|$)", line.lstrip()) for line in lines))
         self.assertLess(first[0], loop[0])
-        self.assertLess(loop[0], bar[0])
+        self.assertLess(loop[0], panel[0])
 
     def test_the_session_loop_serves_only_its_own_socket_and_ends_with_it(self):
         with tempfile.TemporaryDirectory() as run:
@@ -1646,3 +1648,114 @@ class IdleDefault(unittest.TestCase):
     def test_a_missing_state_folder_does_not_stop_the_session(self):
         run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
         self.assertFalse(disp.publish({}, out="/nonexistent/onemind-display/outputs.json", run=run))
+
+
+class DesktopIdle(unittest.TestCase):
+    def test_one_swayidle_and_seat_observer_before_output_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready = os.path.join(directory, "screen-ready")
+            conf = os.path.join(directory, "swayidle.conf")
+            lock = "'/usr/lib/onemind/onemind-display lock'"
+            original = f"timeout 600 {lock}\nbefore-sleep {lock}\ntimeout 900 'wlopm --off *'\n"
+            with open(conf, "w") as stream:
+                stream.write(original)
+            order, children, acknowledgements = [], [], []
+            profile = "a" * 32
+            active = {"state": "live", "profile": profile, "idle_seconds": 300}
+            disabled = {"state": "live", "profile": profile, "idle_seconds": 0}
+            seats = iter([active, None, active, disabled, disabled])
+
+            def spawn(argv, env):
+                self.assertFalse(any(p.alive for p in children))
+                children.append(FakeProc(argv))
+                return children[-1]
+
+            with unittest.mock.patch.object(disp, "publish"), unittest.mock.patch.object(disp, "lock_requested"):
+                disp.serve(directory, sleep=lambda _: None, spawn=spawn, find=lambda: (directory, "wayland-0"),
+                           screens=lambda _: order.append("outputs"), rounds=5, desktop_ready=ready,
+                           watch_seat=lambda _: order.append("seat"), read_seat=lambda: next(seats),
+                           acknowledge=lambda path, payload, **kw: acknowledgements.append(payload))
+            with open(children[0].argv[-1]) as stream:
+                self.assertEqual(stream.read(), original.replace("timeout 600", "timeout 300"))
+            self.assertEqual(children[1].argv[-1], conf)
+            self.assertEqual(acknowledgements, [{"profile": profile, "seconds": 300, "covered": False}])
+            self.assertEqual(order, ["seat", "outputs"] * 5)
+
+    def test_kiosk_does_not_query_or_acknowledge_desktop_idle(self):
+        abort = lambda *a, **k: self.fail("kiosk requested desktop idle")
+        with unittest.mock.patch.object(disp, "publish"):
+            disp.serve("/nonexistent", find=lambda: ("/run", "wayland-0"), screens=lambda env: None,
+                       rounds=1, sleep=lambda _: None, read_seat=abort, acknowledge=abort)
+
+
+class PamEndReceipt(unittest.TestCase):
+    def test_pam_finds_only_the_verified_seat_after_a_restart(self):
+        import io
+        from pathlib import Path
+
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as parent:
+            runtime = Path(parent) / str(uid)
+            runtime.mkdir(mode=0o700)
+            seat = runtime / "onemind-desktop-new"
+            seat.mkdir(mode=0o700)
+            (seat / "screen-ready").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+
+            receipt = seat / "desktop-end-complete"
+            with os.fdopen(os.open(receipt, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
+                file.write("d" * 32)
+            sent = []
+            self.assertEqual(disp.unlock(io.BytesIO(b"synthetic password\0"),
+                                         post=lambda _path, body: (sent.append(body) or 200, {}),
+                                         receipt=lambda: disp.pam_end_receipt(str(runtime), uid)), 0)
+            self.assertEqual(sent[0]["completed_end"], "d" * 32)
+            (seat / "desktop-ending").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+            (seat / "desktop-ending").unlink()
+            receipt.chmod(0o644)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+            receipt.chmod(0o600)
+            other = runtime / "onemind-desktop-other"
+            other.mkdir(mode=0o700)
+            (other / "screen-ready").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+
+
+class DesktopRestartInterlock(unittest.TestCase):
+    def test_switch_keeper_and_restart_do_not_uncover_the_old_compositor(self):
+        from pathlib import Path
+
+        native = Path(ROOT) / "os/rootfs/layers/desktop-pc/usr/lib/onemind"
+        nonce, grant = "a" * 32, "x" * 43
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(sys, "path", [str(native), *sys.path]):
+            import onemind_screen_handoff as handoff
+
+            old = Path(tmp) / "onemind-desktop-old"
+            fresh = Path(tmp) / "onemind-desktop-new"
+            old.mkdir(mode=0o700)
+            fresh.mkdir(mode=0o700)
+            env = {"ONEMIND_SCREEN_READY": str(old / "screen-ready")}
+            new_env = {"ONEMIND_SCREEN_READY": str(fresh / "screen-ready")}
+            request = unittest.mock.Mock(return_value=(204, {}))
+            with handoff.publication_lock(old / "screen-ready", "desktop-switch-keeper"):
+                with self.assertRaises(BlockingIOError):
+                    disp.request_desktop_restart(env, nonce, request)
+            request.assert_not_called()
+
+            self.assertFalse(disp.request_desktop_restart(env, nonce, lambda *_, **__: (404, {})))
+            self.assertTrue(handoff.end_is_clear(old / "screen-ready"))
+            self.assertTrue(disp.request_desktop_restart(env, nonce, request))
+            self.assertFalse(handoff.end_is_clear(old / "screen-ready"))
+            cleanup = unittest.mock.Mock(return_value=True)
+            ask = lambda path, _body=None: (200, {"switch": nonce}) if path == handoff.STATE else (204, {})
+            self.assertFalse(handoff.prepare_switch(env, nonce, grant, cleanup, ask))
+            cleanup.assert_not_called()
+
+            duplicate = lambda *_, **__: (208, {})
+            self.assertTrue(disp.request_desktop_restart(env, nonce, duplicate))
+            self.assertFalse(handoff.end_is_clear(old / "screen-ready"))
+            self.assertTrue(disp.request_desktop_restart(new_env, nonce, duplicate))
+            self.assertTrue(handoff.end_is_clear(fresh / "screen-ready"))
+            self.assertTrue(handoff.prepare_switch(new_env, nonce, grant, cleanup, ask))
+            cleanup.assert_called_once()

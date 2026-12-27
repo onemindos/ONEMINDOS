@@ -3,6 +3,7 @@
 """PC display sessions entered by greetd, and the desktop's everyday apps. No hub credential is passed to a browser."""
 
 import os
+import fcntl
 from pathlib import Path
 import pwd
 import re
@@ -16,11 +17,15 @@ import time
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
+from onemind_display import launch_seat  # noqa: E402
+from onemind_desktop_lifecycle import managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
+import onemind_screen_handoff as handoff  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
 # addresses to the running browser. The ids are the commands of dashboard/src/shell/keys/gestures.ts.
-OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1"}
+OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1",
+        "sign-out": "?kiosk=1&open=sign-out"}
 
 
 def open_url(target: str) -> str:
@@ -47,6 +52,7 @@ FLATPAK_USER_DIR = "/usr/share/onemind-flatpak-user"
 # An approved desktop.app.launch: root writes "<app id>\t<nonce>" here (internal/flatpak Launch); the session's
 # onemind-desktop-launch.path runs `onemind-desktop launch-request` when it changes.
 SCREEN_LAUNCH = "/data/onemind/desktop-session/screen-launch"
+SCREEN_LAUNCH_ANSWER = "/run/onemind-session/screen-launch-answer"
 LAUNCH_MAX_AGE_S = 120
 APP_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*){2,}")
 BOX_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -69,6 +75,64 @@ def require_ready(env: dict[str, str]) -> None:
         raise SystemExit(NOT_READY)
 
 
+LAUNCH_GENERATION = re.compile(r"[0-9a-f]{32}")
+
+
+def require_live(env: dict[str, str], owner: bool = False, recovery: bool = False) -> str:
+    require_ready(env)
+    try:
+        switching = pending(env)
+    except (OSError, UnicodeError, ValueError):
+        raise SystemExit("OneMind is still starting.") from None
+    if switching:
+        raise SystemExit("Sign in on this screen first.")
+    seat = launch_seat(env)
+    if seat is None:
+        raise SystemExit("OneMind is still starting.")
+    if seat["state"] != "live":
+        if recovery and seat["state"] == "waiting" and seat.get("fallback") is True:
+            try:
+                write_note(RECOVERY_GESTURE, f"{'owner' if owner else 'person'} {time.time_ns()}\n")
+            except OSError:
+                pass  # A notification can fail, and the launch remains refused.
+        raise SystemExit("Sign in on this screen first.")
+    if owner and not seat["owner"]:
+        raise SystemExit("Only an owner can open the terminal.")
+    generation = seat.get("launch_generation")
+    if not isinstance(generation, str) or not LAUNCH_GENERATION.fullmatch(generation):
+        raise SystemExit("OneMind is still starting.")
+    return generation
+
+
+def matches_launch(env: dict[str, str], generation: str, owner: bool = False) -> bool:
+    try:
+        if require_live(env, owner=owner) == generation:
+            return True
+    except SystemExit:
+        pass
+    print("dropped: the desktop changed", file=sys.stderr)
+    return False
+
+
+def check_launch(env: dict[str, str], attempt: str, generation: str, role: str) -> int:
+    """The manager checks the native seat immediately before starting an admitted transient unit."""
+    if not LAUNCH_GENERATION.fullmatch(attempt) or not LAUNCH_GENERATION.fullmatch(generation) or role not in ("owner", "person"):
+        return 1
+    try:
+        # Do not acquire the operation lock: the caller may be waiting for
+        # this condition with the lock held.
+        admission = seat_directory(env) / f"managed-start-{attempt}"
+        if marker(admission) == generation:
+            if not matches_launch(env, generation, owner=role == "owner"):
+                return 1
+            if marker(admission) == generation:
+                return 0
+    except (OSError, UnicodeError, ValueError):
+        pass
+    print("dropped: the desktop changed", file=sys.stderr)
+    return 1
+
+
 def app_command(app: str, extra: list[str], home: Path) -> list[str]:
     """The command of one desktop app. The browser is a regular Chromium window with a lasting profile in the
     session's home; anything after it (a URL from xdg-open) follows "--", so it is never read as a flag."""
@@ -82,7 +146,7 @@ def app_command(app: str, extra: list[str], home: Path) -> list[str]:
     raise SystemExit("Usage: onemind-desktop browser [URL...] | terminal | files [FOLDER...]")
 
 
-def user_unit(command: list[str], env: dict[str, str], unit: str = "") -> list[str]:
+def user_unit(command: list[str], env: dict[str, str], unit: str = "", scope: str = "", guard: str = "") -> list[str]:
     """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
     kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
     dashboard and sudo works in the terminal for the owner account. greetd's ProtectSystem=strict also keeps /data
@@ -92,7 +156,16 @@ def user_unit(command: list[str], env: dict[str, str], unit: str = "") -> list[s
     # onemind-downloads.json) is readable by the gateway, which takes it into quarantine (worklist 60); others see nothing.
     pass_env.append(f"--setenv=FLATPAK_USER_DIR={FLATPAK_USER_DIR}")
     named = [f"--unit={unit}"] if unit else []
-    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", *named, "--property=UMask=0027",
+    if scope:
+        named.extend([f"--slice={scope}", f"--property=PartOf={scope}", "--property=TimeoutStopSec=3s"])
+    if guard:
+        named.extend(["--service-type=exec", f"--property=ExecCondition={guard}"])
+        pass_env.append(f"--setenv=ONEMIND_SCREEN_READY={env['ONEMIND_SCREEN_READY']}")
+    if command[0] == NATIVE_APPS:
+        # GIO may exit after spawning the desktop entry. Let systemd track its children.
+        named.append("--property=ExitType=cgroup")
+    wait = [] if guard else ["--no-block"]
+    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", *wait, *named, "--property=UMask=0027",
             f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
 
 
@@ -108,18 +181,19 @@ def flatpak_command(app_id: str) -> list[str]:
     return ["/usr/bin/flatpak", "run", app_id]
 
 
-def read_launch_request(path: Path, state: Path, now: float) -> str | None:
+def read_launch_request(path: Path, state: Path, now: float) -> tuple[str, str, str] | None:
     """The app id of a new, fresh, well-formed launch request, or None. The request is written only by root
     (internal/flatpak Launch); each nonce opens once, and an old file (a re-read after login) opens nothing."""
     try:
         st = path.stat()
+        if st.st_uid != 0 or st.st_size > 310 or now - st.st_mtime > LAUNCH_MAX_AGE_S:
+            return None
         text = path.read_text(encoding="ascii")
     except (OSError, UnicodeDecodeError):
         return None
-    if st.st_uid != 0 or now - st.st_mtime > LAUNCH_MAX_AGE_S:
-        return None
     parts = text.strip().split("\t")
-    if len(parts) != 2 or not APP_ID.fullmatch(parts[0]) or len(parts[0]) > 255 or not parts[1].isdigit():
+    if (len(parts) != 3 or not APP_ID.fullmatch(parts[0]) or len(parts[0]) > 255
+            or not parts[1].isdigit() or not LAUNCH_GENERATION.fullmatch(parts[2])):
         return None
     try:
         last = int(state.read_text().strip() or 0)
@@ -128,14 +202,48 @@ def read_launch_request(path: Path, state: Path, now: float) -> str | None:
     if int(parts[1]) <= last:
         return None
     state.write_text(parts[1] + "\n")
-    return parts[0]
+    return parts[0], parts[1], parts[2]
 
 
-def run_unit(command: list[str], env: dict[str, str], unit: str = "") -> int:
+def start_in_scope(command: list[str], env: dict[str, str], unit: str, directory: Path, generation: str, owner: bool) -> int:
+    helper = command[0] in ("/usr/bin/fuzzel", "/usr/lib/onemind/onemind-desktop")
+    kind = "helper" if helper else "program"
+    unit = unit or f"onemind-{kind}-{os.urandom(8).hex()}.service"
+    attempt = os.urandom(16).hex()
+    admit = directory / f"managed-start-{attempt}"
+    role = "owner" if owner else "person"
+    guard = f"/usr/lib/onemind/onemind-desktop check-launch {attempt} {generation} {role}"
+    argv = user_unit(command, env, unit, managed_scope(directory), guard)
+    write_marker(admit, generation)
+    deadline = time.monotonic() + 2
     try:
-        if subprocess.run(user_unit(command, env, unit), env=env, check=False).returncode == 0:
+        started = subprocess.run(argv, env=env, check=False, timeout=1.5).returncode == 0
+        # systemd considers a skipped ExecCondition a nonfailure. An inactive
+        # unit must never turn that skipped condition into an opening receipt.
+        if started and unit_runs(unit, env, timeout=max(0.01, deadline - time.monotonic())):
             return 0
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        admit.unlink(missing_ok=True)
+    try:
+        subprocess.run(["/usr/bin/systemctl", "--user", "--no-block", "stop", unit],
+                       env=env, check=False, timeout=max(0.01, deadline - time.monotonic()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 1
+
+
+def run_unit(command: list[str], env: dict[str, str], unit: str = "", owner: bool = False,
+             generation: str | None = None) -> int:
+    try:
+        with seat_operation(env) as directory:
+            if generation is None:
+                generation = require_live(env, owner=owner)
+            elif not matches_launch(env, generation, owner):
+                return 1
+            return start_in_scope(command, env, unit, directory, generation, owner)
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
         pass
     return 1
 
@@ -147,10 +255,15 @@ def run_unit(command: list[str], env: dict[str, str], unit: str = "") -> int:
 # below. The name is only looked up; nothing from the file ever becomes part of a command.
 PROGRAM_REQUEST = "/data/onemind/display/program-request"
 PROGRAM_MAX_AGE_S = 10
-PROGRAM_LINE = re.compile(r"([a-z]{1,16})\t([0-9]{1,12})\t([0-9]{1,20})\n")
+PROGRAM_LINE = re.compile(r"([a-z0-9:.-]{1,48})\t([0-9]{1,12})\t([0-9]{1,20})\t([0-9a-f]{32})\n")
+PROGRAM_MAX_BYTES = 116
 HUB_ACCOUNT = "onemind"
 PROGRAMS_OFFERED = "/run/onemind-session/programs"
+NATIVE_OFFERED = "/run/onemind-session/native-apps"
+NATIVE_APPS = "/usr/lib/onemind/onemind-native-apps"
+NATIVE_MAX_BYTES = 65_536
 PROGRAM_ANSWER = "/run/onemind-session/program-answer"
+RECOVERY_GESTURE = "/run/onemind-session/program-recovery-gesture"
 NUMBERS_KEPT = 64
 PROGRAM_WINDOW_S = 2.0
 PROGRAM_START_S = 30   # how long a start that has shown no window yet is waited for instead of started again
@@ -159,6 +272,8 @@ PROGRAM_START_S = 30   # how long a start that has shown no window yet is waited
 # GTK 3 programs use their program name; the capital and the reversed name are what other builds of Thunar use.
 WINDOWS = {"browser": ("chromium", "Chromium"), "terminal": ("foot",),
            "files": ("thunar", "Thunar", "org.xfce.Thunar")}
+NATIVE_WINDOWS = {"desktop:xarchiver": ("xarchiver", "Xarchiver")}
+DASHBOARD_WINDOWS = {"dashboard": ("chrome-localhost__-Default",)}
 
 
 def write_note(path: str, text: str) -> None:
@@ -179,8 +294,17 @@ def offer_programs(path: str = PROGRAMS_OFFERED) -> int:
     return 0
 
 
-def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str] | None:
-    """(name, number) of a new, fresh, well-formed request from the gateway, or None. The number is kept before
+def offer_native_apps(path: str = NATIVE_OFFERED) -> None:
+    try:
+        result = subprocess.run([NATIVE_APPS, "list"], check=True, capture_output=True, timeout=2)
+        if len(result.stdout) <= NATIVE_MAX_BYTES:
+            write_note(path, result.stdout.decode("ascii"))
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        pass  # The three built-in desktop programs still work.
+
+
+def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str, str] | None:
+    """A fresh program, request number and live generation from the gateway. The number is kept before
     anything opens, so one request opens once; when it cannot be kept, nothing opens."""
     try:
         hub = pwd.getpwnam(HUB_ACCOUNT).pw_uid
@@ -189,17 +313,17 @@ def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str]
         return None
     try:
         st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != hub or st.st_size > 64:
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != hub or st.st_size > PROGRAM_MAX_BYTES:
             return None
-        found = PROGRAM_LINE.fullmatch(os.read(fd, 64).decode("ascii"))
+        found = PROGRAM_LINE.fullmatch(os.read(fd, PROGRAM_MAX_BYTES + 1).decode("ascii"))
     except (OSError, UnicodeDecodeError):
         return None
     finally:
         os.close(fd)
     if found is None:
         return None
-    name, made, number = found.groups()
-    if name not in WINDOWS or not -1 <= now - int(made) <= PROGRAM_MAX_AGE_S:
+    name, made, number, generation = found.groups()
+    if (name != "count" and name not in WINDOWS and name not in NATIVE_WINDOWS) or not -1 <= now - int(made) <= PROGRAM_MAX_AGE_S:
         return None
     try:
         seen = state.read_text(encoding="ascii").split()
@@ -213,23 +337,24 @@ def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str]
         state.write_text("".join(n + "\n" for n in [*seen, number][-NUMBERS_KEPT:]), encoding="ascii")
     except OSError:
         return None
-    return name, number
+    return name, number, generation
 
 
 def has_window(name: str, env: dict[str, str], do: str) -> bool:
     """`find` or `focus` a window of this program (wlrctl, Debian): focus also takes it out of the dock and raises it."""
     try:
-        return subprocess.run(["/usr/bin/wlrctl", "toplevel", do, *(f"app_id:{w}" for w in WINDOWS[name])],
-                              env=env, check=False, timeout=1, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
+        ids = (WINDOWS | NATIVE_WINDOWS | DASHBOARD_WINDOWS)[name]
+        return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, f"app_id:{app_id}"],
+                                  env=env, check=False, timeout=1 / len(ids), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0 for app_id in ids)
     except (OSError, subprocess.TimeoutExpired):
         return False
 
 
-def unit_runs(unit: str, env: dict[str, str]) -> bool:
+def unit_runs(unit: str, env: dict[str, str], timeout: float = 1) -> bool:
     try:
         return subprocess.run(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], env=env, check=False,
-                              timeout=1).returncode == 0
+                              timeout=timeout).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -237,7 +362,8 @@ def unit_runs(unit: str, env: dict[str, str]) -> bool:
 def starting_unit(name: str, note: Path, env: dict[str, str]) -> str | None:
     """The unit of a start of this program that has shown no window yet: a short while ago, and it still runs."""
     try:
-        found = re.fullmatch(rf"(onemind-program-{name}-[0-9a-f]{{16}}\.service)\t([0-9]+)\n", note.read_text(encoding="ascii"))
+        found = re.fullmatch(rf"(onemind-program-{re.escape(name)}-[0-9a-f]{{16}}\.service)\t([0-9]+)\n",
+                             note.read_text(encoding="ascii"))
     except (OSError, UnicodeDecodeError):
         return None
     if found is None or not 0 <= time.monotonic() - int(found[2]) < PROGRAM_START_S:
@@ -245,31 +371,46 @@ def starting_unit(name: str, note: Path, env: dict[str, str]) -> str | None:
     return found[1] if unit_runs(found[1], env) else None
 
 
-def open_program(name: str, env: dict[str, str]) -> str:
+def open_program(name: str, env: dict[str, str], generation: str) -> str:
     """front: it was open and is in front now. opened: it was started and shows a window, or still runs after two
     seconds (a slow first start). failed: neither. A press during a slow start waits for that start: the note about it
     stays until a window has been seen or the start has ended, so a press never makes a second one."""
+    if name in WINDOWS:
+        command = app_command(name, [], Path(env.get("HOME") or "/nonexistent"))
+    elif name in NATIVE_WINDOWS:
+        command = [NATIVE_APPS, "open", name.removeprefix("desktop:")]
+    else:
+        return "failed"
     note = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / f"onemind-program-{name}.start"
-    if has_window(name, env, "focus"):
-        note.unlink(missing_ok=True)
-        return "front"
-    unit = starting_unit(name, note, env)
-    if unit is None:
-        unit = f"onemind-program-{name}-{os.urandom(8).hex()}.service"
-        if run_unit(app_command(name, [], Path(env.get("HOME") or "/nonexistent")), env, unit) != 0:
-            return "failed"
-        try:
-            note.write_text(f"{unit}\t{int(time.monotonic())}\n", encoding="ascii")
-        except OSError as exc:
-            print(f"onemind-desktop: could not note that {name} is starting: {exc}", file=sys.stderr)
+    owner = name == "terminal" or name in NATIVE_WINDOWS
+    try:
+        with seat_operation(env) as directory:
+            if not matches_launch(env, generation, owner):
+                return "failed"
+            if has_window(name, env, "focus"):
+                note.unlink(missing_ok=True)
+                return "front"
+            unit = starting_unit(name, note, env)
+            if unit is None:
+                if not matches_launch(env, generation, owner):
+                    return "failed"
+                unit = f"onemind-program-{name}-{os.urandom(8).hex()}.service"
+                if start_in_scope(command, env, unit, directory, generation, owner) != 0:
+                    return "failed"
+                try:
+                    note.write_text(f"{unit}\t{int(time.monotonic())}\n", encoding="ascii")
+                except OSError as exc:
+                    print(f"onemind-desktop: could not note that {name} is starting: {exc}", file=sys.stderr)
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
+        return "failed"
     end = time.monotonic() + PROGRAM_WINDOW_S
     while time.monotonic() < end:
         if has_window(name, env, "find"):
             note.unlink(missing_ok=True)
-            return "opened"
+            return "opened" if matches_launch(env, generation, owner) else "failed"
         time.sleep(0.1)
     if unit_runs(unit, env):
-        return "opened"
+        return "opened" if matches_launch(env, generation, owner) else "failed"
     note.unlink(missing_ok=True)
     return "failed"
 
@@ -279,22 +420,46 @@ def program_request(env: dict[str, str], request: Path = Path(PROGRAM_REQUEST), 
     does not watch the file while this runs."""
     state = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-program.seen"
     while (asked := read_program_request(request, state, time.time())) is not None:
-        name, number = asked
-        said = open_program(name, env)   # one of three fixed words
+        name, number, generation = asked
+        owner = name == "terminal" or name in NATIVE_WINDOWS
+        said = "failed"
+        if matches_launch(env, generation, owner):
+            if name == "count":
+                count = managed_program_count(env)
+                if count is not None and matches_launch(env, generation):
+                    said = f"count:{count}"
+            else:
+                said = open_program(name, env, generation)
         write_note(answer, f"{number} {said}\n")
     return 0
 
 
-def launch(app: str, extra: list[str], env: dict[str, str]) -> int:
+def flatpak_request(env: dict[str, str], request: Path = Path(SCREEN_LAUNCH), answer: str = SCREEN_LAUNCH_ANSWER) -> int:
+    record = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-screen-launch.last"
+    queued = read_launch_request(request, record, time.time())
+    if queued is None:
+        return 0
+    app, number, generation = queued
+    unit = f"onemind-flatpak-{os.urandom(8).hex()}.service"
+    said = "failed"
+    if matches_launch(env, generation) and run_unit(flatpak_command(app), env, unit, generation=generation) == 0:
+        until = time.monotonic() + 1.5
+        while time.monotonic() < until:
+            if unit_runs(unit, env):
+                if matches_launch(env, generation):
+                    said = "opened"
+                break
+            time.sleep(0.05)
+    write_note(answer, f"{number} {said}\n")
+    return 0
+
+
+def launch(app: str, extra: list[str], env: dict[str, str], generation: str | None = None) -> int:
     command = app_command(app, extra, Path(env.get("HOME") or "/nonexistent"))
-    try:
-        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
-            return 0
-    except OSError:
-        pass
-    # No user manager (a broken session): run it here. The browser then shows only the dashboard address.
-    os.execve(command[0], command, env)
-    return 1
+    owner = app == "terminal"
+    if generation is None:
+        generation = require_live(env, owner=owner)
+    return run_unit(command, env, owner=owner, generation=generation)
 
 
 def seed_home(home: Path, config: Path, box: str) -> None:
@@ -329,6 +494,160 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
+
+
+FALLBACK_URL = KIOSK_URL.split("/?", 1)[0] + "/?kiosk=1&desktop-fallback=1"
+
+
+def dashboard_fallback(state):
+    return (state.get("fallback") is True and state.get("pending") is False
+            and state.get("state") in ("waiting", "locked"))
+
+
+def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen):
+    try:
+        with seat_operation(env):
+            generation = marker(request)
+            if generation is None:
+                return browser
+            request.unlink()
+            if browser.poll() is None or not matches_launch(env, generation):
+                return browser
+            if matches_launch(env, generation):
+                return start(browser_args(profile, kiosk=False, url=KIOSK_URL))
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
+        print("dropped: the desktop changed", file=sys.stderr)
+    return browser
+
+
+def dashboard(profile: Path) -> int:
+    """Supervise the exact dashboard browser started for this compositor and its disposable profile."""
+    with (profile.parent / "dashboard-supervisor").open("a") as hold:
+        try:
+            fcntl.flock(hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        browser = subprocess.Popen(browser_args(profile, kiosk=False, url=start_url(wait_for_gateway())))
+        launched = None
+        initial = None
+        expected = None
+        confirmed = None
+        identity = profile.parent / "dashboard-profile-tag"
+        switching = False
+        prior_end = None
+        fallback_shown = False
+        next_state_check = 0.0
+        state = {}
+        ready = Path(os.environ.get("ONEMIND_SCREEN_READY", "/nonexistent"))
+        compositor = os.environ.get("LABWC_PID", "")
+        try:
+            while browser.poll() is None or handoff.FORM.is_file() or ready.is_file():
+                if compositor.isdecimal() and not Path(f"/proc/{compositor}").is_dir():
+                    break
+                if browser.poll() is not None:
+                    identity.unlink(missing_ok=True)
+                if not handoff.end_is_clear(ready):
+                    stop_dashboard(browser)
+                    identity.unlink(missing_ok=True)
+                    switching = True
+                    time.sleep(0.15)
+                    continue
+                marker = profile.parent / "desktop-switch-accepted"
+                try:
+                    nonce = marker.read_text(encoding="ascii")
+                except FileNotFoundError:
+                    nonce = ""
+                if handoff.NONCE.fullmatch(nonce):
+                    stop_dashboard(browser)
+                    identity.unlink(missing_ok=True)
+                    ack = profile.parent / "dashboard-closed-for-switch"
+                    if not ack.exists() or ack.read_text(encoding="ascii") != nonce:
+                        handoff.write_marker(ack, nonce)
+                    switching = True
+                    time.sleep(0.15)
+                    continue
+                if switching:
+                    switching = False
+                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=KIOSK_URL))
+                request = profile.parent / "dashboard-open-request"
+                if request.is_file():
+                    browser = reopen_dashboard(request, browser, profile, os.environ)
+                handoff.expire_abandoned()
+                try:
+                    st = handoff.FORM.lstat()
+                    candidate = (st.st_ino, st.st_mtime_ns)
+                    safe = (stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+                            and not st.st_mode & 0o077 and 0 <= time.time() - st.st_mtime < handoff.LIFETIME)
+                except FileNotFoundError:
+                    candidate, safe = None, False
+                now = time.monotonic()
+                new_form = safe and candidate != launched
+                if new_form or now >= next_state_check:
+                    status, answer = handoff.ask(handoff.STATE)
+                    state = answer if status == 200 and isinstance(answer, dict) else {}
+                    next_state_check = now + 0.5
+                    if state.get("pending") is True:
+                        fallback_shown = False
+                if new_form and state.get("pending") is True and state.get("state") != "switching":
+                    initial = state.get("profile")
+                    prior_end = state.get("end") if state.get("state") == "ended" else None
+                    if not handoff.end_is_clear(ready, prior_end):
+                        time.sleep(0.15)
+                        continue
+                    try:
+                        url, expected = handoff.private_launch(handoff.FORM, candidate, seat=ready.parent.name)
+                    except (OSError, ValueError, UnicodeError):
+                        time.sleep(0.15)
+                        continue
+                    confirmed = None
+                    identity.unlink(missing_ok=True)
+                    stop_dashboard(browser)
+                    # This one launch argument has a private fragment; keep browser startup out of the journal.
+                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=url),
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    launched = candidate
+                if launched is not None and confirmed is None:
+                    sid = state.get("profile")
+                    if (isinstance(sid, str) and sid != initial and handoff.NONCE.fullmatch(sid) and expected == sid):
+                        fd = os.open(identity, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                        with os.fdopen(fd, "w", encoding="ascii") as stream:
+                            stream.write(sid)
+                        receipt = profile.parent / "desktop-end-complete"
+                        if prior_end and receipt.is_file() and receipt.read_text(encoding="ascii") == prior_end:
+                            receipt.unlink()
+                        confirmed = sid
+                if not fallback_shown and dashboard_fallback(state) and not safe:
+                    # Keep any existing ordinary dashboard intact. This opens an authentication surface only.
+                    window = subprocess.Popen(browser_args(profile, kiosk=False, url=FALLBACK_URL))
+                    if browser.poll() is not None:
+                        browser = window
+                    fallback_shown = True
+                time.sleep(0.15)
+            return browser.returncode or 0
+        finally:
+            identity.unlink(missing_ok=True)
+            stop_dashboard(browser)
+
+
+def stop_dashboard(browser) -> None:
+    if browser.poll() is None:
+        browser.terminate()
+        try:
+            browser.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            browser.kill()
+            browser.wait(timeout=1)
+
+
+def send_handoff() -> int:
+    try:
+        code, deadline, profile, prior = sys.stdin.readline(160).split()
+        ready = Path(os.environ["ONEMIND_SCREEN_READY"])
+        if not handoff.end_is_clear(ready, None if prior == "-" else prior):
+            return 1
+        return 0 if handoff.deliver(code, float(deadline), profile, seat=ready.parent.name) else 1
+    except (OSError, ValueError):
+        return 1
 
 
 # Live bug #1849: when the compositor could not start, greetd fell back to its sign-in prompt, a dead end on a box
@@ -371,6 +690,7 @@ def clear_signed_out(path: str = SESSION_ENDED) -> None:
 def clear_offer() -> None:
     """No desktop, no programs to open: the page on another kind of screen, or on the next one, offers none (WO-75)."""
     clear_signed_out(PROGRAMS_OFFERED)
+    clear_signed_out(NATIVE_OFFERED)
 
 
 def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
@@ -420,39 +740,63 @@ def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
     mode = sys.argv[1:] or ["desktop"]
+    if mode[:1] == ["check-launch"] and len(mode) == 4:
+        return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
+        if os.environ.get("ONEMIND_DESKTOP_MODE") == "desktop":
+            require_live(dict(os.environ))
+        if not handoff.end_is_clear(os.environ.get("ONEMIND_SCREEN_READY", "/nonexistent")):
+            return 1
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
                             os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", open_url(mode[1]))
         os.execv(args[0], args)
     if mode == ["dashboard"]:
-        profile = Path(os.environ["ONEMIND_DESKTOP_PROFILE"])
+        env = dict(os.environ)
+        generation = require_live(env, recovery=True)
+        try:
+            with seat_operation(env) as directory:
+                if not matches_launch(env, generation):
+                    return 1
+                if not has_window("dashboard", env, "focus"):
+                    handoff.write_marker(directory / "dashboard-open-request", generation)
+                return 0
+        except OSError:
+            return 1
+    if mode == ["dashboard", "--supervise"] and os.environ.get("ONEMIND_DESKTOP_MODE") == "desktop":
+        require_ready(dict(os.environ))
         # Issue #2347: the desktop (wallpaper and bar) is already on the screen, so the dashboard window waits as before
         # (up to a minute) and then opens the starting page, which opens the dashboard once the gateway answers,
         # instead of an error page.
-        args = browser_args(profile, kiosk=False, url=start_url(wait_for_gateway()))
-        os.execv(args[0], args)
+        return dashboard(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]))
+    if mode == ["handoff"] and os.environ.get("ONEMIND_DESKTOP_MODE") == "desktop":
+        return send_handoff()
     if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request", "program-request",
                    "offer-programs"):
         require_ready(dict(os.environ))
+    generation = None
+    if mode[0] in ("browser", "terminal", "files", "launcher", "app"):
+        generation = require_live(dict(os.environ), owner=mode[0] == "terminal", recovery=True)
     if mode == ["launcher"]:
-        # The app launcher (fuzzel) from a key binding; the bar itself starts only once the screen is ready.
-        os.execv("/usr/bin/fuzzel", ["/usr/bin/fuzzel"])
+        return run_unit(["/usr/bin/fuzzel"], dict(os.environ), generation=generation)
     if mode[0] in ("browser", "terminal", "files"):
-        return launch(mode[0], mode[1:], dict(os.environ))
+        return launch(mode[0], mode[1:], dict(os.environ), generation)
     if mode[0] == "run" and len(mode) > 1:
         # The launcher's launch-prefix (fuzzel.ini): every app it starts runs from the user manager.
         command = mode[2:] if mode[1] == "--" else mode[1:]
         if not command:
             raise SystemExit("Usage: onemind-desktop run COMMAND...")
-        return run_unit(command, dict(os.environ))
+        # Household launches use the fixed entries or the gateway-approved app path.
+        ordinary = command == ["/usr/bin/thunar"] or (
+            command[0] == "/usr/lib/onemind/onemind-desktop" and command[1:2] in (["browser"], ["files"], ["dashboard"])
+        )
+        return run_unit(command, dict(os.environ), owner=not ordinary)
     if mode == ["app"] or (mode[0] == "app" and len(mode) == 2):
-        return run_unit(flatpak_command(mode[1] if len(mode) == 2 else ""), dict(os.environ))
+        return run_unit(flatpak_command(mode[1] if len(mode) == 2 else ""), dict(os.environ), generation=generation)
     if mode == ["launch-request"]:
-        state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-screen-launch.last"
-        app_id = read_launch_request(Path(SCREEN_LAUNCH), state, time.time())
-        return 0 if app_id is None else run_unit(flatpak_command(app_id), dict(os.environ))
+        return flatpak_request(dict(os.environ))
     if mode == ["offer-programs"]:
+        offer_native_apps()
         return offer_programs()
     if mode == ["program-request"]:
         return program_request(dict(os.environ))

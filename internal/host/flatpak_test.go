@@ -38,7 +38,7 @@ func (f *fakeFlatpak) Remove(_ context.Context, id string) error {
 	f.calls = append(f.calls, "remove:"+id)
 	return f.err
 }
-func (f *fakeFlatpak) Launch(_ context.Context, id, where string) error {
+func (f *fakeFlatpak) Launch(_ context.Context, id, where, _ string) error {
 	f.calls = append(f.calls, "launch:"+id+"@"+where)
 	return f.err
 }

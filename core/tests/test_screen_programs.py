@@ -4,6 +4,7 @@
 Each condition is tried by itself: everything else about the request is right, and one thing is wrong."""
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -33,6 +34,7 @@ URL = "http://localhost:8080"          # what the page is called in the browser
 GATEWAY = "http://127.0.0.1:8080"      # the end of the connection
 SCREEN_UID = os.getuid()  # the account that owns the session's files in these tests
 NODE = "3f9c2a1b7d4e"
+GENERATION = "a" * 32
 
 
 class Session(threading.Thread):
@@ -93,9 +95,12 @@ def signed_in(box, role="owner") -> TestClient:
     if not box.app.state.identity.repo.count(UserRow):
         owner_with_totp(box.app, box.lan)
     c = page(box.app, sign_in(box.app, AT_BOX))
+    svc = box.app.state.identity
+    repo = svc.repo
+    mine = repo.one(select(SessionRow).where(SessionRow.screen.is_(True)))
+    svc.screen.seat_session = mine.id
+    svc.screen.launch_generation = GENERATION
     if role != "owner":
-        repo = box.app.state.identity.repo
-        mine = repo.one(select(SessionRow).where(SessionRow.screen.is_(True)))
         repo.update(UserRow, [UserRow.id == mine.user_id], {"role": role})
     return c
 
@@ -246,6 +251,7 @@ def test_an_owner_opens_each_program_and_the_audit_log_names_them(box):
     parts = [line.rstrip("\n").split("\t") for line in box.session.lines]
     assert [p[0] for p in parts] == ["browser", "terminal", "files"]
     assert len({p[2] for p in parts}) == 3 and all(p[2].isdigit() for p in parts)
+    assert {p[3] for p in parts} == {GENERATION}
     assert (box.display / "program-request").stat().st_mode & 0o777 == 0o644  # the session is another account
     opened = audit(box, "screen.program_open")
     assert sorted(e["data"]["program"] for e in opened) == ["browser", "files", "terminal"]
@@ -281,11 +287,118 @@ def test_the_page_must_send_its_own_proof(box):
     assert r.status_code == 403 and r.json()["reason"] == "csrf" and box.session.lines == []
 
 
+def test_own_screen_fallback_is_distinct_from_role_denial_and_stale_gestures(box, monkeypatch):
+    member = signed_in(box, "adult")
+    screen = box.app.state.identity.screen
+    monkeypatch.setattr(screen, "seat_session", None)
+    monkeypatch.setattr(screen, "desktop_fallback_pending", lambda: True, raising=False)
+    assert press(member, "terminal").json()["reason"] == "owner_only"
+    assert press(member, "browser").json()["reason"] == "native_unlock_required"
+    assert box.session.lines == []
+    direct = member.get(ASK)
+    assert "recovery_gesture" not in direct.json()
+    gesture = box.folder / "program-recovery-gesture"
+    stale = int(box.clock().timestamp() - 31) * 1_000_000_000
+    gesture.write_text(f"person {stale}\n")
+    assert "recovery_gesture" not in member.get(ASK).json()
+    box.clock.advance(2)
+    current = int(box.clock().timestamp()) * 1_000_000_000
+    gesture.write_text(f"person {current}\n")
+    assert member.get(ASK).json()["recovery_gesture"] == str(current)
+    assert member.get(ASK, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 404
+    assert box.lan.get(ASK).status_code == 404
+    monkeypatch.setattr(screen, "seat_session", "tracked")
+    assert "recovery_gesture" not in member.get(ASK).json()
+    monkeypatch.setattr(screen, "seat_session", None)
+    monkeypatch.setattr(screen, "desktop_fallback_pending", lambda: False)
+    assert "recovery_gesture" not in member.get(ASK).json()
+    assert box.session.lines == []
+
+
+def test_an_untracked_browser_cookie_cannot_borrow_the_native_seat(box):
+    tracked = signed_in(box)
+    current = box.app.state.identity.screen
+    old = current.seat_session
+    ordinary = page(box.app, sign_in(box.app, AT_BOX))
+    assert press(ordinary).json()["reason"] == "not_signed_in_here"
+    current.svc.repo.update(SessionRow, [SessionRow.id == old], {"locked_at": current.svc.now()})
+    assert press(tracked).json()["reason"] == "screen_locked"
+    assert press(ordinary).json()["reason"] == "not_signed_in_here"
+    assert box.session.lines == []
+
+
+def test_program_count_is_on_demand_and_bound_to_the_signed_in_screen(box):
+    tracked = signed_in(box)
+    path = f"{ASK}?count_programs=true"
+    box.session.says = "count:4"
+    ordinary = page(box.app, sign_in(box.app, AT_BOX))
+    assert "open_program_count" not in tracked.get(ASK).json()
+    assert ordinary.get(path).status_code == 404
+    assert box.lan.get(path).status_code == 404
+    assert box.page().get(path).status_code == 401
+    assert tracked.get(path, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 404
+    assert box.session.lines == []
+    assert tracked.get(path).json() == {"programs": [], "battery": None, "network": None, "open_program_count": 4}
+    assert box.session.lines[0].split()[0::3] == ["count", GENERATION]
+    assert TestClient(box.app, client=AT_BOX).post("/v1/auth/screen/lock").status_code == 200
+    assert "open_program_count" not in tracked.get(path).json()
+
+
+def test_program_count_discards_failed_readback_and_a_seat_change(box, monkeypatch):
+    browser = signed_in(box)
+    path = f"{ASK}?count_programs=true"
+    box.session.says = "failed"
+    assert "open_program_count" not in browser.get(path).json()
+
+    def switched(_programs, generation):
+        assert generation == GENERATION
+        box.app.state.identity.screen.launch_generation = "b" * 32
+        return 7
+
+    monkeypatch.setattr(Programs, "count", switched)
+    assert "open_program_count" not in browser.get(path).json()
+
+
 def test_a_locked_session_opens_nothing(box):
     c = signed_in(box)
     assert TestClient(box.app, client=AT_BOX).post("/v1/auth/screen/lock").json()["locked_sessions"] == 1
     r = press(c)
     assert r.status_code == 401 and r.json()["reason"] == "screen_locked" and box.session.lines == []
+
+
+def offer_debian_app(box):
+    app = {"id": "xarchiver", "name": "Archive Manager", "icon_png": None}
+    (box.folder / "native-apps").write_text(json.dumps([app]))
+    return app
+
+
+def test_debian_apps_use_the_same_screen_gate_and_audit(box):
+    app = offer_debian_app(box)
+    owner = signed_in(box)
+    assert "desktop_apps" not in box.page().get(ASK).json()
+    assert owner.get(ASK).json()["desktop_apps"] == [app]
+    assert press(owner, "desktop:unlisted").status_code == 409
+    assert press(owner, "desktop:../bin/bash").status_code == 422
+    assert box.session.lines == []
+    assert press(owner, "desktop:xarchiver").status_code == 200
+    assert audit(box, "screen.program_open")[-1]["data"]["program"] == "desktop:xarchiver"
+    assert TestClient(box.app, client=AT_BOX).post("/v1/auth/screen/lock").json()["locked_sessions"] == 1
+    assert "desktop_apps" not in owner.get(ASK).json()
+    assert press(owner, "desktop:xarchiver").status_code == 401
+    assert len(box.session.lines) == 1
+
+
+def test_native_entries_stay_off_lan_and_away_from_non_owners(box):
+    offer_debian_app(box)
+    member = signed_in(box, "adult")
+    assert "desktop_apps" not in member.get(ASK).json()
+    assert press(member, "desktop:xarchiver").status_code == 403
+    away = page(box.app, peer=LOCAL_PEER)
+    away.headers["Cookie"] = member.headers["Cookie"]
+    away.proof = member.proof
+    assert away.get(ASK).status_code == 404
+    assert press(away, "desktop:xarchiver").status_code == 404
+    assert box.session.lines == []
 
 
 @pytest.mark.parametrize("role", ["adult", "teen", "guest"])
@@ -304,7 +417,7 @@ def test_an_unknown_name_opens_nothing(box, name):
     assert c.post(OPEN, json={"program": "browser", "args": ["x"]}, headers=c.proof).status_code == 422
     assert box.session.lines == []
     with pytest.raises(ValueError):
-        Programs(box.display, box.folder, box.clock).open(name)
+        Programs(box.display, box.folder, box.clock).open(name, GENERATION)
 
 
 def test_a_program_this_screen_does_not_offer_is_not_asked_for(box):
@@ -342,7 +455,7 @@ def test_an_unanswered_request_is_written_again_with_the_same_number(tmp_path, m
     monkeypatch.setattr(screenprograms, "AGAIN_S", 0.05)
     door, wrote = Programs(tmp_path, tmp_path, clock), []
     monkeypatch.setattr(door, "_write", wrote.append)
-    assert door.open("files") == "failed"
+    assert door.open("files", GENERATION) == "failed"
     assert len(wrote) > 1 and len(set(wrote)) == 1
 
 
@@ -350,12 +463,12 @@ def test_an_answer_to_another_request_is_not_taken_for_this_one(tmp_path, monkey
     monkeypatch.setattr(screenpeer, "screen_uid", lambda: SCREEN_UID)
     monkeypatch.setattr(screenprograms, "WAIT_S", 0.1)
     (tmp_path / "program-answer").write_text("1700000000000000000 opened\n")
-    assert Programs(tmp_path, tmp_path, clock).open("browser") == "failed"
+    assert Programs(tmp_path, tmp_path, clock).open("browser", GENERATION) == "failed"
 
 
 def test_one_program_opens_at_a_time(tmp_path, monkeypatch, clock):
     monkeypatch.setattr(screenprograms, "TURN_S", 0.05)
     door = Programs(tmp_path, tmp_path, clock)
     with door._turn:
-        assert door.open("browser") == "busy"
+        assert door.open("browser", GENERATION) == "busy"
     assert not (tmp_path / "program-request").exists()

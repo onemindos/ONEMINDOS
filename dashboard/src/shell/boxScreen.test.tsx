@@ -12,6 +12,9 @@ type Hub = {
   screen: object | number | 'waiting';
   open: (program: string, signal?: AbortSignal | null) => Response | Promise<Response>;
   asked: number;
+  countReads: number;
+  count?: number;
+  recoveryLocks: number;
   opened: { program: string; auth: string | null }[];
 };
 let hub: Hub;
@@ -29,10 +32,14 @@ function memory(): Storage {
 beforeEach(() => {
   store = memory(); // Node 25 shadows jsdom's localStorage (see test/setup.ts)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true });
-  hub = { screen: AT_THE_BOX, asked: 0, opened: [], open: (program) => Response.json({ program, came_forward: false }) };
+  hub = { screen: AT_THE_BOX, asked: 0, countReads: 0, recoveryLocks: 0, opened: [], open: (program) => Response.json({ program, came_forward: false }) };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
-    const path = new URL(input).pathname;
+    const { pathname: path, searchParams } = new URL(input, window.location.origin);
     if (path === '/v1/instance/screen') {
+      if (searchParams.has('count_programs')) {
+        hub.countReads += 1;
+        return Response.json({ open_program_count: hub.count });
+      }
       hub.asked += 1;
       if (hub.screen === 'waiting') return new Promise<Response>(() => undefined);
       return typeof hub.screen === 'number' ? Response.json({ error: 'x' }, { status: hub.screen }) : Response.json(hub.screen);
@@ -41,6 +48,11 @@ beforeEach(() => {
       const { program } = JSON.parse(String(init?.body)) as { program: string };
       hub.opened.push({ program, auth: new Headers(init?.headers).get('Authorization') });
       return hub.open(program, init?.signal);
+    }
+    if (path === '/v1/auth/screen/handoff/fallback-lock') {
+      expect(init?.method).toBe('POST');
+      hub.recoveryLocks += 1;
+      return new Response(null, { status: 204 });
     }
     if (path === '/v1/me/spaces') return Response.json({
       version: 1, classic_desktop: false, active_space_id: 'overview',
@@ -68,6 +80,65 @@ async function dock(options: { token?: string; route?: string } = {}) {
 const labels = (nav: HTMLElement, list: string) =>
   Array.from(within(nav).queryByRole('list', { name: list })?.querySelectorAll('.dsk-dock-label') ?? [], (l) => l.textContent);
 const saved = () => JSON.parse(store.getItem(DOCK) ?? '{}') as { pinned?: string[]; removed?: string[] };
+
+it('shows the exact program count once from the OneMind menu and Cancel leaves the desk open', async () => {
+  const user = userEvent.setup();
+  hub.count = 4;
+  await dock();
+  await user.click(screen.getByRole('button', { name: 'OneMind menu' }));
+  const leave = within(screen.getByRole('group', { name: 'Leave' }));
+  await user.click(leave.getByRole('button', { name: /^Sign out/ }));
+  const question = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(question).toHaveTextContent('This closes 4 open programs on this screen.');
+  expect(question).toHaveTextContent('Unsaved changes may be lost.');
+  expect(within(question).getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await user.click(within(question).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  expect(hub.countReads).toBe(1);
+});
+
+it('uses the same single confirmation from the native bar and handles the singular', async () => {
+  hub.count = 1;
+  await dock({ route: '/?kiosk=1&open=sign-out' });
+  const question = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(question).toHaveTextContent('This closes 1 open program on this screen.');
+  expect(hub.countReads).toBe(1);
+  await userEvent.click(within(question).getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
+});
+
+it.each([0, undefined])('signs out without a dialog on zero or unavailable readback (%s)', async (count) => {
+  hub.count = count;
+  renderApp({ token: 'owner-demo', mock: false, route: '/?kiosk=1&open=sign-out' });
+  await waitFor(() => expect(hub.countReads).toBe(1));
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+});
+
+it('signs out on another device without requesting the box program count', async () => {
+  hub.screen = 404;
+  await dock();
+  await userEvent.click(screen.getByRole('button', { name: 'OneMind menu' }));
+  const leave = within(screen.getByRole('group', { name: 'Leave' }));
+  await userEvent.click(leave.getByRole('button', { name: /^Sign out/ }));
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
+  expect(hub.countReads).toBe(0);
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+});
+
+it('asks the person to lock manually after the gateway confirms a lost handoff', async () => {
+  const user = userEvent.setup();
+  hub.open = () => Response.json({ error: 'permission_denied', reason: 'native_unlock_required' }, { status: 403 });
+  const nav = await dock();
+  await user.click(await within(nav).findByRole('button', { name: 'Browser' }));
+  const warning = await screen.findByRole('alert');
+  expect(warning).toHaveTextContent('Unsaved text will be lost.');
+  expect(hub.recoveryLocks).toBe(0);
+  await user.click(within(warning).getByRole('button', { name: 'Lock the screen' }));
+  await waitFor(() => expect(hub.recoveryLocks).toBe(1));
+  expect(hub.opened.map(({ program }) => program)).toEqual(['browser']);
+});
 
 it('has the Browser in the dock from the start and opens the browser and the terminal of the box itself', async () => {
   const user = userEvent.setup();
@@ -168,6 +239,18 @@ it('has no such group in the Apps list on another device', async () => {
   expect(screen.queryByText('On this computer')).toBeNull();
 });
 
+it('opens an installed Debian entry with its theme icon from the same Apps group', async () => {
+  const user = userEvent.setup();
+  const icon_png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGrsAAAAASUVORK5CYII=';
+  hub.screen = { ...AT_THE_BOX, desktop_apps: [{ id: 'xarchiver', name: 'Archive Manager', icon_png }] };
+  await dock({ route: '/spaces-apps' });
+  const group = await screen.findByRole('list', { name: 'On this computer' });
+  const archive = within(group).getByRole('button', { name: 'Archive Manager' });
+  expect(archive.querySelector('img')).toHaveAttribute('src', `data:image/png;base64,${icon_png}`);
+  await user.click(archive);
+  await waitFor(() => expect(hub.opened.map((item) => item.program)).toEqual(['desktop:xarchiver']));
+});
+
 it('says in one sentence that a program did not open, and a second press while it opens asks nothing', async () => {
   let answer: (r: Response) => void = () => undefined;
   hub.open = () => new Promise((resolve) => { answer = resolve; });
@@ -263,4 +346,6 @@ it('signs out when a press finds that the sign-in has ended', async () => {
   fireEvent.click(await within(nav).findByRole('button', { name: 'Browser' }));
   await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
   expect(screen.queryByText(/did not open/)).toBeNull();
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+  expect(hub.countReads).toBe(0);
 });

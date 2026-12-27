@@ -96,6 +96,7 @@ profile onemind-gateway flags=(attach_disconnected) {
   /run/onemind-phone-pair/{,**} rw,
   # WO-75: what the desktop session says about the box's own programs (which it offers, and whether one opened). Read only.
   /run/onemind-session/{programs,program-answer} r,
+  /run/onemind-session/native-apps r,
 
   # PrivateTmp=yes: its own /tmp and /var/tmp.
   owner /tmp/{,**} rwk,
