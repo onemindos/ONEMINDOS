@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
+import { nativeCataloguePath } from '../../apps/catalogue';
 import { showsPanel } from '../roles';
 import { useShell } from '../Shell';
+import { useWindowNames } from '../windowIdentity';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import { panelScreen, type Space } from './model';
 import { SPACE_KITS, fromKit } from './kits';
@@ -19,6 +21,7 @@ export function downloadSpaceKit(space: Space) {
 
 export function NewSpacePicker({ install, close }: { install: (space: Space) => void; close: () => void }) {
   const { view, role } = useShell();
+  const { builtins } = useWindowNames();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -29,7 +32,7 @@ export function NewSpacePicker({ install, close }: { install: (space: Space) => 
 
   function availablePanel(id: string) {
     const screen = panelScreen(id);
-    return screen !== undefined && !screen.path.includes(':') && showsPanel(id, view, role);
+    return (screen !== undefined && !screen.path.includes(':') && showsPanel(screen.id, view, role)) || !!nativeCataloguePath(id, builtins);
   }
 
   async function importFile(file: File) {

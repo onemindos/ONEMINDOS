@@ -436,7 +436,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}

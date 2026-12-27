@@ -283,7 +283,9 @@ it('shows a message about the Space over the app in front, until it is closed', 
   const user = await start('/approvals');
   await screen.findByRole('region', { name: 'Approvals' });
   await user.click((await editSpace(user)).getByRole('button', { name: 'Add a panel' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Files' }));
+  const picker = within(screen.getByRole('dialog', { name: 'Choose a panel' }));
+  expect(picker.getByRole('button', { name: 'Files' })).toHaveAccessibleDescription('Already in this Space. Bring the panel forward.');
+  await user.click(picker.getByRole('button', { name: 'Activity' }));
   const message = await screen.findByRole('alert');
   expect(message).toHaveTextContent('This panel has reached its tab limit.');
   expect(message.closest('[inert]')).toBeNull();

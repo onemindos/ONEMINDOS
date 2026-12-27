@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, Icon, StateView, wallpaperBackground, wallpaperMinDim, type NavItem } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Button, Dialog, StateView, wallpaperBackground, wallpaperMinDim } from '@onemind/ui';
 import { uuid4, type components } from '@onemind/sdk';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -8,8 +8,9 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, DESKTOP_ID, editSpace, layoutSpace, MAX_SPACES, panelScreen, selectSpace, type Layout, type Space } from './model';
+import { addPanel, DESKTOP_ID, editSpace, focusPanelTab, layoutSpace, MAX_SPACES, panelPlacement, selectSpace, type Layout, type Space } from './model';
 import { Panels } from './Panels';
+import { ChoosePanel } from './ChoosePanel';
 import { PlainDesktop } from './PlainDesktop';
 import { useSpacesController } from './SpacesController';
 import { EditSpace } from './EditSpace';
@@ -38,8 +39,8 @@ export interface SpaceSlots {
 
 const windowWord = (n: number) => n ? `${n} ${n === 1 ? 'window' : 'windows'}` : undefined;
 
-export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn, hasWindows, menuSlot, messageSlot }: {
-  nav: NavItem[]; hasWindows: boolean;
+export function SpacesWorkspace({ captureWindows, restoreWindows, windowsIn, hasWindows, menuSlot, messageSlot }: {
+  hasWindows: boolean;
   /** How many windows are open in a Space, also in one that is not shown now. */
   windowsIn: (spaceId: string) => number;
 } & LayoutWindows & SpaceSlots) {
@@ -59,6 +60,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
   const [creating, setCreating] = useState(false);
   const [customize, setCustomize] = useState(false);
   const [picker, setPicker] = useState<number | null>(null);
+  const [focusedPanel, setFocusedPanel] = useState<{ spaceId: string; slot: number; tab: number }>();
+  const focusHandled = useCallback(() => setFocusedPanel(undefined), []);
   const [issue, setIssue] = useState('');
   const nameButton = useRef<HTMLButtonElement>(null);
   const takeFocus = useRef(false);
@@ -150,10 +153,6 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
   };
   const overview = space.id === 'overview';
   const pinnedTo = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id).map(([id]) => id);
-  const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
-    const screen = panelScreen(id);
-    return screen && !nav.some(item => item.id === id) ? [{ id, label: screen.title, icon: screen.icon }] : [];
-  })];
   const background = choice ? {
     '--space-light-wallpaper': wallpaperBackground(choice, 'light'),
     '--space-dark-wallpaper': wallpaperBackground(choice, 'dark'),
@@ -181,7 +180,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
     {overview ? <div className="spaces-page">{routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>}</div>
       : space.kind === 'desktop' ? space.id === 'home' ? <div className="spaces-page"><ScreenRoutes location="/" /></div>
         : <PlainDesktop key={space.id} id={space.id} hasWindows={hasWindows} />
-        : space.slots.length ? <Panels key={space.id} space={space} update={change} pick={setPicker} />
+        : space.slots.length ? <Panels key={space.id} space={space} update={change} pick={setPicker}
+          focus={focusedPanel?.spaceId === space.id ? focusedPanel : undefined} focusHandled={focusHandled} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={choosing} title="Spaces" onClose={() => setChoosing(false)}>
       <div className="spaces-thumbnails">
@@ -208,13 +208,21 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
         update(current => ({ ...current, active_space_id: current.spaces.find(item => item.id !== space.id)!.id, spaces: current.spaces.filter(item => item.id !== space.id) }));
         setCustomize(false);
       }} />}
-    <Dialog open={picker !== null} title="Choose a panel" onClose={() => setPicker(null)}>
-      <div className="spaces-actions">{panelOptions.map(item => <Button key={item.id} variant="secondary" size="sm" onClick={() => {
-        const next = addPanel(space, item.id, picker === -1 ? undefined : picker ?? undefined);
-        if (next) { change(next); setIssue(''); }
-        else setIssue('This panel has reached its tab limit.');
-        setPicker(null);
-      }}><Icon name={item.icon} size={16} /> {item.label}</Button>)}</div>
-    </Dialog>
+    {picker !== null && <ChoosePanel space={space} close={() => setPicker(null)} pick={id => {
+      const exists = panelPlacement(space, id);
+      if (exists) {
+        const next = focusPanelTab(space, exists.slot, exists.tab);
+        if (next !== space) change(next);
+        setFocusedPanel({ spaceId: space.id, ...exists });
+        setIssue('');
+      } else {
+        const next = addPanel(space, id, picker === -1 ? undefined : picker);
+        if (next) {
+          change(next);
+          setIssue('');
+        } else setIssue('This panel has reached its tab limit.');
+      }
+      setPicker(null);
+    }} />}
   </section>;
 }

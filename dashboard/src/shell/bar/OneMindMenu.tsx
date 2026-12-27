@@ -69,6 +69,7 @@ function Panel({ recent, front, person, onAbout, onPower, onShowDesktop, onClose
       <Row icon="info" onClick={onAbout}>About this box</Row>
     </Group>
     <Group label="Places">
+      <Row icon="apps" href="/spaces-apps">Apps</Row>
       <Row icon="settings" href={href.settings}>Settings</Row>
       <Row icon="market" href={href.market}>Market</Row>
       <Row icon="clock" off={recent.length ? undefined : 'Nothing opened yet'} expanded={recent.length ? more : undefined} onClick={() => setMore(!more)}>Recent</Row>

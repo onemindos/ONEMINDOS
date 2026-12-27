@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // A Space made of panels. Each panel has the buttons a window has, in the same corner, and every line between panels moves.
-import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { Icon } from '@onemind/ui';
+import { getAppIdentity, Icon } from '@onemind/ui';
+import { nativeCataloguePath } from '../../apps/catalogue';
 import { useWindowNames } from '../windowIdentity';
 import { beginDrag } from '../wm/geometry';
 import { ScreenRoutes } from '../wm/ScreenRoutes';
-import { clampSplit, LAYOUTS, layoutFor, panelScreen, removePanelTab, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Space } from './model';
+import { clampSplit, focusPanelTab, LAYOUTS, layoutFor, panelScreen, removePanelTab, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Space } from './model';
 import { clampRow, ROW_MAX, ROW_MIN, usePanelPlaces, withoutPanel } from './panelPlaces';
 
 const AREAS = ['a', 'b', 'c', 'd'];
@@ -14,14 +15,30 @@ const AREAS = ['a', 'b', 'c', 'd'];
 export function panelTitle(id: string) {
   if (id === 'cloudtak') return 'CloudTAK';
   if (id === 'tak-server') return 'TAK Server';
-  return panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+  return getAppIdentity(id)?.name ?? panelScreen(id)?.title ?? id.split('-').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
-export function Panels({ space, update, pick }: { space: Space; update: (space: Space) => void; pick: (index: number) => void }) {
+interface PanelFocus { slot: number; tab: number }
+
+export function Panels({ space, update, pick, focus, focusHandled }: {
+  space: Space; update: (space: Space) => void; pick: (index: number) => void;
+  focus?: PanelFocus; focusHandled: () => void;
+}) {
   const navigate = useNavigate();
-  const { identify } = useWindowNames();
+  const { identify, builtins } = useWindowNames();
   const [places, setPlaces] = usePanelPlaces(space.id, space.slots.length);
   const { row, full, away } = places;
+  const frame = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focus) return;
+    if ((full !== null && full !== focus.slot) || away.includes(focus.slot)) {
+      setPlaces({ ...places, full: null, away: away.filter(index => index !== focus.slot) });
+      return;
+    }
+    const tab = frame.current?.querySelector<HTMLElement>(`[data-panel-tab="${focus.slot}-${focus.tab}"]`);
+    if (tab && !tab.closest('[inert]')) tab.focus();
+    focusHandled();
+  }, [away, focus, focusHandled, full, places, setPlaces]);
   const shown = full !== null ? [full] : space.slots.map((_, i) => i).filter(i => !away.includes(i));
   // With a panel put away the others share the whole Space.
   const layout = shown.length === space.slots.length ? space.layout : layoutFor(shown.length);
@@ -29,7 +46,7 @@ export function Panels({ space, update, pick }: { space: Space; update: (space: 
   const style = { gridTemplateAreas: LAYOUTS[layout].areas, '--space-split': `${space.split * 100}%`, '--space-row': `${row * 100}%` } as CSSProperties;
 
   function setTab(slotIndex: number, tabIndex: number) {
-    update({ ...space, slots: space.slots.map((slot, i) => i === slotIndex ? { ...slot, active_tab: tabIndex } : slot) });
+    update(focusPanelTab(space, slotIndex, tabIndex));
   }
   function closeTab(index: number) {
     const next = removePanelTab(space, index);
@@ -45,22 +62,23 @@ export function Panels({ space, update, pick }: { space: Space; update: (space: 
   const putAway = (index: number) => setPlaces({ ...places, full: full === index ? null : full, away: [...away, index] });
   const bringBack = (index: number) => setPlaces({ ...places, full: null, away: away.filter(n => n !== index) });
 
-  return <div className="spaces-frame">
+  return <div className="spaces-frame" ref={frame}>
     <div className="spaces-panels" data-layout={layout} data-rows={rows || undefined} style={style}>
       {space.slots.map((slot, index) => {
         const active = slot.tabs[slot.active_tab];
         const screen = active ? standalonePanelScreen(active) : undefined;
-        const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : screen?.path;
+        const native = active && (!screen || active === 'library') ? nativeCataloguePath(active, builtins) : undefined;
+        const path = screen?.id === 'map' && space.place_id ? `${screen.path}?site=${encodeURIComponent(space.place_id)}` : native ?? screen?.path;
         const name = nameOf(index);
         const at = shown.indexOf(index);
         return <section className="spaces-panel" style={{ gridArea: AREAS[at] }} hidden={at < 0} key={index} aria-label={`Panel ${index + 1}`}>
           <header className="spaces-panel-tabs" onDoubleClick={event => { if (!(event.target as Element).closest('button') && space.slots.length > 1) toggleFull(index); }}>
             <span className="spaces-panel-number" aria-hidden="true">{index + 1}</span>
             <div className="spaces-tab-list" role="group" aria-label={`Tabs in panel ${index + 1}`}>
-              {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
+              {slot.tabs.map((id, tabIndex) => <button key={`${id}-${tabIndex}`} type="button" data-panel-tab={`${index}-${tabIndex}`} aria-pressed={tabIndex === slot.active_tab} onClick={() => setTab(index, tabIndex)}>{panelTitle(id)}</button>)}
             </div>
             <button type="button" className="dsk-wbtn" aria-label={`Add tab to panel ${index + 1}`} title="Add a tab" onClick={() => pick(index)}><Icon name="plus" size={16} /></button>
-            {screen && path && <button type="button" className="dsk-wbtn" aria-label={`Pop out ${identify(path).title}`} title="Take it out as a window" onClick={() => {
+            {path && <button type="button" className="dsk-wbtn" aria-label={`Pop out ${identify(path).title}`} title="Take it out as a window" onClick={() => {
               closeTab(index);
               void navigate(path);
             }}><Icon name="external" size={15} /></button>}

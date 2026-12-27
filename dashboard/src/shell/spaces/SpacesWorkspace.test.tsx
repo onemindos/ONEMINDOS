@@ -4,7 +4,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
 import { editSpace, openSpaceChooser, openSpaceMenu, reportedDisplays, sameModelDisplays, spaceName } from '../../test/spacesHub';
-import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
+import { addPanel, clampSplit, LAYOUTS, layoutSpace, panelPlacement, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
 
 const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
@@ -31,6 +31,13 @@ it('treats repeated and unknown Space links as no-ops', () => {
   const changed = selectSpace(doc, 'work');
   expect(changed.active_space_id).toBe('work');
   expect(selectSpace(changed, 'work')).toBe(changed);
+});
+
+it('brings old Map and Fabric tabs forward as the same apps', () => {
+  const saved = { ...space, slots: [{ tabs: ['onemap', 'onefleet'], active_tab: 0 }] };
+  expect(panelPlacement(saved, 'map')).toEqual({ slot: 0, tab: 0 });
+  expect(panelPlacement(saved, 'fabric')).toEqual({ slot: 0, tab: 1 });
+  expect(saved.slots[0]?.tabs).toEqual(['onemap', 'onefleet']);
 });
 
 function setupSpaces(initial: Space = space, {
@@ -293,4 +300,28 @@ it('draws Home only in the Space Home; another desktop is the wallpaper, with on
   await user.click((await openSpaceMenu(user)).getByRole('button', { name: /^Home/ }));
   await waitFor(() => expect(document.querySelector('.omd-home')).not.toBeNull());
   expect(dock.getByRole('link', { name: /^Home/ })).toHaveAttribute('aria-current', 'page');
+});
+
+it('searches panels from the keyboard and brings an existing panel forward', async () => {
+  const fixture = setupSpaces({ ...space, slots: [{ tabs: ['files', 'approvals'], active_tab: 1 }] });
+  const { mount, user } = fixture;
+  await mount();
+  const panel = within(await screen.findByRole('region', { name: 'Panel 1' }));
+  await user.click(panel.getByRole('button', { name: 'Minimise Approvals' }));
+  const edit = await editSpace(user);
+  await user.click(edit.getByRole('button', { name: 'Add a panel' }));
+  const picker = within(await screen.findByRole('dialog', { name: 'Choose a panel' }));
+  const search = picker.getByRole('searchbox', { name: 'Search panels' });
+  expect(search).toHaveFocus();
+  await user.keyboard('files');
+  const files = picker.getByRole('button', { name: 'Files' });
+  expect(files).toHaveAccessibleDescription('Already in this Space. Bring the panel forward.');
+  await user.keyboard('{ArrowDown}');
+  expect(files).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(screen.queryByRole('dialog', { name: 'Choose a panel' })).toBeNull();
+  const filesTab = within(panel.getByRole('group', { name: 'Tabs in panel 1' })).getByRole('button', { name: 'Files' });
+  expect(filesTab).toHaveAttribute('aria-pressed', 'true');
+  expect(filesTab).toHaveFocus();
+  await waitFor(() => expect(fixture.doc.spaces[1]?.slots).toEqual([{ tabs: ['files', 'approvals'], active_tab: 0 }]));
 });
