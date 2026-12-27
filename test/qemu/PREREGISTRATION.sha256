@@ -207,3 +207,8 @@ f1bbf36cacc432c3b2e8f214ac57bff70557746dd4acc7909336717acf44913a  CRITERIA-FIRST
 c457a82980394b9664ec275d1b14081be9afa9447f5f20c38863f357afe9e11c  CRITERIA-FIRSTBOOT.md  2026-12-27T08:11:31Z  (Image 2: preserve F100 and join WO-135 section 74; F96 runs last; before any Image 2 run)
 5edad723e6c8b0af68e7753632573113a30579d9fd83d725294402b153b547fa  CRITERIA-FIRSTBOOT.md  2026-12-27T09:42:04Z  (F44(g) clarification for Image 2: compare the dashboard bind to the packaged kiosk policy and require exactly the ordinary handoff-file block; recorded before editing the checks and before any corrected run)
 ef4629d5164718b2b610446380a4905731534875b3a665e78890f61e76f49c83  CRITERIA-FIRSTBOOT.md  2026-12-27T07:55:00Z  (WO-135 joined with main: section 67 of WO-71, section 69 of WO-86, then section 74 of WO-135, each word for word; registrations only, no criterion changed)
+
+f3c717fb9631d865dcb0b30a41f1af339543c83e3612d722f77a34b6ec6e36b2  CRITERIA-FIRSTBOOT.md  2026-12-25T12:48:26Z  (section 70, F87, WO-119: each kind of file has the right program on the box's desktop, and opening a script never runs it; written before the harness and image change)
+a761b0773624ecd6d4e2e0447678b7cb5248c5e95bfacfb02afd84fa74990c9d  CRITERIA-FIRSTBOOT.md  2026-12-25T18:46:03Z  (WO-119 joined with WO-15 and WO-86: section 66, then section 69, then section 70, all word for word; registrations only, no criterion changed; before any run of F87)
+
+1e2fd0b4c3ff167561059c80d932eeb7e4fb62d917a6cab3c7c59aeed805a703  CRITERIA-FIRSTBOOT.md  2026-12-27T11:03:24Z  (Latitude Round 2: preserve F87 and all previously registered first-boot criteria)

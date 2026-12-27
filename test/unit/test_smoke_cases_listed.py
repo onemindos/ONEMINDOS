@@ -75,6 +75,9 @@ EXEMPT = {
     "F95": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
     # F96 (section 74): recorded only by f96(), which only desktop_firstboot() calls, last on the --desktop run.
     "F96": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+
+    # F87 (section 70) is the same as F68: recorded only by f87() and desktop_firstboot(), on the --desktop run after F68.
+    "F87": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -205,6 +208,11 @@ class SmokeCasesListed(unittest.TestCase):
                   for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F68"}
         self.assertEqual(owners, {"f68", "desktop_firstboot"})
         self.assertEqual(callers("f68"), {"desktop_firstboot"})
+        # F87: the same proof (recorded in f87() or by desktop_firstboot() when f87() aborts; only the desktop run).
+        owners = {name for name, f in funcs.items()
+                  for c in ast.walk(f) if _is_record(c) and _literal(c.args[0]) == "F87"}
+        self.assertEqual(owners, {"f87", "desktop_firstboot"})
+        self.assertEqual(callers("f87"), {"desktop_firstboot"})
         # F81-F83: the same proof (section 55; recorded in f81_to_f83(), F83 also by desktop_firstboot()).
         for tid, want in (("F81", {"f81_to_f83"}), ("F82", {"f81_to_f83"}), ("F83", {"f81_to_f83", "desktop_firstboot"}),
                           ("F84", {"f84"}), ("F85", {"f85"}), ("F86", {"f86"}), ("F90", {"f90"}), ("F91", {"f91"}),
@@ -247,7 +255,7 @@ class SmokeCasesListed(unittest.TestCase):
         listed = set(sl.SUITES["powercut"]["cases"]) - {"F39"}
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
-        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F81", "F82", "F83", "F84", "F85", "F86", "F90", "F91",
+        self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F81", "F82", "F83", "F84", "F85", "F86", "F87", "F90", "F91",
                                                                      "F92", "F93", "F94", "F95", "F96"}), ["F16r", "FB1"])
 
 
