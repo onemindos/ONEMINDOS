@@ -13,15 +13,15 @@ import { DevicesScreen } from '../../devices/DevicesScreen';
 import { Machines } from '../../Machines';
 import { Nodes } from '../../Nodes';
 import { Radios } from '../../nodes/Radios';
-import { OneFleet } from '../../OneFleet';
 import { PhonesCard } from '../../PhonesCard';
 import { SettingsEngine } from '../../SettingsEngine';
 import { FabricScreen } from '../FabricScreen';
+import { FabricOverview } from './FabricOverview';
 import { mayOpen, PARTS, partPath, placeOf, type Part, type PartId } from './parts';
 import './fabric-app.css';
 
 const PAGES: Record<PartId, (pro: boolean) => ReactNode> = {
-  overview: () => <OneFleet />,
+  overview: () => <FabricOverview />,
   computers: () => <Nodes />,
   'virtual-machines': () => <Machines />,
   phones: () => <PhonesCard />,
@@ -35,7 +35,6 @@ const PAGES: Record<PartId, (pro: boolean) => ReactNode> = {
 };
 /** The parts whose own page has no heading of its own. */
 const LEDE: Partial<Record<PartId, string>> = {
-  overview: 'Everything that joined this OneMind.',
   phones: 'Phones that joined, and what each one lends right now.',
   services: 'What runs, and on which computer. Each change files a request; nothing changes until an owner approves it.',
   messages: 'NATS carries every message between your computers. This is what it reports about itself.',

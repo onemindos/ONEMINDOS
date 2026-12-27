@@ -151,7 +151,7 @@ export function Machines() {
       {supported && (
         <Load res={list} what="Loading machines">
           {(machines) => machines.length === 0 && waitingCreates.length === 0 ? (
-            <EmptyState icon="nodes" title="No machines yet">
+            <EmptyState icon="nodes" title="No virtual machines yet">
               <p>A machine is created stopped. Starting it is a second request, so nothing uses memory before you say so.</p>
             </EmptyState>
           ) : (

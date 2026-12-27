@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// OneFleet (founder app list, 2026-12-06): every machine and device that joined this OneMind in one list
+// The list of Fabric's Overview, which was the page OneFleet (founder app list, 2026-12-06): every machine and device that joined this OneMind in one list
 // (GET /v1/fleet): the hub, worker and leaf machines, virtual machines, phones and app installs, people's devices on
 // the mesh and devices an integration registered. Health, OS version, update and rollout state, and the position when
 // the source knows one. The actions are the ones the API already offers, listed by the gateway for owners: a request
@@ -10,36 +10,35 @@ import { Link } from 'react-router';
 import { OneMindError, type components } from '@onemind/sdk';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
 import { useGateway } from '../lib/gateway';
-import { usePoll } from '../lib/hooks';
+import { usePoll, type Polled } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
-import { Load } from './parts';
 import { asApiError } from './records';
 import { Fleet } from './updates/Fleet';
 
-type FleetView = components['schemas']['FleetView'];
-type Member = components['schemas']['FleetMember'];
+export type FleetView = components['schemas']['FleetView'];
+export type Member = components['schemas']['FleetMember'];
 type FleetAction = components['schemas']['FleetAction'];
 
-const KIND_WORDS: Record<string, string> = {
-  hub: 'The box', node: 'Machine', vm: 'Virtual machine', phone: 'Phone', app_device: 'App or browser',
+export const KIND_WORDS: Record<string, string> = {
+  hub: 'The box', node: 'Computer', vm: 'Virtual machine', phone: 'Phone', app_device: 'App or browser',
   mesh_device: 'Mesh device', integration_device: 'Integration device',
 };
 const HEALTH_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'neutral'> = { online: 'ok', stale: 'warn', offline: 'bad', unknown: 'neutral' };
 const ROLLOUT_WORDS: Record<string, string> = { waiting: 'Waiting for its wave', offered: 'Offered the update', succeeded: 'Updated', failed: 'Failed' };
-const SOURCE_WORDS: Record<string, string> = { off: 'is off', unavailable: 'could not be read', not_allowed: 'is not shown to you' };
+export const SOURCE_WORDS: Record<string, string> = { off: 'is off', unavailable: 'could not be read', not_allowed: 'is not shown to you' };
 
-export function OneFleet() {
-  const { token, person, mock } = useSignedIn();
-  if (mock) return <p className="om-note">OneFleet reads a real box. Sign in to one to see its machines and devices.</p>;
-  return <LiveFleet key={person} token={token} />;
+export function useFleet(token: string) {
+  const sdk = useGateway(token);
+  return usePoll(async () => (await sdk.call<FleetView>({ method: 'GET', path: '/v1/fleet' }).catch((e) => { throw asApiError(e); })), 15_000);
 }
 
-function LiveFleet({ token }: { token: string }) {
+/** The list view of Fabric's Overview: every joined thing with what the hub says about it and what it offers for it. */
+export function FleetList({ fleet, first = 'all' }: { fleet: Polled<FleetView>; /** The kind it opens with. */ first?: string }) {
+  const { token } = useSignedIn();
   const sdk = useGateway(token);
-  const fleet = usePoll(async () => (await sdk.call<FleetView>({ method: 'GET', path: '/v1/fleet' }).catch((e) => { throw asApiError(e); })), 15_000);
-  const [kind, setKind] = useState('all');
+  const [kind, setKind] = useState(first);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [filed, setFiled] = useState<{ id: string; what: string }>();
@@ -76,11 +75,11 @@ function LiveFleet({ token }: { token: string }) {
   };
 
   const kinds = useMemo(() => [...new Set((fleet.data?.members ?? []).map((m) => m.kind))], [fleet.data]);
-  return <section aria-label="OneFleet" className="dash-stack">
-    <Load res={fleet} what="Loading the fleet">{(f) => {
-      const shown = f.members.filter((m) => kind === 'all' || m.kind === kind);
-      const gaps = f.sources.filter((s) => s.state !== 'ok');
-      return <Card title="Everything that joined this OneMind">
+  const f = fleet.data;
+  if (!f) return null;
+  const shown = f.members.filter((m) => kind === 'all' || m.kind === kind);
+  return <section aria-label="Everything joined, as a list" className="dash-stack">
+      <Card title="Everything that joined this OneMind">
         <p className="om-note">{f.counts.total ?? f.members.length} in all, {f.counts.online ?? 0} online.{f.versions.length > 0 && ` OS versions: ${f.versions.map((v) => `${String(v.version)} on ${String(v.count)}`).join(', ')}.`}</p>
         {kinds.length > 1 && <p>
           <label htmlFor="fleet-kind">Show</label>{' '}
@@ -103,12 +102,10 @@ function LiveFleet({ token }: { token: string }) {
             {a.kind === 'request' ? `Ask: ${a.label}` : a.label}
           </Button>)}
         </li>)}</ul>}
-        {gaps.length > 0 && <p className="om-note">Not in this list: {gaps.map((s) => `${s.name.replace('_', ' ')} ${SOURCE_WORDS[s.state] ?? s.state}`).join('; ')}.</p>}
         {filed && <p role="status">{filed.what}: waiting for an owner. <Link to={href.approval(filed.id)}>Open it in Approvals</Link></p>}
         {done && <p role="status">{done}</p>}
         {error && !confirming && <p role="alert" className="om-note om-tone-bad">{error}</p>}
-      </Card>;
-    }}</Load>
+      </Card>
     <Fleet />
     <Dialog open={!!confirming} role="alertdialog" title={confirming ? `${confirming.action.label}: ${confirming.member.name}?` : ''}
       onClose={() => { if (!busy) setConfirming(undefined); }}
