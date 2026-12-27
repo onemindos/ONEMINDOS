@@ -13701,6 +13701,67 @@
         "title": "FeatureActionRequest",
         "type": "object"
       },
+      "File": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "root",
+          "path",
+          "name",
+          "type",
+          "size",
+          "mtime",
+          "changed_at"
+        ],
+        "title": "File",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -13743,6 +13804,110 @@
           "text"
         ],
         "title": "FileIn",
+        "type": "object"
+      },
+      "FileListEntry": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "hidden": {
+            "description": "A dot-prefixed name or an OS or office artifact. Hidden entries remain readable.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "mime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "type": {
+            "enum": [
+              "file",
+              "dir",
+              "symlink",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "type",
+          "size",
+          "mtime",
+          "changed_at",
+          "hash",
+          "revision",
+          "hidden"
+        ],
+        "title": "FileListEntry",
         "type": "object"
       },
       "FileVersion": {
@@ -16707,6 +16872,24 @@
           "available"
         ],
         "title": "Housekeeping",
+        "type": "object"
+      },
+      "ImageDimensions": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "ImageDimensions",
         "type": "object"
       },
       "ImagePlanBody": {
@@ -27468,6 +27651,83 @@
         "title": "PolicyStop",
         "type": "object"
       },
+      "Preview": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDimensions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inline_safe": {
+            "title": "Inline Safe",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime": {
+            "title": "Mime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_mode": {
+            "enum": [
+              "picture",
+              "video",
+              "sound",
+              "pdf",
+              "markdown",
+              "text",
+              "none"
+            ],
+            "title": "Open Mode",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextExcerpt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "name",
+          "mime",
+          "kind",
+          "size",
+          "inline_safe",
+          "open_mode"
+        ],
+        "title": "Preview",
+        "type": "object"
+      },
       "PrincipalRef": {
         "additionalProperties": true,
         "description": "{id, kind, role} of contract §3; kind and role may gain values (§12.1). An action's\n`requested_by` carries only {id, kind} (§12.4), so role is optional.",
@@ -31571,13 +31831,46 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "link": {
             "title": "Link",
             "type": "string"
           },
+          "modified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "subtitle": {
             "anyOf": [
@@ -38267,6 +38560,24 @@
           }
         },
         "title": "Telemetry",
+        "type": "object"
+      },
+      "TextExcerpt": {
+        "properties": {
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "excerpt",
+          "truncated"
+        ],
+        "title": "TextExcerpt",
         "type": "object"
       },
       "TicketRequest": {
@@ -65302,7 +65613,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileListEntry"
+                  },
+                  "title": "Response Files.List",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -65449,7 +65766,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
               }
             },
             "description": "Successful Response"
@@ -65564,6 +65883,119 @@
           }
         },
         "summary": "Set Quota",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/v1/files/recent": {
+      "get": {
+        "description": "Newest added or changed files from the caller's readable roots.",
+        "operationId": "files.recent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/File"
+                  },
+                  "title": "Response Files.Recent",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "When more results remain, contains rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Recent Files",
         "tags": [
           "files"
         ]
@@ -66216,7 +66648,7 @@
             "required": false,
             "schema": {
               "default": 256,
-              "maximum": 1024,
+              "maximum": 2048,
               "minimum": 64,
               "title": "Size",
               "type": "integer"

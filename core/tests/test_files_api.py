@@ -96,6 +96,51 @@ def test_invalid_paths_are_refused(fc):
     assert r.status_code == 422 and r.json()["reason"] == "invalid_root"
 
 
+@pytest.mark.parametrize(("name", "body", "mode", "mime", "inline"), [
+    ("sound.wav", b"RIFF\x00\x00\x00\x00WAVE", "sound", "audio/wav", True),
+    ("sound.m4a", b"\x00\x00\x00\x10ftypM4A ", "sound", "audio/mp4", True),
+    ("sound.opus", b"OggS\x00OpusHead", "sound", "audio/opus", True),
+    ("movie.mov", b"\x00\x00\x00\x10ftypqt  ", "video", "video/quicktime", True),
+    ("picture.bmp", b"BM\x00\x00", "picture", "image/bmp", True),
+    ("picture.heic", b"\x00\x00\x00\x10ftypheic", "picture", "image/heic", False),
+    ("picture.tiff", b"II*\x00\x00", "picture", "image/tiff", False),
+    ("readme.md", b"# Read me", "markdown", "text/plain", True),
+    ("script.ts", b"const x = 1", "text", "text/plain", True),
+    ("script.py", b"x = 1", "text", "text/plain", True),
+    ("script.sh", b"true", "text", "text/plain", True),
+    ("config.yaml", b"key: value", "text", "text/plain", True),
+    ("rows.csv", b"a,b\n1,2", "text", "text/plain", True),
+    ("events.log", b"event", "text", "text/plain", True),
+    ("page.html", b"<script>1</script>", "text", "text/plain", True),
+    ("drawing.svg", b"<svg><script>1</script></svg>", "text", "text/plain", True),
+    ("drawing.svg.png", b"<svg><script>1</script></svg>", "text", "application/octet-stream", False),
+    ("page.png", b"\xef\xbb\xbf  <html>source</html>", "text", "application/octet-stream", False),
+])
+def test_preview_and_inline_download_agree_on_safe_file_opening(fc, monkeypatch, name, body, mode, mime, inline):
+    import mimetypes
+
+    monkeypatch.setattr(mimetypes, "guess_type", lambda *args, **kwargs: (None, None))
+    ok(upload(fc, OWNER, "shared", "/", name, body), 204)
+    q = {"root": "shared", "path": "/" + name}
+    preview = ok(fc.get("/v1/files/preview", headers=OWNER, params=q))
+    assert (preview["open_mode"], preview["mime"], preview["inline_safe"]) == (mode, mime, inline)
+    assert (preview["root"], preview["path"], preview["name"], preview["size"]) == ("shared", "/" + name, name, len(body))
+    assert ("text" in preview) == (mode in {"text", "markdown"})
+    result = fc.get("/v1/files/download", headers=OWNER, params={**q, "inline": "true"})
+    assert result.status_code == 200 and result.content == body
+    assert result.headers["content-type"].split(";", 1)[0] == (mime if inline else "application/octet-stream")
+    assert result.headers["content-disposition"].startswith("inline;" if inline else "attachment;")
+    assert result.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in result.headers["content-security-policy"]
+    if mode == "video":
+        for header, expected in (("bytes=0-1", body[:2]), ("bytes=4-7", body[4:8]), ("bytes=-2", body[-2:])):
+            part = fc.get("/v1/files/download", headers={**OWNER, "Range": header}, params={**q, "inline": "true"})
+            assert part.status_code == 206 and part.content == expected
+        invalid = fc.get("/v1/files/download", headers={**OWNER, "Range": "bytes=999-"},
+                         params={**q, "inline": "true"})
+        assert invalid.status_code == 416
+
+
 def test_symlinks_are_never_followed(fc, files_root, tmp_path):
     mkdir(fc, OWNER, "home:owner", "/a")
     outside = tmp_path / "outside"

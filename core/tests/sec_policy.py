@@ -985,6 +985,8 @@ POLICY |= {
     ("GET", "/v1/files/roots"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/roots"), f"{_FILES}: people list their spaces"),
     ("GET", "/v1/files/list"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/list?root=shared&path=/"),
                                    f"{_FILES}: people browse; an agent needs a grant (none here)"),
+    ("GET", "/v1/files/recent"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/files/recent"),
+                                     f"{_FILES}: recent metadata is limited to whole roots this caller may read"),
     ("GET", "/v1/files/stat"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/files/stat?root=shared&path=/"),
                                    f"{_FILES}: people browse; an agent needs a grant"),
     ("GET", "/v1/search"): Row(grid(200, 200, 200, 200, 200), w.p_static("/v1/search?q=report"),

@@ -30,13 +30,14 @@ from ..ledger import iso, utc
 from . import paths, smb_trash
 from .access import NONE, READ, READ_WRITE, Access, Root, has_home, is_person, parse_root, person_access
 from .errors import FilesError, conflict, denied, not_found
-from .index import FileIndex
+from .index import FileIndex, mtime_from_ns
 from .media import MediaTools
-from .preview import describe, guess_mime
+from .preview import describe, legacy_mime
 from .settings import FilesSettings
 from .shares import ShareService, file_identity
 from .store import FilesRepository, GrantRow, RequestRow, TrashRow, aware, new_id
 from .versions import Versions
+from .visibility import hidden_entry
 
 log = logging.getLogger("onemind.files")
 
@@ -330,13 +331,13 @@ class FilesService:
             "path": paths.join(parent + (name,)),
             "type": kind,
             "size": st.st_size if kind == "file" else None,
-            "mtime": iso(datetime.fromtimestamp(st.st_mtime, tz=UTC)),
+            "mtime": iso(mtime_from_ns(st.st_mtime_ns)),
             # ctime is stamped by the kernel on every write, chmod or utime and cannot be set back like mtime
             # (core filesig.py), so a backup run that started after it holds this version: the per-file copy count.
             "changed_at": iso(datetime.fromtimestamp(st.st_ctime, tz=UTC)),
         }
         if kind == "file":
-            out["mime"] = guess_mime(name)
+            out["mime"] = legacy_mime(name)
         return out
 
     def roots(self, p: Principal) -> list[dict]:
@@ -377,7 +378,7 @@ class FilesService:
                         st = e.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue
-                    entries.append(self._entry(e.name, t.parts, st))
+                    entries.append(self._entry(e.name, t.parts, st) | {"hidden": hidden_entry(e.name)})
         if unnamed:
             log.warning("files list %s: left out %d name(s) that are not valid UTF-8", t.root.id, unnamed)
         entries.sort(key=lambda e: (e["type"] != "dir", e["name"].casefold(), e["name"]))

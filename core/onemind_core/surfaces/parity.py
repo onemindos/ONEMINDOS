@@ -494,6 +494,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/events": BYTES,
     "GET /v1/files/download": BYTES,
     "GET /v1/files/preview": BYTES,
+    "GET /v1/files/recent": DOOR,
     "GET /v1/files/thumbnail": BYTES,
     "GET /v1/share/{token}/items/{index}": BYTES,
     "POST /v1/files/uploads": BYTES,
