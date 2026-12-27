@@ -71,7 +71,7 @@ func PlanReplace(disks []Disk, m *Mirror, old, device string, wipeOld bool, o Pl
 	p := Plan{Kind: "replace", Mount: m.Mount}
 	p.DataProfile, p.MetaProfile = profilesFor(len(m.Members))
 	p.Checks = append(p.Checks,
-		Check{ID: "set-mounted", OK: m.State != StateUnavailable, Detail: m.Mount + " " + string(m.State) + reasons(m.Reasons)},
+		Check{ID: "set-mounted", OK: m.BtrfsMounted(), Detail: m.Mount + " " + string(m.State) + reasons(m.Reasons)},
 		Check{ID: "no-parity-raid", OK: m.State != StateUnsupported, Detail: string(m.State)},
 	)
 	mem, memOK := FindMember(disks, m, old)
@@ -210,7 +210,7 @@ func PlanRemove(disks []Disk, m *Mirror, old string, unprotect, wipe bool, o Pla
 	o.defaults()
 	p := Plan{Kind: "remove", Mount: m.Mount}
 	p.Checks = append(p.Checks,
-		Check{ID: "set-mounted", OK: m.State != StateUnavailable, Detail: m.Mount + " " + string(m.State)},
+		Check{ID: "set-mounted", OK: m.BtrfsMounted(), Detail: m.Mount + " " + string(m.State)},
 		Check{ID: "no-parity-raid", OK: m.State != StateUnsupported, Detail: string(m.State)},
 	)
 	mem, ok := FindMember(disks, m, old)

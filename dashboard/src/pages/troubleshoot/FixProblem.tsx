@@ -58,6 +58,7 @@ export function FixProblem({ client, status, owner }: { client: OneMind; status?
       const check = status[name];
       return <li key={name}>{name}: {check?.state ?? 'unknown'}{check?.summary && ' — ' + check.summary}</li>;
     })}</ul> : <p>No box check needs attention.</p> : <p>Box checks unknown.</p>}
+    {status?.storage?.state === 'ok' && status.storage.summary && <p>Storage: {status.storage.summary}</p>}
     {alerts.error ? <p>Open alerts unknown.</p> : alerts.data && <ul>{alerts.data.map(a => <li key={a.id}>
       {a.title}{' '}
       {owner && canRequest !== 'no' && !requests[a.id] && <Button aria-label={'Fix ' + a.title} disabled={busy} onClick={() => fix(a.id)}>Fix</Button>}

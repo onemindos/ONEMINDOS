@@ -159,7 +159,7 @@ class StorageSummary(BaseModel):
     enabled: bool
     available: bool
     error: str | None = None
-    state: str | None = None  # protected, unprotected, degraded, unavailable, unsupported
+    state: str | None = None  # protected, unprotected, degraded, unavailable, unsupported, ext4
     mount: str | None = None
     encrypted: bool | None = None
     generation: int | None = None
