@@ -45,7 +45,7 @@ export function Activity() {
 
   const data: SettingsLoadable<ActivityData> =
     hub.actions.data !== undefined
-      ? { status: 'ready', data: { entries }, asOf: hub.asOf ?? new Date().toISOString(), stale: hub.freshness === 'stale' || hub.freshness === 'offline' }
+      ? { status: 'ready', data: { entries }, asOf: hub.timeOf(hub.actions), stale: hub.freshness === 'stale' || hub.freshness === 'offline' }
       : hub.actions.error
         ? { status: 'error', error: { error: 'unavailable', message: hub.actions.error.message } }
         : { status: 'loading' };

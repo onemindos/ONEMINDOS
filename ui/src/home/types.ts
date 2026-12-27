@@ -7,6 +7,12 @@ import type { NodeSummary } from '../components/NodeCard';
 import type { Tone } from '../tokens/tokens';
 import type { DeployClass } from './taxonomy';
 
+/**
+ * How the hub is, as the host found out: still connecting, answering, late (a list is long overdue) or
+ * silent (nobody answered). Home never works this out from a date.
+ */
+export type HubState = 'connecting' | 'answering' | 'late' | 'silent';
+
 /** Something Home asked the gateway for: still loading, failed (contract error shape), or here. */
 export type Loadable<T> =
   | { state: 'loading' }
@@ -96,7 +102,8 @@ export interface BackupStatus {
 export interface UpdatesStatus {
   os: { from: string; to: string; channel: 'security' | 'stable'; action_id?: string } | null;
   apps: Array<{ app_id: string; from: string; to: string }>;
-  checked_at: string;
+  /** Absent when no machine says when it last checked. */
+  checked_at?: string;
   /** When the last signed OS update was applied; absent or null = the hub does not report it. */
   last_applied_at?: string | null;
 }
@@ -129,8 +136,16 @@ export interface WeatherSlot {
 export interface HomeData {
   /** Gateway status for the front door. An absent observation is always unknown. */
   boxStatus?: import('./boxStatus').HomeStatusRow[];
-  /** Freshness of the hub's own answer: Home never shows a cached green (P2). */
-  hub: { observed_at: string };
+  /** The hub itself: Home never shows a cached green (P2). */
+  hub: {
+    state: HubState;
+    /** The first second of connecting: Home says nothing about it yet. */
+    quiet?: boolean;
+    /** When the oldest list on the screen was fetched; absent while there is none. */
+    observed_at?: string;
+    /** Just after a pause: the last answer before it. The tiles keep the ages they had then. */
+    held_at?: string;
+  };
   nodes: Loadable<HomeNode[]>;
   apps: Loadable<HomeApp[]>;
   approvals: Loadable<ActionSummary[]>;

@@ -2,12 +2,12 @@
 // Home's backups, updates and mesh widgets, read from the real gateway routes:
 // GET /v1/backups/status, GET /v1/os/updates and GET /v1/mesh. Their OpenAPI responses are
 // unconstrained, so each mapper checks the shape and throws instead of inventing a value.
-import { OneMind, OneMindError } from '@onemind/sdk';
+import type { OneMind } from '@onemind/sdk';
 import type { BackupStatus, HomeApp, HomeLoadable, MeshStatus, UpdatesStatus } from '@onemind/ui';
-import { ApiError } from '../api/types';
-import { usePoll, type Polled } from '../lib/hooks';
+import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
-import { useGateway } from '../lib/gateway';
+import { useGateway, viaSdk } from '../lib/gateway';
+import { loadable } from './loadable';
 
 type Rec = Record<string, unknown>;
 function rec(v: unknown, what: string): Rec {
@@ -25,8 +25,11 @@ export function backupsFromStatus(raw: unknown, observedAt: string): BackupStatu
 
 type OsUpdates = Pick<UpdatesStatus, 'os' | 'checked_at'>;
 
-/** Validates the hub's OS update payload. Throws on a bad shape, so call it inside the poll fn. */
-export function osUpdatesFromHub(rawOs: unknown, observedAt: string): OsUpdates {
+/**
+ * Validates the hub's OS update payload. Throws on a bad shape, so call it inside the poll fn. When no machine
+ * says when it last checked, `checked_at` stays out unless the caller names a time.
+ */
+export function osUpdatesFromHub(rawOs: unknown, observedAt?: string): OsUpdates {
   const s = rec(rawOs, 'update status');
   if (!Array.isArray(s.nodes)) throw new Error('The hub returned an invalid update status.');
   const nodes = s.nodes.map((n) => rec(n, 'update status'));
@@ -62,32 +65,21 @@ export function meshFromHub(raw: unknown, observedAt: string): MeshStatus {
   };
 }
 
-function toLoadable<T>(p: Polled<T>): HomeLoadable<T> {
-  if (p.data !== undefined) return { state: 'ready', data: p.data };
-  if (p.error) return { state: 'error', error: p.error.code, message: p.error.message };
-  return { state: 'loading' };
-}
-
-async function get(sdk: OneMind, path: string): Promise<unknown> {
-  try {
-    return await sdk.call<unknown>({ method: 'GET', path });
-  } catch (e) {
-    if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason);
-    throw e;
-  }
-}
+const get = (sdk: OneMind, path: string): Promise<unknown> => viaSdk(() => sdk.call<unknown>({ method: 'GET', path }));
 
 const DEMO = (what: string): HomeLoadable<never> => ({ state: 'error', error: 'not_available', message: `Connect to a real hub to see ${what}. Demo mode has none.` });
 
 /** The three widget feeds. In demo mode nothing is fetched and each says so. */
-export function useHomeExtras(apps: HomeApp[] | undefined, observedAt: string) {
-  const { token, mock } = useSignedIn();
+export function useHomeExtras(apps: HomeApp[] | undefined) {
+  const { token, mock, api } = useSignedIn();
   const sdk = useGateway(token);
   const interval = mock ? 0 : 30_000;
-  const backups = usePoll(async () => (mock ? (undefined as never) : backupsFromStatus(await get(sdk, '/v1/backups/status'), observedAt)), interval);
-  const os = usePoll(async () => (mock ? (undefined as never) : osUpdatesFromHub(await get(sdk, '/v1/os/updates'), observedAt)), interval);
-  const mesh = usePoll(async () => (mock ? (undefined as never) : meshFromHub(await get(sdk, '/v1/mesh'), observedAt)), interval);
+  // The time of each tile's own answer, on the hub clock.
+  const answered = () => new Date(Date.now() + (api.hubOffsetMs() ?? 0)).toISOString();
+  const backups = usePoll(async () => (mock ? (undefined as never) : backupsFromStatus(await get(sdk, '/v1/backups/status'), answered())), interval);
+  const os = usePoll(async () => (mock ? (undefined as never) : osUpdatesFromHub(await get(sdk, '/v1/os/updates'))), interval);
+  const mesh = usePoll(async () => (mock ? (undefined as never) : meshFromHub(await get(sdk, '/v1/mesh'), answered())), interval);
   if (mock) return { backups: DEMO('backups'), updates: DEMO('updates'), mesh: DEMO('network links') };
-  const updates: HomeLoadable<UpdatesStatus> = os.data !== undefined ? { state: 'ready', data: withAppUpdates(os.data, apps) } : toLoadable(os as unknown as Polled<UpdatesStatus>);
-  return { backups: toLoadable(backups), updates, mesh: toLoadable(mesh) };
+  const updates: HomeLoadable<UpdatesStatus> = loadable(os, (d) => withAppUpdates(d, apps));
+  return { backups: loadable(backups), updates, mesh: loadable(mesh) };
 }

@@ -85,7 +85,7 @@ export function EffectsCard({ plan, now }: { plan: Loadable<ActionPlan>; now: nu
         <SetIcon name={p.undo === 'one-way' ? 'alert' : 'updates'} size={16} /> {UNDO_TEXT[p.undo]}
       </p>
       <p className="om-set-meta">
-        Computed by the gateway {formatAgo(secondsSince(p.computed_at, now))} · approving signs plan <code>{p.plan_hash}</code>
+        Computed by the gateway{p.computed_at && ` ${formatAgo(secondsSince(p.computed_at, now))}`} · approving signs plan <code>{p.plan_hash}</code>
       </p>
     </section>
   );
