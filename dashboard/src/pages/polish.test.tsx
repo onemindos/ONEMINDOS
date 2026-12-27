@@ -21,34 +21,34 @@ describe('sign-in polish', () => {
     Object.defineProperty(navigator, 'credentials', { value: {}, configurable: true });
     const u = userEvent.setup();
     const { container } = renderApp();
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(screen.getByLabelText('Password')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Log in' })).toHaveClass('om-btn-primary');
-    expect(screen.getByRole('button', { name: 'Use my passkey' })).toHaveClass('om-btn-secondary');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toHaveClass('om-btn-primary');
+    expect(screen.getByRole('button', { name: 'Use a passkey' })).toHaveClass('om-btn-secondary');
+    expect(screen.queryByLabelText('Access token')).not.toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
     expect(screen.getByText(/^We recommend using a passkey/)).toBeVisible();
-    const moreLink = screen.getByText('Other ways to sign in');
-    const more = moreLink.closest('details')!;
-    expect(more).not.toHaveAttribute('open');
-    expect(within(more).getByRole('button', { name: 'Sign in', hidden: true })).not.toBeVisible();
-    await u.click(moreLink);
-    expect(more).toHaveAttribute('open');
-    expect(within(more).getByRole('button', { name: 'Sign in' })).toHaveClass('om-btn-secondary');
+    await u.click(screen.getByRole('button', { name: 'Sign in with an access token' }));
+    expect(screen.getByLabelText('Access token')).toBeVisible();
+    expect(screen.getAllByRole('button').filter((b) => b.classList.contains('om-btn-primary'))).toEqual([screen.getByRole('button', { name: 'Sign in' })]);
     const chip = screen.getByText(/^Demo mode\./).closest('p')!;
     await u.click(within(chip).getByRole('button', { name: 'Dismiss the demo note' }));
     expect(screen.queryByText(/^Demo mode\./)).not.toBeInTheDocument();
     expect(await seriousViolations(container)).toEqual([]);
   });
 
-  it('signs in with a password in a browser without passkeys and leaves the token form open', async () => {
+  it('signs in with a password in a browser without passkeys, which is offered no passkey and still has the token form', async () => {
     vi.stubGlobal('PublicKeyCredential', undefined);
     renderApp();
     const u = userEvent.setup();
-    expect(screen.getByText('Other ways to sign in').closest('details')).toHaveAttribute('open');
+    expect(screen.queryByRole('button', { name: 'Use a passkey' })).not.toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
+    await u.click(screen.getByRole('button', { name: 'Sign in with an access token' }));
     expect(screen.getByLabelText('Access token')).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Use my passkey' })).not.toBeInTheDocument();
-    const username = screen.getByLabelText('Username');
+    await u.click(screen.getByRole('button', { name: 'Back to sign in' }));
+    const username = screen.getByLabelText('Name');
     const password = screen.getByLabelText('Password');
-    const submit = screen.getByRole('button', { name: 'Log in' });
+    const submit = screen.getByRole('button', { name: 'Sign in' });
     expect(username).toBeVisible();
     expect(password).toBeVisible();
     expect(submit).toHaveClass('om-btn-primary');
@@ -88,7 +88,8 @@ describe('About polish', () => {
 describe('sign-in names the box', () => {
   it('shows the name the hub serves before anyone has signed in', async () => {
     renderApp();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Welcome to Home OneMind' })).toBeInTheDocument();
+    expect(await screen.findByText('Home OneMind')).toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to OneMind' })).toBeVisible();
   });
 });
 

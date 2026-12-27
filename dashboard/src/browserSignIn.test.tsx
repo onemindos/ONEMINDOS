@@ -2,7 +2,7 @@
 // WO-79: a person's sign-in is the browser's. A small hub in memory keeps the rules of core/onemind_core/identity: the
 // cookie names the session, every change must repeat its CSRF value, a locked session answers 401 session_locked, the
 // box's locked screen 401 screen_locked. The page is the real SessionProvider with the real HttpApi.
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { useEffect } from 'react';
 import { MemoryRouter } from 'react-router';
@@ -375,13 +375,13 @@ describe('the real page while the hub says the screen is locked', () => {
     expect(hub.session).not.toBeNull();
     fireEvent.click(again()!);
     await settle();
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(again()).toBeNull();
     expect(hub.of('/v1/auth/logout')).toMatchObject([{ method: 'POST', csrf: 'csrf-1' }]);
     expect(hub.session).toBeNull();
     expect(readRecord()).toMatchObject({ state: 'out', told: true });
     await settle(MIN);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
   });
 
   it('hides the open work, brings it back after an unlock, and closes it on signing in again', async () => {
@@ -420,7 +420,7 @@ describe('the real page while the hub says the screen is locked', () => {
     await settle();
     expect(document.contains(work)).toBe(false);
     expect(document.contains(dialog)).toBe(false);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(hub.session).toBeNull();
   });
 });
@@ -814,10 +814,22 @@ describe('text of a note that was not saved', () => {
     expect(readRecord()).toMatchObject({ state: 'out', told: true });
   });
 
+  it('leaves on "Sign out and use the invite"', async () => {
+    cleanup();
+    render(<MemoryRouter><SessionProvider deps={deps}><App mock={false} invite="made-up-invite" /></SessionProvider></MemoryRouter>);
+    await settle(2_000);
+    expect(waits()).toBe('Half a thought');
+    await press('Sign out and use the invite');
+    expect(waits()).toBeUndefined();
+    expect(hub.session).toBeNull();
+    expect(readRecord()).toMatchObject({ state: 'out', told: true });
+    expect(screen.getByRole('heading', { level: 1, name: 'Welcome to OneMind' })).toBeVisible();
+  });
+
   it('leaves on Sign out on the lock screen', async () => {
     await lock();
     await press('Sign out');
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(waits()).toBeUndefined();
     expect(hub.session).toBeNull();
   });
@@ -832,7 +844,7 @@ describe('text of a note that was not saved', () => {
     await signIn('u-owner');
     hub.session = null; // over at the hub
     await settle(60_000);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(waits()).toBe('Half a thought');
   });
 });

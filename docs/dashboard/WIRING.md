@@ -11,8 +11,8 @@ the rest. Nothing is faked: a placeholder never shows sample data or a control t
 | Screen | Where | Routes |
 |---|---|---|
 | Sign in: passkey, account (+ authenticator code), access token | signed-out screen | `POST /v1/auth/login/options`, `/v1/auth/login`, `/v1/instance` |
-| First-run setup (owner) then the wizard | signed-out "First time on this box?" | `POST /v1/auth/setup`; wizard = `@onemind/ui` `Onboarding`; passkey step = `/v1/auth/passkeys/register*` |
-| Join with an invite code | signed-out "Have an invite code?" (also `#enrol=CODE`) | `POST /v1/auth/enrol` |
+| First-run setup (owner) then the wizard | signed-out "Need help?" > "First time on this box"; opens by itself on a box with a screen that nobody owns yet | `POST /v1/auth/setup`; wizard = `@onemind/ui` `Onboarding`; passkey step = `/v1/auth/passkeys/register*` |
+| Join with an invite code | signed-out "Need help?" > "I have an invite code" (also `#enrol=CODE`) | `POST /v1/auth/enrol` |
 | Account and security | Settings > Account | `GET /v1/me`, `/v1/auth/passkeys`, `/v1/auth/sessions`, `DELETE` of both, `POST /v1/auth/logout` |
 | People (owner) | Settings > Users | `GET/POST /v1/users`, `PATCH /v1/users/{id}`, `POST …/disable` |
 | API tokens and agents | Settings > Agents | `GET/POST /v1/tokens`, `POST …/rotate`, `DELETE` |

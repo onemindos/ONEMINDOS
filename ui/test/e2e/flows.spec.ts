@@ -7,13 +7,12 @@ test('dashboard: bad token refused, demo owner signs in, navigates and signs out
   const errors = watchErrors(page);
   await page.clock.setFixedTime(FIXED_TIME);
   await page.goto(DASH_URL);
-  // Sign-in is passkey-first (refs #440): the token field sits behind "Other ways to sign in", closed when the
-  // browser supports passkeys and open when it does not.
-  const more = page.locator('details.dash-signin-more');
-  await expect(more).toBeVisible();
-  if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await more.getByText('Other ways to sign in').click();
+  // The token form is under "Need help?" on the sign-in page (WO-77), as in tests/e2e/lib/session.ts.
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to OneMind', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Need help?', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in with an access token', exact: true }).click();
   const token = page.getByLabel('Access token');
-  const signIn = page.getByRole('button', { name: 'Sign in' });
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
 
   await token.fill('not-a-demo-token');
   await signIn.click();
@@ -50,7 +49,7 @@ test('dashboard: bad token refused, demo owner signs in, navigates and signs out
 
   await page.getByRole('button', { name: /^Account/ }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: /^Welcome to (Home )?OneMind$/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to OneMind', exact: true })).toBeVisible();
   expect(errors, 'uncaught exceptions or console errors').toEqual([]);
 });
 
