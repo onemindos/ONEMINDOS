@@ -6,7 +6,7 @@ import { showsPanel } from '../roles';
 import { useShell } from '../Shell';
 import { useWindowNames } from '../windowIdentity';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
-import { panelScreen, type Space } from './model';
+import { standalonePanelScreen, type Space } from './model';
 import { SPACE_KITS, fromKit } from './kits';
 
 
@@ -31,8 +31,8 @@ export function NewSpacePicker({ install, close }: { install: (space: Space) => 
   }, []);
 
   function availablePanel(id: string) {
-    const screen = panelScreen(id);
-    return (screen !== undefined && !screen.path.includes(':') && showsPanel(screen.id, view, role)) || !!nativeCataloguePath(id, builtins);
+    const screen = standalonePanelScreen(id); // an older kit may name an app by its former id, like a saved Space
+    return (screen !== undefined && showsPanel(screen.id, view, role)) || !!nativeCataloguePath(id, builtins);
   }
 
   async function importFile(file: File) {

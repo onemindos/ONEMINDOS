@@ -244,9 +244,9 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.upload(kits.getByLabelText('Import kit file'), file('{'));
   expect(await kits.findByRole('alert')).toHaveTextContent('not valid JSON');
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({
-    ...fixture.doc.spaces[1]!, slots: [{ tabs: ['projects'], active_tab: 0 }],
+    ...fixture.doc.spaces[1]!, slots: [{ tabs: ['no-such-app'], active_tab: 0 }],
   })));
-  expect(await kits.findByText('This kit requires an unavailable panel: projects.')).toBeVisible();
+  expect(await kits.findByText('This kit requires an unavailable panel: no-such-app.')).toBeVisible();
   expect(fixture.doc.spaces).toHaveLength(2);
   await user.upload(kits.getByLabelText('Import kit file'), file(encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Shared workshop' })));
   expect(await screen.findByRole('heading', { name: 'Shared workshop' })).toBeVisible();
@@ -257,6 +257,21 @@ it('exports and installs a file with named layouts and creates a Space from a bu
   await user.click(presets.getByRole('button', { name: /^Health/ }));
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Health', layout: 'main-two' }));
   expect(within(screen.getByRole('region', { name: 'Panel 1' })).getByRole('button', { name: 'Pop out Health' })).toBeVisible();
+});
+
+it('opens Projects in a Space and from a kit file that were saved under its former name', async () => {
+  const fixture = setupSpaces({ ...space, slots: [{ tabs: ['projects'], active_tab: 0 }] });
+  const { mount, user } = fixture;
+  await mount();
+  const panel = within(await screen.findByRole('region', { name: 'Panel 1' }));
+  expect(await panel.findByRole('heading', { level: 1, name: 'Projects' })).toBeVisible();
+  expect(panel.getByRole('button', { name: 'Pop out Projects' })).toBeVisible();
+
+  const raw = encodeSpaceKit({ ...fixture.doc.spaces[1]!, name: 'Older kit' });
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'New Space' }));
+  await user.upload(within(screen.getByRole('dialog', { name: 'New space' })).getByLabelText('Import kit file'),
+    Object.assign(new File([raw], 'older.json', { type: 'application/json' }), { text: async () => raw }));
+  await waitFor(() => expect(fixture.doc.spaces[2]).toMatchObject({ name: 'Older kit', slots: [{ tabs: ['projects'] }] }));
 });
 
 it('opens the same New space dialog on Overview and in the chooser, and saves only a selected type', async () => {

@@ -184,7 +184,9 @@ export function SpacesDock({ dock, running, current, canUseTrash, trashOpen, mor
   });
 
   const finishActivation = (event: MouseEvent) => {
-    if (event.button === 0 && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) setOverflow(false);
+    // Not a shortcut: a click with one of these keys held opens a new tab, so the list stays open.
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    setOverflow(false);
   };
 
   function entry(id: string, inOverflow = false) {
