@@ -33,13 +33,8 @@ export function SpacesDesktopProvider({ person, children }: { person: string; ch
     try { return storage?.getItem(KEY) === 'on'; }
     catch { return false; }
   });
-  // The last answer from the box stays in force while the document reads again after a save.
-  // A hub that returns something that is not a Spaces document leaves the classic layout.
-  const valid = !!store.doc && Array.isArray(store.doc.spaces);
-  const fromHub = valid ? !store.doc!.classic_desktop : undefined;
-  const [held, setHeld] = useState(fromHub);
-  if (fromHub !== undefined && held !== fromHub) setHeld(fromHub);
-  const enabled = mock ? local : held ?? false;
+  // Until the box confirms a classic preference, keep the Spaces shell and its Stop bar available.
+  const enabled = mock ? local : store.doc?.classic_desktop !== true;
   function update(next: boolean) {
     if (mock) {
       setLocal(next);
@@ -49,13 +44,8 @@ export function SpacesDesktopProvider({ person, children }: { person: string; ch
     }
     store.update(doc => doc.classic_desktop === !next ? doc : { ...doc, classic_desktop: !next });
   }
-  // Wait for the hub's answer so the desktop does not flash the classic layout first. A hub that
-  // cannot answer leaves the classic layout.
-  const waiting = !mock && !onDisplay && held === undefined && !store.doc && !store.error;
   return <SpacesStoreContext.Provider value={store}>
-    <DesktopContext.Provider value={{ enabled, setEnabled: update }}>
-      {waiting ? <p role="status">Opening your desktop…</p> : children}
-    </DesktopContext.Provider>
+    <DesktopContext.Provider value={{ enabled, setEnabled: update }}>{children}</DesktopContext.Provider>
   </SpacesStoreContext.Provider>;
 }
 

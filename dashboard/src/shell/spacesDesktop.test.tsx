@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { SpacesDocument } from '@onemind/sdk';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 import { newSpacesDocument } from '../test/spacesHub';
 
-function hub(initial: SpacesDocument | number = newSpacesDocument()) {
-  let doc = typeof initial === 'number' ? undefined : initial;
+function hub(initial: SpacesDocument | number | (() => Response) = newSpacesDocument()) {
+  let doc = typeof initial === 'object' ? initial : undefined;
   let revision = 1;
+  let stopped = false;
   const puts: SpacesDocument[] = [];
+  const requests: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(String(url), window.location.origin).pathname;
+    requests.push(`${init?.method ?? 'GET'} ${path}`);
     if (path === '/v1/sites') return Response.json([]);
+    if (path === '/v1/agents/kill-switch') {
+      if (init?.method === 'PUT') stopped = JSON.parse(String(init.body)).on;
+      return Response.json({ on: stopped });
+    }
     if (path !== '/v1/me/spaces') return Response.json({}, { status: 404 });
+    if (typeof initial === 'function') return initial();
     if (!doc) return Response.json({}, { status: typeof initial === 'number' ? initial : 500 });
     if (init?.method === 'PUT') {
       if (new Headers(init.headers).get('if-match') !== `"${revision}"`) return Response.json({}, { status: 412 });
@@ -23,7 +31,7 @@ function hub(initial: SpacesDocument | number = newSpacesDocument()) {
     }
     return Response.json(doc, { headers: { etag: `"${revision}"` } });
   }));
-  return { puts };
+  return { puts, requests };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -42,11 +50,48 @@ it('keeps the classic layout for a person whose box says classic_desktop', async
   expect(screen.queryByRole('region', { name: 'Spaces desktop' })).not.toBeInTheDocument();
 });
 
-it('falls back to the classic layout when the box cannot answer', async () => {
-  hub(500);
+it('keeps the Spaces shell and its owner Stop action when the box cannot answer', async () => {
+  const { requests } = hub(503);
+  const user = userEvent.setup();
   renderApp({ token: 'owner-demo', mock: false });
-  expect(await screen.findByRole('button', { name: /screens and apps/ })).toBeVisible();
-  expect(screen.queryByRole('region', { name: 'Spaces desktop' })).not.toBeInTheDocument();
+  const message = await screen.findByText(/^Could not open Spaces\./);
+  expect(message).toHaveAttribute('role', 'alert');
+  expect(within(message).getByRole('button', { name: 'Try again' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /screens and apps/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: 'STOP' }));
+  const stop = within(await screen.findByRole('region', { name: 'Stop' }));
+  const all = await stop.findByRole('button', { name: 'STOP EVERYTHING' });
+  await waitFor(() => expect(all).toBeEnabled());
+  await user.click(all);
+  expect(requests).not.toContain('PUT /v1/agents/kill-switch');
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Stop AI agent requests' }));
+  expect(await stop.findByText('AI agent requests blocked · confirmed')).toBeVisible();
+  expect(requests.filter(call => call === 'PUT /v1/agents/kill-switch')).toHaveLength(1);
+  expect(requests).not.toContain('PUT /v1/me/spaces');
+});
+
+it('recovers automatically after the first read fails, in the same shell', async () => {
+  const answer = vi.fn()
+    .mockReturnValueOnce(Response.json({}, { status: 503 }))
+    .mockImplementation(() => Response.json(newSpacesDocument(), { headers: { etag: '"1"' } }));
+  const { requests } = hub(answer);
+  renderApp({ token: 'owner-demo', mock: false });
+  expect(await screen.findByText(/^Could not open Spaces\./)).toBeVisible();
+  const stop = screen.getByRole('link', { name: 'STOP' });
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole('region', { name: 'Spaces desktop' }, { timeout: 4000 })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'STOP' })).toBe(stop);
+  expect(answer).toHaveBeenCalledTimes(2);
+  expect(requests).not.toContain('PUT /v1/me/spaces');
+});
+
+it('keeps the Spaces shell if even a damaged document claims to be classic', async () => {
+  const { requests } = hub(() => Response.json({ ...newSpacesDocument(), classic_desktop: true, spaces: [null] }));
+  renderApp({ token: 'owner-demo', mock: false });
+  expect(await screen.findByText(/invalid Spaces document/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'STOP' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: /screens and apps/ })).not.toBeInTheDocument();
+  expect(requests).not.toContain('PUT /v1/me/spaces');
 });
 
 it('saves the switch back to classic on the box, and the switch back to Spaces', async () => {
