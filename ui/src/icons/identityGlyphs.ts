@@ -39,7 +39,7 @@ export const SCREEN_GLYPHS = {
 export const SETTINGS_GLYPHS = {
   accessibility: EyeIcon, appearance: TextAaIcon, desktop: DesktopIcon, region: TranslateIcon, 'default-apps': BrowsersIcon,
   account: UserCirclePlusIcon, users: UsersThreeIcon, ai: SparkleIcon, agents: RobotIcon, security: ShieldCheckIcon,
-  'sign-in-keys': FingerprintIcon, verification: ShieldStarIcon, 'standing-approvals': CalendarCheckIcon,
+  'sign-in-keys': FingerprintIcon, 'lock-screen': LockKeyIcon, verification: ShieldStarIcon, 'standing-approvals': CalendarCheckIcon,
   permissions: KeyIcon, 'activity-monitor': CpuIcon, devices: DevicesIcon, network: WifiHighIcon, storage: DatabaseIcon,
   time: ClockIcon, recovery: FirstAidKitIcon, care: HeartbeatIcon, backups: ArchiveIcon, updates: ArrowCircleUpIcon,
   notifications: BellIcon, automation: FlowArrowIcon, apps: SquaresFourIcon, about: InfoIcon,

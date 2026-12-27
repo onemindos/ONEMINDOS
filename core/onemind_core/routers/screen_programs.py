@@ -28,7 +28,7 @@ from ..errors import ApiError, error_response, error_responses
 from ..hostnet import HostNetClient, read_view
 from ..identity.models import SessionRow, utc
 from ..identity.scopes import register_route_scope
-from ..identity.service import ctx_of
+from ..identity.service import carries_sign_in, ctx_of
 from ..jsonbody import JsonBody
 from ..mcp.limits import Window
 from ..netconf import NetSettings
@@ -135,7 +135,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
         out = BoxScreen(programs=programs.offered(), network=network(),
                         battery=ScreenBattery(percent=power[0], charging=power[1]) if power else None)
         # Preserve the unsigned status probe. Authenticate before reading the private catalogue.
-        if request.cookies or request.headers.get("authorization"):
+        if carries_sign_in(request):
             try:
                 p = gw.principal(request)
             except ApiError:

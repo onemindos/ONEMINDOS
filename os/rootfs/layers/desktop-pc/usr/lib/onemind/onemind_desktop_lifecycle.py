@@ -21,6 +21,14 @@ ACCEPTED = "desktop-switch-accepted"
 SCOPE = "managed-app-scope"
 ENDING = "desktop-ending"
 END_COMPLETE = "desktop-end-complete"
+# On Wayland Chromium names an --app window after the address it was opened with (chrome-<host>_<path>-<profile>, every
+# "/" as "_") and keeps that name when the page moves on. The three addresses the dashboard's window is opened with:
+# the hub, the starting page of a slow hub, and the form of a sign-in at the lock. rc.xml has the same three.
+DASHBOARD_WINDOWS = (
+    "chrome-localhost__-Default",
+    "chrome-__usr_share_onemind_screen_starting.html-Default",
+    "chrome-__run_onemind-session_handoff_start.html-Default",
+)
 UNIT = ["/usr/bin/systemctl", "--user"]
 DISCONNECT = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_desktop_lifecycle.py", "--disconnect-files"]
 PROGRAM_UNIT = re.compile(r"onemind-(?:program-(?:[a-z0-9:.-]+-)?|flatpak-)[0-9a-f]{16}\.service")

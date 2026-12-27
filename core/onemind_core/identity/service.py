@@ -140,6 +140,11 @@ def named_cookie(request: Request, name: str) -> str:
     return request.cookies.get(name, "")
 
 
+def carries_sign_in(request: Request) -> bool:
+    """Whether the request brings any cookie or credential at all: a reason to ask who it is, never an answer to that."""
+    return bool(request.cookies or request.headers.get("authorization"))
+
+
 def source_of(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 

@@ -10,6 +10,7 @@ import type { CatalogApp } from '../api/types';
 import { toPaletteApp } from '../data/adapters';
 import { homeLayoutStore } from '../data/prefs';
 import { renderApp } from '../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 import { layoutModeStore } from './layoutMode';
 
 const T = { timeout: 4000 };
@@ -58,9 +59,13 @@ it('Home in the Console view lists it and leads to its own page, not to the Mark
 });
 
 it('"Recent" leads to its own page', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => (new URL(url).pathname === '/v1/me/home'
-    ? Response.json({ version: 3, layout: 'classic', recent: ['app:uptime-kuma'] }, { headers: { ETag: '"1"' } })
-    : Response.json({}, { status: 404 }))));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const path = new URL(url).pathname;
+    // "Recent" is on the classic Home: the person's saved choice, which only the box can confirm.
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
+    if (path !== '/v1/me/home') return Response.json({}, { status: 404 });
+    return Response.json({ version: 3, layout: 'classic', recent: ['app:uptime-kuma'] }, { headers: { ETag: '"1"' } });
+  }));
   renderApp({ token: 'owner-demo', mock: false });
   const recent = (await screen.findByRole('heading', { name: 'Recent' }, T)).closest('.dash-recent') as HTMLElement;
   expect(await within(recent).findByRole('link', { name: 'Uptime Kuma' }, T)).toHaveAttribute('href', OWN_PAGE);

@@ -97,8 +97,8 @@ function DeviceLockUnavailable({ reason }: { reason: string }) {
   return <Card as="section" title="The box’s own screen">
     <p>{reason}</p>
     <fieldset disabled>
-      <p><label>Lock the screen after{' '}<select><option>Unavailable</option></select></label></p>
-      <p><label>Turn the screen off after{' '}<select><option>Unavailable</option></select></label></p>
+      <p><label>Lock the screen after{' '}<select disabled><option>Unavailable</option></select></label></p>
+      <p><label>Turn the screen off after{' '}<select disabled><option>Unavailable</option></select></label></p>
       <Button disabled>Lock the box&apos;s screen now</Button>
     </fieldset>
   </Card>;
