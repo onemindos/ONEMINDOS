@@ -8,6 +8,7 @@ import { SessionProvider } from '../../session';
 import { MockApi } from '../../api/mock';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openScreen, renderApp } from '../../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../../test/spacesHub';
 import { personStorage } from '../../data/prefs';
 import { HOME_COLUMN } from './store';
 
@@ -85,6 +86,9 @@ it('restores just the top screen on a narrow display', async () => {
 
 it('follows browser history and restores the same owner under a newly issued token', async () => {
   const user = userEvent.setup();
+  // The classic desktop keeps one stack of windows. It is the person's saved choice, which only the box can confirm.
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new URL(String(url), window.location.origin).pathname === '/v1/me/spaces'
+    ? spacesResponse(newSpacesDocument({ classic_desktop: true })) : Response.json({}, { status: 404 })));
   const deps = { mock: false, knownPrincipal: () => undefined, makeApi: () => new MockApi('owner-demo') };
   const visit = (token: string, path: string) => {
     sessionStorage.setItem('onemind.token', token);
@@ -92,6 +96,7 @@ it('follows browser history and restores the same owner under a newly issued tok
     return render(<BrowserRouter><SessionProvider deps={deps}><App mock={false} /></SessionProvider></BrowserRouter>);
   };
   const first = visit('first-test-session', '/approvals?highlight=test');
+  await screen.findByRole('button', { name: /screens and apps/ }); // the classic dock: the saved choice has arrived
   await screen.findByRole('region', { name: 'Approvals' });
   await openScreen(user, /Market/);
   expect(location.pathname).toBe('/market');
