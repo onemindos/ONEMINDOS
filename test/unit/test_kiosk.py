@@ -233,6 +233,20 @@ class BrowserPolicy(unittest.TestCase):
                          {"DeveloperToolsAvailability": 2, "AllowFileSelectionDialogs": False, "DownloadRestrictions": 3,
                           "BrowserGuestModeEnabled": False, "PrintingEnabled": False, "PasswordManagerEnabled": False, "BrowserSignin": 0})
 
+    def test_the_dashboards_window_may_open_an_apps_own_address(self):
+        # An installed app opens at http://<id>.localhost:8080 in a pop-up of the dashboard's browser, which runs under
+        # this lockdown. Chromium's filter format: a host without a leading dot also matches the names under it, and the
+        # port must be the same (components/url_matcher/url_util.cc, FilterToComponents). So the plain entry is enough.
+        import json
+        with open(self.PATH) as f:
+            pol = json.load(f)
+        self.assertIn("http://localhost:8080", pol["URLAllowlist"])
+        for name in ("onemind-privacy.json", "onemind-kiosk.json"):
+            with open(os.path.join(self.MANAGED, name)) as f:
+                pol.update(json.load(f))
+        # No policy forbids pop-ups, so Chromium's default holds: a pop-up from the person's own click opens.
+        self.assertFalse([key for key in pol if "Popup" in key])
+
     def test_the_browser_makes_no_background_calls_out(self):
         # C-10 (final review 2), offline first and sovereign ownership: no metrics, no Safe Browsing lookups,
         # no component updates, no translate, spelling or search suggestions, no default-browser check.

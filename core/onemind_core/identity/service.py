@@ -19,6 +19,7 @@ import secrets
 import threading
 from collections import deque
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -345,6 +346,8 @@ class IdentityService:
         user = self._browser_user(s, now)
         if user is None:
             return None
+        if sealed.screen_epoch is not None and (not s.screen or sealed.screen_epoch != s.screen_app_epoch):
+            return None
         if s.screen:
             self.screen.refuse_if_locked(request, s, user, now)
         if s.screen or sealed.hour_over:
@@ -577,7 +580,9 @@ class IdentityService:
             row = SessionRow(transport="cookie", secret_hash=sha256_hex(cookie), csrf_hash=sha256_hex(csrf),
                              expires_at=exp, **common)
             out.update(csrf_token=csrf, _cookies={"session": cookie, "csrf": csrf, "max_age": int((exp - now).total_seconds())})
-        with self.repo.db.session.begin() as db:
+        at_desktop = row.screen and screenpeer.from_box_screen(request)
+        transaction = self.repo.lock_household if at_desktop else self.repo.db.session.begin
+        with self.screen.transition if at_desktop else nullcontext(), transaction() as db:
             current = db.execute(update(UserRow).where(
                 UserRow.id == user.id, UserRow.credential_revision == user.credential_revision,
                 UserRow.disabled.is_(False),
@@ -588,6 +593,12 @@ class IdentityService:
             if current is None:
                 raise ApiError(401, "unauthenticated", "credentials changed; sign in again",
                                reason="credentials_changed")
+            if at_desktop and self.screen.takes_app_windows(ended):
+                # A fresh desktop sign-in replaces all previous window grants on this box, independently of
+                # what happens to the previous browser sessions. Remote sign-ins do not affect this desktop.
+                db.execute(update(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None))
+                           .values(screen_app_epoch=None))
+                row.screen_app_epoch = secrets.token_hex(16)
             db.add(row)
             if ended is not None:
                 db.execute(update(SessionRow).where(SessionRow.id == ended, SessionRow.revoked_at.is_(None))
