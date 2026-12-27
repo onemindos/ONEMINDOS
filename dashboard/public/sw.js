@@ -5,18 +5,23 @@
 // Hard rules (tested in src/pwa.test.ts):
 //  - Never cache or even touch anything under /v1/, /healthz, /mcp or /openapi.json: API answers
 //    are private to the signed-in person and must always come live from the hub.
+//  - The same for every other address the hub answers itself: /.onemind/ (an installed app's window at
+//    the box's own screen), /signin, /dav, /pim-dav and /.well-known. A page load the worker passes on
+//    reaches the hub as a script's request (Sec-Fetch-Dest: empty), and the hub refuses that for an app.
 //  - Never handle a request that carries an Authorization header, any non-GET request, or any
 //    other origin.
 //  - A navigation is network-first; the cached page (the app shell, no data, no tokens) is only
 //    used when the network fails, so a stale shell never hides a new release.
-const CACHE = 'onemind-shell-v1';
-const API = /^\/(v1\/|healthz$|mcp$|openapi\.json$)/;
+//  - That page is only ever taken from a load of `/`, which is always the dashboard's own. Any other
+//    address may answer with something else (a file, an app under /apps/), so its answer is not kept.
+const CACHE = 'onemind-shell-v2'; // v2: throws away what v1 may have kept from another address
+const HUB = /^\/((v1|\.onemind|\.well-known|dav|pim-dav)(\/|$)|(healthz|mcp|openapi\.json|signin)$)/;
 const STATIC = /^\/(assets\/|brand\/|manifest\.webmanifest$)/;
 
 function handles(request, url, origin) {
   if (request.method !== 'GET') return false;
   if (url.origin !== origin) return false;
-  if (API.test(url.pathname)) return false;
+  if (HUB.test(url.pathname)) return false;
   if (request.headers.has('authorization')) return false;
   return request.mode === 'navigate' || STATIC.test(url.pathname);
 }
@@ -42,7 +47,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          if (res.ok && res.type === 'basic') {
+          if (url.pathname === '/' && res.ok && res.type === 'basic') {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put('/', copy));
           }
