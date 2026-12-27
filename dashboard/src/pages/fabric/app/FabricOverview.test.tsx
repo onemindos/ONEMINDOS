@@ -37,9 +37,15 @@ describe('the heading is true', () => {
     ['a late hub', fleet([thing('node:box', 'hub', 'stale')]), false, '1 joined, 1 needs you'],
     ['a failed update', fleet([box, thing('node:a', 'node', 'online', { rollout: { id: 'r', state: 'failed', version: null } })]), false, '2 joined, 1 needs you'],
     ['a phone that is away', fleet([box, thing('phone:p', 'phone', 'offline')]), false, '2 joined, 1 not online'],
-    ['a state nobody knows', fleet([box, thing('app:x', 'app_device', 'unknown')]), false, '2 joined, 1 not online'],
+    ['a phone nobody heard from', fleet([box, thing('phone:p', 'phone', 'unknown')]), false, '2 joined, 1 not heard from yet'],
+    ['one that is away and one nobody heard from', fleet([box, thing('phone:p', 'phone', 'offline'), thing('device:d', 'integration_device', 'unknown')]), false, '3 joined, 1 not online, 1 not heard from yet'],
+    // The hub never says how a browser is: not a fault, and not "all online" either.
+    ['a browser', fleet([box, thing('app:x', 'app_device', 'unknown')]), false, '2 joined'],
+    ['the web app of the hub itself', fleet([box, thing('app:dashboard', 'app_device', 'unknown')]), false, 'Only this hub so far'],
+    ['the web app of the hub and a computer', fleet([box, thing('app:dashboard', 'app_device', 'unknown'), thing('node:a', 'node')]), false, '2 joined, all online'],
+    ['a phone a person named dashboard', fleet([box, thing('phone:dashboard', 'phone')]), false, '2 joined, all online'],
     ['a list that could not be read', fleet([box], [{ name: 'machines', state: 'unavailable' }]), false, '1 joined, not everything could be read'],
-    ['a list that is switched off', fleet([box], [{ name: 'mesh', state: 'off' }]), false, '1 joined, online'],
+    ['a list that is switched off', fleet([box], [{ name: 'mesh', state: 'off' }]), false, 'Only this hub so far'],
     ['an old answer', fleet([box]), true, '1 joined, not up to date'],
     ['no answer', undefined, true, 'What joined could not be read'],
     ['nothing', fleet([]), false, '0 joined'],
@@ -58,6 +64,19 @@ it('puts the hub in the middle and everything around it, each a link to its page
   const nats = await screen.findByRole('link', { name: /NATS Working Computers linked 1 of 2 Messages waiting 7 Message storage 2(\.0)? MB of 1(\.0)? GB/ });
   expect(nats).toHaveAttribute('href', '/fabric/messages');
   expect(await seriousViolations(container)).toEqual([]);
+});
+
+it('keeps the web app of the hub off the map, and names it a part of the hub in the list', async () => {
+  const user = userEvent.setup();
+  open(fleet([box, thing('app:dashboard', 'app_device', 'unknown')]));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Only this hub so far' })).toBeVisible();
+  expect(within(screen.getByRole('list', { name: 'Everything that joined' })).getAllByRole('link')).toHaveLength(1);
+  expect(screen.getByRole('link', { name: 'Add something' })).toHaveAttribute('href', '/fabric/add');
+  await user.click(screen.getByRole('button', { name: 'List' }));
+  expect(screen.getByText(/^1 in all, /)).toBeVisible();
+  const row = within(screen.getByRole('list', { name: 'Fleet members' })).getAllByRole('listitem')[1]!;
+  expect(row).toHaveTextContent('dashboard · Part of the hub');
+  expect(row).not.toHaveTextContent(/not heard|unknown/);
 });
 
 it('groups the map by kind when there is too much, and a group opens as a list', async () => {
@@ -84,7 +103,7 @@ it('says what it does not know: no fleet, and a NATS that does not answer or giv
 it('does not ask for NATS for somebody who may not read it', async () => {
   shell.role = 'teen';
   const { asked } = open(fleet([box]));
-  await screen.findByRole('heading', { level: 1, name: '1 joined, online' });
+  await screen.findByRole('heading', { level: 1, name: 'Only this hub so far' });
   expect(asked).not.toContain('/v1/engine');
   expect(screen.queryByText('NATS')).toBeNull();
 });

@@ -13,7 +13,7 @@ import { useGateway, viaSdk } from '../../../lib/gateway';
 import { usePoll, type Polled } from '../../../lib/hooks';
 import { useSignedIn } from '../../../session';
 import { useShell } from '../../../shell/Shell';
-import { FleetActions, HEALTH_TONE, KIND_WORDS, ROLLOUT_WORDS, useFleet, type Member } from '../../OneFleet';
+import { FleetActions, HEALTH_TONE, KIND_WORDS, kindWord, reports, ROLLOUT_WORDS, useFleet, type Member } from '../../OneFleet';
 import { WakeControls } from '../../Nodes';
 import { NodeMetrics } from '../../nodes/NodeMetrics';
 import { WORD } from './FabricOverview';
@@ -47,11 +47,11 @@ function LiveThing({ token, id }: { token: string; id: string }) {
   const nodeId = computer ? m.id.slice('node:'.length) : undefined;
   const old = !!fleet.error;
   return <>
-    <PageHeader title={m.name} lede={[KIND_WORDS[m.kind] ?? m.kind, m.role && !['hub', 'vm', 'mesh', m.kind].includes(m.role) ? m.role : '', m.detail].filter(Boolean).join(' · ')} />
+    <PageHeader title={m.name} lede={[kindWord(m), m.role && !['hub', 'vm', 'mesh', m.kind].includes(m.role) ? m.role : '', m.detail].filter(Boolean).join(' · ')} />
     {old && <p className="om-note om-tone-warn" role="status">The hub does not answer now. This is the last it said.</p>}
     {said}
     <Card title="How it is">
-      <p><StatusPill tone={old ? 'neutral' : HEALTH_TONE[m.health] ?? 'neutral'} label={WORD[m.health] ?? m.health} detail={m.last_seen ? `last heard ${formatAgo(secondsSince(m.last_seen, hub.now))}` : 'the hub does not say since when'} /></p>
+      <p><StatusPill tone={old ? 'neutral' : HEALTH_TONE[m.health] ?? 'neutral'} label={m.health === 'unknown' && !reports(m) ? 'the hub does not hear how it is' : WORD[m.health] ?? m.health} detail={m.last_seen ? `last heard ${formatAgo(secondsSince(m.last_seen, hub.now))}` : 'the hub does not say since when'} /></p>
       <dl className="om-facts">
         <Fact name="Version">{m.os?.version ?? 'Not reported'}{m.os?.available_version && m.os.available_version !== m.os.version ? `, ${m.os.available_version} on offer` : ''}</Fact>
         {m.rollout && <Fact name="Update">{[m.rollout.version, ROLLOUT_WORDS[m.rollout.state] ?? m.rollout.state].filter(Boolean).join(' · ')}</Fact>}
@@ -64,8 +64,8 @@ function LiveThing({ token, id }: { token: string; id: string }) {
     <Card title="Lately">{nodeId ? <Lately token={token} nodeId={nodeId} /> : <p>The hub keeps no events for a single {(KIND_WORDS[m.kind] ?? 'thing').toLowerCase()} yet. <Link to="/activity">Everything that happened</Link></p>}</Card>
     <Card title="What you can do">
       <div className="dash-actions"><FleetActions member={m} reload={fleet.reload} onDone={setDone} />{own(m)}</div>
-      {!m.actions?.length && m.kind !== 'node' && <p className="om-hint">{role === 'owner' ? 'The hub offers no action of its own for this one.' : 'Only an owner is offered actions here.'}</p>}
-      {m.kind === 'node' && nodeId && <WakeControls nodeId={nodeId} disabled={old || hub.freshness !== 'live' || hub.canRequest === 'no'} />}
+      {!m.actions?.length && !(m.kind === 'node' && m.health === 'offline') && <p className="om-hint">{role === 'owner' ? 'The hub offers no action of its own for this one.' : 'Only an owner is offered actions here.'}</p>}
+      {m.kind === 'node' && m.health === 'offline' && nodeId && <WakeControls nodeId={nodeId} disabled={old || hub.freshness !== 'live' || hub.canRequest === 'no'} />}
     </Card>
   </>;
 }

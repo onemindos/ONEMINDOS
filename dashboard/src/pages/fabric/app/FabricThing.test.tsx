@@ -64,7 +64,22 @@ it('shows a computer: how it is and since when, what runs on it, its link, the n
   await waitFor(() => expect(screen.getByRole('button', { name: /^Ask:/ })).toBeEnabled());
   expect(screen.queryByText(/Try again/)).toBeNull();
   expect(sent.filter(one => one.call.startsWith('POST'))).toEqual([{ call: 'POST /v1/actions', body: expect.objectContaining({ type: 'os.update.install', params: { node_id: 'shed' } }) }]);
+  // It still answers, only late: there is nothing to wake.
+  expect(screen.queryByRole('button', { name: 'Request wake' })).toBeNull();
   expect(await seriousViolations(container)).toEqual([]);
+});
+
+it('offers to wake a computer only when it is off', async () => {
+  hub({ '/v1/fleet': { members: [{ ...members[0]!, health: 'offline' }], sources: [], counts: {}, versions: [] } });
+  open('node:shed');
+  expect((await card('What you can do')).getByRole('button', { name: 'Request wake' })).toBeVisible();
+});
+
+it('calls the web app of the hub a part of the hub, and does not guess how it is', async () => {
+  hub({ '/v1/fleet': { members: [{ ...base, id: 'app:d', kind: 'app_device', name: 'dashboard', role: 'app', health: 'unknown' }], sources: [], counts: {}, versions: [] } });
+  open('app:d');
+  expect(await screen.findByText('Part of the hub · app')).toBeVisible();
+  expect((await card('How it is')).getByText('the hub does not hear how it is')).toBeVisible();
 });
 
 it('gives a virtual machine and a device the same page, without parts the hub knows nothing about', async () => {

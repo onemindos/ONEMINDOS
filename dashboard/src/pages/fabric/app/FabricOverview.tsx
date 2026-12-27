@@ -10,7 +10,7 @@ import { useNow, usePoll } from '../../../lib/hooks';
 import { useSignedIn } from '../../../session';
 import { href } from '../../../shell/routes';
 import { useShell } from '../../../shell/Shell';
-import { FleetList, KIND_WORDS, SOURCE_WORDS, useFleet, type FleetView, type Member } from '../../OneFleet';
+import { FleetList, isHubsOwn, kindWord, reports, SOURCE_WORDS, useFleet, type FleetView, type Member } from '../../OneFleet';
 import { mayOpen, PARTS, partPath, thingPath } from './parts';
 
 type Engine = components['schemas']['EngineView'];
@@ -18,7 +18,8 @@ type Engine = components['schemas']['EngineView'];
 export const MAP_LIMIT = 12;
 export const ICON: Record<string, IconName> = { hub: 'hub', node: 'monitor', vm: 'layers', phone: 'phone', app_device: 'apps', mesh_device: 'network', integration_device: 'radio' };
 const PLURAL: Record<string, string> = { node: 'Computers', vm: 'Virtual machines', phone: 'Phones', app_device: 'Apps and browsers', mesh_device: 'Mesh devices', integration_device: 'Devices' };
-export const WORD: Record<string, string> = { online: 'online', stale: 'late to answer', offline: 'offline', unknown: 'not known' };
+export const WORD: Record<string, string> = { online: 'online', stale: 'late to answer', offline: 'offline', unknown: 'not heard from yet' };
+const stateWord = (m: Member) => (m.health === 'unknown' && !reports(m) ? kindWord(m) : WORD[m.health] ?? m.health);
 
 /** A phone in a pocket or a machine somebody switched off is not online and still nobody's problem. A box that went
  *  silent is, and so is an update that failed. */
@@ -27,11 +28,16 @@ export const needsYou = (m: Member) => ((m.kind === 'hub' || m.kind === 'node') 
 /** Never better than what is known: "all online" only when every list was read and everything in it is online. */
 export function heading(fleet: FleetView | undefined, error: boolean): string {
   if (!fleet) return error ? 'What joined could not be read' : 'Reading what joined…';
-  const n = fleet.members.length, need = fleet.members.filter(needsYou).length;
-  const away = fleet.members.filter(m => m.health !== 'online' && !needsYou(m)).length;
+  const members = fleet.members.filter(m => !isHubsOwn(m));
+  const n = members.length, need = members.filter(needsYou).length;
+  const calm = members.filter(m => !needsYou(m));
+  const away = calm.filter(m => m.health === 'offline' || m.health === 'stale').length;
+  const silent = calm.filter(m => m.health === 'unknown' && reports(m)).length;
   const unread = fleet.sources.some(s => s.state === 'unavailable' || s.state === 'not_allowed');
-  const rest = [need && `${need} ${need === 1 ? 'needs' : 'need'} you`, away && `${away} not online`, unread && 'not everything could be read', error && 'not up to date'].filter(Boolean);
-  return [`${n} joined`, ...(rest.length ? rest : n ? [n === 1 ? 'online' : 'all online'] : [])].join(', ');
+  const rest = [need && `${need} ${need === 1 ? 'needs' : 'need'} you`, away && `${away} not online`, silent && `${silent} not heard from yet`, unread && 'not everything could be read', error && 'not up to date'].filter(Boolean);
+  if (!rest.length && n === 1 && members[0]!.kind === 'hub') return 'Only this hub so far';
+  // An app or a browser that never says how it is does not make "all online" true.
+  return [`${n} joined`, ...(rest.length ? rest : n && members.every(m => m.health === 'online') ? [n === 1 ? 'online' : 'all online'] : [])].join(', ');
 }
 
 export function FabricOverview() {
@@ -59,7 +65,7 @@ function LiveOverview({ token }: { token: string }) {
       <Button size="sm" variant={list ? 'ghost' : 'secondary'} aria-pressed={!list} onClick={() => setList(undefined)}>Map</Button>
       <Button size="sm" variant={list ? 'secondary' : 'ghost'} aria-pressed={!!list} onClick={() => setList('all')}>List</Button>
     </div>}
-    {f && (list ? <FleetList key={list} fleet={fleet} first={list} /> : <FabricMap members={f.members} old={!!fleet.error} onKind={setList} />)}
+    {f && (list ? <FleetList key={list} fleet={fleet} first={list} /> : <FabricMap members={f.members.filter(m => !isHubsOwn(m))} old={!!fleet.error} onKind={setList} />)}
     {gaps.length > 0 && <p className="om-note">Not in this list: {gaps.map(s => `${s.name.replaceAll('_', ' ')} ${SOURCE_WORDS[s.state] ?? s.state}`).join('; ')}.</p>}
     {mayOpen(PARTS.find(p => p.id === 'messages')!, people, role) && <NatsLine token={token} />}
     <p className="fab-more"><Link to={href.network}>Network and mesh in Settings</Link></p>
@@ -95,10 +101,10 @@ function FabricMap({ members, old, onKind }: { members: Member[]; /** The hub no
 }
 
 function Thing({ m }: { m: Member }) {
-  const mark = needsYou(m) ? 'alert' : m.health === 'online' ? undefined : m.health === 'unknown' ? 'info' : 'x';
-  return <Link className="fab-thing" to={thingPath(m.id)} data-health={needsYou(m) ? 'offline' : m.health} title={m.name} aria-label={`${m.name}, ${KIND_WORDS[m.kind] ?? m.kind}, ${WORD[m.health] ?? m.health}${needsYou(m) ? ', needs you' : ''}`}>
+  const mark = needsYou(m) ? 'alert' : m.health === 'online' ? undefined : m.health === 'unknown' ? (reports(m) ? 'info' : undefined) : 'x';
+  return <Link className="fab-thing" to={thingPath(m.id)} data-health={needsYou(m) ? 'offline' : m.health} title={m.name} aria-label={`${m.name}, ${[...new Set([kindWord(m), stateWord(m)])].join(', ')}${needsYou(m) ? ', needs you' : ''}`}>
     <span className="fab-dot"><Icon name={ICON[m.kind] ?? 'info'} size={m.kind === 'hub' ? 26 : 20} />{mark && <i><Icon name={mark} size={12} /></i>}</span>
-    <strong>{m.name}</strong><small>{WORD[m.health] ?? m.health}</small>
+    <strong>{m.name}</strong><small>{stateWord(m)}</small>
   </Link>;
 }
 

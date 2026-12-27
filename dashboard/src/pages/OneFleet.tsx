@@ -25,6 +25,12 @@ export const KIND_WORDS: Record<string, string> = {
   hub: 'The box', node: 'Computer', vm: 'Virtual machine', phone: 'Phone', app_device: 'App or browser',
   mesh_device: 'Mesh device', integration_device: 'Integration device',
 };
+/** The hub's own web app. Whoever signs in here is listed under this name (dashboard/src/api/client.ts, client_name):
+ *  it is a part of the hub and not something that joined it. */
+export const isHubsOwn = (m: Member) => m.kind === 'app_device' && m.name.trim().toLowerCase() === 'dashboard';
+/** The hub never says how an app or a browser is, so its silence means nothing. Everything else should report. */
+export const reports = (m: Member) => m.kind !== 'app_device';
+export const kindWord = (m: Member) => (isHubsOwn(m) ? 'Part of the hub' : KIND_WORDS[m.kind] ?? m.kind);
 export const HEALTH_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'neutral'> = { online: 'ok', stale: 'warn', offline: 'bad', unknown: 'neutral' };
 export const ROLLOUT_WORDS: Record<string, string> = { waiting: 'Waiting for its wave', offered: 'Offered the update', succeeded: 'Updated', failed: 'Failed' };
 export const SOURCE_WORDS: Record<string, string> = { off: 'is off', unavailable: 'could not be read', not_allowed: 'is not shown to you' };
@@ -101,7 +107,7 @@ export function FleetList({ fleet, first = 'all' }: { fleet: Polled<FleetView>; 
   const shown = f.members.filter((m) => kind === 'all' || m.kind === kind);
   return <section aria-label="Everything joined, as a list" className="dash-stack">
       <Card title="Everything that joined this OneMind">
-        <p className="om-note">{f.counts.total ?? f.members.length} in all, {f.counts.online ?? 0} online.{f.versions.length > 0 && ` OS versions: ${f.versions.map((v) => `${String(v.version)} on ${String(v.count)}`).join(', ')}.`}</p>
+        <p className="om-note">{f.members.filter((m) => !isHubsOwn(m)).length} in all, {f.counts.online ?? 0} online.{f.versions.length > 0 && ` OS versions: ${f.versions.map((v) => `${String(v.version)} on ${String(v.count)}`).join(', ')}.`}</p>
         {kinds.length > 1 && <p>
           <label htmlFor="fleet-kind">Show</label>{' '}
           <select id="fleet-kind" className="om-input" value={kind} onChange={(e) => setKind(e.target.value)}>
@@ -110,7 +116,7 @@ export function FleetList({ fleet, first = 'all' }: { fleet: Polled<FleetView>; 
           </select>
         </p>}
         {shown.length === 0 ? <p>Nothing has joined yet. Add a machine from Add machine, or pair a phone from the OneMind app.</p> : <ul aria-label="Fleet members">{shown.map((m) => <li key={m.id}>
-          <strong><Link to={`/fabric/joined/${encodeURIComponent(m.id)}`}>{m.name}</Link></strong> · {KIND_WORDS[m.kind] ?? m.kind} · <StatusPill tone={HEALTH_TONE[m.health] ?? 'neutral'} label={m.health} />
+          <strong><Link to={`/fabric/joined/${encodeURIComponent(m.id)}`}>{m.name}</Link></strong> · {kindWord(m)}{(reports(m) || m.health !== 'unknown') && <> · <StatusPill tone={HEALTH_TONE[m.health] ?? 'neutral'} label={m.health === 'unknown' ? 'not heard from yet' : m.health} /></>}
           <dl className="om-facts">
             {m.detail && <div><dt>About</dt><dd>{m.detail}</dd></div>}
             {m.os && <div><dt>OS</dt><dd>{m.os.version ?? 'Not reported'}{m.os.update_state ? ` · ${m.os.update_state}` : ''}{m.os.available_version && m.os.available_version !== m.os.version ? ` · ${m.os.available_version} on offer` : ''}</dd></div>}

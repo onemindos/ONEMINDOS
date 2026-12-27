@@ -95,7 +95,7 @@ export function Nodes() {
             {nodes.map((n) => (
               <li key={n.node_id}>
                 <NodeCard node={{ ...n, status: hub.nodeStatus(n) }} now={hub.now}
-                  actions={<><Link to={`/fabric/joined/${encodeURIComponent(`node:${n.node_id}`)}`} aria-label={`Open ${n.hostname}`}>Open</Link><NodeMetrics nodeId={n.node_id} label={n.hostname} /><WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} /></>} />
+                  actions={<><Link to={`/fabric/joined/${encodeURIComponent(`node:${n.node_id}`)}`} className="om-btn om-btn-ghost om-btn-sm" aria-label={`Open ${n.hostname}`}>Open</Link><NodeMetrics nodeId={n.node_id} label={n.hostname} />{hub.nodeStatus(n) === 'offline' && <WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} />}</>} />
               </li>
             ))}
           </ul>

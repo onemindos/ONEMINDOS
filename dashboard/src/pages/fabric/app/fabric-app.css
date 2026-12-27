@@ -17,6 +17,7 @@
 .fab-side .fab-add { justify-content: center; border: 1px solid color-mix(in srgb, var(--fab) 45%, transparent); font-weight: var(--om-font-weight-medium); }
 .fab-side .fab-add[aria-current] { background: var(--fab-soft); }
 .fab-main { flex: 1; min-width: 0; }
+.fab-main a.om-btn { text-decoration: none; }
 
 /* Little room: the list folds to its icons. The names stay for a screen reader and on hover. */
 @container fab (max-width: 36rem) {
