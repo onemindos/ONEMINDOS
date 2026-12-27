@@ -53,7 +53,7 @@ export function BackupsSection({ data, now, onIntent, onRetry }: SectionProps<Ba
               <div className="om-set-facts">
                 <Fact label="Last backup" value={ago(latest, now)} />
                 <Fact label="Destinations current" value={`${d.destinations.filter((x) => x.state === 'current').length} of ${d.destinations.length}`} />
-                <Fact label="Emergency kit" value={d.emergencyKit.saved ? `${d.emergencyKit.keys} of ${d.emergencyKit.of} keys saved` : 'Not saved'} pill={
+                <Fact label="Recovery kit" value={d.emergencyKit.saved ? `${d.emergencyKit.keys} of ${d.emergencyKit.of} keys saved` : 'Not saved'} pill={
                     !d.emergencyKit.saved ? (
                       <StatusPill tone="bad" label="Save it now" />
                     ) : d.emergencyKit.keys < d.emergencyKit.of ? (

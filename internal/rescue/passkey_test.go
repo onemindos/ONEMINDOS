@@ -361,7 +361,7 @@ func TestPageOffersTheKitWhenThereIsNoPasskey(t *testing.T) {
 	e := newPkEnv(t, acceptOnce())
 	b, _ := io.ReadAll(e.req(t, "GET", "/terminal", ownerToken, false, "").Body)
 	page := string(b)
-	for _, want := range []string{`id="kit"`, "kit_key", "const atBox= true ", "printed emergency kit"} {
+	for _, want := range []string{`id="kit"`, "kit_key", "const atBox= true ", "printed recovery kit"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

@@ -152,7 +152,7 @@ export function restoreRequest(snapshotId: string, scope: { app_id: string; path
 export function overviewNotice(s: BackupsStatus): { tone: Tone; text: string } | null {
   if (s.agent === 'unreachable') return { tone: 'bad', text: 'The backup agent on the hub is not answering. Backups are not running.' };
   if (s.destinations.length === 0) return { tone: 'info', text: 'Add a backup destination to switch backups on.' };
-  if (s.kit.state !== 'confirmed') return { tone: 'warn', text: 'Save your emergency kit. Without it, a lost box means lost backups.' };
+  if (s.kit.state !== 'confirmed') return { tone: 'warn', text: 'Save your recovery kit. Without it, a lost box means lost backups.' };
   if (s.copies < 2) return { tone: 'info', text: 'One copy only. A second destination in another place protects against fire and theft.' };
   return null;
 }

@@ -32,7 +32,7 @@ func runRecoverOwner(args []string) int {
 	in := bufio.NewReader(os.Stdin)
 	for {
 		if *loop {
-			fmt.Println("\nOneMind owner recovery. Lost every passkey? Have your printed emergency kit ready.")
+			fmt.Println("\nOneMind owner recovery. Lost every passkey? Have your printed recovery kit ready.")
 			fmt.Print("Press Enter to start. ")
 			if _, err := in.ReadString('\n'); err != nil {
 				return 0
