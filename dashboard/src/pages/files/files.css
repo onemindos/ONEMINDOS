@@ -2,9 +2,9 @@
 /* Atlas Files (prototype 07). Tokens only: colour values come from ui/ tokens (#1336). */
 .dash-files { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--om-space-6); align-items: start; }
 .dash-files-main { min-width: 0; display: flex; flex-direction: column; gap: var(--om-space-3); }
-@media (max-width: 760px) { .dash-files { grid-template-columns: minmax(0, 1fr); } }
+@container om-page (max-width: 760px) { .dash-files { grid-template-columns: minmax(0, 1fr); } }
 .dash-files-nav { display: flex; flex-direction: column; gap: var(--om-space-1); padding-right: var(--om-space-3); border-right: 1px solid var(--om-color-border); }
-@media (max-width: 760px) { .dash-files-nav { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--om-color-border); padding-bottom: var(--om-space-3); } }
+@container om-page (max-width: 760px) { .dash-files-nav { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--om-color-border); padding-bottom: var(--om-space-3); } }
 .dash-files-head { margin: var(--om-space-3) 0 var(--om-space-1); padding: 0 var(--om-space-3); font-size: var(--om-font-size-sm); font-weight: var(--om-font-weight-semibold); color: var(--om-color-text-muted); }
 .dash-files-head:first-child { margin-top: 0; }
 .dash-files-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -28,6 +28,6 @@
 
 .om-office-frame {
   width: 100%;
-  min-height: min(70vh, 48rem);
+  min-height: min(70cqh, 48rem);
   border: 0;
 }

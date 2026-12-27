@@ -7,7 +7,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
-import { Button, EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
+import { Button, EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, TableScroll, type Freshness } from '@onemind/ui';
 import { useFindDevices } from '../../apps/find/FindScreen';
 import type { MachineRecord } from '../../api/types';
 import { useHub } from '../../data/hub';
@@ -398,7 +398,7 @@ function Plan({ site, items, selected, onSelect }: { site: GeoSite; items: MapIt
 function ItemList({ items, empty, selected, onSelect }: { items: MapItem[]; empty: string; selected?: string; onSelect: (k: string) => void }) {
   if (items.length === 0) return <p className="om-note">{empty}</p>;
   return (
-    <table className="dash-map-list">
+    <TableScroll label="Things on the map"><table className="dash-map-list">
       <thead><tr><th scope="col">Name</th><th scope="col">Layer</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Age</th><th scope="col">Place</th></tr></thead>
       <tbody>
         {items.map((it) => (
@@ -412,7 +412,7 @@ function ItemList({ items, empty, selected, onSelect }: { items: MapItem[]; empt
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableScroll>
   );
 }
 
