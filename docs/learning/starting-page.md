@@ -26,6 +26,9 @@ Everybody else still gets `same-origin`, and so does every other address of the 
 ## Why not simply everywhere?
 With that mark, any website open in a browser can find out that a OneMind box answers at an address. On the home network that would help a website search for boxes. On the box itself it says only what the person at the screen already sees: OneMind runs here. We also did not switch a browser protection off: that would weaken every page the screen shows, not one answer.
 
+## The window keeps its first name
+On Wayland, Chromium names a window after the address it was opened with, and keeps that name when the page moves on. So the dashboard's window has three possible names: opened at once, opened on the starting page, or opened on the short form of a sign-in at the lock. The one list is `DASHBOARD_WINDOWS` in `onemind_desktop_lifecycle.py`; labwc's `rc.xml` has the same three, and a test compares them with the addresses the code opens. The name alone does not say what the window shows, but the title does: the box's own bar goes away only when the title is `OneMind`. On the starting page it stays, so a hub that never answers does not leave a screen without a bar.
+
 ## How it is tested
 - `core/tests/test_healthz_starting_page.py`: who gets which mark.
 - `core/tests/test_starting_page_browser.py`: a real browser opens the image's own page against a running hub, with the new mark and, as a control, with the old one. It is skipped where no Chromium is installed.

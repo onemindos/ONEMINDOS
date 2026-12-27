@@ -43,7 +43,8 @@ interface Props {
   tile?: Rect;
   /** Absent where the window's menu in the bar has it. */
   onSend?(workspace: number): void;
-  onPosition(rect: Rect): void;
+  /** `byItself`: the first size of a new window, not a person's choice. */
+  onPosition(rect: Rect, byItself?: boolean): void;
   /** A half, a quarter or, for all of the stage, full size. `from` is where a drag began. */
   onSnap(rect: Rect, from?: Rect): void;
   onMax(): void;
@@ -115,7 +116,7 @@ export function WindowFrame({ item, z, active, narrow, here, unseen, tile, onSen
     if (id === 'home' && (rect.x < HOME_COLUMN || rect.width !== 100 - HOME_COLUMN - 10 || rect.height !== 84)) return;
     const width = Math.min(100, initial.width * 100 / stage.width);
     const height = Math.min(100, initial.height * 100 / stage.height);
-    onPosition({ x: (100 - width) / 2, y: (100 - height) / 2, width, height });
+    onPosition({ x: (100 - width) / 2, y: (100 - height) / 2, width, height }, true);
   }, [id, item.needsInitialSize, maximised, narrow, onPosition, rect, tile]);
   const stageOf = () => frame.current?.parentElement?.getBoundingClientRect();
   function pointerDown(e: PointerEvent<HTMLButtonElement>, handle: Handle) {

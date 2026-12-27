@@ -1,0 +1,5 @@
+---
+pr: 2587
+branch: gate/latitude-round-1
+---
+Repairs on the box's screen. The box's own bar goes away on a laptop without a touch screen: a sound card's beeper, which udev gives no kind, no longer counts as a possible touch screen. The dashboard's window is known by all three names it can have (opened at once, after the starting page of a slow hub, after a sign-in at the lock), so it always fills the screen without a title strip and the bar goes once OneMind itself is shown, not before. The first-boot test F96 leaves the bar out when it reads the picture of the starting page. Settings > Lock screen has an icon of its own, Spaces keeps one steady copy of its state while the account changes, and the browser checks open a part of the Fabric app. A window you enlarge or move in the first second after a page opens keeps that size when your Space arrives. The test that keeps a web terminal out of the gateway now allows exactly one thing, the name of the box's own terminal program that an owner opens on the box's own screen, and refuses every other mention.

@@ -55,5 +55,6 @@ for (const theme of ['light', 'dark'] as const) {
     for (const id of [...appTiles, 'trash']) {
       await checkTile(dock, id, 3);
     }
+    await expect(dock.locator('[data-screen="machines"]'), 'Machines is a part of Fabric, which has its tile above').toHaveCount(0);
   });
 }

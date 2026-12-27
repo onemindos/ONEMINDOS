@@ -230,12 +230,12 @@ class DesktopRestartBody(BaseModel):
     nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
-class DesktopIdleBody(BaseModel):
+class DesktopIdleBody(JsonBody):
     minutes: Literal[0, 5, 15, 60]
     arrival: bool = False
 
 
-class DesktopIdleActive(BaseModel):
+class DesktopIdleActive(JsonBody):
     profile: str = Field(pattern=r"^[0-9a-f]{32}$")
     seconds: int = Field(ge=0, le=7200)
     covered: bool = False

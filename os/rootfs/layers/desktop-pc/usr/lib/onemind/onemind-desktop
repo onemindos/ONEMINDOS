@@ -18,19 +18,20 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
 from onemind_display import launch_seat  # noqa: E402
-from onemind_desktop_lifecycle import managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
+from onemind_desktop_lifecycle import DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
 import onemind_screen_handoff as handoff  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
-# addresses to the running browser. The ids are the commands of dashboard/src/shell/keys/gestures.ts.
+# addresses to the running browser. The ids are the commands of dashboard/src/shell/keys/gestures.ts, and sign-out,
+# which the box's own bar runs (etc/xdg/waybar/onemind.conf).
 OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1",
         "sign-out": "?kiosk=1&open=sign-out"}
 
 
 def open_url(target: str) -> str:
     if target not in OPEN:
-        raise SystemExit("Usage: onemind-desktop open launchpad|approvals|spaces")
+        raise SystemExit("Usage: onemind-desktop open launchpad|approvals|spaces|sign-out")
     return KIOSK_URL.split("?", 1)[0] + OPEN[target]
 
 
@@ -268,12 +269,11 @@ NUMBERS_KEPT = 64
 PROGRAM_WINDOW_S = 2.0
 PROGRAM_START_S = 30   # how long a start that has shown no window yet is waited for instead of started again
 # The name each program gives its windows (Wayland app id), matched whole by wlrctl. Chromium names OneMind's own window
-# after its address (chrome-<host>__-Default; --class changes nothing on Wayland), so it is never taken for the browser.
+# after its address (DASHBOARD_WINDOWS; --class changes nothing on Wayland), so it is never taken for the browser.
 # GTK 3 programs use their program name; the capital and the reversed name are what other builds of Thunar use.
 WINDOWS = {"browser": ("chromium", "Chromium"), "terminal": ("foot",),
            "files": ("thunar", "Thunar", "org.xfce.Thunar")}
 NATIVE_WINDOWS = {"desktop:xarchiver": ("xarchiver", "Xarchiver")}
-DASHBOARD_WINDOWS = {"dashboard": ("chrome-localhost__-Default",)}
 
 
 def write_note(path: str, text: str) -> None:
@@ -343,7 +343,7 @@ def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str,
 def has_window(name: str, env: dict[str, str], do: str) -> bool:
     """`find` or `focus` a window of this program (wlrctl, Debian): focus also takes it out of the dock and raises it."""
     try:
-        ids = (WINDOWS | NATIVE_WINDOWS | DASHBOARD_WINDOWS)[name]
+        ids = (WINDOWS | NATIVE_WINDOWS | {"dashboard": DASHBOARD_WINDOWS})[name]
         return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, f"app_id:{app_id}"],
                                   env=env, check=False, timeout=1 / len(ids), stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL).returncode == 0 for app_id in ids)

@@ -108,6 +108,8 @@ export function useWindows(activeSpace?: WindowSpace) {
   /** For each Space seen on a narrow screen: the windows it had before (`ids`), and those of them not drawn now. They come back when it is wide. */
   const waiting = useRef(new Map<string, { ids: ReadonlySet<string>; windows: Windows }>());
   const beenWide = useRef(false);
+  /** Windows the person placed or maximised before their own stack was loaded: that size wins over the saved one. */
+  const placedEarly = useRef(new Set<string>());
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
   const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
   const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
@@ -126,10 +128,19 @@ export function useWindows(activeSpace?: WindowSpace) {
     return route.window;
   }, [role, spacesOn, view]);
 
-  const update = useCallback((next: Windows) => {
+  /** `byItself`: a new window that took its first size, which nobody chose. */
+  const update = useCallback((next: Windows, byItself = false) => {
+    const before = latest.current;
     latest.current = next;
     setWindows(next);
-    if (!person || loaded.current?.person !== person || loaded.current.key !== key) return;
+    if (!person || loaded.current?.person !== person || loaded.current.key !== key) {
+      for (const was of before) {
+        const now = next.find(w => w.id === was.id);
+        if (!now) placedEarly.current.delete(was.id);
+        else if (!byItself && (now.rect !== was.rect || now.maximised !== was.maximised)) placedEarly.current.add(was.id);
+      }
+      return;
+    }
     stacks.current.set(scope, next);
     try {
       const mine = written.current.get(scope);
@@ -176,6 +187,7 @@ export function useWindows(activeSpace?: WindowSpace) {
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
       const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.window, path) : [];
+      if (!next.length) placedEarly.current.clear();
       latest.current = next;
       setWindows(next);
       return;
@@ -222,6 +234,14 @@ export function useWindows(activeSpace?: WindowSpace) {
         sayFull();
         pendingRestore.current = { from: path, to: top(next, wsRef.current)?.path ?? '/' };
       } else next = open(next, match.window, path, wsRef.current);
+    }
+    if (first) {
+      const early = latest.current.filter(w => placedEarly.current.has(w.id));
+      next = next.map(w => {
+        const placed = early.find(item => item.id === w.id);
+        return placed ? { ...w, rect: placed.rect, maximised: placed.maximised, own: placed.own, needsInitialSize: placed.needsInitialSize } : w;
+      });
+      placedEarly.current.clear();
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {
